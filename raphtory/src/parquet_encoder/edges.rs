@@ -283,6 +283,73 @@ pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
     Ok(())
 }
 
+/// The columns every edge metadata row starts with; one column per metadata key follows.
+pub(crate) fn edge_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
+    vec![
+        Field::new(SRC_VID_COL, DataType::UInt64, false),
+        Field::new(SRC_GID_COL, id_type.clone(), false),
+        Field::new(DST_VID_COL, DataType::UInt64, false),
+        Field::new(DST_GID_COL, id_type.clone(), false),
+        Field::new(EDGE_COL_ID, DataType::UInt64, false),
+        Field::new(LAYER_COL, DataType::Utf8, true),
+    ]
+}
+
+/// The schema of the batches [`encode_edge_metadata`] produces for `g`.
+pub(crate) fn edge_cprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
+    derive_schema(
+        g.edge_meta().metadata_mapper(),
+        g.id_type(),
+        edge_cprop_fixed_fields,
+    )
+}
+
+/// The metadata row of `edge`, an edge restricted to one layer.
+fn edge_metadata_row<G: GraphView>(edge: EdgeView<&G>) -> ParquetCEdge<'_, G> {
+    let (export_src_gid, export_dst_gid) = edge.id();
+    ParquetCEdge {
+        edge,
+        export_src_vid: edge.src().node.0,
+        export_src_id: export_src_gid,
+        export_dst_vid: edge.dst().node.0,
+        export_dst_id: export_dst_gid,
+        export_eid: edge.edge.pid().0,
+    }
+}
+
+/// Encodes the given edge metadata rows, chunk by chunk.
+fn encode_edge_metadata_rows<'a, G, I, S>(
+    g: &'a G,
+    rows: impl ParallelIterator<Item = (usize, I)>,
+    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
+) -> Result<(), GraphError>
+where
+    G: GraphView,
+    I: Iterator<Item = ParquetCEdge<'a, G>>,
+    S: RecordBatchSink,
+{
+    run_encode_indexed(
+        g,
+        g.edge_meta().metadata_mapper(),
+        rows,
+        sink_factory_fn,
+        edge_cprop_fixed_fields,
+        |rows, _g, decoder, sink| {
+            for edge_rows in rows
+                .chunks(ROW_GROUP_SIZE)
+                .into_iter()
+                .map(|chunk| chunk.collect_vec())
+            {
+                decoder.serialize(&edge_rows)?;
+                if let Some(rb) = decoder.flush()? {
+                    RecordBatchSink::send_batch(sink, rb)?;
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
 pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
@@ -293,56 +360,43 @@ pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
     let (node_list, node_list_trusted) = g.trusted_node_list();
     for layer_id in active_layers(g) {
         let layer_filter = LayerIds::One(layer_id);
-        run_encode_indexed(
+        let rows = get_edges_par_iter(
             g,
-            g.edge_meta().metadata_mapper(),
-            get_edges_par_iter(
-                g,
-                &edges_locked,
-                &nodes_locked,
-                &node_list,
-                node_list_trusted,
-                &layer_filter,
-            ),
-            &sink_factory_fn,
-            |id_type| {
-                vec![
-                    Field::new(SRC_VID_COL, DataType::UInt64, false),
-                    Field::new(SRC_GID_COL, id_type.clone(), false),
-                    Field::new(DST_VID_COL, DataType::UInt64, false),
-                    Field::new(DST_GID_COL, id_type.clone(), false),
-                    Field::new(EDGE_COL_ID, DataType::UInt64, false),
-                    Field::new(LAYER_COL, DataType::Utf8, true),
-                ]
-            },
-            |edges, _g, decoder, sink| {
-                for edge_rows in edges
-                    .into_iter()
-                    .flat_map(|e| e.explode_layers().into_iter())
-                    .filter(|edge| edge.edge.layer() == Some(layer_id))
-                    .map(|edge| {
-                        let (export_src_id, export_dst_id) = edge.id();
-                        ParquetCEdge {
-                            edge,
-                            export_src_vid: edge.src().node.0,
-                            export_src_id,
-                            export_dst_vid: edge.dst().node.0,
-                            export_dst_id,
-                            export_eid: edge.edge.pid().0,
-                        }
-                    })
-                    .chunks(ROW_GROUP_SIZE)
-                    .into_iter()
-                    .map(|chunk| chunk.collect_vec())
-                {
-                    decoder.serialize(&edge_rows)?;
-                    if let Some(rb) = decoder.flush()? {
-                        RecordBatchSink::send_batch(sink, rb)?;
-                    }
-                }
-                Ok(())
-            },
-        )?;
+            &edges_locked,
+            &nodes_locked,
+            &node_list,
+            node_list_trusted,
+            &layer_filter,
+        )
+        .map(move |(chunk, edges)| {
+            let rows = edges
+                .flat_map(|e| e.explode_layers())
+                .filter(move |edge| edge.edge.layer() == Some(layer_id))
+                .map(edge_metadata_row);
+            (chunk, rows)
+        });
+        encode_edge_metadata_rows(g, rows, &sink_factory_fn)?;
     }
     Ok(())
+}
+
+/// Encodes one metadata row for each layer of the given edge views, as seen through `g`, with the
+/// rows of each edge together.
+pub(crate) fn encode_edge_metadata<'a, G, I, S>(
+    g: &'a G,
+    edges: impl ParallelIterator<Item = (usize, I)>,
+    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
+) -> Result<(), GraphError>
+where
+    G: GraphView,
+    I: Iterator<Item = EdgeView<&'a G>> + Send,
+    S: RecordBatchSink,
+{
+    let rows = edges.map(|(chunk, edges)| {
+        let rows = edges
+            .flat_map(|edge| edge.explode_layers())
+            .map(edge_metadata_row);
+        (chunk, rows)
+    });
+    encode_edge_metadata_rows(g, rows, sink_factory_fn)
 }

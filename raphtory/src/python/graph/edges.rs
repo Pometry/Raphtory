@@ -9,7 +9,7 @@ use crate::{
         },
     },
     errors::GraphError,
-    export::edge_updates,
+    export::{edge_metadata, edge_updates},
     prelude::*,
     python::{
         filter::filter_expr::PyFilterExpr,
@@ -86,16 +86,21 @@ where
 }
 
 impl PyEdges {
-    /// The edge update table of these edges as a pyarrow Table.
-    fn update_table<'py>(
+    /// The edge update table and the edge metadata table of these edges as pyarrow Tables.
+    fn edge_tables<'py>(
         &self,
         py: Python<'py>,
         include_property_history: bool,
         convert_datetime: bool,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let updates =
-            py.detach(|| edge_updates(&self.edges, !include_property_history, convert_datetime))?;
-        PyTable::try_new(updates.batches, updates.schema)?.into_pyarrow(py)
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let (updates, metadata) = py.detach(|| {
+            let updates = edge_updates(&self.edges, !include_property_history, convert_datetime)?;
+            Ok::<_, GraphError>((updates, edge_metadata(&self.edges)?))
+        })?;
+        Ok((
+            PyTable::try_new(updates.batches, updates.schema)?.into_pyarrow(py)?,
+            PyTable::try_new(metadata.batches, metadata.schema)?.into_pyarrow(py)?,
+        ))
     }
 }
 
@@ -265,9 +270,10 @@ impl PyEdges {
         (move || edges.layer_names()).into()
     }
 
-    /// Converts the edges into a pandas DataFrame of their updates, with one row per update.
+    /// Converts the edges into two pandas DataFrames: their temporal updates, with one row per
+    /// update, and their metadata, with one row per layer of each edge.
     ///
-    /// The DataFrame has the following columns:
+    /// The updates DataFrame has the following columns:
     /// - "rap_time": the time of the update, in milliseconds since the epoch.
     /// - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
     /// - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
@@ -277,6 +283,10 @@ impl PyEdges {
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property. By default, only the updates that hold the latest value of a property are included.
     ///
+    /// The metadata DataFrame has the columns "rap_src_gid", "rap_dst_gid" and "rap_layer",
+    /// followed by one column per metadata key. A cell is empty when the edge has no value for that
+    /// key in that layer.
+    ///
     /// Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
     ///
     /// Args:
@@ -284,23 +294,28 @@ impl PyEdges {
     ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
-    ///     DataFrame: the edge updates as a pandas DataFrame.
+    ///     tuple[DataFrame, DataFrame]: the edge updates and the edge metadata as pandas DataFrames.
     #[pyo3(signature = (include_property_history = false, convert_datetime = false))]
     pub fn to_df<'py>(
         &self,
         py: Python<'py>,
         include_property_history: bool,
         convert_datetime: bool,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let updates = self.update_table(py, include_property_history, convert_datetime)?;
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let (updates, metadata) =
+            self.edge_tables(py, include_property_history, convert_datetime)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item("types_mapper", py.import("pandas")?.getattr("ArrowDtype")?)?;
-        updates.call_method("to_pandas", (), Some(&kwargs))
+        Ok((
+            updates.call_method("to_pandas", (), Some(&kwargs))?,
+            metadata.call_method("to_pandas", (), Some(&kwargs))?,
+        ))
     }
 
-    /// Converts the edges into a pyarrow Table of their updates, with one row per update.
+    /// Converts the edges into two pyarrow Tables: their updates, with one row per update, and
+    /// their metadata, with one row per layer of each edge.
     ///
-    /// The Table has the following columns:
+    /// The updates Table has the following columns:
     /// - "rap_time": the time of the update, in milliseconds since the epoch.
     /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
     /// - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
@@ -310,20 +325,24 @@ impl PyEdges {
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property. By default, only the updates that hold the latest value of a property are included.
     ///
+    /// The metadata Table has the columns "rap_src_gid", "rap_dst_gid" and "rap_layer", followed
+    /// by one column per metadata key. A cell is empty when the edge has no value for that key in that
+    /// layer.
+    ///
     /// Args:
     ///     include_property_history (bool): If True, include every update instead of only the updates that hold a property's latest value. Defaults to False.
     ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
-    ///     pyarrow.Table: the edge updates as a pyarrow Table.
+    ///     tuple[pyarrow.Table, pyarrow.Table]: the edge updates and the edge metadata as pyarrow Tables.
     #[pyo3(signature = (include_property_history = false, convert_datetime = false))]
     pub fn to_arrow<'py>(
         &self,
         py: Python<'py>,
         include_property_history: bool,
         convert_datetime: bool,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        self.update_table(py, include_property_history, convert_datetime)
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        self.edge_tables(py, include_property_history, convert_datetime)
     }
 }
 

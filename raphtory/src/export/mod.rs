@@ -7,7 +7,7 @@
 mod edges;
 mod nodes;
 
-pub use edges::edge_updates;
+pub use edges::{edge_metadata, edge_updates};
 pub use nodes::{node_metadata, node_updates};
 
 use crate::{

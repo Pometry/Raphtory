@@ -23,8 +23,9 @@ mod nodes;
 mod graph;
 
 pub(crate) use edges::{
-    edge_tprop_fixed_fields, edge_tprop_schema, encode_edge_cprop, encode_edge_deletions,
-    encode_edge_rows, encode_edge_tprop,
+    edge_cprop_fixed_fields, edge_cprop_schema, edge_tprop_fixed_fields, edge_tprop_schema,
+    encode_edge_cprop, encode_edge_deletions, encode_edge_metadata, encode_edge_rows,
+    encode_edge_tprop,
 };
 pub(crate) use graph::{encode_graph_cprop, encode_graph_tprop};
 pub(crate) use nodes::{
