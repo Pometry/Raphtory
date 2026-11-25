@@ -1796,19 +1796,39 @@ def test_edges_properties_arrow_stream():
     edges = g.edges
 
     # the streams are the update tables of to_arrow, whichever edges the collection holds
-    for collection in [
-        edges,
-        edges.explode(),
-        edges.explode_layers(),
-        g.window(0, 3).edges,
-    ]:
+    for collection in [edges, edges.explode(), edges.explode_layers()]:
         assert pa.table(collection.properties).equals(collection.to_arrow()[0])
         assert pa.table(collection.properties.temporal).equals(
             collection.to_arrow(include_property_history=True)[0]
         )
+    # the views work as before
+    assert edges.properties.keys() == ["w", "label"]
+    assert edges.properties.temporal.get("w").value() == [1, 7]
     # they load straight back into a graph
     expected, metadata = edges.to_df(include_property_history=True)
     loaded = load_edge_tables(edges.properties.temporal, metadata)
     assert edge_rows(loaded.edges.to_df(include_property_history=True)[0]) == edge_rows(
         expected
     )
+
+
+def test_edges_arrow_streams_follow_the_view():
+    g = build_edge_update_graph()
+    pg = PersistentGraph()
+    pg.add_edge(1, "a", "b", properties={"w": 1}, layer="x")
+    pg.add_edge(2, "a", "b", properties={"w": 2}, layer="y")
+    pg.add_edge(6, "a", "b", properties={"label": "down"})
+    pg.edge("a", "b").add_metadata({"capacity": 3}, layer="x")
+
+    for edges in [
+        g.window(0, 3).edges,
+        g.layer("maintenance").edges,
+        g.node("b").out_edges,
+        pg.window(4, 10).edges,
+    ]:
+        updates, metadata = edges.to_arrow()
+        assert pa.table(edges.properties).equals(updates)
+        assert pa.table(edges.properties.temporal).equals(
+            edges.to_arrow(include_property_history=True)[0]
+        )
+        assert pa.table(edges.metadata).equals(metadata)
