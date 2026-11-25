@@ -62,8 +62,7 @@ where
 }
 
 /// Builds the edge metadata table of `edges`: one row per layer of each edge, in the order of the
-/// collection. An edge restricted to one layer, or an exploded edge, has a single row, for its
-/// layer.
+/// collection.
 ///
 /// The columns are the edge metadata encoder's fixed columns, without the internal node and edge
 /// ids, followed by one column per metadata key visible in the view.
