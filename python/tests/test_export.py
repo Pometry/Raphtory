@@ -1564,7 +1564,9 @@ def test_edges_to_df_exploded_edges():
     # an exploded edge is a single update, so it has the same rows as the edges it came from
     exploded, exploded_metadata = edges.explode().to_df(include_property_history=True)
     assert edge_rows(exploded) == edge_rows(history)
-    layers, layers_metadata = edges.explode_layers().to_df(include_property_history=True)
+    layers, layers_metadata = edges.explode_layers().to_df(
+        include_property_history=True
+    )
     assert edge_rows(layers) == edge_rows(history)
 
     # an edge restricted to a layer has the metadata row of that layer

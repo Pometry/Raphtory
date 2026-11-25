@@ -70,13 +70,15 @@ def test_load_rdf_sources(tmp_path):
 def test_sparql_results():
     rg = RdfGraph()
     rg.load_rdf(1, DOC)
-    rows = rg.sparql(f"""
+    rows = rg.sparql(
+        f"""
         PREFIX foaf: <{FOAF}>
         SELECT ?person ?name ?friend WHERE {{
             ?person foaf:name ?name .
             OPTIONAL {{ ?person foaf:knows ?friend }}
         }} ORDER BY ?person
-        """)
+        """
+    )
     assert rows == [
         {"person": "http://ex/alice", "name": '"Alice"@en', "friend": "http://ex/bob"},
         {"person": "http://ex/bob", "name": '"Bob"', "friend": None},
@@ -100,12 +102,18 @@ def test_event_id_orders_writes_at_the_same_time():
 
 
 def test_temporal_functions():
-    row = history().window(15, 35).sparql(f"""
+    row = (
+        history()
+        .window(15, 35)
+        .sparql(
+            f"""
         SELECT ?from ?to {{
             BIND(raphtory:validFromTime(<{A}>, <{P}>, <{B}>) AS ?from)
             BIND(raphtory:validToTime(<{A}>, <{P}>, <{B}>) AS ?to)
         }}
-        """)[0]
+        """
+        )[0]
+    )
     assert row == {"from": f'"15"^^<{XSD}integer>', "to": f'"30"^^<{XSD}integer>'}
 
 
