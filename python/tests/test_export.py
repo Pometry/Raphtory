@@ -1341,6 +1341,56 @@ def test_nodes_text_columns_are_strings():
     assert list(updates.sort_values("s")["s"]) == ["down", "up"]
 
 
+def test_nodes_metadata_arrow_stream():
+    g = build_node_update_graph()
+    metadata = g.nodes.metadata
+
+    # the stream is the metadata table of to_arrow
+    assert pa.table(metadata).equals(g.nodes.to_arrow()[1])
+    # the view works as before
+    assert metadata.keys() == ["rack", "owner"]
+    assert metadata.as_dict() == {"rack": [3, None], "owner": [None, "ops"]}
+    # it loads straight back into a graph
+    updates, expected = g.nodes.to_df(include_property_history=True)
+    loaded = load_node_tables(updates, metadata)
+    assert sorted(cells(loaded.nodes.to_df()[1])) == sorted(cells(expected))
+
+
+def test_nodes_metadata_arrow_stream_follows_the_view():
+    g = build_node_update_graph()
+
+    for nodes in [g.window(0, 3).nodes, g.nodes.type_filter(["server"])]:
+        assert pa.table(nodes.metadata).equals(nodes.to_arrow()[1])
+
+
+def test_metadata_arrow_stream_requested_schema():
+    metadata = build_node_update_graph().nodes.metadata
+    schema = pa.table(metadata).schema
+    schema = schema.set(schema.get_field_index("rack"), pa.field("rack", pa.float64()))
+
+    # the columns are cast to a requested schema they can be cast to
+    table = pa.RecordBatchReader.from_stream(metadata, schema=schema).read_all()
+    assert table.schema.field("rack").type == pa.float64()
+    assert table.column("rack").to_pylist() == [3.0, None]
+
+
+def test_path_metadata_arrow_stream():
+    g = build_node_update_graph()
+    g.add_edge(5, "a", "b")
+    g.add_edge(5, "a", "c")
+    g.add_edge(5, "b", "c")
+    g.node("c").add_metadata({"rack": 9})
+    path = g.node("a").neighbours.neighbours
+    table = pa.table(path.metadata)
+
+    assert table.column_names == ["rap_node_gid", "rap_node_type", "rack", "owner"]
+    # one row per node on the path, in path order, so a node reached twice has a row each time
+    assert table.column("rap_node_gid").to_pylist() == path.id.collect()
+    assert sorted(table.column("rap_node_gid").to_pylist()) == ["a", "a", "b", "c"]
+    for name in ["rack", "owner"]:
+        assert table.column(name).to_pylist() == list(path.metadata.get(name))
+
+
 def build_edge_update_graph():
     g = Graph()
     g.add_edge(1, "a", "b", properties={"w": 1})
@@ -1651,3 +1701,15 @@ def test_edges_text_columns_are_strings():
     str(updates), str(metadata)
     assert list(updates[updates["s"] == "up"]["rap_src_gid"]) == ["a"]
     assert list(updates.sort_values("s")["s"]) == ["down", "up"]
+
+
+def test_edges_metadata_arrow_stream():
+    edges = build_edge_update_graph().edges
+
+    # the stream is the metadata table of to_arrow, whichever edges the collection holds
+    for collection in [edges, edges.explode(), edges.explode_layers()]:
+        assert pa.table(collection.metadata).equals(collection.to_arrow()[1])
+    # it loads straight back into a graph
+    updates, expected = edges.to_df(include_property_history=True)
+    loaded = load_edge_tables(updates, edges.metadata)
+    assert sorted(cells(loaded.edges.to_df()[1])) == sorted(cells(expected))

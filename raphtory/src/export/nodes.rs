@@ -1,4 +1,4 @@
-use super::{exported_columns_idx, select_columns, ChunkCollector, ExportTable};
+use super::{exported_columns_idx, list_chunks, select_columns, ChunkCollector, ExportTable};
 use crate::{
     core::entities::VID,
     db::{
@@ -6,7 +6,7 @@ use crate::{
             state::{ops::NodeFilterOp, Index},
             view::internal::FilterOps,
         },
-        graph::{node::NodeView, nodes::Nodes},
+        graph::{node::NodeView, nodes::Nodes, path::PathFromNode},
     },
     errors::GraphError,
     parquet_encoder::{
@@ -15,6 +15,7 @@ use crate::{
     },
     prelude::GraphViewOps,
 };
+use itertools::Itertools;
 use raphtory_storage::graph::graph::GraphStorage;
 use rayon::prelude::*;
 
@@ -68,8 +69,8 @@ where
 
 /// Builds the node metadata table of `nodes`: one row per node, in the order of the collection.
 ///
-/// The columns are the node metadata encoder's fixed columns, without the internal node and node
-/// type ids, followed by one column per metadata key visible in the view.
+/// The columns are the node metadata encoder's fixed columns, without the internal ids, followed by
+/// one column per metadata key visible in the view.
 pub fn node_metadata<'graph, G, GH, F>(
     nodes: &Nodes<'graph, G, GH, F>,
 ) -> Result<ExportTable, GraphError>
@@ -78,8 +79,36 @@ where
     GH: GraphViewOps<'graph>,
     F: NodeFilterOp + Clone + 'graph,
 {
-    let graph = &nodes.graph;
+    let storage = nodes.base_graph.core_graph().lock();
+    let index = nodes.node_list().into_index(&storage);
+    metadata_table(&nodes.graph, node_chunks(nodes, &storage, &index))
+}
 
+/// Builds the node metadata table of the nodes on `path`: one row per node, in the order of the
+/// path. A node the path reaches more than once has a row each time.
+///
+/// The columns are the same as in [`node_metadata`].
+pub fn path_node_metadata<'graph, G: GraphViewOps<'graph>>(
+    path: &PathFromNode<'graph, G>,
+) -> Result<ExportTable, GraphError> {
+    let graph = &path.base_graph;
+    // the path can only be iterated, so its nodes are collected and split into chunks
+    let node_list = path
+        .iter_refs()
+        .map(|vid| NodeView::new_internal(graph, vid))
+        .collect_vec();
+    metadata_table(graph, list_chunks(&node_list))
+}
+
+/// Builds the node metadata table of the given chunks of nodes, as seen through `graph`.
+fn metadata_table<'a, 'graph, G, I>(
+    graph: &'a G,
+    chunks: impl ParallelIterator<Item = (usize, I)>,
+) -> Result<ExportTable, GraphError>
+where
+    G: GraphViewOps<'graph>,
+    I: Iterator<Item = NodeView<'a, &'a G>>,
+{
     let encoded = node_cprop_schema(graph)?;
     let num_fixed = node_cprop_fixed_fields(encoded.field(0).data_type()).len();
     let visible = graph
@@ -88,14 +117,8 @@ where
         .collect();
     let columns = exported_columns_idx(&encoded, num_fixed, &NODE_INTERNAL_COLS, &visible);
 
-    let storage = nodes.base_graph.core_graph().lock();
-    let index = nodes.node_list().into_index(&storage);
     let collector = ChunkCollector::default();
-    encode_node_metadata(
-        graph,
-        node_chunks(nodes, &storage, &index),
-        |_, chunk, _| Ok(collector.sink(chunk)),
-    )?;
+    encode_node_metadata(graph, chunks, |_, chunk, _| Ok(collector.sink(chunk)))?;
     select_columns(&encoded, collector.into_batches(), &columns, false)
 }
 

@@ -11,16 +11,28 @@ use crate::{
         storage::timeindex::AsTime,
     },
     db::api::view::*,
+    export::ExportTable,
     python::graph::node::PyNode,
+};
+use arrow::{
+    array::{ArrayRef, StructArray},
+    datatypes::Field,
 };
 use chrono::{DateTime, Utc};
 use numpy::{IntoPyArray, PyArray};
-use pyo3::{exceptions::PyTypeError, prelude::*, pybacked::PyBackedStr, Borrowed, BoundObject};
+use pyo3::{
+    exceptions::PyTypeError, prelude::*, pybacked::PyBackedStr, types::PyCapsule, Borrowed,
+    BoundObject,
+};
+use pyo3_arrow::ffi::{to_stream_pycapsule, ArrayIterator};
 use raphtory_api::core::entities::{
     properties::prop::{Prop, PropUnwrap},
     VID,
 };
-use std::{future::Future, sync::OnceLock};
+use std::{
+    future::Future,
+    sync::{Arc, OnceLock},
+};
 use tokio::runtime::{Builder, Runtime};
 
 pub mod errors;
@@ -436,4 +448,22 @@ pub fn get_runtime() -> &'static Runtime {
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
     get_runtime().block_on(future)
+}
+
+/// Hands `table` over as an Arrow C stream, cast to `requested_schema` when one is given and the
+/// columns can be cast to it.
+pub(crate) fn table_stream<'py>(
+    py: Python<'py>,
+    table: ExportTable,
+    requested_schema: Option<Bound<'py, PyCapsule>>,
+) -> PyResult<Bound<'py, PyCapsule>> {
+    // a stream of record batches is a stream of struct arrays, one field per column
+    let field = Field::new_struct("", table.schema.fields().clone(), false)
+        .with_metadata(table.schema.metadata().clone());
+    let arrays = table
+        .batches
+        .into_iter()
+        .map(|batch| Ok(Arc::new(StructArray::from(batch)) as ArrayRef));
+    let reader = ArrayIterator::new(arrays, Arc::new(field));
+    Ok(to_stream_pycapsule(py, Box::new(reader), requested_schema)?)
 }

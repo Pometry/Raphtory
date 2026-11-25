@@ -1,12 +1,6 @@
-use super::{exported_columns_idx, select_columns, ChunkCollector, ExportTable};
+use super::{exported_columns_idx, list_chunks, select_columns, ChunkCollector, ExportTable};
 use crate::{
-    db::{
-        api::view::internal::GraphView,
-        graph::{
-            edge::EdgeView,
-            edges::{EdgeItem, Edges},
-        },
-    },
+    db::graph::edges::{EdgeItem, Edges},
     errors::GraphError,
     parquet_encoder::{
         edge_cprop_fixed_fields, edge_cprop_schema, edge_tprop_fixed_fields, edge_tprop_schema,
@@ -16,7 +10,6 @@ use crate::{
     prelude::GraphViewOps,
 };
 use itertools::Itertools;
-use rayon::prelude::*;
 
 /// The internal ids among the edge encoders' fixed columns, which the exported tables leave out.
 const EDGE_INTERNAL_COLS: [&str; 4] = [SRC_VID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL];
@@ -55,7 +48,7 @@ where
         let edge_list = edges.iter().collect_vec();
         encode_edge_rows(
             graph,
-            edge_chunks(&edge_list),
+            list_chunks(&edge_list),
             latest_only,
             |_, chunk, _| Ok(collector.sink(chunk)),
         )?;
@@ -95,21 +88,9 @@ where
         // the collection can only be iterated, so its edges are collected and split into chunks;
         // the list is only needed while encoding
         let edge_list = edges.iter().collect_vec();
-        encode_edge_metadata(graph, edge_chunks(&edge_list), |_, chunk, _| {
+        encode_edge_metadata(graph, list_chunks(&edge_list), |_, chunk, _| {
             Ok(collector.sink(chunk))
         })?;
     }
     select_columns(&encoded, collector.into_batches(), &columns, false)
-}
-
-/// Splits the edges of a collection into chunks for parallel encoding.
-/// Chunks are numbered in the order of the collection, so rows come out in that order.
-fn edge_chunks<'a, G: GraphView>(
-    edges: &'a [EdgeView<&'a G>],
-) -> impl ParallelIterator<Item = (usize, impl Iterator<Item = EdgeView<&'a G>> + Send + 'a)> + 'a {
-    let chunk_size = (edges.len() / rayon::current_num_threads().max(1)).max(1);
-    edges
-        .par_chunks(chunk_size)
-        .enumerate()
-        .map(|(chunk, edges)| (chunk, edges.iter().copied()))
 }

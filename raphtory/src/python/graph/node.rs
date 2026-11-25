@@ -38,7 +38,10 @@ use crate::{
         filter::filter_expr::PyFilterExpr,
         graph::{
             history::{NestedHistoryIterable, PyHistory},
-            properties::{MetadataListList, MetadataView, PropertiesView, PyNestedPropsIterable},
+            properties::{
+                EntityCollection, MetadataListList, MetadataView, PropertiesView,
+                PyNestedPropsIterable,
+            },
             sorting::PyNodeSortBy,
         },
         types::{iterable::FromIterable, repr::StructReprBuilder, wrappers::iterables::*},
@@ -707,8 +710,7 @@ impl PyNodes {
     ///     MetadataView: A view of the node properties.
     #[getter]
     fn metadata(&self) -> MetadataView {
-        let nodes = self.nodes.clone();
-        (move || nodes.metadata().into_iter_values()).into()
+        MetadataView::new(EntityCollection::Nodes(self.nodes.clone()))
     }
 
     /// Returns the number of edges of the nodes.
@@ -1159,8 +1161,7 @@ impl PyPathFromNode {
     ///     MetadataView:
     #[getter]
     fn metadata(&self) -> MetadataView {
-        let path = self.path.clone();
-        (move || path.metadata()).into()
+        MetadataView::new(EntityCollection::Path(self.path.clone()))
     }
 
     /// The node in-degrees.

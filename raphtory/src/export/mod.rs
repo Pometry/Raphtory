@@ -8,7 +8,7 @@ mod edges;
 mod nodes;
 
 pub use edges::{edge_metadata, edge_updates};
-pub use nodes::{node_metadata, node_updates};
+pub use nodes::{node_metadata, node_updates, path_node_metadata};
 
 use crate::{
     errors::GraphError,
@@ -21,6 +21,7 @@ use arrow::{
 };
 use parking_lot::Mutex;
 use raphtory_api::core::storage::arc_str::ArcStr;
+use rayon::prelude::*;
 use std::{collections::HashSet, sync::Arc};
 
 /// An Arrow table: a schema and the record batches that follow it.
@@ -128,6 +129,18 @@ fn select_columns(
         })
         .collect::<Result<_, GraphError>>()?;
     Ok(ExportTable { schema, batches })
+}
+
+/// Splits a list of entities into chunks for parallel encoding.
+/// Chunks are numbered in the order of the list, so rows come out in that same order.
+fn list_chunks<T: Copy + Send + Sync>(
+    items: &[T],
+) -> impl ParallelIterator<Item = (usize, impl Iterator<Item = T> + Send + '_)> + '_ {
+    let chunk_size = (items.len() / rayon::current_num_threads().max(1)).max(1);
+    items
+        .par_chunks(chunk_size)
+        .enumerate()
+        .map(|(chunk, items)| (chunk, items.iter().copied()))
 }
 
 /// Gathers the batches an encoder produces, keeping each chunk's batches together so they can be
