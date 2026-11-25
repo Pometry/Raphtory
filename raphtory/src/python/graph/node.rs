@@ -13,7 +13,7 @@ use crate::{
                     node::Degree,
                     DynNodeFilter, IntoDynNodeOp, NodeFilterOp,
                 },
-                LazyNodeState, NodeStateOps,
+                LazyNodeState,
             },
             view::{
                 filter_ops::Select,
@@ -39,8 +39,7 @@ use crate::{
         graph::{
             history::{NestedHistoryIterable, PyHistory},
             properties::{
-                EntityCollection, MetadataListList, MetadataView, PropertiesView,
-                PyNestedPropsIterable,
+                CollectionOf, MetadataListList, MetadataView, PropertiesView, PyNestedPropsIterable,
             },
             sorting::PyNodeSortBy,
         },
@@ -700,8 +699,7 @@ impl PyNodes {
     ///     PropertiesView: A view of the node properties.
     #[getter]
     fn properties(&self) -> PropertiesView {
-        let nodes = self.nodes.clone();
-        (move || nodes.properties().into_iter_values()).into()
+        PropertiesView::new(CollectionOf::Nodes(self.nodes.clone()))
     }
 
     /// The metadata of the nodes.
@@ -710,7 +708,7 @@ impl PyNodes {
     ///     MetadataView: A view of the node properties.
     #[getter]
     fn metadata(&self) -> MetadataView {
-        MetadataView::new(EntityCollection::Nodes(self.nodes.clone()))
+        MetadataView::new(CollectionOf::Nodes(self.nodes.clone()))
     }
 
     /// Returns the number of edges of the nodes.
@@ -1151,8 +1149,7 @@ impl PyPathFromNode {
     ///     PropertiesView:
     #[getter]
     fn properties(&self) -> PropertiesView {
-        let path = self.path.clone();
-        (move || path.properties()).into()
+        PropertiesView::new(CollectionOf::Path(self.path.clone()))
     }
 
     /// The node metadata.
@@ -1161,7 +1158,7 @@ impl PyPathFromNode {
     ///     MetadataView:
     #[getter]
     fn metadata(&self) -> MetadataView {
-        MetadataView::new(EntityCollection::Path(self.path.clone()))
+        MetadataView::new(CollectionOf::Path(self.path.clone()))
     }
 
     /// The node in-degrees.

@@ -8,7 +8,7 @@ mod edges;
 mod nodes;
 
 pub use edges::{edge_metadata, edge_updates};
-pub use nodes::{node_metadata, node_updates, path_node_metadata};
+pub use nodes::{node_metadata, node_updates, path_node_metadata, path_node_updates};
 
 use crate::{
     errors::GraphError,
@@ -26,7 +26,7 @@ use std::{collections::HashSet, sync::Arc};
 
 /// An Arrow table: a schema and the record batches that follow it.
 #[derive(Debug, Clone)]
-pub struct ExportTable {
+pub struct ArrowExportTable {
     pub schema: SchemaRef,
     pub batches: Vec<RecordBatch>,
 }
@@ -92,7 +92,7 @@ fn select_columns(
     batches: Vec<RecordBatch>,
     indices: &[usize],
     convert_datetime: bool,
-) -> Result<ExportTable, GraphError> {
+) -> Result<ArrowExportTable, GraphError> {
     let projected = encoded.project(indices)?;
     let time = convert_datetime
         .then(|| projected.index_of(TIME_COL))
@@ -128,7 +128,7 @@ fn select_columns(
             Ok(RecordBatch::try_new(schema.clone(), columns)?)
         })
         .collect::<Result<_, GraphError>>()?;
-    Ok(ExportTable { schema, batches })
+    Ok(ArrowExportTable { schema, batches })
 }
 
 /// Splits a list of entities into chunks for parallel encoding.

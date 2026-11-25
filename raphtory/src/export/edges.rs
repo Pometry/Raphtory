@@ -1,4 +1,4 @@
-use super::{exported_columns_idx, list_chunks, select_columns, ChunkCollector, ExportTable};
+use super::{exported_columns_idx, list_chunks, select_columns, ArrowExportTable, ChunkCollector};
 use crate::{
     db::graph::edges::{EdgeItem, Edges},
     errors::GraphError,
@@ -25,7 +25,7 @@ pub fn edge_updates<'graph, G, K>(
     edges: &Edges<'graph, G, K>,
     latest_only: bool,
     convert_datetime: bool,
-) -> Result<ExportTable, GraphError>
+) -> Result<ArrowExportTable, GraphError>
 where
     G: GraphViewOps<'graph>,
     K: EdgeItem,
@@ -66,7 +66,9 @@ where
 ///
 /// The columns are the edge metadata encoder's fixed columns, without the internal node and edge
 /// ids, followed by one column per metadata key visible in the view.
-pub fn edge_metadata<'graph, G, K>(edges: &Edges<'graph, G, K>) -> Result<ExportTable, GraphError>
+pub fn edge_metadata<'graph, G, K>(
+    edges: &Edges<'graph, G, K>,
+) -> Result<ArrowExportTable, GraphError>
 where
     G: GraphViewOps<'graph>,
     K: EdgeItem,

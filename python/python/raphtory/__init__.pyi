@@ -6794,6 +6794,29 @@ class TemporalProperties(object):
         """
 
 class PropertiesView(object):
+    """
+    The properties of a collection of nodes or edges.
+
+    It can also be read as a table of updates through the Arrow PyCapsule interface, for example
+    with `pyarrow.table(g.nodes.properties)`, and loaded into a graph with `load_nodes` or
+    `load_edges`.
+    """
+
+    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
+        """
+        Export the updates that hold the latest value of a property as an Arrow table through the
+        Arrow PyCapsule interface, each with just those properties.
+
+        The columns are those of the updates table of `Nodes.to_arrow()` or `Edges.to_arrow()`,
+        with "rap_time" in milliseconds since the epoch.
+
+        Arguments:
+            requested_schema (object | None): A PyCapsule holding a C ArrowSchema to cast the table to, if the columns can be cast to it.
+
+        Returns:
+            object: A PyCapsule holding a C ArrowArrayStream.
+        """
+
     def __contains__(self, key):
         """Return bool(key in self)."""
 

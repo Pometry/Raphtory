@@ -11,7 +11,7 @@ use crate::{
         storage::timeindex::AsTime,
     },
     db::api::view::*,
-    export::ExportTable,
+    export::ArrowExportTable,
     python::graph::node::PyNode,
 };
 use arrow::{
@@ -454,7 +454,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 /// columns can be cast to it.
 pub(crate) fn table_stream<'py>(
     py: Python<'py>,
-    table: ExportTable,
+    table: ArrowExportTable,
     requested_schema: Option<Bound<'py, PyCapsule>>,
 ) -> PyResult<Bound<'py, PyCapsule>> {
     // a stream of record batches is a stream of struct arrays, one field per column

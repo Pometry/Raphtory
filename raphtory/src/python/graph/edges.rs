@@ -16,8 +16,7 @@ use crate::{
         graph::{
             history::{HistoryIterable, NestedHistoryIterable},
             properties::{
-                EntityCollection, MetadataListList, MetadataView, PropertiesView,
-                PyNestedPropsIterable,
+                CollectionOf, MetadataListList, MetadataView, PropertiesView, PyNestedPropsIterable,
             },
             sorting::PyEdgeSortBy,
         },
@@ -168,8 +167,7 @@ impl PyEdges {
     ///     PropertiesView:
     #[getter]
     fn properties(&self) -> PropertiesView {
-        let edges = self.edges.clone();
-        (move || edges.properties()).into()
+        PropertiesView::new(CollectionOf::Edges(self.edges.clone()))
     }
 
     /// Returns all the metadata of the edges
@@ -178,7 +176,7 @@ impl PyEdges {
     ///     MetadataView:
     #[getter]
     fn metadata(&self) -> MetadataView {
-        MetadataView::new(EntityCollection::Edges(self.edges.clone()))
+        MetadataView::new(CollectionOf::Edges(self.edges.clone()))
     }
 
     /// Returns all ids of the edges.

@@ -1391,6 +1391,80 @@ def test_path_metadata_arrow_stream():
         assert table.column(name).to_pylist() == list(path.metadata.get(name))
 
 
+def test_nodes_properties_arrow_stream():
+    g = build_node_update_graph()
+    properties = g.nodes.properties
+
+    # the streams are the update tables of to_arrow, latest only and with history
+    assert pa.table(properties).equals(g.nodes.to_arrow()[0])
+    history = g.nodes.to_arrow(include_property_history=True)[0]
+    assert pa.table(properties.temporal).equals(history)
+    assert history.schema.field("rap_time").type == pa.int64()
+    # the views work as before
+    assert properties.keys() == ["x", "y"]
+    assert properties.temporal.get("x").value() == [1, 7]
+    # they load straight back into a graph
+    _, metadata = g.nodes.to_df()
+    loaded = load_node_tables(properties.temporal, metadata)
+    assert node_rows(loaded.nodes.to_df(include_property_history=True)[0]) == node_rows(
+        history.to_pandas(types_mapper=pd.ArrowDtype)
+    )
+
+
+def test_nodes_properties_arrow_stream_follows_the_view():
+    g = build_node_update_graph()
+    pg = PersistentGraph()
+    pg.add_node(1, "a", properties={"x": 1})
+    pg.add_node(6, "a", properties={"x": 3})
+
+    for nodes in [
+        g.window(0, 3).nodes,
+        g.nodes.type_filter(["server"]),
+        g.layer("maintenance").nodes,
+        pg.window(4, 10).nodes,
+    ]:
+        assert pa.table(nodes.properties).equals(nodes.to_arrow()[0])
+        assert pa.table(nodes.properties.temporal).equals(
+            nodes.to_arrow(include_property_history=True)[0]
+        )
+
+
+def test_properties_arrow_stream_requested_schema():
+    temporal = build_node_update_graph().nodes.properties.temporal
+    schema = pa.table(temporal).schema
+    time = pa.field("rap_time", pa.timestamp("ms", tz="UTC"))
+    schema = schema.set(schema.get_field_index("rap_time"), time)
+
+    # the time column can be requested as datetimes
+    table = pa.RecordBatchReader.from_stream(temporal, schema=schema).read_all()
+    assert table.schema.field("rap_time").type == pa.timestamp("ms", tz="UTC")
+
+
+def test_path_properties_arrow_stream():
+    g = build_node_update_graph()
+    g.add_node(5, "c", properties={"x": 5})
+    g.add_edge(5, "a", "b")
+    g.add_edge(5, "a", "c")
+    g.add_edge(5, "b", "c")
+    path = g.node("a").neighbours.neighbours
+
+    # the rows of each node on the path, in path order, so a node reached twice has its rows twice
+    for view, include_property_history in [
+        (path.properties, False),
+        (path.properties.temporal, True),
+    ]:
+        nodes_table = g.nodes.to_arrow(
+            include_property_history=include_property_history
+        )[0]
+        expected = [
+            row
+            for node in path.id.collect()
+            for row in nodes_table.to_pylist()
+            if row["rap_node_gid"] == node
+        ]
+        assert pa.table(view).to_pylist() == expected
+
+
 def build_edge_update_graph():
     g = Graph()
     g.add_edge(1, "a", "b", properties={"w": 1})
@@ -1715,3 +1789,26 @@ def test_edges_metadata_arrow_stream():
     updates, expected = edges.to_df(include_property_history=True)
     loaded = load_edge_tables(updates, edges.metadata)
     assert sorted(cells(loaded.edges.to_df()[1])) == sorted(cells(expected))
+
+
+def test_edges_properties_arrow_stream():
+    g = build_edge_update_graph()
+    edges = g.edges
+
+    # the streams are the update tables of to_arrow, whichever edges the collection holds
+    for collection in [
+        edges,
+        edges.explode(),
+        edges.explode_layers(),
+        g.window(0, 3).edges,
+    ]:
+        assert pa.table(collection.properties).equals(collection.to_arrow()[0])
+        assert pa.table(collection.properties.temporal).equals(
+            collection.to_arrow(include_property_history=True)[0]
+        )
+    # they load straight back into a graph
+    expected, metadata = edges.to_df(include_property_history=True)
+    loaded = load_edge_tables(edges.properties.temporal, metadata)
+    assert edge_rows(loaded.edges.to_df(include_property_history=True)[0]) == edge_rows(
+        expected
+    )

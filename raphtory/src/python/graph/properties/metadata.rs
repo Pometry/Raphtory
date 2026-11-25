@@ -1,23 +1,14 @@
 use crate::{
-    db::{
-        api::{
-            properties::{dyn_props::DynMetadata, internal::InternalPropertiesOps, Metadata},
-            state::{ops::DynNodeFilter, NodeStateOps},
-            view::{internal::DynamicGraph, NodeViewOps},
-        },
-        graph::{
-            edges::{DynEdgeItem, Edges},
-            nodes::Nodes,
-            path::PathFromNode,
-        },
+    db::api::{
+        properties::{dyn_props::DynMetadata, internal::InternalPropertiesOps, Metadata},
+        state::NodeStateOps,
+        view::NodeViewOps,
     },
-    errors::GraphError,
-    export::{edge_metadata, node_metadata, path_node_metadata, ExportTable},
     prelude::{EdgeViewOps, PropertiesOps},
     python::{
         graph::properties::{
-            props::PyPropsComp, PyMetadataListListCmp, PyPropValueList, PyPropValueListList,
-            PyPropsListCmp,
+            props::PyPropsComp, CollectionOf, PyMetadataListListCmp, PyPropValueList,
+            PyPropValueListList, PyPropsListCmp,
         },
         types::{
             iterable::Iterable,
@@ -179,25 +170,6 @@ impl Repr for PyMetadata {
     }
 }
 
-/// A collection of nodes or edges whose metadata we access.
-#[derive(Clone)]
-pub(crate) enum EntityCollection {
-    Nodes(Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>),
-    Path(PathFromNode<'static, DynamicGraph>),
-    Edges(Edges<'static, DynamicGraph, DynEdgeItem>),
-}
-
-impl EntityCollection {
-    /// The metadata table of the collection.
-    fn metadata_table(&self) -> Result<ExportTable, GraphError> {
-        match self {
-            EntityCollection::Nodes(nodes) => node_metadata(nodes),
-            EntityCollection::Path(path) => path_node_metadata(path),
-            EntityCollection::Edges(edges) => edge_metadata(edges),
-        }
-    }
-}
-
 /// The metadata of a collection of nodes or edges.
 ///
 /// It can also be read as a table through the Arrow PyCapsule interface, for example with
@@ -206,18 +178,18 @@ impl EntityCollection {
 #[pyclass(frozen, module = "raphtory")]
 pub struct MetadataView {
     metadata: Iterable<DynMetadata, PyMetadata>,
-    collection: EntityCollection,
+    collection: CollectionOf,
 }
 
 impl MetadataView {
-    pub(crate) fn new(collection: EntityCollection) -> Self {
+    pub(crate) fn new(collection: CollectionOf) -> Self {
         let name = "MetadataView";
         let metadata = match collection.clone() {
-            EntityCollection::Nodes(nodes) => {
+            CollectionOf::Nodes(nodes) => {
                 Iterable::new(name, move || nodes.metadata().into_iter_values())
             }
-            EntityCollection::Path(path) => Iterable::new(name, move || path.metadata()),
-            EntityCollection::Edges(edges) => Iterable::new(name, move || edges.metadata()),
+            CollectionOf::Path(path) => Iterable::new(name, move || path.metadata()),
+            CollectionOf::Edges(edges) => Iterable::new(name, move || edges.metadata()),
         };
         Self {
             metadata,
@@ -335,7 +307,7 @@ impl MetadataView {
         py: Python<'py>,
         requested_schema: Option<Bound<'py, PyCapsule>>,
     ) -> PyResult<Bound<'py, PyCapsule>> {
-        let table = py.detach(|| self.collection.metadata_table())?;
+        let table = py.detach(|| self.collection.metadata_arrow_table())?;
         table_stream(py, table, requested_schema)
     }
 }

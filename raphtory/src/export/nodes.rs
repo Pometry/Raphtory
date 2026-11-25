@@ -1,4 +1,4 @@
-use super::{exported_columns_idx, list_chunks, select_columns, ChunkCollector, ExportTable};
+use super::{exported_columns_idx, list_chunks, select_columns, ArrowExportTable, ChunkCollector};
 use crate::{
     core::entities::VID,
     db::{
@@ -34,14 +34,56 @@ pub fn node_updates<'graph, G, GH, F>(
     nodes: &Nodes<'graph, G, GH, F>,
     latest_only: bool,
     convert_datetime: bool,
-) -> Result<ExportTable, GraphError>
+) -> Result<ArrowExportTable, GraphError>
 where
     G: GraphViewOps<'graph>,
     GH: GraphViewOps<'graph>,
     F: NodeFilterOp + Clone + 'graph,
 {
-    let graph = &nodes.graph;
+    let storage = nodes.base_graph.core_graph().lock();
+    let index = nodes.node_list().into_index(&storage);
+    updates_table(
+        &nodes.graph,
+        node_chunks(nodes, &storage, &index),
+        latest_only,
+        convert_datetime,
+    )
+}
 
+/// Builds the node update table of the nodes on `path`, in the order of the path. A node the path
+/// reaches more than once includes its rows each time.
+///
+/// The columns are the same as in [`node_updates`].
+pub fn path_node_updates<'graph, G: GraphViewOps<'graph>>(
+    path: &PathFromNode<'graph, G>,
+    latest_only: bool,
+    convert_datetime: bool,
+) -> Result<ArrowExportTable, GraphError> {
+    let graph = &path.base_graph;
+    // the path can only be iterated, so its nodes are collected and split into chunks
+    let node_list = path
+        .iter_refs()
+        .map(|vid| NodeView::new_internal(graph, vid))
+        .collect_vec();
+    updates_table(
+        graph,
+        list_chunks(&node_list),
+        latest_only,
+        convert_datetime,
+    )
+}
+
+/// Builds the node update table of the given chunks of nodes, as seen through `graph`.
+fn updates_table<'a, 'graph, G, I>(
+    graph: &'a G,
+    chunks: impl ParallelIterator<Item = (usize, I)>,
+    latest_only: bool,
+    convert_datetime: bool,
+) -> Result<ArrowExportTable, GraphError>
+where
+    G: GraphViewOps<'graph>,
+    I: Iterator<Item = NodeView<'a, &'a G>>,
+{
     let encoded = node_tprop_schema(graph)?;
     let num_fixed = node_tprop_fixed_fields(encoded.field(0).data_type()).len();
     let visible = graph
@@ -50,15 +92,10 @@ where
         .collect();
     let columns = exported_columns_idx(&encoded, num_fixed, &NODE_INTERNAL_COLS, &visible);
 
-    let storage = nodes.base_graph.core_graph().lock();
-    let index = nodes.node_list().into_index(&storage);
     let collector = ChunkCollector::default();
-    encode_node_rows(
-        graph,
-        node_chunks(nodes, &storage, &index),
-        latest_only,
-        |_, chunk, _| Ok(collector.sink(chunk)),
-    )?;
+    encode_node_rows(graph, chunks, latest_only, |_, chunk, _| {
+        Ok(collector.sink(chunk))
+    })?;
     select_columns(
         &encoded,
         collector.into_batches(),
@@ -73,7 +110,7 @@ where
 /// one column per metadata key visible in the view.
 pub fn node_metadata<'graph, G, GH, F>(
     nodes: &Nodes<'graph, G, GH, F>,
-) -> Result<ExportTable, GraphError>
+) -> Result<ArrowExportTable, GraphError>
 where
     G: GraphViewOps<'graph>,
     GH: GraphViewOps<'graph>,
@@ -90,7 +127,7 @@ where
 /// The columns are the same as in [`node_metadata`].
 pub fn path_node_metadata<'graph, G: GraphViewOps<'graph>>(
     path: &PathFromNode<'graph, G>,
-) -> Result<ExportTable, GraphError> {
+) -> Result<ArrowExportTable, GraphError> {
     let graph = &path.base_graph;
     // the path can only be iterated, so its nodes are collected and split into chunks
     let node_list = path
@@ -104,7 +141,7 @@ pub fn path_node_metadata<'graph, G: GraphViewOps<'graph>>(
 fn metadata_table<'a, 'graph, G, I>(
     graph: &'a G,
     chunks: impl ParallelIterator<Item = (usize, I)>,
-) -> Result<ExportTable, GraphError>
+) -> Result<ArrowExportTable, GraphError>
 where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>>,
