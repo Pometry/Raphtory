@@ -1,4 +1,4 @@
-use super::{exported_columns_idx, list_chunks, select_columns, ArrowExportTable, ChunkCollector};
+use super::{exported_columns_idx, lazy_chunks, select_columns, ArrowExportTable, ChunkCollector};
 use crate::{
     core::entities::VID,
     db::{
@@ -15,7 +15,6 @@ use crate::{
     },
     prelude::GraphViewOps,
 };
-use itertools::Itertools;
 use raphtory_storage::graph::graph::GraphStorage;
 use rayon::prelude::*;
 
@@ -60,17 +59,10 @@ pub fn path_node_updates<'graph, G: GraphViewOps<'graph>>(
     convert_datetime: bool,
 ) -> Result<ArrowExportTable, GraphError> {
     let graph = &path.base_graph;
-    // the path can only be iterated, so its nodes are collected and split into chunks
-    let node_list = path
+    let nodes = path
         .iter_refs()
-        .map(|vid| NodeView::new_internal(graph, vid))
-        .collect_vec();
-    updates_table(
-        graph,
-        list_chunks(&node_list),
-        latest_only,
-        convert_datetime,
-    )
+        .map(|vid| NodeView::new_internal(graph, vid));
+    updates_table(graph, lazy_chunks(nodes), latest_only, convert_datetime)
 }
 
 /// Builds the node update table of the given chunks of nodes, as seen through `graph`.
@@ -129,12 +121,10 @@ pub fn path_node_metadata<'graph, G: GraphViewOps<'graph>>(
     path: &PathFromNode<'graph, G>,
 ) -> Result<ArrowExportTable, GraphError> {
     let graph = &path.base_graph;
-    // the path can only be iterated, so its nodes are collected and split into chunks
-    let node_list = path
+    let nodes = path
         .iter_refs()
-        .map(|vid| NodeView::new_internal(graph, vid))
-        .collect_vec();
-    metadata_table(graph, list_chunks(&node_list))
+        .map(|vid| NodeView::new_internal(graph, vid));
+    metadata_table(graph, lazy_chunks(nodes))
 }
 
 /// Builds the node metadata table of the given chunks of nodes, as seen through `graph`.

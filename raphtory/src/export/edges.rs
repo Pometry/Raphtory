@@ -1,4 +1,4 @@
-use super::{exported_columns_idx, list_chunks, select_columns, ArrowExportTable, ChunkCollector};
+use super::{exported_columns_idx, lazy_chunks, select_columns, ArrowExportTable, ChunkCollector};
 use crate::{
     db::graph::edges::{EdgeItem, Edges},
     errors::GraphError,
@@ -9,7 +9,6 @@ use crate::{
     },
     prelude::GraphViewOps,
 };
-use itertools::Itertools;
 
 /// The internal ids among the edge encoders' fixed columns, which the exported tables leave out.
 const EDGE_INTERNAL_COLS: [&str; 4] = [SRC_VID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL];
@@ -42,17 +41,12 @@ where
     let columns = exported_columns_idx(&encoded, num_fixed, &EDGE_INTERNAL_COLS, &visible);
 
     let collector = ChunkCollector::default();
-    {
-        // the collection can only be iterated, so its edges are collected and split into chunks;
-        // the list is only needed while encoding
-        let edge_list = edges.iter().collect_vec();
-        encode_edge_rows(
-            graph,
-            list_chunks(&edge_list),
-            latest_only,
-            |_, chunk, _| Ok(collector.sink(chunk)),
-        )?;
-    }
+    encode_edge_rows(
+        graph,
+        lazy_chunks(edges.iter()),
+        latest_only,
+        |_, chunk, _| Ok(collector.sink(chunk)),
+    )?;
     select_columns(
         &encoded,
         collector.into_batches(),
@@ -85,13 +79,8 @@ where
     let columns = exported_columns_idx(&encoded, num_fixed, &EDGE_INTERNAL_COLS, &visible);
 
     let collector = ChunkCollector::default();
-    {
-        // the collection can only be iterated, so its edges are collected and split into chunks;
-        // the list is only needed while encoding
-        let edge_list = edges.iter().collect_vec();
-        encode_edge_metadata(graph, list_chunks(&edge_list), |_, chunk, _| {
-            Ok(collector.sink(chunk))
-        })?;
-    }
+    encode_edge_metadata(graph, lazy_chunks(edges.iter()), |_, chunk, _| {
+        Ok(collector.sink(chunk))
+    })?;
     select_columns(&encoded, collector.into_batches(), &columns, false)
 }

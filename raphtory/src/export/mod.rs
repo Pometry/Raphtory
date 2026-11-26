@@ -12,7 +12,7 @@ pub use nodes::{node_metadata, node_updates, path_node_metadata, path_node_updat
 
 use crate::{
     errors::GraphError,
-    parquet_encoder::{RecordBatchSink, TIME_COL},
+    parquet_encoder::{RecordBatchSink, ROW_GROUP_SIZE, TIME_COL},
 };
 use arrow::{
     array::RecordBatch,
@@ -22,7 +22,7 @@ use arrow::{
 use parking_lot::Mutex;
 use raphtory_api::core::storage::arc_str::ArcStr;
 use rayon::prelude::*;
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, iter, sync::Arc, vec};
 
 /// An Arrow table: a schema and the record batches that follow it.
 #[derive(Debug, Clone)]
@@ -131,16 +131,17 @@ fn select_columns(
     Ok(ArrowExportTable { schema, batches })
 }
 
-/// Splits a list of entities into chunks for parallel encoding.
-/// Chunks are numbered in the order of the list, so rows come out in that same order.
-fn list_chunks<T: Copy + Send + Sync>(
-    items: &[T],
-) -> impl ParallelIterator<Item = (usize, impl Iterator<Item = T> + Send + '_)> + '_ {
-    let chunk_size = (items.len() / rayon::current_num_threads().max(1)).max(1);
-    items
-        .par_chunks(chunk_size)
-        .enumerate()
-        .map(|(chunk, items)| (chunk, items.iter().copied()))
+/// Splits `items` into chunks of up to [`ROW_GROUP_SIZE`] for parallel encoding. At most one chunk
+/// per thread is in memory. Chunks are numbered in the order of `items`, so rows come out in that same order.
+fn lazy_chunks<T: Send>(
+    mut items: impl Iterator<Item = T> + Send,
+) -> impl ParallelIterator<Item = (usize, vec::IntoIter<T>)> {
+    iter::from_fn(move || {
+        let chunk: Vec<T> = items.by_ref().take(ROW_GROUP_SIZE).collect();
+        (!chunk.is_empty()).then(|| chunk.into_iter())
+    })
+    .enumerate()
+    .par_bridge()
 }
 
 /// Gathers the batches an encoder produces, keeping each chunk's batches together so they can be

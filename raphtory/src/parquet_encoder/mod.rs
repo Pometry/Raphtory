@@ -33,7 +33,7 @@ pub(crate) use nodes::{
     node_cprop_fixed_fields, node_cprop_schema, node_tprop_fixed_fields, node_tprop_schema,
 };
 
-const ROW_GROUP_SIZE: usize = 100_000;
+pub(crate) const ROW_GROUP_SIZE: usize = 100_000;
 pub const NODE_GID_COL: &str = "rap_node_gid";
 pub const NODE_VID_COL: &str = "rap_node_vid";
 pub const TYPE_COL: &str = "rap_node_type";
