@@ -432,7 +432,7 @@ impl PropertiesView {
     /// Get a view of the temporal properties only.
     ///
     /// Returns:
-    ///     list[TemporalProperty]:
+    ///     PyTemporalPropsList: A view of the temporal properties.
     #[getter]
     pub fn temporal(&self) -> PyTemporalPropsList {
         PyTemporalPropsList::new(self.collection.clone())

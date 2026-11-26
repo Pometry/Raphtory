@@ -3058,7 +3058,7 @@ class Nodes(object):
         The metadata of the nodes.
 
         Returns:
-            MetadataView: A view of the node properties.
+            MetadataView: A view of the node metadata.
         """
 
     @property
@@ -6883,12 +6883,12 @@ class PropertiesView(object):
         """
 
     @property
-    def temporal(self) -> list[TemporalProperty]:
+    def temporal(self) -> PyTemporalPropsList:
         """
         Get a view of the temporal properties only.
 
         Returns:
-            list[TemporalProperty]:
+            PyTemporalPropsList: A view of the temporal properties.
         """
 
     def values(self) -> list[list[PropValue]]:

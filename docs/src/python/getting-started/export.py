@@ -61,13 +61,14 @@ monkey_graph.load_edges(
 
 # --8<-- [start:node_df]
 
-df = traffic_graph.nodes.to_df()
-print("--- to_df with default parameters --- ")
-print(f"{df}\n")
-print()
-df = traffic_graph.nodes.to_df(include_property_history=True, convert_datetime=True)
-print("--- to_df with property history and datetime conversion ---")
-print(f"{df}\n")
+updates, metadata = traffic_graph.nodes.to_df()
+print("--- latest updates ---")
+print(f"{updates}\n")
+print("--- metadata ---")
+print(f"{metadata}\n")
+updates, _ = traffic_graph.nodes.to_df(include_property_history=True, convert_datetime=True)
+print("--- all updates, with datetimes ---")
+print(f"{updates}\n")
 
 # --8<-- [end:node_df]
 
@@ -75,16 +76,16 @@ print(f"{df}\n")
 # --8<-- [start:edge_df]
 
 subgraph = monkey_graph.subgraph(["ANGELE", "FELIPE"])
-df = subgraph.edges.to_df()
-print("Interactions between Angele and Felipe:")
-print(f"{df}\n")
+updates, _ = subgraph.edges.explode_layers().to_df()
+print("Latest interaction of each type between Angele and Felipe:")
+print(f"{updates}\n")
 
 grunting_graph = subgraph.layer("Grunting-Lipsmacking")
 print(grunting_graph)
 print(grunting_graph.edges)
-df = grunting_graph.edges.to_df()
-print("Exploding the grunting-Lipsmacking layer")
-print(df)
+updates, _ = grunting_graph.edges.to_df(include_property_history=True)
+print("Every Grunting-Lipsmacking interaction:")
+print(updates)
 # --8<-- [end:edge_df]
 
 

@@ -705,7 +705,7 @@ impl PyNodes {
     /// The metadata of the nodes.
     ///
     /// Returns:
-    ///     MetadataView: A view of the node properties.
+    ///     MetadataView: A view of the node metadata.
     #[getter]
     fn metadata(&self) -> MetadataView {
         MetadataView::new(CollectionOf::Nodes(self.nodes.clone()))
