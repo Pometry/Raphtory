@@ -117,8 +117,9 @@ def test_out_neighbours_found_select(graph):
           }
         }
     """
+    # the filter removes the edge, we should not see the neighbour
     expected_output = {
-        "graph": {"node": {"filter": {"outNeighbours": {"list": [{"name": "d"}]}}}}
+        "graph": {"node": {"filter": {"outNeighbours": {"list": []}}}}
     }
     run_graphql_test(query, expected_output, graph)
 
