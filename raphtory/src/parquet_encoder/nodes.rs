@@ -1,3 +1,4 @@
+use std::ops::Deref;
 use crate::{
     core::utils::iter::GenLockedIter,
     db::{
@@ -22,7 +23,10 @@ use crate::{
 use arrow::datatypes::{DataType, Field, SchemaRef};
 use either::Either;
 use itertools::Itertools;
-use raphtory_api::{core::entities::properties::meta::STATIC_GRAPH_LAYER_ID, iter::IntoDynBoxed};
+use raphtory_api::{
+    core::entities::properties::meta::{DEFAULT_NODE_TYPE_ID, STATIC_GRAPH_LAYER_ID},
+    iter::IntoDynBoxed,
+};
 use raphtory_core::entities::VID;
 use raphtory_storage::graph::nodes::nodes_ref::NodesStorageEntry;
 use rayon::prelude::*;
@@ -136,16 +140,18 @@ where
     I: Iterator<Item = NodeView<'a, &'a G>>,
     S: RecordBatchSink,
 {
+    // get read locks on the mappers once
+    let cols = g.node_meta().temporal_prop_mapper().all_keys();
+    let node_types = g.node_meta().node_type_meta().all_keys();
+    let layers = g.node_meta().layer_meta().all_keys();
+    let (cols, node_types, layers) = (cols.deref(), node_types.deref(), layers.deref());
     run_encode_indexed(
         g,
         g.node_meta().temporal_prop_mapper(),
         nodes,
         sink_factory_fn,
         node_tprop_fixed_fields,
-        |nodes, g, decoder, sink| {
-            let cols = g.node_meta().temporal_prop_mapper().all_keys();
-            let cols = &cols;
-            let layer_meta = g.node_meta().layer_meta();
+        |nodes, _g, decoder, sink| {
             for node_rows in nodes
                 .flat_map(move |node| {
                     GenLockedIter::from(node, |node| {
@@ -154,13 +160,18 @@ where
                         } else {
                             node.rows()
                         };
-                        rows.map(|(t, layer_id, props)| ParquetTNode {
-                            export_id: node.id(),
+                        // the same for every row of the node
+                        let export_id = node.id();
+                        let type_id = node.node_type_id();
+                        let export_node_type =
+                            (type_id != DEFAULT_NODE_TYPE_ID).then(|| &node_types[type_id]);
+                        rows.map(move |(t, layer_id, props)| ParquetTNode {
+                            export_id: export_id.clone(),
                             export_vid: node.node.0,
-                            export_node_type: node.node_type(),
+                            export_node_type,
                             // null for STATIC_GRAPH_LAYER
                             export_layer: (layer_id != STATIC_GRAPH_LAYER_ID)
-                                .then(|| layer_meta.get_name(layer_id.0)),
+                                .then(|| &layers[layer_id.0]),
                             export_layer_id: layer_id.0,
                             cols,
                             t,
@@ -227,6 +238,9 @@ where
     I: Iterator<Item = NodeView<'a, &'a G>>,
     S: RecordBatchSink,
 {
+    // get read lock on the node type mapper once
+    let node_types = g.node_meta().node_type_meta().all_keys();
+    let node_types = node_types.deref();
     run_encode_indexed(
         g,
         g.node_meta().metadata_mapper(),
@@ -235,10 +249,15 @@ where
         node_cprop_fixed_fields,
         |nodes, _g, decoder, sink| {
             for node_rows in nodes
-                .map(move |node| ParquetCNode {
-                    node,
-                    export_vid: node.node.0,
-                    export_node_type_id: node.node_type_id(),
+                .map(move |node| {
+                    let type_id = node.node_type_id();
+                    ParquetCNode {
+                        node,
+                        export_vid: node.node.0,
+                        export_node_type: (type_id != DEFAULT_NODE_TYPE_ID)
+                            .then(|| &node_types[type_id]),
+                        export_node_type_id: type_id,
+                    }
                 })
                 .chunks(ROW_GROUP_SIZE)
                 .into_iter()

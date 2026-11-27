@@ -53,7 +53,12 @@ pub(crate) struct ParquetTEdge<'a, G: GraphView> {
     pub(crate) export_dst_vid: usize,
     pub(crate) export_dst_id: GID,
     pub(crate) export_eid: EID,
+    pub(crate) export_layer: Option<&'a ArcStr>,
     pub(crate) export_layer_id: Option<usize>,
+    /// All temporal property names, by id.
+    pub(crate) cols: &'a [ArcStr],
+    /// The temporal properties to look up when `props` is `None`.
+    pub(crate) prop_ids: &'a [usize],
     /// The `(prop id, value)` pairs to write, if they have already been retrieved.
     /// `None` writes the properties in the exploded edge's update/row.
     pub(crate) props: Option<Vec<(usize, Prop)>>,
@@ -70,9 +75,9 @@ impl<'a, G: GraphView> Serialize for ParquetTEdge<'a, G> {
             .edge
             .time()
             .ok_or(S::Error::custom("Edge has no time"))?;
-        let layer = edge
-            .layer_name()
-            .map_err(|_| S::Error::custom("Edge has no layer"))?;
+        let layer = self
+            .export_layer
+            .ok_or_else(|| S::Error::custom("Edge has no layer"))?;
 
         let layer_id = self
             .export_layer_id
@@ -89,10 +94,9 @@ impl<'a, G: GraphView> Serialize for ParquetTEdge<'a, G> {
         state.serialize_entry(LAYER_ID_COL, &layer_id)?;
 
         // only write provided props and return early
-        let mapper = edge.graph.edge_meta().temporal_prop_mapper();
         if let Some(props) = &self.props {
             for (prop_id, prop) in props {
-                state.serialize_entry(&mapper.get_name(*prop_id), &SerdeArrowProp(prop))?;
+                state.serialize_entry(&self.cols[*prop_id], &SerdeArrowProp(prop))?;
             }
             return state.end();
         }
@@ -112,15 +116,14 @@ impl<'a, G: GraphView> Serialize for ParquetTEdge<'a, G> {
         let t_next = EventTime::start(t.0.saturating_add(1));
         let has_real_addition = core_ref.additions(layer).active(t..t_next);
         let temporal = edge.properties().temporal();
-        for (prop_id, prop) in temporal.iter_ids() {
+        for &prop_id in self.prop_ids {
             let prop = if has_real_addition {
                 core_ref.temporal_prop_layer(layer, prop_id).at(&t)
             } else {
-                prop.latest()
+                temporal.get_by_id(prop_id).and_then(|prop| prop.latest())
             };
             if let Some(prop) = prop {
-                let name = mapper.get_name(prop_id);
-                state.serialize_entry(&name, &SerdeArrowProp(&prop))?;
+                state.serialize_entry(&self.cols[prop_id], &SerdeArrowProp(&prop))?;
             }
         }
 
@@ -136,6 +139,11 @@ pub(crate) struct ParquetCEdge<'a, G: GraphView> {
     pub(crate) export_dst_vid: usize,
     pub(crate) export_dst_id: GID,
     pub(crate) export_eid: usize,
+    pub(crate) export_layer: Option<&'a ArcStr>,
+    /// All metadata names, by id.
+    pub(crate) cols: &'a [ArcStr],
+    /// The metadata to write.
+    pub(crate) metadata_ids: &'a [usize],
 }
 
 impl<'a, G: GraphView> Serialize for ParquetCEdge<'a, G> {
@@ -145,9 +153,9 @@ impl<'a, G: GraphView> Serialize for ParquetCEdge<'a, G> {
     {
         let edge = &self.edge;
         let mut state = serializer.serialize_map(None)?;
-        let layer = edge
-            .layer_name()
-            .map_err(|_| S::Error::custom("Edge has no layer"))?;
+        let layer = self
+            .export_layer
+            .ok_or_else(|| S::Error::custom("Edge has no layer"))?;
 
         state.serialize_entry(SRC_VID_COL, &self.export_src_vid)?;
         state.serialize_entry(SRC_GID_COL, &ParquetGID(&self.export_src_id))?;
@@ -156,8 +164,11 @@ impl<'a, G: GraphView> Serialize for ParquetCEdge<'a, G> {
         state.serialize_entry(EDGE_COL_ID, &self.export_eid)?;
         state.serialize_entry(LAYER_COL, &layer)?;
 
-        for (name, prop) in edge.metadata().iter_filtered() {
-            state.serialize_entry(&name, &SerdeArrowProp(&prop))?;
+        let metadata = edge.metadata();
+        for &id in self.metadata_ids {
+            if let Some(prop) = metadata.get_by_id(id) {
+                state.serialize_entry(&self.cols[id], &SerdeArrowProp(&prop))?;
+            }
         }
 
         state.end()
@@ -207,8 +218,8 @@ impl<'a, G: GraphView> Serialize for ParquetDelEdge<'a, G> {
 pub(crate) struct ParquetTNode<'a> {
     pub export_id: GID,
     pub export_vid: usize,
-    pub export_node_type: Option<ArcStr>,
-    pub export_layer: Option<ArcStr>, // `None` for STATIC_GRAPH_LAYER
+    pub export_node_type: Option<&'a ArcStr>,
+    pub export_layer: Option<&'a ArcStr>, // `None` for STATIC_GRAPH_LAYER
     pub export_layer_id: usize,
     pub cols: &'a [ArcStr],
     pub t: EventTime,
@@ -241,6 +252,7 @@ impl<'a> Serialize for ParquetTNode<'a> {
 pub(crate) struct ParquetCNode<'a, G: GraphView> {
     pub node: NodeView<'a, &'a G>,
     pub export_vid: usize,
+    pub export_node_type: Option<&'a ArcStr>,
     pub export_node_type_id: usize,
 }
 
@@ -253,7 +265,7 @@ impl<'a, G: GraphView> Serialize for ParquetCNode<'a, G> {
 
         state.serialize_entry(NODE_GID_COL, &ParquetGID(&self.node.id()))?;
         state.serialize_entry(NODE_VID_COL, &self.export_vid)?;
-        state.serialize_entry(TYPE_COL, &self.node.node_type())?;
+        state.serialize_entry(TYPE_COL, &self.export_node_type)?;
         state.serialize_entry(TYPE_ID_COL, &self.export_node_type_id)?;
 
         for (name, prop) in self.node.metadata().iter_filtered() {

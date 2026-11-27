@@ -1,3 +1,4 @@
+use std::ops::Deref;
 use super::*;
 use crate::{
     db::{
@@ -13,7 +14,10 @@ use crate::{
 use arrow::datatypes::{DataType, Field};
 use either::Either;
 use model::ParquetCEdge;
-use raphtory_api::core::entities::{LayerId, LayerIds};
+use raphtory_api::core::{
+    entities::{LayerId, LayerIds},
+    storage::arc_str::ArcStr,
+};
 use raphtory_core::entities::VID;
 use raphtory_storage::graph::{
     edges::{edge_storage_ops::EdgeStorageOps, edges::EdgesStorageRef},
@@ -100,12 +104,16 @@ pub(crate) fn edge_tprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphE
 }
 
 /// The row of the exploded edge `edge`, with the properties in `props`, or the properties its
-/// update set when `props` is `None`.
-fn edge_row<G: GraphView>(
-    edge: EdgeView<&G>,
+/// update set when `props` is `None`. `cols` and `layers` are the property and layer names, by id.
+fn edge_row<'a, G: GraphView>(
+    edge: EdgeView<&'a G>,
     props: Option<Vec<(usize, Prop)>>,
-) -> ParquetTEdge<'_, G> {
+    cols: &'a [ArcStr],
+    layers: &'a [ArcStr],
+    prop_ids: &'a [usize],
+) -> ParquetTEdge<'a, G> {
     let (export_src_id, export_dst_id) = edge.id();
+    let layer_id = edge.edge.layer().map(|l| l.0);
     ParquetTEdge {
         edge,
         export_src_vid: edge.src().node.0,
@@ -113,7 +121,10 @@ fn edge_row<G: GraphView>(
         export_dst_vid: edge.dst().node.0,
         export_dst_id,
         export_eid: edge.edge.pid(),
-        export_layer_id: edge.edge.layer().map(|l| l.0),
+        export_layer: layer_id.map(|id| &layers[id]),
+        export_layer_id: layer_id,
+        cols,
+        prop_ids,
         props,
     }
 }
@@ -159,6 +170,11 @@ pub(crate) fn encode_edge_tprop<G: GraphView, S: RecordBatchSink>(
     let edges_locked = graph_locked.edges();
     let nodes_locked = graph_locked.nodes();
     let (node_list, node_list_trusted) = g.trusted_node_list();
+    // get read locks on the mappers once
+    let cols = g.edge_meta().temporal_prop_mapper().all_keys();
+    let layers = g.edge_meta().layer_meta().all_keys();
+    let prop_ids = g.edge_visible_temporal_prop_ids().collect_vec();
+    let (cols, layers, prop_ids) = (cols.deref(), layers.deref(), prop_ids.deref());
     // if we go layer by layer, we save a lot of disk space for graphs saved on disk
     for layer_id in active_layers(g) {
         let layer_filter = LayerIds::One(layer_id);
@@ -174,7 +190,7 @@ pub(crate) fn encode_edge_tprop<G: GraphView, S: RecordBatchSink>(
             let rows = edges
                 .flat_map(|e| e.explode())
                 .filter(move |edge| edge.edge.layer() == Some(layer_id))
-                .map(|edge| edge_row(edge, None));
+                .map(move |edge| edge_row(edge, None, cols, layers, prop_ids));
             (chunk, rows)
         });
         encode_edge_update_rows(g, rows, &sink_factory_fn)?;
@@ -196,15 +212,24 @@ where
     I: Iterator<Item = EdgeView<&'a G>> + Send,
     S: RecordBatchSink,
 {
+    // get read locks on the mappers once
+    let cols = g.edge_meta().temporal_prop_mapper().all_keys();
+    let layers = g.edge_meta().layer_meta().all_keys();
+    let prop_ids = g.edge_visible_temporal_prop_ids().collect_vec();
+    let (cols, layers, prop_ids) = (cols.deref(), layers.deref(), prop_ids.deref());
     let rows = edges.map(move |(chunk, edges)| {
         let rows = edges.flat_map(move |edge| {
             if latest_only {
                 Either::Left(edge.latest_rows().map(move |(t, layer_id, props)| {
                     let update = EdgeView::new(edge.graph, edge.edge.at(t).at_layer(layer_id));
-                    edge_row(update, Some(props))
+                    edge_row(update, Some(props), cols, layers, prop_ids)
                 }))
             } else {
-                Either::Right(edge.explode().into_iter().map(|edge| edge_row(edge, None)))
+                Either::Right(
+                    edge.explode()
+                        .into_iter()
+                        .map(move |edge| edge_row(edge, None, cols, layers, prop_ids)),
+                )
             }
         });
         (chunk, rows)
@@ -304,8 +329,14 @@ pub(crate) fn edge_cprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphE
     )
 }
 
-/// The metadata row of `edge`, an edge restricted to one layer.
-fn edge_metadata_row<G: GraphView>(edge: EdgeView<&G>) -> ParquetCEdge<'_, G> {
+/// The metadata row of `edge`, an edge restricted to one layer. `cols` and `layers` are the
+/// metadata and layer names, by id.
+fn edge_metadata_row<'a, G: GraphView>(
+    edge: EdgeView<&'a G>,
+    cols: &'a [ArcStr],
+    layers: &'a [ArcStr],
+    metadata_ids: &'a [usize],
+) -> ParquetCEdge<'a, G> {
     let (export_src_gid, export_dst_gid) = edge.id();
     ParquetCEdge {
         edge,
@@ -314,6 +345,9 @@ fn edge_metadata_row<G: GraphView>(edge: EdgeView<&G>) -> ParquetCEdge<'_, G> {
         export_dst_vid: edge.dst().node.0,
         export_dst_id: export_dst_gid,
         export_eid: edge.edge.pid().0,
+        export_layer: edge.edge.layer().map(|l| &layers[l.0]),
+        cols,
+        metadata_ids,
     }
 }
 
@@ -358,6 +392,11 @@ pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
     let edges_locked = graph_locked.edges();
     let nodes_locked = graph_locked.nodes();
     let (node_list, node_list_trusted) = g.trusted_node_list();
+    // get read locks on the mappers once
+    let cols = g.edge_meta().metadata_mapper().all_keys();
+    let layers = g.edge_meta().layer_meta().all_keys();
+    let metadata_ids = g.edge_visible_metadata_ids().collect_vec();
+    let (cols, layers, metadata_ids) = (cols.deref(), layers.deref(), metadata_ids.deref());
     for layer_id in active_layers(g) {
         let layer_filter = LayerIds::One(layer_id);
         let rows = get_edges_par_iter(
@@ -372,7 +411,7 @@ pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
             let rows = edges
                 .flat_map(|e| e.explode_layers())
                 .filter(move |edge| edge.edge.layer() == Some(layer_id))
-                .map(edge_metadata_row);
+                .map(move |edge| edge_metadata_row(edge, cols, layers, metadata_ids));
             (chunk, rows)
         });
         encode_edge_metadata_rows(g, rows, &sink_factory_fn)?;
@@ -392,10 +431,15 @@ where
     I: Iterator<Item = EdgeView<&'a G>> + Send,
     S: RecordBatchSink,
 {
-    let rows = edges.map(|(chunk, edges)| {
+    // get read locks on the mappers once
+    let cols = g.edge_meta().metadata_mapper().all_keys();
+    let layers = g.edge_meta().layer_meta().all_keys();
+    let metadata_ids = g.edge_visible_metadata_ids().collect_vec();
+    let (cols, layers, metadata_ids) = (cols.deref(), layers.deref(), metadata_ids.deref());
+    let rows = edges.map(move |(chunk, edges)| {
         let rows = edges
             .flat_map(|edge| edge.explode_layers())
-            .map(edge_metadata_row);
+            .map(move |edge| edge_metadata_row(edge, cols, layers, metadata_ids));
         (chunk, rows)
     });
     encode_edge_metadata_rows(g, rows, sink_factory_fn)
