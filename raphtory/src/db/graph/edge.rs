@@ -120,15 +120,17 @@ impl<G: GraphView> EdgeView<G> {
         Self { graph, edge }
     }
 
-    /// The updates that set the latest value of a temporal property, each with just the properties
-    /// whose latest value it set, in time order. Each is an update of [`explode`](EdgeViewOps::explode).
-    pub fn latest_rows(&self) -> impl Iterator<Item = EdgeUpdateRow> + Send + Sync {
+    /// The updates that set the latest value of a temporal property in `prop_ids`, each with just the
+    /// properties whose latest value it set, in time order. Each is an update of [`explode`](EdgeViewOps::explode).
+    pub fn latest_rows(
+        &self,
+        prop_ids: &[usize],
+    ) -> impl Iterator<Item = EdgeUpdateRow> + Send + Sync {
         let edge = self.graph.core_edge(Either::Right(self.edge));
         let at = EdgeAt::of(self.edge);
-        let latest = self
-            .graph
-            .edge_visible_temporal_prop_ids()
-            .filter_map(|prop_id| {
+        let latest = prop_ids
+            .iter()
+            .filter_map(|&prop_id| {
                 let (t, layer_id, prop) =
                     edge_reads::temporal_last(&self.graph, edge.as_ref(), at, prop_id)?;
                 Some(((t, layer_id), (prop_id, prop)))

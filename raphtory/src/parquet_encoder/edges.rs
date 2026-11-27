@@ -1,4 +1,3 @@
-use std::ops::Deref;
 use super::*;
 use crate::{
     db::{
@@ -23,6 +22,7 @@ use raphtory_storage::graph::{
     edges::{edge_storage_ops::EdgeStorageOps, edges::EdgesStorageRef},
     nodes::nodes_ref::NodesStorageEntry,
 };
+use std::ops::Deref;
 
 fn get_edges_par_iter<'a, G: GraphView>(
     g: &'a G,
@@ -220,7 +220,7 @@ where
     let rows = edges.map(move |(chunk, edges)| {
         let rows = edges.flat_map(move |edge| {
             if latest_only {
-                Either::Left(edge.latest_rows().map(move |(t, layer_id, props)| {
+                Either::Left(edge.latest_rows(prop_ids).map(move |(t, layer_id, props)| {
                     let update = EdgeView::new(edge.graph, edge.edge.at(t).at_layer(layer_id));
                     edge_row(update, Some(props), cols, layers, prop_ids)
                 }))
@@ -245,6 +245,9 @@ pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
     let edges_locked = graph_locked.edges();
     let nodes_locked = graph_locked.nodes();
     let (node_list, node_list_trusted) = g.trusted_node_list();
+    // get a read lock on the layer mapper once
+    let layers = g.edge_meta().layer_meta().all_keys();
+    let layers = layers.deref();
     for layer_id in active_layers(g) {
         let layer_filter = LayerIds::One(layer_id);
         run_encode_indexed(
@@ -280,15 +283,16 @@ pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
                     .flat_map(|edge| {
                         edge.deletions().into_iter().map(move |deletion| {
                             let (export_src_id, export_dst_id) = edge.id();
+                            let export_layer_id = edge.edge.layer().map(|l| l.0);
                             ParquetDelEdge {
-                                edge,
                                 del: deletion,
                                 export_src_vid: edge.src().node.0,
                                 export_src_id,
                                 export_dst_vid: edge.dst().node.0,
                                 export_dst_id,
                                 export_eid: edge.edge.pid().0,
-                                export_layer_id: edge.edge.layer().map(|l| l.0),
+                                export_layer: export_layer_id.map(|id| &layers[id]),
+                                export_layer_id,
                             }
                         })
                     })

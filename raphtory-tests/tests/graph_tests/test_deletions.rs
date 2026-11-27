@@ -15,7 +15,7 @@ use raphtory_api::core::{
     entities::GID,
     storage::timeindex::{AsTime, EventTime},
 };
-use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
+use raphtory_storage::{core_ops::CoreGraphOps, mutation::addition_ops::InternalAdditionOps};
 use raphtory_tests::{
     test_storage,
     utils::{build_graph, build_graph_strat},
@@ -260,7 +260,8 @@ fn test_edge_latest_rows_persist_newest_value_across_layers() {
     let x = edge.properties().temporal().get("x").unwrap();
     assert_eq!(x.latest(), Some(Prop::from("new")));
 
-    let rows = edge.latest_rows().collect_vec();
+    let x_id = g.edge_meta().temporal_prop_mapper().get_id("x").unwrap();
+    let rows = edge.latest_rows(&[x_id]).collect_vec();
     assert_eq!(rows.len(), 1);
     let (t, layer, props) = &rows[0];
     assert_eq!(

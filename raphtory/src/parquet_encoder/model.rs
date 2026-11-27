@@ -175,18 +175,18 @@ impl<'a, G: GraphView> Serialize for ParquetCEdge<'a, G> {
     }
 }
 
-pub(crate) struct ParquetDelEdge<'a, G: GraphView> {
-    pub(crate) edge: EdgeView<&'a G>,
+pub(crate) struct ParquetDelEdge<'a> {
     pub(crate) del: EventTime,
     pub(crate) export_src_vid: usize,
     pub(crate) export_src_id: GID,
     pub(crate) export_dst_vid: usize,
     pub(crate) export_dst_id: GID,
     pub(crate) export_eid: usize,
+    pub(crate) export_layer: Option<&'a ArcStr>,
     pub(crate) export_layer_id: Option<usize>,
 }
 
-impl<'a, G: GraphView> Serialize for ParquetDelEdge<'a, G> {
+impl<'a> Serialize for ParquetDelEdge<'a> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -197,9 +197,8 @@ impl<'a, G: GraphView> Serialize for ParquetDelEdge<'a, G> {
             .export_layer_id
             .ok_or_else(|| S::Error::custom("Edge has no layer"))?;
         let layer = self
-            .edge
-            .layer_name()
-            .map_err(|_| S::Error::custom("Edge has no layer"))?;
+            .export_layer
+            .ok_or_else(|| S::Error::custom("Edge has no layer"))?;
 
         state.serialize_entry(TIME_COL, &self.del.0)?;
         state.serialize_entry(SECONDARY_INDEX_COL, &self.del.1)?;
@@ -254,6 +253,10 @@ pub(crate) struct ParquetCNode<'a, G: GraphView> {
     pub export_vid: usize,
     pub export_node_type: Option<&'a ArcStr>,
     pub export_node_type_id: usize,
+    /// All metadata names, by id.
+    pub cols: &'a [ArcStr],
+    /// The metadata to write.
+    pub metadata_ids: &'a [usize],
 }
 
 impl<'a, G: GraphView> Serialize for ParquetCNode<'a, G> {
@@ -268,8 +271,11 @@ impl<'a, G: GraphView> Serialize for ParquetCNode<'a, G> {
         state.serialize_entry(TYPE_COL, &self.export_node_type)?;
         state.serialize_entry(TYPE_ID_COL, &self.export_node_type_id)?;
 
-        for (name, prop) in self.node.metadata().iter_filtered() {
-            state.serialize_entry(&name, &SerdeArrowProp(&prop))?;
+        let metadata = self.node.metadata();
+        for &id in self.metadata_ids {
+            if let Some(prop) = metadata.get_by_id(id) {
+                state.serialize_entry(&self.cols[id], &SerdeArrowProp(&prop))?;
+            }
         }
 
         state.end()

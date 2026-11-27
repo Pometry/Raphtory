@@ -1,4 +1,3 @@
-use std::ops::Deref;
 use crate::{
     core::utils::iter::GenLockedIter,
     db::{
@@ -30,6 +29,7 @@ use raphtory_api::{
 use raphtory_core::entities::VID;
 use raphtory_storage::graph::nodes::nodes_ref::NodesStorageEntry;
 use rayon::prelude::*;
+use std::{ops::Deref, sync::Arc};
 
 pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(
     g: &'a G,
@@ -144,7 +144,10 @@ where
     let cols = g.node_meta().temporal_prop_mapper().all_keys();
     let node_types = g.node_meta().node_type_meta().all_keys();
     let layers = g.node_meta().layer_meta().all_keys();
-    let (cols, node_types, layers) = (cols.deref(), node_types.deref(), layers.deref());
+    // an Arc, as each node's rows hold on to the ids
+    let prop_ids: Arc<[usize]> = g.node_visible_temporal_prop_ids().collect();
+    let (cols, node_types, layers, prop_ids) =
+        (cols.deref(), node_types.deref(), layers.deref(), &prop_ids);
     run_encode_indexed(
         g,
         g.node_meta().temporal_prop_mapper(),
@@ -156,9 +159,9 @@ where
                 .flat_map(move |node| {
                     GenLockedIter::from(node, |node| {
                         let rows = if latest_only {
-                            node.latest_rows().into_dyn_boxed()
+                            node.latest_rows(prop_ids).into_dyn_boxed()
                         } else {
-                            node.rows()
+                            node.rows(prop_ids.clone())
                         };
                         // the same for every row of the node
                         let export_id = node.id();
@@ -238,9 +241,11 @@ where
     I: Iterator<Item = NodeView<'a, &'a G>>,
     S: RecordBatchSink,
 {
-    // get read lock on the node type mapper once
+    // get read locks on the mappers once
+    let cols = g.node_meta().metadata_mapper().all_keys();
     let node_types = g.node_meta().node_type_meta().all_keys();
-    let node_types = node_types.deref();
+    let metadata_ids = g.node_visible_metadata_ids().collect_vec();
+    let (cols, node_types, metadata_ids) = (cols.deref(), node_types.deref(), metadata_ids.deref());
     run_encode_indexed(
         g,
         g.node_meta().metadata_mapper(),
@@ -257,6 +262,8 @@ where
                         export_node_type: (type_id != DEFAULT_NODE_TYPE_ID)
                             .then(|| &node_types[type_id]),
                         export_node_type_id: type_id,
+                        cols,
+                        metadata_ids,
                     }
                 })
                 .chunks(ROW_GROUP_SIZE)

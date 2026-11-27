@@ -113,11 +113,12 @@ impl<'graph, G: Send + Sync> AsNodeRef for NodeView<'graph, G> {
 
 impl<'graph, G: GraphViewOps<'graph>> fmt::Debug for NodeView<'graph, G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let prop_ids = self.graph.node_visible_temporal_prop_ids().collect();
         f.debug_struct("NodeView")
             .field("node", &self.node)
             .field("node_id", &self.id())
             .field("properties", &self.properties())
-            .field("updates", &self.rows().collect::<Vec<_>>())
+            .field("updates", &self.rows(prop_ids).collect::<Vec<_>>())
             .finish()
     }
 }
@@ -292,31 +293,33 @@ impl<'graph, G: GraphViewOps<'graph>> InternalTemporalPropertyViewOps for NodeVi
 pub type NodeUpdateRow = (EventTime, LayerId, Vec<(usize, Prop)>);
 
 impl<'graph, G: GraphView + 'graph> NodeView<'graph, G> {
-    pub fn rows<'a>(&'a self) -> BoxedLIter<'a, NodeUpdateRow>
+    /// The node's updates, with the values they set for the temporal properties in `prop_ids`.
+    pub fn rows<'a>(&'a self, prop_ids: Arc<[usize]>) -> BoxedLIter<'a, NodeUpdateRow>
     where
         'graph: 'a,
     {
-        let prop_ids: Arc<[usize]> = self.graph.node_visible_temporal_prop_ids().collect();
         let semantics = self.graph.node_time_semantics();
         let node = self.graph.core_node(self.node);
         let graph = &self.graph;
         GenLockedIter::from(node, move |node| {
             semantics
-                .node_updates(node.as_ref(), graph, prop_ids.clone())
+                .node_updates(node.as_ref(), graph, prop_ids)
                 .into_dyn_boxed()
         })
         .into_dyn_boxed()
     }
 
-    /// The updates that set the latest value of a temporal property, like [`rows`](Self::rows)
-    /// but each with just the properties whose latest value it set, in time order.
-    pub fn latest_rows(&self) -> impl Iterator<Item = NodeUpdateRow> + Send + Sync {
+    /// The updates that set the latest value of a temporal property in `prop_ids`, like
+    /// [`rows`](Self::rows) but each with just the properties whose latest value it set, in time order.
+    pub fn latest_rows(
+        &self,
+        prop_ids: &[usize],
+    ) -> impl Iterator<Item = NodeUpdateRow> + Send + Sync {
         let semantics = self.graph.node_time_semantics();
         let node = self.graph.core_node(self.node);
-        let latest = self
-            .graph
-            .node_visible_temporal_prop_ids()
-            .filter_map(|prop_id| {
+        let latest = prop_ids
+            .iter()
+            .filter_map(|&prop_id| {
                 let (t, layer_id, prop) =
                     semantics.node_tprop_last_with_layer(node.as_ref(), &self.graph, prop_id)?;
                 Some(((t, layer_id), (prop_id, prop)))
