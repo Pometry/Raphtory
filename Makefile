@@ -19,10 +19,10 @@ python-tidy: stubs python-fmt test-graphql-schema
 check-pr: tidy test-all
 
 gen-graphql-schema:
-	raphtory schema > raphtory-graphql/schema.graphql
+	raphtory schema > schema.graphql
 
-test-graphql-schema: install-node-tools
-	npx graphql-schema-linter --rules fields-have-descriptions,types-have-descriptions raphtory-graphql/schema.graphql
+test-graphql-schema: install-node-tools gen-graphql-schema
+	npx graphql-schema-linter --rules fields-have-descriptions,types-have-descriptions schema.graphql
 
 # Utilities
 activate-storage:

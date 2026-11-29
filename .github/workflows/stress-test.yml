@@ -41,7 +41,7 @@ jobs:
           cargo build --package raphtory-server --bin raphtory-server --profile=build-fast
           ./target/build-fast/raphtory-server server --work-dir graphs &
           cd graphql-bench
-          make stress-test
+          make stress-test SCHEMA_CMD="../target/build-fast/raphtory-server schema"
       - name: Upload k6 report
         if: always()
         uses: actions/upload-artifact@v6
