@@ -462,7 +462,7 @@ type Algorithms {
 	): NodeState!
 	"""
 	Returns the graph-wide temporal three-node motif counts: 40 counts in a
-	fixed order (24 star, 8 two-node, then 8 triangle motifs).
+	fixed order (8 two-node, 24 star, then 8 triangle motifs).
 	"""
 	globalTemporalThreeNodeMotif(
 		"""
@@ -565,41 +565,14 @@ type Algorithms {
 Alignment unit used to align window boundaries.
 """
 enum AlignmentUnit {
-	"""
-	No alignment.
-	"""
 	UNALIGNED
-	"""
-	Align to the millisecond.
-	"""
 	MILLISECOND
-	"""
-	Align to the start of a second.
-	"""
 	SECOND
-	"""
-	Align to the start of a minute.
-	"""
 	MINUTE
-	"""
-	Align to the start of an hour.
-	"""
 	HOUR
-	"""
-	Align to the start of a day.
-	"""
 	DAY
-	"""
-	Align to the start of a week.
-	"""
 	WEEK
-	"""
-	Align to the start of a month.
-	"""
 	MONTH
-	"""
-	Align to the start of a year.
-	"""
 	YEAR
 }
 
@@ -642,9 +615,9 @@ type CollectionOfMetaGraph {
 	"""
 	list: [MetaGraph!]!
 	"""
-	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -676,9 +649,9 @@ type CollectionOfNamespace {
 	"""
 	list: [Namespace!]!
 	"""
-	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -710,9 +683,9 @@ type CollectionOfNamespacedItem {
 	"""
 	list: [NamespacedItem!]!
 	"""
-	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -755,17 +728,8 @@ type DegreeBounds {
 Edge direction to follow during traversal.
 """
 enum Direction {
-	"""
-	Follow outgoing edges.
-	"""
 	OUT
-	"""
-	Follow incoming edges.
-	"""
 	IN
-	"""
-	Follow edges in either direction.
-	"""
 	BOTH
 }
 
@@ -774,7 +738,7 @@ Document in a vector graph
 """
 type Document {
 	"""
-	The node or edge this document was made from.
+	Entity associated with document.
 	"""
 	entity: DocumentEntity!
 	"""
@@ -782,18 +746,14 @@ type Document {
 	"""
 	content: String!
 	"""
-	The document's embedding vector.
+	Similarity score with a specified query
 	"""
 	embedding: [Float!]!
-	"""
-	Distance from the query (lower is closer); 0 for documents added without
-	a query.
-	"""
 	score: Float!
 }
 
 """
-The node or edge a vector-index document was made from.
+Entity associated with document.
 """
 union DocumentEntity = Node | Edge
 
@@ -808,7 +768,7 @@ type Edge {
 	"""
 	Returns a view of Edge containing all layers in the list of names.
 	
-	Layer names that do not exist are ignored.
+	Errors if any of the layers do not exist.
 	"""
 	layers(
 		"""
@@ -819,7 +779,7 @@ type Edge {
 	"""
 	Returns a view of Edge containing all layers except the excluded list of names.
 	
-	Layer names that do not exist are ignored.
+	Errors if any of the layers do not exist.
 	"""
 	excludeLayers(
 		"""
@@ -830,7 +790,7 @@ type Edge {
 	"""
 	Returns a view of Edge containing the specified layer.
 	
-	Layer names that do not exist are ignored.
+	Errors if any of the layers do not exist.
 	"""
 	layer(
 		"""
@@ -841,7 +801,7 @@ type Edge {
 	"""
 	Returns a view of Edge containing all layers except the excluded layer specified.
 	
-	Layer names that do not exist are ignored.
+	Errors if any of the layers do not exist.
 	"""
 	excludeLayer(
 		"""
@@ -854,10 +814,10 @@ type Edge {
 	
 	A rolling window is a window that moves forward by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
 	e.g. "1 month and 1 day" will align at the start of the day.
-	Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
+	Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
 	the start of the first window and/or after the end of the last window (i.e. not included in any window).
 	"""
 	rolling(
@@ -870,7 +830,7 @@ type Edge {
 		"""
 		step: WindowDuration,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
 		"""
 		alignmentUnit: AlignmentUnit
 	): EdgeWindowSet!
@@ -879,7 +839,7 @@ type Edge {
 	
 	An expanding window is a window that grows by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
 	e.g. "1 month and 1 day" will align at the start of the day.
 	"""
@@ -889,7 +849,7 @@ type Edge {
 		"""
 		step: WindowDuration!,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
 		"""
 		alignmentUnit: AlignmentUnit
 	): EdgeWindowSet!
@@ -1004,26 +964,21 @@ type Edge {
 	"""
 	time: EventTime!
 	"""
-	Returns the start time for rolling and expanding windows for this edge. The timestamp is null if no window is applied.
+	Returns the start time for rolling and expanding windows for this edge. Returns none if no window is applied.
 	"""
 	start: EventTime!
 	"""
-	Returns the end time of the window. The timestamp is null if no window is applied.
+	Returns the end time of the window. Returns none if no window is applied.
 	"""
 	end: EventTime!
 	"""
-	Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+	Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
 	"""
 	windowSize: Int
 	"""
 	Check if a layer with the given name is present in this view.
 	"""
-	hasLayer(
-		"""
-		Layer name to look for.
-		"""
-		name: String!
-	): Boolean!
+	hasLayer(name: String!): Boolean!
 	"""
 	Returns the source node of the edge.
 	
@@ -1159,9 +1114,6 @@ type Edge {
 	): Edge!
 }
 
-"""
-One edge for `addEdges`.
-"""
 input EdgeAddition {
 	"""
 	Source node id (string or non-negative integer).
@@ -1172,16 +1124,13 @@ input EdgeAddition {
 	"""
 	dst: NodeId!
 	"""
-	Layer the updates and metadata are added in; the default layer if omitted.
+	Layer.
 	"""
 	layer: String
 	"""
-	Metadata to add to the edge.
+	Metadata.
 	"""
 	metadata: [PropertyInput!]
-	"""
-	Updates to add, each at its own time with its properties.
-	"""
 	updates: [TemporalPropertyInput!]
 }
 
@@ -1385,10 +1334,6 @@ input EdgeRead @oneOf {
 	dst: EndpointRead
 }
 
-"""
-One sort key for an edge collection. Set exactly one of `src`, `dst`,
-`neighbour`, `time` or `property`.
-"""
 input EdgeSortBy {
 	"""
 	Reverse order. Applies to the `time` / `property` keys; the node keys
@@ -1411,12 +1356,11 @@ input EdgeSortBy {
 	"""
 	neighbour: NodeSortBy
 	"""
-	Sort by the edge's earliest or latest event time.
+	Time
 	"""
 	time: SortByTime
 	"""
-	Sort by the latest value of this property. Edges without it sort first,
-	or last when `reverse` is true.
+	Property
 	"""
 	property: String
 }
@@ -1460,9 +1404,9 @@ type EdgeWindowSet {
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -1535,10 +1479,10 @@ type Edges {
 	
 	Returns a collection of collections. This means that item in the window set is a collection of edges.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
 	e.g. "1 month and 1 day" will align at the start of the day.
-	Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
+	Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
 	the start of the first window and/or after the end of the last window (i.e. not included in any window).
 	"""
 	rolling(
@@ -1551,7 +1495,7 @@ type Edges {
 		"""
 		step: WindowDuration,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
 		"""
 		alignmentUnit: AlignmentUnit
 	): EdgesWindowSet!
@@ -1560,7 +1504,7 @@ type Edges {
 	
 	Returns a collection of collections. This means that item in the window set is a collection of edges.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
 	e.g. "1 month and 1 day" will align at the start of the day.
 	"""
@@ -1570,7 +1514,7 @@ type Edges {
 		"""
 		step: WindowDuration!,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
 		"""
 		alignmentUnit: AlignmentUnit
 	): EdgesWindowSet!
@@ -1672,26 +1616,21 @@ type Edges {
 		sortBys: [EdgeSortBy!]!
 	): Edges!
 	"""
-	Returns the start time of the window. The timestamp is null if there is no window.
+	Returns the start time of the window or none if there is no window.
 	"""
 	start: EventTime!
 	"""
-	Returns the end time of the window. The timestamp is null if there is no window.
+	Returns the end time of the window or none if there is no window.
 	"""
 	end: EventTime!
 	"""
-	Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+	Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
 	"""
 	windowSize: Int
 	"""
 	Check if a layer with the given name is present in this view.
 	"""
-	hasLayer(
-		"""
-		Layer name to look for.
-		"""
-		name: String!
-	): Boolean!
+	hasLayer(name: String!): Boolean!
 	"""
 	Returns the source node of each edge, as a flat `PathFromNode`.
 	"""
@@ -1706,6 +1645,10 @@ type Edges {
 	"""
 	nbr: PathFromNode!
 	"""
+	Returns the number of edges.
+	
+	Returns:
+	int:
 	The property keys this collection reports: the first member's registry
 	view — the graph's registered property keys for the entity kind — or an
 	empty list when there are no members. Mirrors the local collection
@@ -1724,9 +1667,9 @@ type Edges {
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -1775,16 +1718,16 @@ type Edges {
 	subsequent traversals out of these edges see the unfiltered graph again.
 	
 	Useful when you want different scopes at different hops. E.g. Monday's
-	edges, then the neighbours of their sources on Tuesday, then *those*
-	neighbours' neighbours on Wednesday:
+	edges, then the neighbours of their endpoints on Tuesday, then *those*
+	neighbours on Wednesday:
 	
 	```text
 	edges { select(expr: {view: [{window: {...monday...}}]}) {
-	list { src { neighbours { select(expr: {view: [{window: {...tuesday...}}]}) {
+	list { src { select(expr: {view: [{window: {...tuesday...}}]}) {
 	neighbours { select(expr: {view: [{window: {...wednesday...}}]}) {
-	list { name }
+	neighbours { list { name } }
 	} }
-	} } } }
+	} } }
 	} }
 	```
 	
@@ -1809,9 +1752,9 @@ type EdgesWindowSet {
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -1835,9 +1778,6 @@ type EdgesWindowSet {
 	list: [Edges!]!
 }
 
-"""
-The model used to embed documents. Set exactly one variant.
-"""
 input EmbeddingModel @oneOf {
 	"""
 	OpenAI embedding models or compatible providers
@@ -1857,14 +1797,14 @@ input EndpointRead {
 
 """
 Raphtory’s EventTime.
-Represents a unique timepoint in the graph’s history as (timestamp, eventId).
+Represents a unique timepoint in the graph’s history as (timestamp, event_id).
 
 - timestamp: Number of milliseconds since the Unix epoch.
-- eventId: ID used for ordering between equal timestamps.
+- event_id: ID used for ordering between equal timestamps.
 
 Instances of EventTime may or may not contain time information.
-This is relevant for fields that may not return data (such as `earliestTime` and `latestTime`) because the data is unavailable.
-When empty, its fields (such as `timestamp`, `datetime` and `eventId`) return null.
+This is relevant for functions that may not return data (such as earliest_time and latest_time) because the data is unavailable.
+When empty, time operations (such as timestamp, datetime, and event_id) will return None.
 """
 type EventTime {
 	"""
@@ -2094,16 +2034,14 @@ input FilterExpr @oneOf {
 	"""
 	and: [FilterExpr!]
 	"""
-	Any expression holds: the union of the graphs each expression keeps. A
-	node expression keeps the matching nodes and the edges between them; an
-	edge expression keeps every node and the matching edges. A view combines
-	only with other views here.
+	Any expression holds. Node expressions combine on nodes and edge
+	expressions on edges; an expression of the other kind leaves that side
+	unconstrained. No view expressions.
 	"""
 	or: [FilterExpr!]
 	"""
 	The filter that keeps what the inner one drops: a negated node filter
-	keeps the nodes that fail it and the edges between them. A view here
-	combines only with other views.
+	keeps the nodes that fail it and the edges between them. No views.
 	"""
 	not: FilterExpr
 }
@@ -2205,8 +2143,8 @@ type Graph {
 	"""
 	View containing only valid edges — for persistent graphs this drops edges
 	whose most recent event is a deletion at the latest time of the current
-	view (a later re-addition would keep them). On event graphs it drops
-	edges with no addition event in the current view.
+	view (a later re-addition would keep them). On event graphs this is a
+	no-op.
 	"""
 	valid: Graph!
 	"""
@@ -2232,10 +2170,10 @@ type Graph {
 	
 	A rolling window is a window that moves forward by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
 	e.g. "1 month and 1 day" will align at the start of the day.
-	Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
+	Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
 	the start of the first window and/or after the end of the last window (i.e. not included in any window).
 	"""
 	rolling(
@@ -2248,7 +2186,7 @@ type Graph {
 		"""
 		step: WindowDuration,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
 		"""
 		alignmentUnit: AlignmentUnit
 	): GraphWindowSet!
@@ -2257,7 +2195,7 @@ type Graph {
 	
 	An expanding window is a window that grows by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
 	e.g. "1 month and 1 day" will align at the start of the day.
 	"""
@@ -2267,7 +2205,7 @@ type Graph {
 		"""
 		step: WindowDuration!,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
 		"""
 		alignmentUnit: AlignmentUnit
 	): GraphWindowSet!
@@ -2353,14 +2291,11 @@ type Graph {
 	"""
 	created: Int!
 	"""
-	Time (epoch millis) the graph's metadata file was last accessed, as the
-	file system records it.
+	Returns the graph's last opened timestamp according to system time.
 	"""
 	lastOpened: Int!
 	"""
-	Time (epoch millis) the graph was last written to disk: the modification
-	time of its metadata file. Updates not yet written to disk (for example
-	before a `flush`) do not change it.
+	Returns the graph's last updated timestamp.
 	"""
 	lastUpdated: Int!
 	"""
@@ -2372,26 +2307,21 @@ type Graph {
 	"""
 	latestTime: EventTime!
 	"""
-	Returns the start time of the window. The timestamp is null if there is no window.
+	Returns the start time of the window. Errors if there is no window.
 	"""
 	start: EventTime!
 	"""
-	Returns the end time of the window. The timestamp is null if there is no window.
+	Returns the end time of the window. Errors if there is no window.
 	"""
 	end: EventTime!
 	"""
-	Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+	Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
 	"""
 	windowSize: Int
 	"""
 	Check if a layer with the given name is present in the graph.
 	"""
-	hasLayer(
-		"""
-		Layer name to look for.
-		"""
-		name: String!
-	): Boolean!
+	hasLayer(name: String!): Boolean!
 	"""
 	The earliest time at which any edge in this graph is valid.
 	
@@ -2426,6 +2356,8 @@ type Graph {
 	countTemporalEdges: Int!
 	"""
 	Returns the number of nodes in the graph.
+	
+	Optionally takes a list of node ids to return a subset.
 	"""
 	countNodes: Int!
 	"""
@@ -2531,7 +2463,7 @@ type Graph {
 	"""
 	sharedNeighbours(
 		"""
-		Node ids whose common neighbours you want. Ids that do not exist are ignored; returns an empty list if `selectedNodes` is empty or none of its ids exist.
+		Node ids whose common neighbours you want. Returns an empty list if `selectedNodes` is empty or any id does not exist.
 		"""
 		selectedNodes: [NodeId!]!
 	): [Node!]!
@@ -2571,30 +2503,18 @@ type Graph {
 	versions: [Int!]!
 }
 
-"""
-The node types and edge layers of a graph, with their property and metadata keys.
-"""
 type GraphSchema {
-	"""
-	One schema per node type.
-	"""
 	nodes: [NodeSchema!]!
-	"""
-	One schema per edge layer in the view.
-	"""
 	layers: [LayerSchema!]!
 }
 
-"""
-How a graph interprets its updates over time.
-"""
 enum GraphType {
 	"""
-	Values carry forward until overwritten or deleted.
+	Persistent.
 	"""
 	PERSISTENT
 	"""
-	Every update is a point-in-time event.
+	Event.
 	"""
 	EVENT
 }
@@ -2613,9 +2533,9 @@ type GraphWindowSet {
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -2645,11 +2565,11 @@ Provides access to temporal properties.
 """
 type History {
 	"""
-	Get the earliest time entry associated with this history or null if the history is empty.
+	Get the earliest time entry associated with this history or None if the history is empty.
 	"""
 	earliestTime: EventTime!
 	"""
-	Get the latest time entry associated with this history or null if the history is empty.
+	Get the latest time entry associated with this history or None if the history is empty.
 	"""
 	latestTime: EventTime!
 	"""
@@ -2662,9 +2582,9 @@ type History {
 	listRev: [EventTime!]!
 	"""
 	Fetch one page of EventTime entries with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -2683,9 +2603,9 @@ type History {
 	): [EventTime!]!
 	"""
 	Fetch one page of EventTime entries with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `pageRev(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page_rev(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	pageRev(
@@ -2703,7 +2623,7 @@ type History {
 		pageIndex: Int
 	): [EventTime!]!
 	"""
-	Returns true if the history is empty.
+	Returns True if the history is empty.
 	"""
 	isEmpty: Boolean!
 	"""
@@ -2719,16 +2639,7 @@ type History {
 	an entry must match both the timestamp and the event id; without it,
 	any entry at the timestamp matches.
 	"""
-	contains(
-		"""
-		Timestamp to look for (milliseconds since the Unix epoch).
-		"""
-		timestamp: Int!,
-		"""
-		Optional event id the entry must also match.
-		"""
-		eventId: Int
-	): Boolean!
+	contains(timestamp: Int!, eventId: Int): Boolean!
 	"""
 	Returns a HistoryTimestamp object which accesses timestamps (milliseconds since the Unix epoch)
 	instead of EventTime entries.
@@ -2766,8 +2677,8 @@ History object that provides access to datetimes instead of `EventTime` entries.
 type HistoryDateTime {
 	"""
 	List all datetimes formatted as strings.
-	If `filterBroken` is true, time conversion errors are ignored. If false, a time conversion
-	error is returned. Defaults to false.
+	If filter_broken is set to True, time conversion errors will be ignored. If set to False, a TimeError
+	will be raised on time conversion error. Defaults to False.
 	"""
 	list(
 		"""
@@ -2777,8 +2688,8 @@ type HistoryDateTime {
 	): [String!]!
 	"""
 	List all datetimes formatted as strings in reverse chronological order.
-	If `filterBroken` is true, time conversion errors are ignored. If false, a time conversion
-	error is returned. Defaults to false.
+	If filter_broken is set to True, time conversion errors will be ignored. If set to False, a TimeError
+	will be raised on time conversion error. Defaults to False.
 	"""
 	listRev(
 		"""
@@ -2788,11 +2699,11 @@ type HistoryDateTime {
 	): [String!]!
 	"""
 	Fetch one page of datetimes formatted as string with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
-	If `filterBroken` is true, time conversion errors are ignored. If false, a time conversion
-	error is returned. Defaults to false.
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+	If filter_broken is set to True, time conversion errors will be ignored. If set to False, a TimeError
+	will be raised on time conversion error. Defaults to False.
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -2815,11 +2726,11 @@ type HistoryDateTime {
 	): [String!]!
 	"""
 	Fetch one page of datetimes formatted as string in reverse chronological order with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
-	If `filterBroken` is true, time conversion errors are ignored. If false, a time conversion
-	error is returned. Defaults to false.
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+	If filter_broken is set to True, time conversion errors will be ignored. If set to False, a TimeError
+	will be raised on time conversion error. Defaults to False.
 	
-	For example, if `pageRev(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page_rev(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	pageRev(
@@ -2853,12 +2764,7 @@ type HistoryEventId {
 	"""
 	Whether the given value is present among the event ids.
 	"""
-	contains(
-		"""
-		Event id to look for.
-		"""
-		value: Int!
-	): Boolean!
+	contains(value: Int!): Boolean!
 	"""
 	List event ids.
 	"""
@@ -2869,9 +2775,9 @@ type HistoryEventId {
 	listRev: [Int!]!
 	"""
 	Fetch one page of event ids with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -2890,9 +2796,9 @@ type HistoryEventId {
 	): [Int!]!
 	"""
 	Fetch one page of event ids in reverse chronological order with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `pageRev(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page_rev(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	pageRev(
@@ -2922,12 +2828,7 @@ type HistoryTimestamp {
 	"""
 	Whether the given value is present among the timestamps.
 	"""
-	contains(
-		"""
-		Timestamp to look for (milliseconds since the Unix epoch).
-		"""
-		value: Int!
-	): Boolean!
+	contains(value: Int!): Boolean!
 	"""
 	List all timestamps.
 	"""
@@ -2938,9 +2839,9 @@ type HistoryTimestamp {
 	listRev: [Int!]!
 	"""
 	Fetch one page of timestamps with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -2959,9 +2860,9 @@ type HistoryTimestamp {
 	): [Int!]!
 	"""
 	Fetch one page of timestamps in reverse order with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `pageRev(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page_rev(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	pageRev(
@@ -2980,9 +2881,6 @@ type HistoryTimestamp {
 	): [Int!]!
 }
 
-"""
-An edge given by its endpoints.
-"""
 input InputEdge {
 	"""
 	Source node id (string or non-negative integer).
@@ -3006,12 +2904,7 @@ type Intervals {
 	"""
 	Whether the given value is present among the intervals.
 	"""
-	contains(
-		"""
-		Interval to look for, in milliseconds.
-		"""
-		value: Int!
-	): Boolean!
+	contains(value: Int!): Boolean!
 	"""
 	List time intervals between consecutive timestamps in milliseconds.
 	"""
@@ -3022,9 +2915,9 @@ type Intervals {
 	listRev: [Int!]!
 	"""
 	Fetch one page of intervals between consecutive timestamps with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -3043,9 +2936,9 @@ type Intervals {
 	): [Int!]!
 	"""
 	Fetch one page of intervals between consecutive timestamps in reverse order with a number of items up to a specified limit,
-	optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+	optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	pageRev(
@@ -3063,19 +2956,19 @@ type Intervals {
 		pageIndex: Int
 	): [Int!]!
 	"""
-	Compute the mean interval between consecutive timestamps. Returns null if there are fewer than 2 timestamps.
+	Compute the mean interval between consecutive timestamps. Returns None if fewer than 1 timestamp.
 	"""
 	mean: Float
 	"""
-	Compute the median interval between consecutive timestamps. Returns null if there are fewer than 2 timestamps.
+	Compute the median interval between consecutive timestamps. Returns None if fewer than 1 timestamp.
 	"""
 	median: Int
 	"""
-	Compute the maximum interval between consecutive timestamps. Returns null if there are fewer than 2 timestamps.
+	Compute the maximum interval between consecutive timestamps. Returns None if fewer than 1 timestamp.
 	"""
 	max: Int
 	"""
-	Compute the minimum interval between consecutive timestamps. Returns null if there are fewer than 2 timestamps.
+	Compute the minimum interval between consecutive timestamps. Returns None if fewer than 1 timestamp.
 	"""
 	min: Int
 }
@@ -3182,14 +3075,11 @@ type MetaGraph {
 	"""
 	created: Int!
 	"""
-	Time (epoch millis) the graph's metadata file was last accessed, as the
-	file system records it.
+	Returns the graph's last opened timestamp according to system time.
 	"""
 	lastOpened: Int!
 	"""
-	Time (epoch millis) the graph was last written to disk: the modification
-	time of its metadata file. Updates not yet written to disk (for example
-	before a `flush`) do not change it.
+	Returns the graph's last updated timestamp.
 	"""
 	lastUpdated: Int!
 	"""
@@ -3313,8 +3203,7 @@ input MetaGraphFilter @oneOf {
 """
 One sort key for a graph listing. Set exactly one of `field` or
 `metadataKey`. Keys are applied in order, each breaking ties left by the
-previous one. Graphs missing the sort value sort last, or first when
-`reverse` is true.
+previous one; graphs missing the sort value sort last.
 """
 input MetaGraphSort {
 	"""
@@ -3328,8 +3217,8 @@ input MetaGraphSort {
 	"""
 	Explicit ordering for the values of `metadataKey`, lowest first. Values
 	not listed sort after every listed one, among themselves by their natural
-	order; with `reverse` true they sort before them. Use for keys holding a
-	small vocabulary whose meaningful order isn't alphabetical.
+	order. Use for keys holding a small vocabulary whose meaningful order
+	isn't alphabetical.
 	"""
 	valueOrder: [Value!]
 	"""
@@ -3389,29 +3278,23 @@ type MotifCounts {
 	"""
 	delta: Int!
 	"""
-	The 40 motif counts in fixed order: 24 star, 8 two-node, then 8 triangle motifs.
+	The 40 motif counts, positionally ordered (see the core docs).
 	"""
 	counts: [Int!]!
 }
 
 type MutRoot {
 	"""
-	Creates a new empty graph at `path`. Returns true on success; fails with an
-	error if a graph already exists at `path`.
+	Creates a new graph.
 	"""
 	newGraph(
 		"""
 		Destination path relative to the root namespace.
 		"""
-		path: String!,
-		"""
-		`EVENT` or `PERSISTENT` semantics for the new graph.
-		"""
-		graphType: GraphType!
+		path: String!,		graphType: GraphType!
 	): Boolean!
 	"""
-	Deletes the graph at `path`. Returns true on success; fails with an error if
-	no graph exists at `path`.
+	Delete graph from a path on the server.
 	"""
 	deleteGraph(
 		"""
@@ -3420,9 +3303,7 @@ type MutRoot {
 		path: String!
 	): Boolean!
 	"""
-	Moves the graph at `path` to `newPath`. Returns true on success; fails with
-	an error if no graph exists at `path`, or if a graph exists at `newPath`
-	and `overwrite` is not true.
+	Move graph from a path on the server to a new_path on the server.
 	"""
 	moveGraph(
 		"""
@@ -3439,9 +3320,7 @@ type MutRoot {
 		overwrite: Boolean
 	): Boolean!
 	"""
-	Copies the graph at `path` to `newPath`. Returns true on success; fails with
-	an error if no graph exists at `path`, or if a graph exists at `newPath`
-	and `overwrite` is not true.
+	Copy graph from a path on the server to a new_path on the server.
 	"""
 	copyGraph(
 		"""
@@ -3478,10 +3357,10 @@ type MutRoot {
 		overwrite: Boolean!
 	): String!
 	"""
-	Stores a graph sent as URL-safe base64 of its serialised archive (the format
-	`Graph.serialise()` writes and `receiveGraph` returns).
+	Send graph bincode as base64 encoded string.
 	
-	Returns:: path of the new graph
+	Returns::
+	path of the new graph
 	"""
 	sendGraph(
 		"""
@@ -3489,7 +3368,7 @@ type MutRoot {
 		"""
 		path: String!,
 		"""
-		URL-safe base64 of the serialised graph archive.
+		Base64-encoded bincode of the serialised graph.
 		"""
 		graph: String!,
 		"""
@@ -3498,9 +3377,7 @@ type MutRoot {
 		overwrite: Boolean!
 	): String!
 	"""
-	Begins staging writes to the graph at `graphPath`; the returned `StagedGraph`
-	collects loads and applies them together on `finish`. Fails with an error
-	unless the graph is stored on disk.
+	Begin staging the graph at `graphPath`.
 	"""
 	stage(
 		"""
@@ -3581,8 +3458,7 @@ type MutRoot {
 		overwrite: Boolean!
 	): String!
 	"""
-	Writes any pending updates for the graph at `graphPath` to disk. Returns
-	true on success; fails with an error otherwise.
+	Flush any pending writes for the graph at `graphPath` to disk.
 	"""
 	flush(
 		"""
@@ -3630,8 +3506,8 @@ type MutableEdge {
 		layer: String
 	): Boolean!
 	"""
-	Add metadata to this edge. Errors if any key already holds a different
-	value (the same value is accepted) — use `updateMetadata` to overwrite. If this is called after `addEdge`,
+	Add metadata to this edge. Errors if any of the keys already exists —
+	use `updateMetadata` to overwrite. If this is called after `addEdge`,
 	the layer is inherited and does not need to be specified again.
 	"""
 	addMetadata(
@@ -3713,8 +3589,7 @@ type MutableGraph {
 	): MutableNode
 	"""
 	Add a new node or append an update to an existing one. Upsert semantics:
-	no error if the node already exists and properties are merged. A
-	`nodeType` different from the one the node already has fails with an error.
+	no error if the node already exists — properties and type are merged.
 	"""
 	addNode(
 		"""
@@ -3867,8 +3742,8 @@ type MutableGraph {
 		properties: [PropertyInput!]!
 	): Boolean!
 	"""
-	Add metadata to the graph itself. Errors if any key already holds a
-	different value (the same value is accepted) — use `updateMetadata` to overwrite.
+	Add metadata to the graph itself. Errors if any of the keys already
+	exists — use `updateMetadata` to overwrite.
 	"""
 	addMetadata(
 		"""
@@ -3901,16 +3776,7 @@ type MutableGraph {
 	`props` replaces the saved selection of property names to index, which
 	later builds reuse; omit it to keep the saved one.
 	"""
-	buildPropertyIndex(
-		"""
-		Property names to index; omit to keep the saved selection.
-		"""
-		props: [String!],
-		"""
-		If true, also index node ids (default false).
-		"""
-		indexGid: Boolean
-	): Boolean!
+	buildPropertyIndex(props: [String!], indexGid: Boolean): Boolean!
 	"""
 	The node property names that index builds consider, or null when every
 	supported property is indexed.
@@ -3933,8 +3799,8 @@ type MutableNode {
 	"""
 	node: Node!
 	"""
-	Add metadata to this node. Errors if any key already holds a different
-	value (the same value is accepted) — use `updateMetadata` to overwrite.
+	Add metadata to this node. Errors if any of the keys already exists —
+	use `updateMetadata` to overwrite.
 	"""
 	addMetadata(
 		"""
@@ -4101,9 +3967,6 @@ input NamespaceSort {
 	reverse: Boolean
 }
 
-"""
-An entry of a namespace listing: a namespace, or a graph inside one.
-"""
 union NamespacedItem = Namespace | MetaGraph
 
 """
@@ -4242,26 +4105,21 @@ type NestedEdges {
 		end: TimeInput!
 	): NestedEdges!
 	"""
-	Returns the earliest time that this NestedEdges is valid or null if valid for all times.
+	Returns the earliest time that this NestedEdges is valid or None if valid for all times.
 	"""
 	start: EventTime!
 	"""
-	Returns the latest time that this NestedEdges is valid or null if valid for all times.
+	Returns the latest time that this NestedEdges is valid or None if valid for all times.
 	"""
 	end: EventTime!
 	"""
-	Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+	Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
 	"""
 	windowSize: Int
 	"""
 	Check if a layer with the given name is present in this view.
 	"""
-	hasLayer(
-		"""
-		Layer name to look for.
-		"""
-		name: String!
-	): Boolean!
+	hasLayer(name: String!): Boolean!
 	"""
 	Returns the source node of each edge, grouped per source node, as a
 	nested `PathFromGraph`.
@@ -4291,6 +4149,7 @@ type NestedEdges {
 	"""
 	explodeLayers: NestedEdges!
 	"""
+	Number of source edge collections in this collection (one per source node).
 	The property keys this collection reports: the first non-empty source's first member's registry
 	view — the graph's registered property keys for the entity kind — or an
 	empty list when there are no members. Mirrors the local collection
@@ -4309,9 +4168,9 @@ type NestedEdges {
 	count: Int!
 	"""
 	Fetch one page of source edge collections up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 source collections, offset by 11 (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 source collections, offset by 11 (2 pages of 5 + 1),
 	will be returned. Each entry is the per-source list of incident edges.
 	"""
 	page(
@@ -4364,12 +4223,18 @@ type NestedEdges {
 }
 
 """
-A list of integer lists, one inner list per source node.
+Like [`NestedStringList`] but for integer results (`[[Int]]`) — the
+columnar `degree`/`inDegree`/`outDegree` nested terminals.
 """
 scalar NestedIntList
 
 """
-A list of string lists, one inner list per source node.
+Output-only scalars for the columnar nested terminals below. They carry a
+`[[..]]` result (one inner list per source node) in a SINGLE field so the
+whole thing is computed in one `blocking_compute`, instead of the
+`list { ids }` shape which resolves one `PathFromNode` object — and its own
+`blocking_compute` — per source. The derive macro can't register a nested
+list type directly, hence the custom scalar.
 """
 scalar NestedStringList
 
@@ -4431,10 +4296,10 @@ type Node {
 	
 	A rolling window is a window that moves forward by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
 	e.g. "1 month and 1 day" will align at the start of the day.
-	Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
+	Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
 	the start of the first window and/or after the end of the last window (i.e. not included in any window).
 	"""
 	rolling(
@@ -4447,7 +4312,7 @@ type Node {
 		"""
 		step: WindowDuration,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
 		"""
 		alignmentUnit: AlignmentUnit
 	): NodeWindowSet!
@@ -4456,7 +4321,7 @@ type Node {
 	
 	An expanding window is a window that grows by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
 	e.g. "1 month and 1 day" will align at the start of the day.
 	"""
@@ -4466,7 +4331,7 @@ type Node {
 		"""
 		step: WindowDuration!,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
 		"""
 		alignmentUnit: AlignmentUnit
 	): NodeWindowSet!
@@ -4562,11 +4427,11 @@ type Node {
 	"""
 	lastUpdate: EventTime!
 	"""
-	Gets the start time for the window. The timestamp is null if there is no window.
+	Gets the start time for the window. Errors if there is no window.
 	"""
 	start: EventTime!
 	"""
-	Gets the end time for the window. The timestamp is null if there is no window.
+	Gets the end time for the window. Errors if there is no window.
 	"""
 	end: EventTime!
 	"""
@@ -4578,22 +4443,17 @@ type Node {
 	"""
 	edgeHistoryCount: Int!
 	"""
-	Check if the node is active and its history is not empty.
+	Check if the node is active and it's history is not empty.
 	"""
 	isActive: Boolean!
 	"""
-	Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+	Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
 	"""
 	windowSize: Int
 	"""
 	Check if a layer with the given name is present in this view.
 	"""
-	hasLayer(
-		"""
-		Layer name to look for.
-		"""
-		name: String!
-	): Boolean!
+	hasLayer(name: String!): Boolean!
 	"""
 	Returns the type of node.
 	"""
@@ -4611,11 +4471,11 @@ type Node {
 	"""
 	degree: Int!
 	"""
-	Returns the number of edges with this node as the source.
+	Returns the number edges with this node as the source.
 	"""
 	outDegree: Int!
 	"""
-	Returns the number of edges with this node as the destination.
+	Returns the number edges with this node as the destination.
 	"""
 	inDegree: Int!
 	"""
@@ -4741,9 +4601,6 @@ type Node {
 	): Node!
 }
 
-"""
-One node for `addNodes`.
-"""
 input NodeAddition {
 	"""
 	Node id (string or non-negative integer).
@@ -4754,15 +4611,15 @@ input NodeAddition {
 	"""
 	nodeType: String
 	"""
-	Metadata to add to the node.
+	Metadata.
 	"""
 	metadata: [PropertyInput!]
 	"""
-	Updates to add, each at its own time with its properties.
+	Updates.
 	"""
 	updates: [TemporalPropertyInput!]
 	"""
-	Layer the updates are added in; the default layer if omitted.
+	Layer.
 	"""
 	layer: String
 }
@@ -4978,9 +4835,9 @@ input NodeRead @oneOf {
 }
 
 """
-Describes nodes of a specific type in a graph: its property and metadata
-keys, their types and, on small graphs, the distinct values seen
-(`variants`). One `NodeSchema` per node type.
+Describes nodes of a specific type in a graph — its property keys and
+observed value types (and, for string-valued properties, the set of
+distinct values seen). One `NodeSchema` per node type.
 """
 type NodeSchema {
 	"""
@@ -4990,10 +4847,8 @@ type NodeSchema {
 	typeName: String!
 	"""
 	Property schemas seen on nodes of this type — one entry per property key
-	ever set on a node of this type, with its observed `PropertyType` and
-	`variants`: the distinct latest values of each node, of any type, as text.
-	`variants` is empty for a key with more than 20 distinct values, and for
-	every key when the graph has more than 1000 nodes.
+	ever set on a node of this type, with its observed `PropertyType` and (for
+	string-valued properties) the set of distinct values.
 	"""
 	properties: [PropertySchema!]!
 	"""
@@ -5003,35 +4858,29 @@ type NodeSchema {
 	metadata: [PropertySchema!]!
 }
 
-"""
-One sort key for a node collection. Set exactly one of `id`, `name`,
-`type`, `time` or `property`.
-"""
 input NodeSortBy {
 	"""
-	Reverse order.
+	Reverse order
 	"""
 	reverse: Boolean
 	"""
-	Sort by node id.
+	Unique Id
 	"""
 	id: Boolean
 	"""
-	Sort by node name.
+	Node name
 	"""
 	name: Boolean
 	"""
-	Sort by node type. Untyped nodes sort first, or last when `reverse` is
-	true.
+	Node type. Untyped nodes sort first (before any named type).
 	"""
 	type: Boolean
 	"""
-	Sort by the node's earliest or latest event time.
+	Time
 	"""
 	time: SortByTime
 	"""
-	Sort by the latest value of this property. Nodes without it sort first,
-	or last when `reverse` is true.
+	Property
 	"""
 	property: String
 }
@@ -5187,7 +5036,7 @@ type NodeState {
 	`nodes` / `rows` / `columns` on it stay row-aligned with each other.
 	Pages past the end are empty rather than an error.
 	
-	For example, if `page(limit: 5, offset: 1, pageIndex: 2)` is called, a page with 5 items,
+	For example, if page(limit: 5, offset: 1, page_index: 2) is called, a page with 5 items,
 	offset by 11 items (2 pages of 5 + 1), will be returned.
 	"""
 	page(
@@ -5356,9 +5205,9 @@ type NodeWindowSet {
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -5433,10 +5282,10 @@ type Nodes {
 	
 	A rolling window is a window that moves forward by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
 	e.g. "1 month and 1 day" will align at the start of the day.
-	Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
+	Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
 	the start of the first window and/or after the end of the last window (i.e. not included in any window).
 	"""
 	rolling(
@@ -5449,7 +5298,7 @@ type Nodes {
 		"""
 		step: WindowDuration,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
 		"""
 		alignmentUnit: AlignmentUnit
 	): NodesWindowSet!
@@ -5458,7 +5307,7 @@ type Nodes {
 	
 	An expanding window is a window that grows by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
 	e.g. "1 month and 1 day" will align at the start of the day.
 	"""
@@ -5468,7 +5317,7 @@ type Nodes {
 		"""
 		step: WindowDuration!,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
 		"""
 		alignmentUnit: AlignmentUnit
 	): NodesWindowSet!
@@ -5567,26 +5416,21 @@ type Nodes {
 		sortBys: [NodeSortBy!]!
 	): Nodes!
 	"""
-	Returns the start time of the window. The timestamp is null if there is no window.
+	Returns the start time of the window. Errors if there is no window.
 	"""
 	start: EventTime!
 	"""
-	Returns the end time of the window. The timestamp is null if there is no window.
+	Returns the end time of the window. Errors if there is no window.
 	"""
 	end: EventTime!
 	"""
-	Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+	Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
 	"""
 	windowSize: Int
 	"""
 	Check if a layer with the given name is present in this view.
 	"""
-	hasLayer(
-		"""
-		Layer name to look for.
-		"""
-		name: String!
-	): Boolean!
+	hasLayer(name: String!): Boolean!
 	"""
 	The degree (number of incident edges) of every node, in collection order.
 	"""
@@ -5631,6 +5475,7 @@ type Nodes {
 	"""
 	edgeHistoryCount: [Int!]!
 	"""
+	Number of nodes in the current view.
 	The property keys this collection reports: the first member's registry
 	view — the graph's registered property keys for the entity kind — or an
 	empty list when there are no members. Mirrors the local collection
@@ -5643,15 +5488,12 @@ type Nodes {
 	collection `metadata.keys()`.
 	"""
 	metadataKeys: [String!]!
-	"""
-	Number of nodes in the current view.
-	"""
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -5796,9 +5638,9 @@ type NodesWindowSet {
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -5822,43 +5664,22 @@ type NodesWindowSet {
 	list: [Nodes!]!
 }
 
-"""
-One key/value entry of an `object` value.
-"""
 input ObjectEntry {
 	"""
-	The entry's key.
+	Key.
 	"""
 	key: String!
 	"""
-	The entry's value.
+	Value.
 	"""
 	value: Value!
 }
 
-"""
-Settings for an OpenAI-compatible embeddings API.
-"""
 input OpenAIConfig {
-	"""
-	Name of the embedding model.
-	"""
 	model: String!
-	"""
-	Base URL of the API; defaults to OpenAI's.
-	"""
 	apiBase: String
-	"""
-	Name of the server environment variable holding the API key; defaults to `OPENAI_API_KEY`.
-	"""
 	apiKeyEnv: String
-	"""
-	OpenAI organisation id.
-	"""
 	orgId: String
-	"""
-	OpenAI project id.
-	"""
 	projectId: String
 }
 
@@ -5872,7 +5693,7 @@ further hops.
 """
 type PathFromGraph {
 	"""
-	Returns a view of PathFromGraph containing the specified layers; layer names that do not exist are ignored.
+	Returns a view of PathFromGraph containing the specified layers, errors if any of the layers do not exist.
 	"""
 	layers(
 		"""
@@ -5885,7 +5706,7 @@ type PathFromGraph {
 	"""
 	defaultLayer: PathFromGraph!
 	"""
-	Return a view of PathFromGraph containing all layers except the specified excluded layers; layer names that do not exist are ignored.
+	Return a view of PathFromGraph containing all layers except the specified excluded layers, errors if any of the layers do not exist.
 	"""
 	excludeLayers(
 		"""
@@ -5894,7 +5715,7 @@ type PathFromGraph {
 		names: [String!]!
 	): PathFromGraph!
 	"""
-	Return a view of PathFromGraph containing the specified layer; a layer name that does not exist is ignored.
+	Return a view of PathFromGraph containing the specified layer, errors if the layer does not exist.
 	"""
 	layer(
 		"""
@@ -5903,7 +5724,7 @@ type PathFromGraph {
 		name: String!
 	): PathFromGraph!
 	"""
-	Return a view of PathFromGraph containing all layers except the specified excluded layer; a layer name that does not exist is ignored.
+	Return a view of PathFromGraph containing all layers except the specified excluded layer, errors if the layer does not exist.
 	"""
 	excludeLayer(
 		"""
@@ -5996,31 +5817,27 @@ type PathFromGraph {
 		nodeTypes: [String!]!
 	): PathFromGraph!
 	"""
-	Returns the earliest time that this PathFromGraph is valid or null if the PathFromGraph is valid for all times.
+	Returns the earliest time that this PathFromGraph is valid or None if the PathFromGraph is valid for all times.
 	"""
 	start: EventTime!
 	"""
-	Returns the latest time that this PathFromGraph is valid or null if the PathFromGraph is valid for all times.
+	Returns the latest time that this PathFromGraph is valid or None if the PathFromGraph is valid for all times.
 	"""
 	end: EventTime!
 	"""
-	Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+	Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
 	"""
 	windowSize: Int
 	"""
 	Check if a layer with the given name is present in this view.
 	"""
-	hasLayer(
-		"""
-		Layer name to look for.
-		"""
-		name: String!
-	): Boolean!
+	hasLayer(name: String!): Boolean!
 	"""
 	Returns a single history object combining the time entries of all nodes in this view.
 	"""
 	combinedHistory: History!
 	"""
+	Number of source paths in this collection (one per source node).
 	The property keys this collection reports: the first non-empty source's first member's registry
 	view — the graph's registered property keys for the entity kind — or an
 	empty list when there are no members. Mirrors the local collection
@@ -6033,15 +5850,12 @@ type PathFromGraph {
 	collection `metadata.keys()`.
 	"""
 	metadataKeys: [String!]!
-	"""
-	Number of source paths in this collection (one per source node).
-	"""
 	count: Int!
 	"""
 	Fetch one page of source paths up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 source paths, offset by 11 (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 source paths, offset by 11 (2 pages of 5 + 1),
 	will be returned. Each entry is the per-source list of neighbour nodes.
 	"""
 	page(
@@ -6174,7 +5988,7 @@ to walk further hops.
 """
 type PathFromNode {
 	"""
-	Returns a view of PathFromNode containing the specified layers; layer names that do not exist are ignored.
+	Returns a view of PathFromNode containing the specified layer, errors if the layer does not exist.
 	"""
 	layers(
 		"""
@@ -6187,7 +6001,7 @@ type PathFromNode {
 	"""
 	defaultLayer: PathFromNode!
 	"""
-	Return a view of PathFromNode containing all layers except the specified excluded layers; layer names that do not exist are ignored.
+	Return a view of PathFromNode containing all layers except the specified excluded layers, errors if any of the layers do not exist.
 	"""
 	excludeLayers(
 		"""
@@ -6196,7 +6010,7 @@ type PathFromNode {
 		names: [String!]!
 	): PathFromNode!
 	"""
-	Return a view of PathFromNode containing the specified layer; a layer name that does not exist is ignored.
+	Return a view of PathFromNode containing the layer specified layer, errors if the layer does not exist.
 	"""
 	layer(
 		"""
@@ -6205,7 +6019,7 @@ type PathFromNode {
 		name: String!
 	): PathFromNode!
 	"""
-	Return a view of PathFromNode containing all layers except the specified excluded layer; a layer name that does not exist is ignored.
+	Return a view of PathFromNode containing all layers except the specified excluded layers, errors if any of the layers do not exist.
 	"""
 	excludeLayer(
 		"""
@@ -6218,10 +6032,10 @@ type PathFromNode {
 	
 	A rolling window is a window that moves forward by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
 	e.g. "1 month and 1 day" will align at the start of the day.
-	Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
+	Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
 	the start of the first window and/or after the end of the last window (i.e. not included in any window).
 	"""
 	rolling(
@@ -6234,7 +6048,7 @@ type PathFromNode {
 		"""
 		step: WindowDuration,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set).
 		"""
 		alignmentUnit: AlignmentUnit
 	): PathFromNodeWindowSet!
@@ -6243,7 +6057,7 @@ type PathFromNode {
 	
 	An expanding window is a window that grows by step size at each iteration.
 	
-	`alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
+	alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
 	If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
 	e.g. "1 month and 1 day" will align at the start of the day.
 	"""
@@ -6253,7 +6067,7 @@ type PathFromNode {
 		"""
 		step: WindowDuration!,
 		"""
-		Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
+		Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`.
 		"""
 		alignmentUnit: AlignmentUnit
 	): PathFromNodeWindowSet!
@@ -6342,26 +6156,21 @@ type PathFromNode {
 		nodeTypes: [String!]!
 	): PathFromNode!
 	"""
-	Returns the earliest time that this PathFromNode is valid or null if the PathFromNode is valid for all times.
+	Returns the earliest time that this PathFromNode is valid or None if the PathFromNode is valid for all times.
 	"""
 	start: EventTime!
 	"""
-	Returns the latest time that this PathFromNode is valid or null if the PathFromNode is valid for all times.
+	Returns the latest time that this PathFromNode is valid or None if the PathFromNode is valid for all times.
 	"""
 	end: EventTime!
 	"""
-	Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+	Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
 	"""
 	windowSize: Int
 	"""
 	Check if a layer with the given name is present in this view.
 	"""
-	hasLayer(
-		"""
-		Layer name to look for.
-		"""
-		name: String!
-	): Boolean!
+	hasLayer(name: String!): Boolean!
 	"""
 	Returns a single history object combining the time entries of all nodes reachable from the source in this view.
 	"""
@@ -6410,6 +6219,7 @@ type PathFromNode {
 	"""
 	edgeHistoryCount: [Int!]!
 	"""
+	Number of neighbour nodes reachable from the source in this view.
 	The property keys this collection reports: the first member's registry
 	view — the graph's registered property keys for the entity kind — or an
 	empty list when there are no members. Mirrors the local collection
@@ -6422,15 +6232,12 @@ type PathFromNode {
 	collection `metadata.keys()`.
 	"""
 	metadataKeys: [String!]!
-	"""
-	Number of neighbour nodes reachable from the source in this view.
-	"""
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -6562,9 +6369,9 @@ type PathFromNodeWindowSet {
 	count: Int!
 	"""
 	Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-	`pageIndex` sets the number of pages to skip (defaults to 0).
+	The page_index sets the number of pages to skip (defaults to 0).
 	
-	For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+	For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
 	will be returned.
 	"""
 	page(
@@ -6821,32 +6628,20 @@ type Property {
 	dtype: PropertyType!
 }
 
-"""
-A property or metadata key and its value.
-"""
 input PropertyInput {
 	"""
-	The property key.
+	Key.
 	"""
 	key: String!
 	"""
-	The property value.
+	Value.
 	"""
 	value: Value!
 }
 
-"""
-A property value in its JSON form: a string, number, boolean, list or object.
-"""
 scalar PropertyOutput
 
-"""
-One property or metadata key: its name, type and the values seen for it.
-"""
 type PropertySchema {
-	"""
-	The property or metadata key.
-	"""
 	key: String!
 	"""
 	The type rendered as text — kept for existing consumers; prefer `dtype`.
@@ -6856,12 +6651,6 @@ type PropertySchema {
 	The structured property type.
 	"""
 	dtype: PropertyType!
-	"""
-	The distinct latest values of each entity for this key, of any type,
-	rendered as text and sorted. Empty when there are more than 20 distinct
-	values, or when the graph (nodes) or layer (edges) has more than 1000
-	entities.
-	"""
 	variants: [String!]!
 }
 
@@ -6915,12 +6704,11 @@ enum Qualifier {
 
 type QueryRoot {
 	"""
-	Returns a fixed greeting; useful as a connectivity check.
+	Hello world demo
 	"""
 	hello: String!
 	"""
-	Returns the graph at `path`. Null if the caller has no permission to read it;
-	fails with an error if no graph exists at `path`.
+	Returns a graph
 	"""
 	graph(
 		"""
@@ -6943,8 +6731,9 @@ type QueryRoot {
 		path: String!
 	): MetaGraph
 	"""
-	Returns a mutable handle to the graph at `path` for adding updates.
-	Requires write permission; fails if the graph does not exist.
+	Update graph query, has side effects to update graph state
+	
+	Returns:: GqlMutableGraph
 	"""
 	updateGraph(
 		"""
@@ -6953,27 +6742,27 @@ type QueryRoot {
 		path: String!
 	): MutableGraph!
 	"""
-	Returns every namespace under the root, searched recursively, that the
-	caller may see.
+	Returns all namespaces using recursive search
+	
+	Returns::  List of namespaces on root
 	"""
 	namespaces: CollectionOfNamespace!
 	"""
-	Returns the namespace at `path`. Fails with an error if it does not exist
-	or the caller may not see it.
+	Returns a specific namespace at a given path
+	
+	Returns:: Namespace or error if no namespace found
 	"""
-	namespace(
-		"""
-		Namespace path relative to the root namespace.
-		"""
-		path: String!
-	): Namespace!
+	namespace(path: String!): Namespace!
 	"""
-	Returns the root namespace.
+	Returns root namespace
+	
+	Returns::  Root namespace
 	"""
 	root: Namespace!
 	"""
-	Returns the graph at `path` as URL-safe base64 of its serialised archive
-	(the format `Graph.serialise()` writes and `sendGraph` accepts).
+	Encodes graph and returns as string.
+	
+	Returns:: Base64 url safe encoded string
 	"""
 	receiveGraph(
 		"""
@@ -6986,9 +6775,9 @@ type QueryRoot {
 	"""
 	version: String!
 	"""
-	Builds (or rebuilds) the vector index of the graph at `path`, embedding a
-	document for each node and edge. Returns true on success; fails with an
-	error otherwise.
+	Update graph query, has side effects to update graph state
+	
+	Returns:: GqlMutableGraph
 	"""
 	vectoriseGraph(
 		"""
@@ -7036,8 +6825,9 @@ type QueryRoot {
 		edges: Template
 	): Boolean!
 	"""
-	Returns the vectorised graph at `path` for similarity search. Null if the
-	graph has no vector index, or the caller's read access is filtered.
+	Create vectorised graph in the format used for queries
+	
+	Returns:: GqlVectorisedGraph
 	"""
 	vectorisedGraph(
 		"""
@@ -7338,16 +7128,13 @@ input Seeds @oneOf {
 	probability: Float
 }
 
-"""
-Which event time a `time` sort key uses.
-"""
 enum SortByTime {
 	"""
-	Sort by the time of the latest event.
+	Latest time
 	"""
 	LATEST
 	"""
-	Sort by the time of the earliest event.
+	Earliest time
 	"""
 	EARLIEST
 }
@@ -7410,35 +7197,16 @@ Follows protobuf's JSON mapping convention of spelling these out
 explicitly rather than silently coercing them to `null`.
 """
 enum SpecialFloat {
-	"""
-	Not a number.
-	"""
 	NAN
-	"""
-	Positive infinity.
-	"""
 	INFINITY
-	"""
-	Negative infinity.
-	"""
 	NEG_INFINITY
 }
 
-"""
-A graph being staged: loads add to a staged copy, applied together on `finish`.
-"""
 type StagedGraph {
-	"""
-	Version number of the staged graph.
-	"""
 	version: Int!
-	"""
-	Adds nodes from parquet data to the staged graph. Returns true on success;
-	after a failed load, every later load in this stage fails too.
-	"""
 	loadNodes(
 		"""
-		Path on the server to a parquet file or directory; must be under `parquet.allowed_paths`.
+		Path to the parquet directory.
 		"""
 		dataPath: String!,
 		"""
@@ -7450,11 +7218,11 @@ type StagedGraph {
 		"""
 		id: String!,
 		"""
-		A value to use as the node type for all nodes. Cannot be used in combination with `nodeTypeCol`.
+		A value to use as the node type for all nodes. Cannot be used in combination with node_type_col.
 		"""
 		nodeType: String,
 		"""
-		The node type column name. Cannot be used in combination with `nodeType`.
+		The node type column name in a dataframe. Cannot be used in combination with node_type.
 		"""
 		nodeTypeCol: String,
 		"""
@@ -7466,7 +7234,7 @@ type StagedGraph {
 		"""
 		metadata: [String!],
 		"""
-		A JSON object of `{"column_name": column_type}` to cast columns to.
+		A JSON-formatted dict of {'column_name': column_type} to cast columns to. Defaults to None.
 		"""
 		schema: String,
 		"""
@@ -7474,21 +7242,17 @@ type StagedGraph {
 		"""
 		eventId: String,
 		"""
-		A value to use as the layer for all nodes. Cannot be used in combination with `layerCol`.
+		A value to use as the layer for all nodes. Cannot be used in combination with layer_col.
 		"""
 		layer: String,
 		"""
-		The node layer column name. Cannot be used in combination with `layer`.
+		The node layer column name in a dataframe. Cannot be used in combination with layer.
 		"""
 		layerCol: String
 	): Boolean!
-	"""
-	Adds edges from parquet data to the staged graph. Returns true on success;
-	after a failed load, every later load in this stage fails too.
-	"""
 	loadEdges(
 		"""
-		Path on the server to a parquet file or directory; must be under `parquet.allowed_paths`.
+		Path to the parquet directory.
 		"""
 		dataPath: String!,
 		"""
@@ -7504,15 +7268,15 @@ type StagedGraph {
 		"""
 		dst: String!,
 		"""
-		List of edge property column names.
+		List of edge property column names. Defaults to None.
 		"""
 		properties: [String!],
 		"""
-		List of edge metadata column names.
+		List of edge metadata column names. Defaults to None.
 		"""
 		metadata: [String!],
 		"""
-		A JSON object of `{"column_name": column_type}` to cast columns to.
+		A JSON-formatted dict of {'column_name': column_type} to cast columns to. Defaults to None.
 		"""
 		schema: String,
 		"""
@@ -7520,18 +7284,17 @@ type StagedGraph {
 		"""
 		eventId: String,
 		"""
-		A value to use as the layer for all edges. Cannot be used in combination with `layerCol`.
+		A value to use as the layer for all edges. Cannot be used in combination with layer_col. Defaults to None.
 		"""
 		layer: String,
 		"""
-		The edge layer column name. Cannot be used in combination with `layer`.
+		The edge layer column name in a dataframe. Cannot be used in combination with layer. Defaults to None.
 		"""
 		layerCol: String
 	): Boolean!
 	"""
 	Promote the staged snapshot and reload the graph in the server cache.
-	Returns true on success. If any load in this stage failed, the stage is
-	discarded instead and this fails with an error.
+	If any load in this stage failed, the stage is discarded instead.
 	"""
 	finish: Boolean!
 }
@@ -7563,16 +7326,13 @@ enum StrOp {
 	FUZZY
 }
 
-"""
-Document template for vectorisation. Set exactly one of `enabled` or `custom`.
-"""
 input Template @oneOf {
 	"""
-	`true` uses the built-in template; `false` makes no documents for this entity kind.
+	The default template.
 	"""
 	enabled: Boolean
 	"""
-	A custom template in minijinja (Jinja2-style) syntax.
+	A custom template.
 	"""
 	custom: String
 }
@@ -7709,9 +7469,6 @@ type TemporalProperty {
 	count: Int!
 }
 
-"""
-A set of property values at one time.
-"""
 input TemporalPropertyInput {
 	"""
 	Time of the update — accepts the same forms as `TimeInput` (epoch
@@ -7719,7 +7476,7 @@ input TemporalPropertyInput {
 	"""
 	time: TimeInput!
 	"""
-	Property values set at `time`; omit for an update with no properties.
+	Properties.
 	"""
 	properties: [PropertyInput!]
 }
@@ -7730,9 +7487,10 @@ where the timestamp is either an Int or a DateTime formatted String, and eventId
 Valid string formats are RFC3339, RFC2822, %Y-%m-%d, %Y-%m-%dT%H:%M:%S%.3f, %Y-%m-%dT%H:%M:%S%,
 %Y-%m-%d %H:%M:%S%.3f and %Y-%m-%d %H:%M:%S%.
 
-On write paths (`addNode`, `addEdge`, `addProperties`, etc.) a bare timestamp
-lets the graph assign the event id; pass the object form `{timestamp, eventId}`
-to set the event id explicitly.
+Internally wraps `InputTime` so write paths (`addNode`, `addEdge`,
+`addProperties`, etc.) can preserve auto-increment of `event_id` when only
+a timestamp is given. Pass the object form `{timestamp, eventId}` to lock
+the event_id explicitly.
 """
 scalar TimeInput
 
@@ -7749,9 +7507,6 @@ A multipart file upload
 """
 scalar Upload
 
-"""
-A property value. Set exactly one variant.
-"""
 input Value @oneOf {
 	"""
 	8 bit unsigned integer.
@@ -7818,7 +7573,7 @@ input Value @oneOf {
 	"""
 	ndtime: String
 	"""
-	Decimal number with up to 38 significant digits and a scale of at most 38 (string representation, e.g. "3.14159" or "123e-5").
+	BigDecimal number (string representation, e.g. "3.14159" or "123e-5").
 	"""
 	decimal: String
 	"""
@@ -7832,7 +7587,7 @@ input Value @oneOf {
 	"""
 	A named claim, read straight from the caller's token and substituted before evaluation.
 	
-	Like `var` but sourced directly from a token claim rather than a binding, so no
+	Like [`Value::Var`] but sourced directly from a token claim rather than a binding, so no
 	spec is needed. Must be substituted before the filter reaches the engine; converting one to
 	a `Prop` is an error rather than a silent default.
 	"""
@@ -8027,9 +7782,6 @@ type VectorisedGraph {
 	): VectorSelection!
 }
 
-"""
-A time window that limits a vector search.
-"""
 input VectorisedGraphWindow {
 	"""
 	Inclusive lower bound of the search window.
@@ -8137,9 +7889,6 @@ input ViewOp @oneOf {
 	subgraphNodeTypes: [String!]
 }
 
-"""
-A time window from `start` (inclusive) to `end` (exclusive).
-"""
 input Window {
 	"""
 	Window start time.
@@ -8151,18 +7900,15 @@ input Window {
 	end: TimeInput!
 }
 
-"""
-A window or step size. Set exactly one of `duration` or `epoch`.
-"""
 input WindowDuration @oneOf {
 	"""
-	A calendar duration as text, e.g. `"1 day"` or `"2 hours and 30 minutes"`.
-	Valid units are year(s), month(s), week(s), day(s), hour(s), minute(s),
-	second(s) and millisecond(s).
+	Duration of window period.
+	
+	Choose from:
 	"""
 	duration: String
 	"""
-	A fixed number of milliseconds.
+	Time.
 	"""
 	epoch: Int
 }
