@@ -15,14 +15,9 @@ raphtory-api = { workspace = true }
 raphtory-vectors = { workspace = true, optional = true }
 rand = { workspace = true }
 rand_distr = { workspace = true }
-rayon = { workspace = true }
 tempfile = { workspace = true }
 tracing = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
-fake = { workspace = true }
-csv = { workspace = true }
-chrono = { workspace = true }
 tokio = { workspace = true }
 
 [[bench]]

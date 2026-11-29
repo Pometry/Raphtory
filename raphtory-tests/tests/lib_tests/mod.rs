@@ -25,7 +25,5 @@ mod graph_loader_karate_club;
 mod graphgen_erdos_renyi;
 mod graphgen_preferential_attachment;
 mod graphgen_random_attachment;
-mod io_csv_loader;
-mod io_json_loader;
 mod io_parquet_loaders;
 mod prop_value;
