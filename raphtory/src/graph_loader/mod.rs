@@ -1,7 +1,7 @@
 //! Module for loading graphs into raphtory from various sources, like csv, parquet, etc.
 //!
 //! Provides the `GraphLoader` trait and some default implementations for loading a graph.
-//! This base class is used to load in-built graphs such as the LOTR, reddit and StackOverflow.
+//! This base class is used to load in-built graphs such as LOTR and Zachary's karate club.
 //! It also provides a method to download a CSV file.
 //!
 //! # Examples
@@ -107,12 +107,8 @@ use std::{
 use tempfile::NamedTempFile;
 use zip::{read::ZipArchive, result::ZipResult};
 
-pub mod company_house;
 pub mod karate_club;
 pub mod lotr_graph;
-pub mod reddit_hyperlinks;
-pub mod stable_coins;
-pub mod sx_superuser_graph;
 
 pub fn fetch_file(
     name: &str,
