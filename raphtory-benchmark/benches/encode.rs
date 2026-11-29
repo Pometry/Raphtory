@@ -1,6 +1,5 @@
 use criterion::{criterion_group, criterion_main, Criterion};
-use raphtory_benchmark::common::run_encode_benchmark;
-use raphtory_benchmark::sx_superuser::sx_superuser_graph;
+use raphtory_benchmark::{common::run_encode_benchmark, sx_superuser::sx_superuser_graph};
 
 fn bench(c: &mut Criterion) {
     let graph = sx_superuser_graph();
