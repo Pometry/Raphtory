@@ -13,8 +13,8 @@
 #   docker-smoke-test.sh <image-ref> [container-args...]
 #
 #   <image-ref>       e.g. "pometry/raphtory:0.18.0" or "pometry/raphtory@sha256:…"
-#   [container-args]  passed to the container, e.g. "server" for the Rust image
-#                     (the Python image's entrypoint already includes it)
+#   [container-args]  passed to the container; both images start the server
+#                     when none are given
 #
 # Environment:
 #   HOST_PORT  Host port to bind (default 1736).
