@@ -29,11 +29,27 @@ import networkx as nx  # type: ignore
 import pyvis  # type: ignore
 from raphtory.iterables import *
 
-__all__ = ['VectorisedGraph', 'Document', 'Embedding', 'VectorSelection', 'OpenAIEmbeddings', 'VectorCache', 'EmbeddingServer', 'RunningEmbeddingServer', 'embedding_server']
-class VectorisedGraph(object): 
+__all__ = [
+    "VectorisedGraph",
+    "Document",
+    "Embedding",
+    "VectorSelection",
+    "OpenAIEmbeddings",
+    "VectorCache",
+    "EmbeddingServer",
+    "RunningEmbeddingServer",
+    "embedding_server",
+]
+
+class VectorisedGraph(object):
     """VectorisedGraph object that contains embedded documents that correspond to graph entities."""
 
-    def edges_by_similarity(self, query: str | list[float], limit: int, window: Optional[Tuple[TimeInput, TimeInput]] = None) -> VectorSelection:
+    def edges_by_similarity(
+        self,
+        query: str | list[float],
+        limit: int,
+        window: Optional[Tuple[TimeInput, TimeInput]] = None,
+    ) -> VectorSelection:
         """
         Perform a similarity search between each edge's associated document and a specified `query`. Returns a number of edges up to a specified `limit` ranked by cosine distance, closest first.
 
@@ -54,7 +70,12 @@ class VectorisedGraph(object):
             VectorSelection:
         """
 
-    def entities_by_similarity(self, query: str | list[float], limit: int, window: Optional[Tuple[TimeInput, TimeInput]] = None) -> VectorSelection:
+    def entities_by_similarity(
+        self,
+        query: str | list[float],
+        limit: int,
+        window: Optional[Tuple[TimeInput, TimeInput]] = None,
+    ) -> VectorSelection:
         """
         Perform a similarity search between each entity's associated document and a specified `query`. Returns a number of entities up to a specified `limit` ranked by cosine distance, closest first.
 
@@ -67,7 +88,12 @@ class VectorisedGraph(object):
           VectorSelection: The vector selection resulting from the search.
         """
 
-    def nodes_by_similarity(self, query: str | list[float], limit: int, window: Optional[Tuple[TimeInput, TimeInput]] = None) -> VectorSelection:
+    def nodes_by_similarity(
+        self,
+        query: str | list[float],
+        limit: int,
+        window: Optional[Tuple[TimeInput, TimeInput]] = None,
+    ) -> VectorSelection:
         """
         Perform a similarity search between each node's associated document and a specified `query`. Returns a number of nodes up to a specified `limit` ranked by cosine distance, closest first.
 
@@ -88,7 +114,7 @@ class VectorisedGraph(object):
             None:
         """
 
-class Document(object): 
+class Document(object):
     """A document corresponding to a graph entity. Used to generate embeddings."""
 
     def __repr__(self):
@@ -121,7 +147,7 @@ class Document(object):
             Optional[Any]:
         """
 
-class Embedding(object): 
+class Embedding(object):
     """The embedding vector of a Document."""
 
     def __repr__(self):
@@ -135,7 +161,7 @@ class Embedding(object):
             Any: an `arro3.core.Array`, which `pyarrow.array()` accepts.
         """
 
-class VectorSelection(object): 
+class VectorSelection(object):
     """
     A selection of documents from a VectorisedGraph, returned by the similarity searches and grown
     with the expand methods.
@@ -186,7 +212,9 @@ class VectorSelection(object):
             list[Edge]: List of edges in the current selection.
         """
 
-    def expand(self, hops: int, window: Optional[Tuple[TimeInput, TimeInput]] = None) -> None:
+    def expand(
+        self, hops: int, window: Optional[Tuple[TimeInput, TimeInput]] = None
+    ) -> None:
         """
         Add all the documents a specified number of `hops` away from the selection.
 
@@ -203,7 +231,12 @@ class VectorSelection(object):
             None:
         """
 
-    def expand_edges_by_similarity(self, query: str | list[float], limit: int, window: Optional[Tuple[TimeInput, TimeInput]] = None) -> None:
+    def expand_edges_by_similarity(
+        self,
+        query: str | list[float],
+        limit: int,
+        window: Optional[Tuple[TimeInput, TimeInput]] = None,
+    ) -> None:
         """
         Add to the selection the `limit` adjacent edges closest to `query`
 
@@ -218,7 +251,12 @@ class VectorSelection(object):
             None:
         """
 
-    def expand_entities_by_similarity(self, query: str | list[float], limit: int, window: Optional[Tuple[TimeInput, TimeInput]] = None) -> None:
+    def expand_entities_by_similarity(
+        self,
+        query: str | list[float],
+        limit: int,
+        window: Optional[Tuple[TimeInput, TimeInput]] = None,
+    ) -> None:
         """
         Add to the selection the `limit` adjacent entities closest to `query`
 
@@ -240,7 +278,12 @@ class VectorSelection(object):
             None:
         """
 
-    def expand_nodes_by_similarity(self, query: str | list[float], limit: int, window: Optional[Tuple[TimeInput, TimeInput]] = None) -> None:
+    def expand_nodes_by_similarity(
+        self,
+        query: str | list[float],
+        limit: int,
+        window: Optional[Tuple[TimeInput, TimeInput]] = None,
+    ) -> None:
         """
         Add to the selection the `limit` adjacent nodes closest to `query`
 
@@ -279,7 +322,7 @@ class VectorSelection(object):
             list[Node]: List of nodes in the current selection.
         """
 
-class OpenAIEmbeddings(object): 
+class OpenAIEmbeddings(object):
     """
     OpenAI-compatible embedding configuration. Pass an instance of this to
     `VectorCache(...)` to drive `vectorise(...)`.
@@ -292,10 +335,17 @@ class OpenAIEmbeddings(object):
         project_id (str, optional): OpenAI project id. If None, no project id is sent. Defaults to None.
     """
 
-    def __new__(cls, model: str = 'text-embedding-3-small', api_base: Optional[str] = None, api_key_env: Optional[str] = None, org_id: Optional[str] = None, project_id: Optional[str] = None) -> OpenAIEmbeddings:
+    def __new__(
+        cls,
+        model: str = "text-embedding-3-small",
+        api_base: Optional[str] = None,
+        api_key_env: Optional[str] = None,
+        org_id: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> OpenAIEmbeddings:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-class VectorCache(object): 
+class VectorCache(object):
     """
     Cache wrapping an embedding model. Pass to `Graph.vectorise(model=...)`
     or other vectorisation entry points.
@@ -309,10 +359,12 @@ class VectorCache(object):
         cache (str, optional): Path to persist the embedding cache on disk. Defaults to None.
     """
 
-    def __new__(cls, v_cache: OpenAIEmbeddings, cache: Optional[str] = None) -> VectorCache:
+    def __new__(
+        cls, v_cache: OpenAIEmbeddings, cache: Optional[str] = None
+    ) -> VectorCache:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-class EmbeddingServer(object): 
+class EmbeddingServer(object):
     """A Python callable wrapped by `embedding_server()`, ready to be served with `start()` or `run()`."""
 
     def run(self, port: int, host: Optional[str] = None) -> None:
@@ -339,15 +391,11 @@ class EmbeddingServer(object):
             RunningEmbeddingServer: handle to stop the server.
         """
 
-class RunningEmbeddingServer(object): 
+class RunningEmbeddingServer(object):
     """An EmbeddingServer running in the background, returned by `start()`; `stop()` ends it."""
 
-    def __enter__(self):
-        ...
-
-    def __exit__(self, _exc_type, _exc_val, _exc_tb):
-        ...
-
+    def __enter__(self): ...
+    def __exit__(self, _exc_type, _exc_val, _exc_tb): ...
     def stop(self) -> None:
         """
         Stop the running embedding server.

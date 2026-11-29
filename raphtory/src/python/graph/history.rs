@@ -1270,7 +1270,8 @@ impl NestedHistoryEventIdIterable {
 
 py_iterable_base!(
     /// A lazy iterable of Intervals objects, one per entity.
-    IntervalsIterable, Intervals<Arc<dyn InternalHistoryOps>>
+    IntervalsIterable,
+    Intervals<Arc<dyn InternalHistoryOps>>
 );
 py_iterable_base_methods!(IntervalsIterable, PyGenericIterator);
 

@@ -29,8 +29,74 @@ from decimal import Decimal
 import networkx as nx  # type: ignore
 import pyvis  # type: ignore
 
-__all__ = ['NestedUtcDateTimeIterable', 'NestedGIDIterable', 'GIDIterable', 'StringIterable', 'OptionArcStringIterable', 'UsizeIterable', 'OptionI64Iterable', 'NestedOptionArcStringIterable', 'NestedStringIterable', 'NestedOptionI64Iterable', 'NestedI64VecIterable', 'NestedUsizeIterable', 'BoolIterable', 'ArcStringIterable', 'NestedVecUtcDateTimeIterable', 'OptionVecUtcDateTimeIterable', 'GIDGIDIterable', 'NestedGIDGIDIterable', 'NestedBoolIterable', 'U64Iterable', 'OptionUtcDateTimeIterable', 'ArcStringVecIterable', 'NestedArcStringVecIterable', 'NestedEventTimeIterable', 'NestedArcStringIterable', 'NestedOptionEventTimeIterable', 'NestedHistoryIterable', 'EventTimeIterable', 'OptionEventTimeIterable', 'HistoryIterable', 'HistoryTimestampIterable', 'IntervalsIterable', 'HistoryEventIdIterable', 'HistoryDateTimeIterable', 'OptionUsizeIterable', 'ResultOptionUtcDateTimeIterable', 'I64Iterable', 'ResultUtcDateTimeIterable', 'NestedHistoryTimestampIterable', 'NestedIntervalsIterable', 'NestedHistoryEventIdIterable', 'NestedHistoryDateTimeIterable', 'NestedOptionUsizeIterable', 'NestedResultOptionUtcDateTimeIterable', 'NestedI64Iterable', 'NestedResultUtcDateTimeIterable', 'MetadataListList', 'PyNestedPropsIterable', 'PyPropValueListList', 'PyTemporalPropsList', 'PyTemporalPropsListList', 'PyPropHistValueList', 'PyPropHistValueListList', 'PyTemporalPropList', 'PyTemporalPropListList', 'PyPropHistItemsList', 'PyPropHistItemsListList', 'PropIterable', 'Float64Iterable', 'OptionGIDIterable', 'OptionGIDGIDIterable', 'OptionOptionI64Iterable', 'OptionOptionUsizeIterable', 'OptionOptionEventTimeIterable']
-class NestedUtcDateTimeIterable(object): 
+__all__ = [
+    "NestedUtcDateTimeIterable",
+    "NestedGIDIterable",
+    "GIDIterable",
+    "StringIterable",
+    "OptionArcStringIterable",
+    "UsizeIterable",
+    "OptionI64Iterable",
+    "NestedOptionArcStringIterable",
+    "NestedStringIterable",
+    "NestedOptionI64Iterable",
+    "NestedI64VecIterable",
+    "NestedUsizeIterable",
+    "BoolIterable",
+    "ArcStringIterable",
+    "NestedVecUtcDateTimeIterable",
+    "OptionVecUtcDateTimeIterable",
+    "GIDGIDIterable",
+    "NestedGIDGIDIterable",
+    "NestedBoolIterable",
+    "U64Iterable",
+    "OptionUtcDateTimeIterable",
+    "ArcStringVecIterable",
+    "NestedArcStringVecIterable",
+    "NestedEventTimeIterable",
+    "NestedArcStringIterable",
+    "NestedOptionEventTimeIterable",
+    "NestedHistoryIterable",
+    "EventTimeIterable",
+    "OptionEventTimeIterable",
+    "HistoryIterable",
+    "HistoryTimestampIterable",
+    "IntervalsIterable",
+    "HistoryEventIdIterable",
+    "HistoryDateTimeIterable",
+    "OptionUsizeIterable",
+    "ResultOptionUtcDateTimeIterable",
+    "I64Iterable",
+    "ResultUtcDateTimeIterable",
+    "NestedHistoryTimestampIterable",
+    "NestedIntervalsIterable",
+    "NestedHistoryEventIdIterable",
+    "NestedHistoryDateTimeIterable",
+    "NestedOptionUsizeIterable",
+    "NestedResultOptionUtcDateTimeIterable",
+    "NestedI64Iterable",
+    "NestedResultUtcDateTimeIterable",
+    "MetadataListList",
+    "PyNestedPropsIterable",
+    "PyPropValueListList",
+    "PyTemporalPropsList",
+    "PyTemporalPropsListList",
+    "PyPropHistValueList",
+    "PyPropHistValueListList",
+    "PyTemporalPropList",
+    "PyTemporalPropListList",
+    "PyPropHistItemsList",
+    "PyPropHistItemsListList",
+    "PropIterable",
+    "Float64Iterable",
+    "OptionGIDIterable",
+    "OptionGIDGIDIterable",
+    "OptionOptionI64Iterable",
+    "OptionOptionUsizeIterable",
+    "OptionOptionEventTimeIterable",
+]
+
+class NestedUtcDateTimeIterable(object):
     """A lazy nested iterable of optional UTC datetimes, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -68,7 +134,7 @@ class NestedUtcDateTimeIterable(object):
             list[list[Optional[datetime]]]: One inner list per outer element.
         """
 
-class NestedGIDIterable(object): 
+class NestedGIDIterable(object):
     """A lazy nested iterable of node ids, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -122,7 +188,7 @@ class NestedGIDIterable(object):
             OptionGIDIterable: The minimum of each row.
         """
 
-class GIDIterable(object): 
+class GIDIterable(object):
     """A lazy iterable of node ids."""
 
     def __eq__(self, value):
@@ -176,7 +242,7 @@ class GIDIterable(object):
             Optional[GID]: The minimum value.
         """
 
-class StringIterable(object): 
+class StringIterable(object):
     """A lazy iterable of strings."""
 
     def __eq__(self, value):
@@ -214,7 +280,7 @@ class StringIterable(object):
             list[str]: The values.
         """
 
-class OptionArcStringIterable(object): 
+class OptionArcStringIterable(object):
     """A lazy iterable of optional strings."""
 
     def __eq__(self, value):
@@ -252,7 +318,7 @@ class OptionArcStringIterable(object):
             list[Optional[str]]: The values.
         """
 
-class UsizeIterable(object): 
+class UsizeIterable(object):
     """A lazy iterable of non-negative integers, such as counts and event ids."""
 
     def __eq__(self, value):
@@ -322,7 +388,7 @@ class UsizeIterable(object):
             int: The sum, or 0 if the iterable is empty.
         """
 
-class OptionI64Iterable(object): 
+class OptionI64Iterable(object):
     """A lazy iterable of optional integers."""
 
     def __eq__(self, value):
@@ -376,7 +442,7 @@ class OptionI64Iterable(object):
             Optional[int]: The minimum value.
         """
 
-class NestedOptionArcStringIterable(object): 
+class NestedOptionArcStringIterable(object):
     """A lazy nested iterable of optional strings, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -414,7 +480,7 @@ class NestedOptionArcStringIterable(object):
             list[list[Optional[str]]]: One inner list per outer element.
         """
 
-class NestedStringIterable(object): 
+class NestedStringIterable(object):
     """A lazy nested iterable of strings, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -452,7 +518,7 @@ class NestedStringIterable(object):
             list[list[str]]: One inner list per outer element.
         """
 
-class NestedOptionI64Iterable(object): 
+class NestedOptionI64Iterable(object):
     """A lazy nested iterable of optional integers, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -506,7 +572,7 @@ class NestedOptionI64Iterable(object):
             OptionOptionI64Iterable: The minimum of each row.
         """
 
-class NestedI64VecIterable(object): 
+class NestedI64VecIterable(object):
     """A lazy nested iterable of lists of integers, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -544,7 +610,7 @@ class NestedI64VecIterable(object):
             list[list[list[int]]]: One inner list per outer element.
         """
 
-class NestedUsizeIterable(object): 
+class NestedUsizeIterable(object):
     """A lazy nested iterable of non-negative integers, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -614,7 +680,7 @@ class NestedUsizeIterable(object):
             UsizeIterable: The sum of each row.
         """
 
-class BoolIterable(object): 
+class BoolIterable(object):
     """A lazy iterable of booleans."""
 
     def __eq__(self, value):
@@ -652,7 +718,7 @@ class BoolIterable(object):
             list[bool]: The values.
         """
 
-class ArcStringIterable(object): 
+class ArcStringIterable(object):
     """A lazy iterable of strings."""
 
     def __iter__(self):
@@ -672,7 +738,7 @@ class ArcStringIterable(object):
             list[str]: The values.
         """
 
-class NestedVecUtcDateTimeIterable(object): 
+class NestedVecUtcDateTimeIterable(object):
     """A lazy nested iterable of optional lists of UTC datetimes, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -710,7 +776,7 @@ class NestedVecUtcDateTimeIterable(object):
             list[list[Optional[list[datetime]]]]: One inner list per outer element.
         """
 
-class OptionVecUtcDateTimeIterable(object): 
+class OptionVecUtcDateTimeIterable(object):
     """A lazy iterable of optional lists of UTC datetimes."""
 
     def __eq__(self, value):
@@ -748,7 +814,7 @@ class OptionVecUtcDateTimeIterable(object):
             list[Optional[list[datetime]]]: The values.
         """
 
-class GIDGIDIterable(object): 
+class GIDGIDIterable(object):
     """A lazy iterable of (source id, destination id) pairs."""
 
     def __eq__(self, value):
@@ -802,7 +868,7 @@ class GIDGIDIterable(object):
             Optional[Tuple[GID, GID]]: The minimum value.
         """
 
-class NestedGIDGIDIterable(object): 
+class NestedGIDGIDIterable(object):
     """A lazy nested iterable of (source id, destination id) pairs, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -856,7 +922,7 @@ class NestedGIDGIDIterable(object):
             OptionGIDGIDIterable: The minimum of each row.
         """
 
-class NestedBoolIterable(object): 
+class NestedBoolIterable(object):
     """A lazy nested iterable of booleans, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -894,7 +960,7 @@ class NestedBoolIterable(object):
             list[list[bool]]: One inner list per outer element.
         """
 
-class U64Iterable(object): 
+class U64Iterable(object):
     """A lazy iterable of unsigned integers."""
 
     def __eq__(self, value):
@@ -964,7 +1030,7 @@ class U64Iterable(object):
             int: The sum, or 0 if the iterable is empty.
         """
 
-class OptionUtcDateTimeIterable(object): 
+class OptionUtcDateTimeIterable(object):
     """A lazy iterable of optional UTC datetimes."""
 
     def __eq__(self, value):
@@ -1002,7 +1068,7 @@ class OptionUtcDateTimeIterable(object):
             list[Optional[datetime]]: The values.
         """
 
-class ArcStringVecIterable(object): 
+class ArcStringVecIterable(object):
     """A lazy iterable of lists of strings."""
 
     def __eq__(self, value):
@@ -1040,7 +1106,7 @@ class ArcStringVecIterable(object):
             list[list[str]]: The values.
         """
 
-class NestedArcStringVecIterable(object): 
+class NestedArcStringVecIterable(object):
     """A lazy nested iterable of lists of strings, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -1078,7 +1144,7 @@ class NestedArcStringVecIterable(object):
             list[list[list[str]]]: One inner list per outer element.
         """
 
-class NestedEventTimeIterable(object): 
+class NestedEventTimeIterable(object):
     """A lazy nested iterable of event times, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -1160,7 +1226,7 @@ class NestedEventTimeIterable(object):
             NestedI64Iterable: Nested iterable of millisecond timestamps since the Unix epoch for each EventTime.
         """
 
-class NestedArcStringIterable(object): 
+class NestedArcStringIterable(object):
     """A lazy nested iterable of strings, one inner iterable per outer element."""
 
     def __iter__(self):
@@ -1180,7 +1246,7 @@ class NestedArcStringIterable(object):
             list[list[str]]: One inner list per outer element.
         """
 
-class NestedOptionEventTimeIterable(object): 
+class NestedOptionEventTimeIterable(object):
     """A lazy nested iterable of optional event times, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -1262,7 +1328,7 @@ class NestedOptionEventTimeIterable(object):
             NestedOptionI64Iterable: Nested iterable of millisecond timestamps since the Unix epoch for each EventTime, if available.
         """
 
-class NestedHistoryIterable(object): 
+class NestedHistoryIterable(object):
     """A lazy nested iterable of History objects, one inner iterable per outer element."""
 
     def __iter__(self):
@@ -1326,7 +1392,7 @@ class NestedHistoryIterable(object):
             NestedHistoryTimestampIterable: Iterable of iterables of HistoryTimestamp objects.
         """
 
-class EventTimeIterable(object): 
+class EventTimeIterable(object):
     """A lazy iterable of event times."""
 
     def __eq__(self, value):
@@ -1408,7 +1474,7 @@ class EventTimeIterable(object):
             I64Iterable: Iterable of millisecond timestamps since the Unix epoch for each EventTime.
         """
 
-class OptionEventTimeIterable(object): 
+class OptionEventTimeIterable(object):
     """A lazy iterable of optional event times."""
 
     def __eq__(self, value):
@@ -1490,7 +1556,7 @@ class OptionEventTimeIterable(object):
             OptionI64Iterable: Iterable of millisecond timestamps since the Unix epoch for each EventTime, if available.
         """
 
-class HistoryIterable(object): 
+class HistoryIterable(object):
     """A lazy iterable of History objects, one per entity."""
 
     def __iter__(self):
@@ -1554,7 +1620,7 @@ class HistoryIterable(object):
             HistoryTimestampIterable: Iterable of HistoryTimestamp objects, one for each item.
         """
 
-class HistoryTimestampIterable(object): 
+class HistoryTimestampIterable(object):
     """A lazy iterable of HistoryTimestamp objects, one per entity."""
 
     def __iter__(self):
@@ -1574,7 +1640,7 @@ class HistoryTimestampIterable(object):
             list[NDArray[np.int64]]: NumPy NDArray of timestamps in milliseconds per history.
         """
 
-class IntervalsIterable(object): 
+class IntervalsIterable(object):
     """A lazy iterable of Intervals objects, one per entity."""
 
     def __iter__(self):
@@ -1594,7 +1660,7 @@ class IntervalsIterable(object):
             list[NDArray[np.int64]]: NumPy NDArray of intervals per history.
         """
 
-class HistoryEventIdIterable(object): 
+class HistoryEventIdIterable(object):
     """A lazy iterable of HistoryEventId objects, one per entity."""
 
     def __iter__(self):
@@ -1614,7 +1680,7 @@ class HistoryEventIdIterable(object):
             list[NDArray[np.uintp]]: NumPy NDArray of event ids per history.
         """
 
-class HistoryDateTimeIterable(object): 
+class HistoryDateTimeIterable(object):
     """A lazy iterable of HistoryDateTime objects, one per entity."""
 
     def __iter__(self):
@@ -1637,7 +1703,7 @@ class HistoryDateTimeIterable(object):
             RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
-class OptionUsizeIterable(object): 
+class OptionUsizeIterable(object):
     """A lazy iterable of optional non-negative integers."""
 
     def __eq__(self, value):
@@ -1691,8 +1757,7 @@ class OptionUsizeIterable(object):
             Optional[int]: The minimum value.
         """
 
-class ResultOptionUtcDateTimeIterable(object): 
-
+class ResultOptionUtcDateTimeIterable(object):
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1713,7 +1778,7 @@ class ResultOptionUtcDateTimeIterable(object):
             RuntimeError: if an element is a timestamp outside the range `datetime` supports.
         """
 
-class I64Iterable(object): 
+class I64Iterable(object):
     """A lazy iterable of integers."""
 
     def __eq__(self, value):
@@ -1783,8 +1848,7 @@ class I64Iterable(object):
             int: The sum, or 0 if the iterable is empty.
         """
 
-class ResultUtcDateTimeIterable(object): 
-
+class ResultUtcDateTimeIterable(object):
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1805,7 +1869,7 @@ class ResultUtcDateTimeIterable(object):
             RuntimeError: if an element is a timestamp outside the range `datetime` supports.
         """
 
-class NestedHistoryTimestampIterable(object): 
+class NestedHistoryTimestampIterable(object):
     """A lazy nested iterable of HistoryTimestamp objects, one inner iterable per outer element."""
 
     def __iter__(self):
@@ -1841,7 +1905,7 @@ class NestedHistoryTimestampIterable(object):
             list[int]: List of timestamps in milliseconds.
         """
 
-class NestedIntervalsIterable(object): 
+class NestedIntervalsIterable(object):
     """A lazy nested iterable of Intervals objects, one inner iterable per outer element."""
 
     def __iter__(self):
@@ -1877,7 +1941,7 @@ class NestedIntervalsIterable(object):
             list[int]: List of intervals.
         """
 
-class NestedHistoryEventIdIterable(object): 
+class NestedHistoryEventIdIterable(object):
     """A lazy nested iterable of HistoryEventId objects, one inner iterable per outer element."""
 
     def __iter__(self):
@@ -1913,7 +1977,7 @@ class NestedHistoryEventIdIterable(object):
             list[int]: List of event ids.
         """
 
-class NestedHistoryDateTimeIterable(object): 
+class NestedHistoryDateTimeIterable(object):
     """A lazy nested iterable of HistoryDateTime objects, one inner iterable per outer element."""
 
     def __iter__(self):
@@ -1947,7 +2011,7 @@ class NestedHistoryDateTimeIterable(object):
             RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
-class NestedOptionUsizeIterable(object): 
+class NestedOptionUsizeIterable(object):
     """A lazy nested iterable of optional non-negative integers, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -2001,8 +2065,7 @@ class NestedOptionUsizeIterable(object):
             OptionOptionUsizeIterable: The minimum of each row.
         """
 
-class NestedResultOptionUtcDateTimeIterable(object): 
-
+class NestedResultOptionUtcDateTimeIterable(object):
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -2023,7 +2086,7 @@ class NestedResultOptionUtcDateTimeIterable(object):
             RuntimeError: if an element is a timestamp outside the range `datetime` supports.
         """
 
-class NestedI64Iterable(object): 
+class NestedI64Iterable(object):
     """A lazy nested iterable of integers, one inner iterable per outer element."""
 
     def __eq__(self, value):
@@ -2093,8 +2156,7 @@ class NestedI64Iterable(object):
             I64Iterable: The sum of each row.
         """
 
-class NestedResultUtcDateTimeIterable(object): 
-
+class NestedResultUtcDateTimeIterable(object):
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -2115,8 +2177,7 @@ class NestedResultUtcDateTimeIterable(object):
             RuntimeError: if an element is a timestamp outside the range `datetime` supports.
         """
 
-class MetadataListList(object): 
-
+class MetadataListList(object):
     def __contains__(self, key):
         """Return bool(key in self)."""
 
@@ -2187,7 +2248,7 @@ class MetadataListList(object):
             list[PyPropValueListList]:
         """
 
-class PyNestedPropsIterable(object): 
+class PyNestedPropsIterable(object):
     """The properties of a nested collection of nodes or edges, one inner list per outer element."""
 
     def __contains__(self, key):
@@ -2269,7 +2330,7 @@ class PyNestedPropsIterable(object):
             list[PyPropValueListList]: one nested list of values per property key.
         """
 
-class PyPropValueListList(object): 
+class PyPropValueListList(object):
     """A lazy nested list of property values, one inner list per outer element (None where the entity does not have the property)."""
 
     def __eq__(self, value):
@@ -2379,7 +2440,7 @@ class PyPropValueListList(object):
             PyPropValueList: The sum per row, or None where a row has no values or they cannot be added.
         """
 
-class PyTemporalPropsList(object): 
+class PyTemporalPropsList(object):
     """A lazy list of temporal property views, one per entity."""
 
     def __contains__(self, key):
@@ -2460,7 +2521,7 @@ class PyTemporalPropsList(object):
             list[PyTemporalPropList]:
         """
 
-class PyTemporalPropsListList(object): 
+class PyTemporalPropsListList(object):
     """A lazy nested list of temporal property views, one inner list per outer element."""
 
     def __contains__(self, key):
@@ -2541,7 +2602,7 @@ class PyTemporalPropsListList(object):
             list[PyTemporalPropListList]:
         """
 
-class PyPropHistValueList(object): 
+class PyPropHistValueList(object):
     """A lazy list of property histories, one list of values per entity."""
 
     def __eq__(self, value):
@@ -2643,7 +2704,7 @@ class PyPropHistValueList(object):
             PyPropValueList: The sum per row, or None where a row is empty or its values cannot be added.
         """
 
-class PyPropHistValueListList(object): 
+class PyPropHistValueListList(object):
     """A lazy nested list of property histories, one inner list per outer element."""
 
     def __eq__(self, value):
@@ -2737,7 +2798,7 @@ class PyPropHistValueListList(object):
             PyPropValueListList: The sum per row, or None where a row is empty or its values cannot be added.
         """
 
-class PyTemporalPropList(object): 
+class PyTemporalPropList(object):
     """A lazy list of one temporal property, one entry per entity (None where the entity does not have it)."""
 
     def __eq__(self, value):
@@ -2819,7 +2880,7 @@ class PyTemporalPropList(object):
             PyPropHistValueList:
         """
 
-class PyTemporalPropListList(object): 
+class PyTemporalPropListList(object):
     """A lazy nested list of one temporal property, one inner list per outer element (None where the entity does not have it)."""
 
     def __eq__(self, value):
@@ -2909,7 +2970,7 @@ class PyTemporalPropListList(object):
             PyPropHistValueListList:
         """
 
-class PyPropHistItemsList(object): 
+class PyPropHistItemsList(object):
     """A lazy list of property histories, one list of (time, value) pairs per entity."""
 
     def __eq__(self, value):
@@ -2947,7 +3008,7 @@ class PyPropHistItemsList(object):
             list[list[Tuple[EventTime, PropValue]]]: The values.
         """
 
-class PyPropHistItemsListList(object): 
+class PyPropHistItemsListList(object):
     """A lazy nested list of property histories as (time, value) pairs, one inner list per outer element."""
 
     def __eq__(self, value):
@@ -2985,7 +3046,7 @@ class PyPropHistItemsListList(object):
             list[list[list[Tuple[EventTime, PropValue]]]]: One inner list per outer element.
         """
 
-class PropIterable(object): 
+class PropIterable(object):
     """A lazy iterable of property values."""
 
     def __eq__(self, value):
@@ -3079,7 +3140,7 @@ class PropIterable(object):
             Optional[PropValue]: The sum, or None if empty or the values cannot be added.
         """
 
-class Float64Iterable(object): 
+class Float64Iterable(object):
     """A lazy iterable of floats."""
 
     def __eq__(self, value):
@@ -3149,7 +3210,7 @@ class Float64Iterable(object):
             float: The sum, or 0 if the iterable is empty.
         """
 
-class OptionGIDIterable(object): 
+class OptionGIDIterable(object):
     """A lazy iterable of optional node ids."""
 
     def __eq__(self, value):
@@ -3187,7 +3248,7 @@ class OptionGIDIterable(object):
             list[Optional[GID]]: The values.
         """
 
-class OptionGIDGIDIterable(object): 
+class OptionGIDGIDIterable(object):
     """A lazy iterable of optional (source id, destination id) pairs."""
 
     def __eq__(self, value):
@@ -3225,7 +3286,7 @@ class OptionGIDGIDIterable(object):
             list[Optional[Tuple[GID, GID]]]: The values.
         """
 
-class OptionOptionI64Iterable(object): 
+class OptionOptionI64Iterable(object):
     """A lazy iterable of optional integers, as returned by the per-row min and max of a nested iterable."""
 
     def __eq__(self, value):
@@ -3279,7 +3340,7 @@ class OptionOptionI64Iterable(object):
             Optional[int]: The minimum value.
         """
 
-class OptionOptionUsizeIterable(object): 
+class OptionOptionUsizeIterable(object):
     """A lazy iterable of optional non-negative integers, as returned by the per-row min and max of a nested iterable."""
 
     def __eq__(self, value):
@@ -3333,7 +3394,7 @@ class OptionOptionUsizeIterable(object):
             Optional[int]: The minimum value.
         """
 
-class OptionOptionEventTimeIterable(object): 
+class OptionOptionEventTimeIterable(object):
     """A lazy iterable of optional event times, as returned by the per-row min and max of a nested iterable."""
 
     def __eq__(self, value):
