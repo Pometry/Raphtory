@@ -1223,7 +1223,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     ///
     /// # Arguments
     /// - `graph`: the graph view
-    /// - `values`: the unfiltered values (i.e., `values.len() == graph.unfiltered_num_nodes()`). This method handles the filtering.
+    /// - `values`: one value per node of `graph`, in the order `graph.nodes()` yields them. The length is not checked.
     pub fn new_from_eval<V: NodeStateValue>(
         graph: G,
         values: Vec<V>,
@@ -1236,7 +1236,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     ///
     /// # Arguments
     /// - `graph`: the graph view
-    /// - `values`: the unfiltered values (i.e., `values.len() == graph.unfiltered_num_nodes()`). This method handles the filtering.
+    /// - `values`: one value per node of `graph`, in the order `graph.nodes()` yields them. The length is not checked.
     /// - `map`: Closure mapping input to output values
     pub fn new_from_eval_mapped<R: Clone, V: NodeStateValue>(
         graph: G,

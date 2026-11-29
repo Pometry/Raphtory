@@ -184,6 +184,8 @@ impl<'a, 'py: 'a> IntoPyObject<'py> for &'a Prop {
     }
 }
 
+/// A typed property value, built with the static constructors such as `Prop.u8()` or `Prop.decimal()`
+/// to fix the stored type instead of inferring it from the Python value.
 #[pyclass(name = "Prop", module = "raphtory", eq)]
 #[derive(PartialEq)]
 pub struct PyProp(pub Prop);
@@ -340,12 +342,13 @@ impl PyProp {
         Ok(PyProp(Prop::Map(Arc::new(map))))
     }
 
-    /// Construct a `Prop` holding a timezone-aware datetime (stored as UTC).
-    /// Naive datetimes are accepted and interpreted as UTC, matching the
-    /// convention used elsewhere in Raphtory's time inputs.
+    /// Construct a `Prop` holding a timezone-aware UTC datetime.
+    ///
+    /// Accepts a datetime whose tzinfo is `datetime.timezone.utc`, or a naive datetime,
+    /// which is treated as UTC. Any other tzinfo raises `TypeError`.
     ///
     /// Arguments:
-    ///     value (datetime): a datetime. Naive datetimes are treated as UTC.
+    ///     value (datetime): a UTC or naive datetime.
     ///
     /// Returns:
     ///     Prop:
@@ -364,8 +367,10 @@ impl PyProp {
 
     /// Construct a `Prop` holding a naive (timezone-unaware) datetime.
     ///
+    /// A datetime with a tzinfo raises `TypeError`.
+    ///
     /// Arguments:
-    ///     value (datetime): the value to wrap (any tz info is dropped).
+    ///     value (datetime): a naive datetime.
     ///
     /// Returns:
     ///     Prop:
@@ -374,7 +379,7 @@ impl PyProp {
         PyProp(Prop::NDTime(value))
     }
 
-    /// Construct a `Prop` holding an arbitrary-precision decimal.
+    /// Construct a `Prop` holding a decimal of up to 38 significant digits, with a scale of at most 38.
     ///
     /// Arguments:
     ///     value (Decimal | str | int | float): the value to wrap. Strings must
@@ -626,8 +631,8 @@ impl PyPropType {
         PropType::DTime
     }
 
-    /// Arbitrary-precision decimal type with a fixed scale (number of digits
-    /// after the decimal point).
+    /// Decimal type of up to 38 significant digits with a fixed scale (number of digits
+    /// after the decimal point, at most 38).
     ///
     /// Arguments:
     ///     scale (int): the number of digits after the decimal point.

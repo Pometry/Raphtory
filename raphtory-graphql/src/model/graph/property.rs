@@ -84,12 +84,13 @@ impl From<u64> for GqlU64 {
     }
 }
 
+/// One key/value entry of an `object` value.
 #[derive(InputObject, Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectEntry {
-    /// Key.
+    /// The entry's key.
     pub key: String,
-    /// Value.
+    /// The entry's value.
     pub value: Value,
 }
 
@@ -100,8 +101,11 @@ pub struct ObjectEntry {
 #[derive(Enum, Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SpecialFloat {
+    /// Not a number.
     Nan,
+    /// Positive infinity.
     Infinity,
+    /// Negative infinity.
     NegInfinity,
 }
 
@@ -146,6 +150,7 @@ pub(crate) fn parse_special_float(s: &str) -> Option<f64> {
     }
 }
 
+/// A property value. Set exactly one variant.
 #[derive(OneOfInput, Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Value {
@@ -185,7 +190,7 @@ pub enum Value {
     /// Naive datetime (no timezone).
     #[serde(rename = "ndtime")]
     NDTime(String),
-    /// BigDecimal number (string representation, e.g. "3.14159" or "123e-5").
+    /// Decimal number with up to 38 significant digits and a scale of at most 38 (string representation, e.g. "3.14159" or "123e-5").
     Decimal(String),
     /// A named placeholder, resolved before the filter is evaluated.
     ///
@@ -195,7 +200,7 @@ pub enum Value {
     Var(String),
     /// A named claim, read straight from the caller's token and substituted before evaluation.
     ///
-    /// Like [`Value::Var`] but sourced directly from a token claim rather than a binding, so no
+    /// Like `var` but sourced directly from a token claim rather than a binding, so no
     /// spec is needed. Must be substituted before the filter reaches the engine; converting one to
     /// a `Prop` is an error rather than a silent default.
     Claim(String),
@@ -360,6 +365,7 @@ fn prop_to_value(p: &Prop) -> Value {
     }
 }
 
+/// A property value in its JSON form: a string, number, boolean, list or object.
 #[derive(Clone, Debug, Scalar)]
 #[graphql(name = "PropertyOutput")]
 pub struct GqlPropertyOutputVal(pub Prop);

@@ -14,7 +14,7 @@ macro_rules! impl_timeops {
             #[doc = concat!(r" Gets the start time for rolling and expanding windows for this ", $name)]
             ///
             /// Returns:
-            #[doc = concat!(r"    OptionalEventTime: The earliest time that this ", $name, r" is valid or None if the ", $name, r" is valid for all times.")]
+            #[doc = concat!(r"    OptionalEventTime: The earliest time that this ", $name, r" is valid, or an empty OptionalEventTime (falsy, equal to None) if the ", $name, r" is valid for all times.")]
             #[getter]
             pub fn start(&self) -> $crate::api::python::timeindex::PyOptionalEventTime {
                 self.$field.start().into()
@@ -23,7 +23,7 @@ macro_rules! impl_timeops {
             #[doc = concat!(r" Gets the latest time that this ", $name, r" is valid.")]
             ///
             /// Returns:
-            #[doc = concat!("   OptionalEventTime: The latest time that this ", $name, r" is valid or None if the ", $name, r" is valid for all times.")]
+            #[doc = concat!("   OptionalEventTime: The latest time that this ", $name, r" is valid, or an empty OptionalEventTime (falsy, equal to None) if the ", $name, r" is valid for all times.")]
             #[getter]
             pub fn end(&self) -> $crate::api::python::timeindex::PyOptionalEventTime {
                 self.$field.end().into()
@@ -42,12 +42,16 @@ macro_rules! impl_timeops {
             ///
             /// An expanding window is a window that grows by `step` size at each iteration.
             ///
+            /// An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+            /// "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+            /// day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
+            ///
             /// Arguments:
             ///     step (int | str): The step size of the window.
             ///     alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
             ///         to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
             ///         the windows will be aligned on days (00:00:00 to 23:59:59).
-            ///         If set to "unaligned", the first window will begin at the first time event.
+            ///         If set to "unaligned", the first window will end one `step` after the first time event.
             ///         If any other alignment unit is passed, the windows will be aligned to that unit.
             ///         alignment_unit defaults to None.
             ///
@@ -70,16 +74,21 @@ macro_rules! impl_timeops {
             /// may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
             ///
             /// A rolling window is a window that moves forward by `step` size at each iteration.
+            /// The first window ends one `step` after the alignment point and each window starts `window` before its end.
+            ///
+            /// An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+            /// "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+            /// day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
             ///
             /// Arguments:
             ///     window (int | str): The size of the window.
             ///     step (int | str | None): The step size of the window.
             ///         `step` defaults to `window`.
-            ///     alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-            ///         to the smallest unit of time passed to step (or window if no step is passed).
+            ///     alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+            ///         rounded down to the smallest unit of time passed to step (or window if no step is passed).
             ///         For example, if the step is "1 month and 1 day",
-            ///         the first window will begin at the start of the day of the first time event.
-            ///         If set to "unaligned", the first window will begin at the first time event.
+            ///         the alignment point is the start of the day of the first time event.
+            ///         If set to "unaligned", the alignment point is the first time event.
             ///         If any other alignment unit is passed, the windows will be aligned to that unit.
             ///         alignment_unit defaults to None.
             ///

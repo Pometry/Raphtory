@@ -131,10 +131,10 @@ impl GqlNode {
     ///
     /// A rolling window is a window that moves forward by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
     /// e.g. "1 month and 1 day" will align at the start of the day.
-    /// Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
+    /// Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
     /// the start of the first window and/or after the end of the last window (i.e. not included in any window).
     pub async fn rolling(
         &self,
@@ -147,7 +147,7 @@ impl GqlNode {
         )]
         step: Option<WindowDuration>,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlNodeWindowSet, GQLError> {
@@ -165,7 +165,7 @@ impl GqlNode {
     ///
     /// An expanding window is a window that grows by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
     /// e.g. "1 month and 1 day" will align at the start of the day.
     pub async fn expanding(
@@ -175,7 +175,7 @@ impl GqlNode {
         )]
         step: WindowDuration,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlNodeWindowSet, GQLError> {
@@ -287,12 +287,12 @@ impl GqlNode {
         Ok(blocking_compute(move || self_clone.vv.history().latest_time().into()).await?)
     }
 
-    /// Gets the start time for the window. Errors if there is no window.
+    /// Gets the start time for the window. The timestamp is null if there is no window.
     pub async fn start(&self) -> GqlEventTime {
         self.vv.start().into()
     }
 
-    /// Gets the end time for the window. Errors if there is no window.
+    /// Gets the end time for the window. The timestamp is null if there is no window.
     pub async fn end(&self) -> GqlEventTime {
         self.vv.end().into()
     }
@@ -308,20 +308,23 @@ impl GqlNode {
         self.vv.edge_history_count()
     }
 
-    /// Check if the node is active and it's history is not empty.
+    /// Check if the node is active and its history is not empty.
     pub async fn is_active(&self) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.vv.is_active()).await?)
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
     pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.vv.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.vv.has_layer(name)).await?)
     }
@@ -358,13 +361,13 @@ impl GqlNode {
         Ok(blocking_compute(move || self_clone.vv.degree()).await?)
     }
 
-    /// Returns the number edges with this node as the source.
+    /// Returns the number of edges with this node as the source.
     pub async fn out_degree(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.vv.out_degree()).await?)
     }
 
-    /// Returns the number edges with this node as the destination.
+    /// Returns the number of edges with this node as the destination.
     pub async fn in_degree(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.vv.in_degree()).await?)

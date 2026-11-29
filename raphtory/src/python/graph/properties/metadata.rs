@@ -99,15 +99,13 @@ impl PyMetadata {
     ///     key (str): the name of the property
     ///
     /// Returns:
-    ///     PropValue: the property value or `None` if value for `key` does not exist
+    ///     Optional[PropValue]: the metadata value or `None` if value for `key` does not exist
     pub fn get(&self, key: &str) -> Option<Prop> {
         // Fixme: Add option to specify default?
         self.props.get(key)
     }
 
-    /// as_dict() -> dict[str, Any]
-    ///
-    /// Convert the properties view to a python dict
+    /// Convert the metadata to a Python dict.
     ///
     /// Returns:
     ///     dict[str, PropValue]:
@@ -162,7 +160,12 @@ impl Repr for PyMetadata {
     }
 }
 
-py_iterable_base!(MetadataView, DynMetadata, PyMetadata);
+py_iterable_base!(
+    /// The metadata of a collection of nodes or edges, such as `nodes.metadata`.
+    MetadataView,
+    DynMetadata,
+    PyMetadata
+);
 py_eq!(MetadataView, PyPropsListCmp);
 
 #[pymethods]

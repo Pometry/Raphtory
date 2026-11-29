@@ -26,6 +26,7 @@ impl Repr for Infected {
     }
 }
 
+/// The infection, activation and recovery times of a node in an SEIR simulation
 #[pyclass(name = "Infected", frozen, module = "raphtory.algorithms")]
 pub struct PyInfected {
     inner: Infected,

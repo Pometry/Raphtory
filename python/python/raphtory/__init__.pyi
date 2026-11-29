@@ -1,7 +1,6 @@
 """
 Raphtory graph analytics library
 """
-
 from __future__ import annotations
 
 ###############################################################################
@@ -33,56 +32,9 @@ import networkx as nx  # type: ignore
 import pyvis  # type: ignore
 from raphtory.iterables import *
 
-__all__ = [
-    "GraphView",
-    "Graph",
-    "PersistentGraph",
-    "Node",
-    "Nodes",
-    "PathFromNode",
-    "PathFromGraph",
-    "MutableNode",
-    "Edge",
-    "Edges",
-    "NestedEdges",
-    "MutableEdge",
-    "SortByTime",
-    "NodeSortBy",
-    "EdgeSortBy",
-    "Properties",
-    "PyPropValueList",
-    "PropType",
-    "Metadata",
-    "MetadataView",
-    "TemporalProperties",
-    "PropertiesView",
-    "TemporalProperty",
-    "EventTime",
-    "OptionalEventTime",
-    "History",
-    "HistoryTimestamp",
-    "HistoryDateTime",
-    "HistoryEventId",
-    "Intervals",
-    "WindowSet",
-    "Prop",
-    "version",
-    "RdfView",
-    "RdfGraph",
-    "graphql",
-    "algorithms",
-    "graph_loader",
-    "graph_gen",
-    "vectors",
-    "node_state",
-    "filter",
-    "iterables",
-    "nullmodels",
-    "plottingutils",
-]
-
-class GraphView(object):
-    """Graph view is a read-only version of a graph at a certain point in time."""
+__all__ = ['GraphView', 'Graph', 'PersistentGraph', 'Node', 'Nodes', 'PathFromNode', 'PathFromGraph', 'MutableNode', 'Edge', 'Edges', 'NestedEdges', 'MutableEdge', 'SortByTime', 'NodeSortBy', 'EdgeSortBy', 'Properties', 'PyPropValueList', 'PropType', 'Metadata', 'MetadataView', 'TemporalProperties', 'PropertiesView', 'TemporalProperty', 'EventTime', 'OptionalEventTime', 'History', 'HistoryTimestamp', 'HistoryDateTime', 'HistoryEventId', 'Intervals', 'WindowSet', 'Prop', 'version', 'RdfView', 'RdfGraph', 'graphql', 'algorithms', 'graph_loader', 'graph_gen', 'vectors', 'node_state', 'filter', 'iterables', 'nullmodels', 'plottingutils']
+class GraphView(object): 
+    """A read-only view of a graph, restricted by time, layer, node set or filter."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -141,8 +93,8 @@ class GraphView(object):
     def cache_view(self) -> GraphView:
         """
         Applies the filters to the graph and retains the node ids and the edge ids
-        in the graph that satisfy the filters
-        creates bitsets per layer for nodes and edges
+        in the graph that satisfy the filters.
+        Creates bitsets per layer for nodes and edges.
 
         Returns:
           GraphView: Returns the masked graph
@@ -166,7 +118,7 @@ class GraphView(object):
 
     def count_temporal_edges(self) -> int:
         """
-        Number of edges in the graph
+        Number of edge updates (exploded edges) in the graph.
 
         Returns:
            int: the number of temporal edges in the graph
@@ -174,7 +126,8 @@ class GraphView(object):
 
     def default_layer(self) -> GraphView:
         """
-         Return a view of GraphView containing only the default edge layer
+         Return a view of GraphView containing only the default edge layer.
+
         Returns:
              GraphView: The layered view
         """
@@ -228,13 +181,14 @@ class GraphView(object):
          Gets the latest time that this GraphView is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this GraphView is valid or None if the GraphView is valid for all times.
+           OptionalEventTime: The latest time that this GraphView is valid, or an empty OptionalEventTime (falsy, equal to None) if the GraphView is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> GraphView:
         """
-         Return a view of GraphView containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of GraphView containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -245,7 +199,8 @@ class GraphView(object):
 
     def exclude_layers(self, names: list[str]) -> GraphView:
         """
-         Return a view of GraphView containing all layers except the excluded `names`
+         Return a view of GraphView containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -268,7 +223,10 @@ class GraphView(object):
 
     def exclude_valid_layer(self, name: str) -> GraphView:
         """
-         Return a view of GraphView containing all layers except the excluded `name`
+         Return a view of GraphView containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -278,7 +236,10 @@ class GraphView(object):
 
     def exclude_valid_layers(self, names: list[str]) -> GraphView:
         """
-         Return a view of GraphView containing all layers except the excluded `names`
+         Return a view of GraphView containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -286,20 +247,22 @@ class GraphView(object):
              GraphView: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -339,7 +302,7 @@ class GraphView(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if GraphView has the layer `"name"`
+         Check if GraphView has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -388,11 +351,12 @@ class GraphView(object):
 
     def layer(self, name: str) -> GraphView:
         """
-         Return a view of GraphView containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of GraphView containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              GraphView: The layered view
@@ -400,7 +364,8 @@ class GraphView(object):
 
     def layers(self, names: list[str]) -> GraphView:
         """
-         Return a view of GraphView containing all layers `names`
+         Return a view of GraphView containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -410,16 +375,16 @@ class GraphView(object):
              GraphView: The layered view
         """
 
-    def materialize(self) -> GraphView:
+    def materialize(self) -> Union[Graph, PersistentGraph]:
         """
         Returns a 'materialized' clone of the graph view - i.e. a new graph with a
         copy of the data seen within the view instead of just a mask over the original graph.
 
         Returns:
-           GraphView: Returns a graph clone
+           Union[Graph, PersistentGraph]: Returns a graph clone of the same kind as the source graph
         """
 
-    def materialize_at(self, path: str | PathLike) -> GraphView:
+    def materialize_at(self, path: str | PathLike) -> Union[Graph, PersistentGraph]:
         """
         Materializes the graph view into a folder on disk.
 
@@ -427,7 +392,7 @@ class GraphView(object):
             path (str | PathLike): destination folder for the materialised graph.
 
         Returns:
-            GraphView: the materialised graph at `path`.
+            Union[Graph, PersistentGraph]: the materialised graph at `path`, of the same kind as the source graph.
         """
 
     @property
@@ -470,28 +435,28 @@ class GraphView(object):
             Properties: Properties paired with their names
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -549,7 +514,7 @@ class GraphView(object):
          Gets the start time for rolling and expanding windows for this GraphView
 
         Returns:
-            OptionalEventTime: The earliest time that this GraphView is valid or None if the GraphView is valid for all times.
+            OptionalEventTime: The earliest time that this GraphView is valid, or an empty OptionalEventTime (falsy, equal to None) if the GraphView is valid for all times.
         """
 
     def subgraph(self, nodes: list[NodeInput]) -> GraphView:
@@ -574,14 +539,7 @@ class GraphView(object):
            GraphView: Returns the subgraph
         """
 
-    def to_networkx(
-        self,
-        explode_edges: bool = False,
-        include_node_properties: bool = True,
-        include_edge_properties: bool = True,
-        include_update_history: bool = True,
-        include_property_history: bool = True,
-    ) -> nx.MultiDiGraph:
+    def to_networkx(self, explode_edges: bool = False, include_node_properties: bool = True, include_edge_properties: bool = True, include_update_history: bool = True, include_property_history: bool = True) -> nx.MultiDiGraph:
         """
         Returns a graph with NetworkX.
 
@@ -600,19 +558,7 @@ class GraphView(object):
                 nx.MultiDiGraph: A Networkx MultiDiGraph.
         """
 
-    def to_pyvis(
-        self,
-        explode_edges: bool = False,
-        edge_color: str = "#000000",
-        shape: str = "dot",
-        node_image: Optional[str] = None,
-        edge_weight: Optional[str] = None,
-        edge_label: Optional[str] = None,
-        colour_nodes_by_type: bool = False,
-        directed: bool = True,
-        notebook: bool = False,
-        **kwargs: Any,
-    ) -> pyvis.network.Network:
+    def to_pyvis(self, explode_edges: bool = False, edge_color: str = '#000000', shape: str = 'dot', node_image: Optional[str] = None, edge_weight: Optional[str] = None, edge_label: Optional[str] = None, colour_nodes_by_type: bool = False, directed: bool = True, notebook: bool = False, **kwargs: Any) -> pyvis.network.Network:
         """
         Draw a graph with PyVis.
         Pyvis is a required dependency. If you intend to use this function make sure that you install Pyvis
@@ -641,7 +587,7 @@ class GraphView(object):
     @property
     def unique_layers(self) -> list[str]:
         """
-        Return all the layer ids in the graph
+        Return the names of all the layers in the graph.
 
         Returns:
             list[str]: the names of all layers in the graph
@@ -663,8 +609,9 @@ class GraphView(object):
 
     def valid_layers(self, names: list[str]) -> GraphView:
         """
-         Return a view of GraphView containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of GraphView containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -673,13 +620,7 @@ class GraphView(object):
              GraphView: The layered view
         """
 
-    def vectorise(
-        self,
-        model: VectorCache,
-        nodes: bool | str = True,
-        edges: bool | str = True,
-        verbose: bool = False,
-    ) -> VectorisedGraph:
+    def vectorise(self, model: VectorCache, nodes: bool | str = True, edges: bool | str = True, verbose: bool = False) -> VectorisedGraph:
         """
         Create a VectorisedGraph from the current graph.
 
@@ -724,7 +665,7 @@ class GraphView(object):
             Optional[int]:
         """
 
-class Graph(GraphView):
+class Graph(GraphView): 
     """
     A temporal graph with event semantics.
 
@@ -733,28 +674,18 @@ class Graph(GraphView):
         config (dict[str, Any], optional): The configuration options for the graph
     """
 
-    def __new__(
-        cls,
-        path: Optional[str | PathLike] = None,
-        config: Optional[dict[str, Any]] = None,
-    ) -> Graph:
+    def __new__(cls, path: Optional[str | PathLike] = None, config: Optional[dict[str, Any]] = None) -> Graph:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-    def __reduce__(self): ...
-    def add_edge(
-        self,
-        timestamp: TimeInput,
-        src: str | int,
-        dst: str | int,
-        properties: Optional[PropInput] = None,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> MutableEdge:
+    def __reduce__(self):
+        ...
+
+    def add_edge(self, timestamp: UpdateTimeInput, src: str|int, dst: str|int, properties: Optional[PropInput] = None, layer: Optional[str] = None, event_id: Optional[int] = None) -> MutableEdge:
         """
         Adds a new edge with the given source and destination nodes and properties to the graph.
 
         Arguments:
-           timestamp (TimeInput): The timestamp of the edge.
+           timestamp (UpdateTimeInput): The timestamp of the edge.
            src (str|int): The id of the source node.
            dst (str|int): The id of the destination node.
            properties (PropInput, optional): The properties of the edge, as a dict of string and properties.
@@ -770,10 +701,10 @@ class Graph(GraphView):
 
     def add_metadata(self, metadata: PropInput) -> None:
         """
-        Adds static properties to the graph.
+        Adds metadata to the graph.
 
         Arguments:
-            metadata (PropInput): The static properties of the graph.
+            metadata (PropInput): The metadata to add.
 
         Returns:
             None: This function does not return a value, if the operation is successful.
@@ -782,20 +713,12 @@ class Graph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def add_node(
-        self,
-        timestamp: TimeInput,
-        id: str | int,
-        properties: Optional[PropInput] = None,
-        node_type: Optional[str] = None,
-        event_id: Optional[int] = None,
-        layer: Optional[str] = None,
-    ) -> MutableNode:
+    def add_node(self, timestamp: UpdateTimeInput, id: str|int, properties: Optional[PropInput] = None, node_type: Optional[str] = None, event_id: Optional[int] = None, layer: Optional[str] = None) -> MutableNode:
         """
         Adds a new node with the given id and properties to the graph.
 
         Arguments:
-           timestamp (TimeInput): The timestamp of the node.
+           timestamp (UpdateTimeInput): The timestamp of the node.
            id (str|int): The id of the node.
            properties (PropInput, optional): The properties of the node.
            node_type (str, optional): The optional string which will be used as a node type.
@@ -806,20 +729,15 @@ class Graph(GraphView):
             MutableNode: The added node.
 
         Raises:
-            GraphError: If the operation fails, or if a row names a node that is not in the graph. A failed load leaves the graph unchanged.
+            GraphError: If the operation fails.
         """
 
-    def add_properties(
-        self,
-        timestamp: TimeInput,
-        properties: PropInput,
-        event_id: Optional[int] = None,
-    ) -> None:
+    def add_properties(self, timestamp: UpdateTimeInput, properties: PropInput, event_id: Optional[int] = None) -> None:
         """
         Adds properties to the graph.
 
         Arguments:
-           timestamp (TimeInput): The timestamp of the temporal property.
+           timestamp (UpdateTimeInput): The timestamp of the temporal property.
            properties (PropInput): The temporal properties of the graph.
            event_id (int, optional): The optional integer which will be used as an event id.
 
@@ -830,9 +748,7 @@ class Graph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def build_property_index(
-        self, props: Optional[list[str]] = None, index_gid: Optional[bool] = False
-    ) -> None:
+    def build_property_index(self, props: Optional[list[str]] = None, index_gid: Optional[bool] = False) -> None:
         """
         Build secondary indexes over node property values to speed up
         property filters (equality, comparisons and string matching).
@@ -860,45 +776,31 @@ class Graph(GraphView):
             None: This function does not return a value, if the operation is successful.
         """
 
-    def create_node(
-        self,
-        timestamp: TimeInput,
-        id: str | int,
-        properties: Optional[PropInput] = None,
-        node_type: Optional[str] = None,
-        event_id: Optional[int] = None,
-        layer: Optional[str] = None,
-    ) -> MutableNode:
+    def create_node(self, timestamp: UpdateTimeInput, id: str|int, properties: Optional[PropInput] = None, node_type: Optional[str] = None, event_id: Optional[int] = None, layer: Optional[str] = None) -> MutableNode:
         """
         Creates a new node with the given id and properties to the graph. It fails if the node already exists.
 
         Arguments:
-           timestamp (TimeInput): The timestamp of the node.
+           timestamp (UpdateTimeInput): The timestamp of the node.
            id (str|int): The id of the node.
            properties (PropInput, optional): The properties of the node.
            node_type (str, optional): The optional string which will be used as a node type.
            event_id (int, optional): The optional integer which will be used as an event id.
            layer (str, optional): The optional string which will be used as a layer.
+
         Returns:
             MutableNode: The created node.
 
         Raises:
-            GraphError: If the operation fails, or if a row names an edge, or an endpoint, that is not in the graph. A failed load leaves the graph unchanged.
+            GraphError: If the node already exists or the operation fails.
         """
 
-    def delete_edge(
-        self,
-        timestamp: int,
-        src: str | int,
-        dst: str | int,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> MutableEdge:
+    def delete_edge(self, timestamp: UpdateTimeInput, src: str | int, dst: str | int, layer: Optional[str] = None, event_id: Optional[int] = None) -> MutableEdge:
         """
         Deletes an edge given the timestamp, src and dst nodes and layer (optional).
 
         Arguments:
-          timestamp (int): The timestamp of the edge.
+          timestamp (UpdateTimeInput): The timestamp of the edge.
           src (str | int): The id of the source node.
           dst (str | int): The id of the destination node.
           layer (str, optional): The layer of the edge.
@@ -923,7 +825,7 @@ class Graph(GraphView):
            Graph:
         """
 
-    def edge(self, src: str | int, dst: str | int) -> MutableEdge:
+    def edge(self, src: str|int, dst: str|int) -> Optional[MutableEdge]:
         """
         Gets the edge with the specified source and destination nodes
 
@@ -932,7 +834,7 @@ class Graph(GraphView):
             dst (str|int): the destination node id
 
         Returns:
-            MutableEdge: the edge with the specified source and destination nodes, or None if the edge does not exist
+            Optional[MutableEdge]: the edge with the specified source and destination nodes, or None if the edge does not exist
         """
 
     def event_graph(self) -> Graph:
@@ -1024,15 +926,13 @@ class Graph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def import_edges_as(
-        self, edges: List[Edge], new_ids: List[Tuple[int, int]], merge: bool = False
-    ) -> None:
+    def import_edges_as(self, edges: List[Edge], new_ids: List[Tuple[GID, GID]], merge: bool = False) -> None:
         """
         Import multiple edges into the graph with new ids.
 
         Arguments:
             edges (List[Edge]): A list of Edge objects representing the edges to be imported.
-            new_ids (List[Tuple[int, int]]): The IDs of the new edges. It's a vector of tuples of the source and destination node ids.
+            new_ids (List[Tuple[GID, GID]]): The IDs of the new edges. It's a vector of tuples of the source and destination node ids.
             merge (bool): An optional boolean flag. Defaults to False.
                           If merge is False, the function will return an error if any of the imported edges already exists in the graph.
                           If merge is True, the function merges the histories of the imported edges and the existing edges (in the graph).
@@ -1061,9 +961,7 @@ class Graph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def import_node_as(
-        self, node: Node, new_id: str | int, merge: bool = False
-    ) -> MutableNode:
+    def import_node_as(self, node: Node, new_id: str|int, merge: bool = False) -> MutableNode:
         """
         Import a single node into the graph with new id.
 
@@ -1098,9 +996,7 @@ class Graph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def import_nodes_as(
-        self, nodes: List[Node], new_ids: List[str | int], merge: bool = False
-    ) -> None:
+    def import_nodes_as(self, nodes: List[Node], new_ids: List[str|int], merge: bool = False) -> None:
         """
         Import multiple nodes into the graph with new ids.
 
@@ -1108,8 +1004,8 @@ class Graph(GraphView):
             nodes (List[Node]): A vector of Node objects representing the nodes to be imported.
             new_ids (List[str|int]): A list of node IDs to use for the imported nodes.
             merge (bool): An optional boolean flag. Defaults to False.
-                          If merge is True, the function will return an error if any of the imported nodes already exists in the graph.
-                          If merge is False, the function merges the histories of the imported nodes and the existing nodes (in the graph).
+                          If merge is False, the function will return an error if any of the imported nodes already exists in the graph.
+                          If merge is True, the function merges the histories of the imported nodes and the existing nodes (in the graph).
 
         Returns:
             None: This function does not return a value, if the operation is successful.
@@ -1156,11 +1052,7 @@ class Graph(GraphView):
         """
 
     @staticmethod
-    def load(
-        path: str | PathLike,
-        config: Optional[dict[str, Any]] = None,
-        read_only: bool = False,
-    ) -> Graph:
+    def load(path: str | PathLike, config: Optional[dict[str, Any]] = None, read_only: bool = False) -> Graph:
         """
         Load a disk graph from path
 
@@ -1176,22 +1068,7 @@ class Graph(GraphView):
             Graph: the graph loaded from path
         """
 
-    def load_edge_metadata(
-        self,
-        data: Any,
-        src: str,
-        dst: str,
-        metadata: Optional[List[str]] = None,
-        shared_metadata: Optional[PropInput] = None,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-        batch_size: Optional[int] = None,
-    ) -> None:
+    def load_edge_metadata(self, data: Any, src: str, dst: str, metadata: Optional[List[str]] = None, shared_metadata: Optional[PropInput] = None, layer: Optional[str] = None, layer_col: Optional[str] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None, batch_size: Optional[int] = None) -> None:
         """
         Load edge metadata into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -1217,25 +1094,7 @@ class Graph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def load_edges(
-        self,
-        data: Any,
-        time: str,
-        src: str,
-        dst: str,
-        properties: Optional[List[str]] = None,
-        metadata: Optional[List[str]] = None,
-        shared_metadata: Optional[PropInput] = None,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-        event_id: Optional[str] = None,
-        batch_size: Optional[int] = None,
-    ) -> None:
+    def load_edges(self, data: Any, time: str, src: str, dst: str, properties: Optional[List[str]] = None, metadata: Optional[List[str]] = None, shared_metadata: Optional[PropInput] = None, layer: Optional[str] = None, layer_col: Optional[str] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None, event_id: Optional[str] = None, batch_size: Optional[int] = None) -> None:
         """
         Load edges into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -1267,30 +1126,16 @@ class Graph(GraphView):
     @staticmethod
     def load_from_file(path: str) -> Graph:
         """
-         Load Graph from a parquet file.
+         Load Graph from a directory written by `save_to_file()` or a zip archive written by `save_to_zip()`.
 
         Arguments:
-          path (str): The path to the file.
+          path (str): The path to the directory or zip archive.
 
         Returns:
            Graph:
         """
 
-    def load_node_metadata(
-        self,
-        data: Any,
-        id: str,
-        node_type: Optional[str] = None,
-        node_type_col: Optional[str] = None,
-        metadata: Optional[List[str]] = None,
-        shared_metadata: Optional[PropInput] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-        batch_size: Optional[int] = None,
-    ) -> None:
+    def load_node_metadata(self, data: Any, id: str, node_type: Optional[str] = None, node_type_col: Optional[str] = None, metadata: Optional[List[str]] = None, shared_metadata: Optional[PropInput] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None, batch_size: Optional[int] = None) -> None:
         """
         Load node metadata into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -1315,26 +1160,7 @@ class Graph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def load_nodes(
-        self,
-        data: Any,
-        time: str,
-        id: str,
-        node_type: Optional[str] = None,
-        node_type_col: Optional[str] = None,
-        properties: Optional[List[str]] = None,
-        metadata: Optional[List[str]] = None,
-        shared_metadata: Optional[PropInput] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-        event_id: Optional[str] = None,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-        batch_size: Optional[int] = None,
-    ) -> None:
+    def load_nodes(self, data: Any, time: str, id: str, node_type: Optional[str] = None, node_type_col: Optional[str] = None, properties: Optional[List[str]] = None, metadata: Optional[List[str]] = None, shared_metadata: Optional[PropInput] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None, event_id: Optional[str] = None, layer: Optional[str] = None, layer_col: Optional[str] = None, batch_size: Optional[int] = None) -> None:
         """
         Load nodes into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -1364,7 +1190,7 @@ class Graph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def node(self, id: str | int) -> MutableNode:
+    def node(self, id: str|int) -> Optional[MutableNode]:
         """
         Gets the node with the specified id
 
@@ -1372,7 +1198,7 @@ class Graph(GraphView):
           id (str|int): the node id
 
         Returns:
-          MutableNode: The node object with the specified id, or None if the node does not exist
+          Optional[MutableNode]: The node object with the specified id, or None if the node does not exist
         """
 
     def persistent_graph(self) -> PersistentGraph:
@@ -1404,10 +1230,10 @@ class Graph(GraphView):
 
     def save_to_file(self, path: str) -> None:
         """
-         Saves the Graph to the given path in parquet format.
+         Saves the Graph to a directory of files at the given path.
 
         Arguments:
-            path (str): The path to the file.
+            path (str): The path to the directory.
 
         Returns:
             None:
@@ -1415,10 +1241,11 @@ class Graph(GraphView):
 
     def save_to_zip(self, path: str) -> None:
         """
-         Saves the Graph to the given path.
+         Saves the Graph to a zip archive at the given path. `load_from_file()` reads it back.
 
         Arguments:
-            path (str): The path to the file.
+            path (str): The path to the zip archive.
+
         Returns:
             None:
         """
@@ -1431,9 +1258,7 @@ class Graph(GraphView):
           bytes:
         """
 
-    def set_indexed_properties(
-        self, props: Optional[list[str]] = None, index_gid: Optional[bool] = False
-    ) -> None:
+    def set_indexed_properties(self, props: Optional[list[str]] = None, index_gid: Optional[bool] = False) -> None:
         """
         Choose which node properties later index builds consider, without
         building now.
@@ -1462,10 +1287,10 @@ class Graph(GraphView):
 
     def update_metadata(self, metadata: PropInput) -> None:
         """
-        Updates static properties to the graph.
+        Updates metadata of the graph.
 
         Arguments:
-            metadata (PropInput): The static properties of the graph.
+            metadata (PropInput): The metadata to set.
 
         Returns:
             None: This function does not return a value, if the operation is successful.
@@ -1482,9 +1307,9 @@ class Graph(GraphView):
             None: This function does not return a value, if the operation is successful.
         """
 
-class PersistentGraph(GraphView):
+class PersistentGraph(GraphView): 
     """
-    A temporal graph that allows edges and nodes to be deleted.
+    A temporal graph whose edges persist from their addition until they are deleted.
 
     Arguments:
         path (str | PathLike, optional): The path for persisting the graph (only works with disk storage enabled). Defaults to None.
@@ -1492,28 +1317,18 @@ class PersistentGraph(GraphView):
 
     """
 
-    def __new__(
-        cls,
-        path: Optional[str | PathLike] = None,
-        config: Optional[dict[str, Any]] = None,
-    ) -> PersistentGraph:
+    def __new__(cls, path: Optional[str | PathLike] = None, config: Optional[dict[str, Any]] = None) -> PersistentGraph:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-    def __reduce__(self): ...
-    def add_edge(
-        self,
-        timestamp: int,
-        src: str | int,
-        dst: str | int,
-        properties: Optional[PropInput] = None,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> None:
+    def __reduce__(self):
+        ...
+
+    def add_edge(self, timestamp: UpdateTimeInput, src: str | int, dst: str | int, properties: Optional[PropInput] = None, layer: Optional[str] = None, event_id: Optional[int] = None) -> MutableEdge:
         """
         Adds a new edge with the given source and destination nodes and properties to the graph.
 
         Arguments:
-            timestamp (int): The timestamp of the edge.
+            timestamp (UpdateTimeInput): The timestamp of the edge.
             src (str | int): The id of the source node.
             dst (str | int): The id of the destination node.
             properties (PropInput, optional): The properties of the edge, as a dict of string and properties.
@@ -1521,18 +1336,18 @@ class PersistentGraph(GraphView):
             event_id (int, optional): The optional integer which will be used as an event id.
 
         Returns:
-            None: This function does not return a value, if the operation is successful.
+            MutableEdge: The added edge.
 
         Raises:
             GraphError: If the operation fails.
         """
 
-    def add_metadata(self, metadata: dict) -> None:
+    def add_metadata(self, metadata: PropInput) -> None:
         """
         Adds metadata to the graph.
 
         Arguments:
-            metadata (dict): The static properties of the graph.
+            metadata (PropInput): The metadata to add.
 
         Returns:
             None: This function does not return a value, if the operation is successful.
@@ -1541,42 +1356,32 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def add_node(
-        self,
-        timestamp: TimeInput,
-        id: str | int,
-        properties: Optional[PropInput] = None,
-        node_type: Optional[str] = None,
-        event_id: Optional[int] = None,
-        layer: Any = None,
-    ) -> None:
+    def add_node(self, timestamp: UpdateTimeInput, id: str | int, properties: Optional[PropInput] = None, node_type: Optional[str] = None, event_id: Optional[int] = None, layer: Optional[str] = None) -> MutableNode:
         """
         Adds a new node with the given id and properties to the graph.
 
         Arguments:
-           timestamp (TimeInput): The timestamp of the node.
+           timestamp (UpdateTimeInput): The timestamp of the node.
            id (str | int): The id of the node.
            properties (PropInput, optional): The properties of the node.
            node_type (str, optional): The optional string which will be used as a node type.
            event_id (int, optional): The optional integer which will be used as an event id.
-           layer: (str, optional): The optional string which will be used as a layer.
+           layer (str, optional): The optional string which will be used as a layer.
 
         Returns:
-            None: This function does not return a value, if the operation is successful.
+            MutableNode: The added node.
 
         Raises:
-            GraphError: If the operation fails, or if a row names a node that is not in the graph. A failed load leaves the graph unchanged.
+            GraphError: If the operation fails.
         """
 
-    def add_properties(
-        self, timestamp: TimeInput, properties: dict, event_id: Optional[int] = None
-    ) -> None:
+    def add_properties(self, timestamp: UpdateTimeInput, properties: PropInput, event_id: Optional[int] = None) -> None:
         """
         Adds properties to the graph.
 
         Arguments:
-           timestamp (TimeInput): The timestamp of the temporal property.
-           properties (dict): The temporal properties of the graph.
+           timestamp (UpdateTimeInput): The timestamp of the temporal property.
+           properties (PropInput): The temporal properties of the graph.
            event_id (int, optional): The optional integer which will be used as an event id.
 
         Returns:
@@ -1586,9 +1391,7 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def build_property_index(
-        self, props: Optional[list[str]] = None, index_gid: Optional[bool] = False
-    ) -> None:
+    def build_property_index(self, props: Optional[list[str]] = None, index_gid: Optional[bool] = False) -> None:
         """
         Build secondary indexes over node property values to speed up
         property filters (equality, comparisons and string matching).
@@ -1616,20 +1419,12 @@ class PersistentGraph(GraphView):
             None: This function does not return a value, if the operation is successful.
         """
 
-    def create_node(
-        self,
-        timestamp: TimeInput,
-        id: str | int,
-        properties: Optional[PropInput] = None,
-        node_type: Optional[str] = None,
-        event_id: Optional[int] = None,
-        layer: Optional[str] = None,
-    ) -> MutableNode:
+    def create_node(self, timestamp: UpdateTimeInput, id: str | int, properties: Optional[PropInput] = None, node_type: Optional[str] = None, event_id: Optional[int] = None, layer: Optional[str] = None) -> MutableNode:
         """
         Creates a new node with the given id and properties to the graph. It fails if the node already exists.
 
         Arguments:
-           timestamp (TimeInput): The timestamp of the node.
+           timestamp (UpdateTimeInput): The timestamp of the node.
            id (str | int): The id of the node.
            properties (PropInput, optional): The properties of the node.
            node_type (str, optional): The optional string which will be used as a node type.
@@ -1640,22 +1435,15 @@ class PersistentGraph(GraphView):
           MutableNode: the newly created node.
 
         Raises:
-            GraphError: If the operation fails, or if a row names an edge, or an endpoint, that is not in the graph. A failed load leaves the graph unchanged.
+            GraphError: If the node already exists or the operation fails.
         """
 
-    def delete_edge(
-        self,
-        timestamp: int,
-        src: str | int,
-        dst: str | int,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> MutableEdge:
+    def delete_edge(self, timestamp: UpdateTimeInput, src: str | int, dst: str | int, layer: Optional[str] = None, event_id: Optional[int] = None) -> MutableEdge:
         """
         Deletes an edge given the timestamp, src and dst nodes and layer (optional).
 
         Arguments:
-          timestamp (int): The timestamp of the edge.
+          timestamp (UpdateTimeInput): The timestamp of the edge.
           src (str | int): The id of the source node.
           dst (str | int): The id of the destination node.
           layer (str, optional): The layer of the edge.
@@ -1771,9 +1559,7 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def import_edges_as(
-        self, edges: List[Edge], new_ids: list[Tuple[GID, GID]], merge: bool = False
-    ) -> None:
+    def import_edges_as(self, edges: List[Edge], new_ids: list[Tuple[GID, GID]], merge: bool = False) -> None:
         """
         Import multiple edges into the graph with new ids.
 
@@ -1810,9 +1596,7 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def import_node_as(
-        self, node: Node, new_id: str | int, merge: bool = False
-    ) -> Node:
+    def import_node_as(self, node: Node, new_id: str|int, merge: bool = False) -> Node:
         """
         Import a single node into the graph with new id.
 
@@ -1849,9 +1633,7 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def import_nodes_as(
-        self, nodes: List[Node], new_ids: List[str | int], merge: bool = False
-    ) -> None:
+    def import_nodes_as(self, nodes: List[Node], new_ids: List[str|int], merge: bool = False) -> None:
         """
         Import multiple nodes into the graph with new ids.
 
@@ -1896,11 +1678,7 @@ class PersistentGraph(GraphView):
         """
 
     @staticmethod
-    def load(
-        path: str | PathLike,
-        config: Optional[dict[str, Any]] = None,
-        read_only: bool = False,
-    ) -> PersistentGraph:
+    def load(path: str | PathLike, config: Optional[dict[str, Any]] = None, read_only: bool = False) -> PersistentGraph:
         """
         Load a disk graph from path
 
@@ -1916,21 +1694,7 @@ class PersistentGraph(GraphView):
             PersistentGraph: the graph loaded from path
         """
 
-    def load_edge_deletions(
-        self,
-        data: Any,
-        time: str,
-        src: str,
-        dst: str,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-        event_id: Optional[str] = None,
-    ) -> None:
+    def load_edge_deletions(self, data: Any, time: str, src: str, dst: str, layer: Optional[str] = None, layer_col: Optional[str] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None, event_id: Optional[str] = None) -> None:
         """
         Load edge deletions into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -1955,21 +1719,7 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def load_edge_metadata(
-        self,
-        data: Any,
-        src: str,
-        dst: str,
-        metadata: Optional[List[str]] = None,
-        shared_metadata: Optional[PropInput] = None,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-    ) -> None:
+    def load_edge_metadata(self, data: Any, src: str, dst: str, metadata: Optional[List[str]] = None, shared_metadata: Optional[PropInput] = None, layer: Optional[str] = None, layer_col: Optional[str] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None) -> None:
         """
         Load edge metadata into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -1994,24 +1744,7 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def load_edges(
-        self,
-        data: Any,
-        time: str,
-        src: str,
-        dst: str,
-        properties: Optional[List[str]] = None,
-        metadata: Optional[List[str]] = None,
-        shared_metadata: Optional[PropInput] = None,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-        event_id: Optional[str] = None,
-    ) -> None:
+    def load_edges(self, data: Any, time: str, src: str, dst: str, properties: Optional[List[str]] = None, metadata: Optional[List[str]] = None, shared_metadata: Optional[PropInput] = None, layer: Optional[str] = None, layer_col: Optional[str] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None, event_id: Optional[str] = None) -> None:
         """
         Load edges into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -2042,27 +1775,16 @@ class PersistentGraph(GraphView):
     @staticmethod
     def load_from_file(path: str) -> PersistentGraph:
         """
-         Load PersistentGraph from a parquet file.
+         Load PersistentGraph from a directory written by `save_to_file()` or a zip archive written by `save_to_zip()`.
 
         Arguments:
-          path (str): The path to the file.
+          path (str): The path to the directory or zip archive.
 
         Returns:
            PersistentGraph:
         """
 
-    def load_graph_properties(
-        self,
-        data: Any,
-        time: str,
-        properties: Optional[List[str]] = None,
-        metadata: Optional[List[str]] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        event_id: Optional[str] = None,
-    ) -> None:
+    def load_graph_properties(self, data: Any, time: str, properties: Optional[List[str]] = None, metadata: Optional[List[str]] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, event_id: Optional[str] = None) -> None:
         """
         Load graph properties from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         or a path to a Parquet file, or a directory containing multiple Parquet files.
@@ -2084,20 +1806,7 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def load_node_metadata(
-        self,
-        data: Any,
-        id: str,
-        node_type: Optional[str] = None,
-        node_type_col: Optional[str] = None,
-        metadata: Optional[List[str]] = None,
-        shared_metadata: Optional[PropInput] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-    ) -> None:
+    def load_node_metadata(self, data: Any, id: str, node_type: Optional[str] = None, node_type_col: Optional[str] = None, metadata: Optional[List[str]] = None, shared_metadata: Optional[PropInput] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None) -> None:
         """
         Load node metadata into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -2121,25 +1830,7 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-    def load_nodes(
-        self,
-        data: Any,
-        time: str,
-        id: str,
-        node_type: Optional[str] = None,
-        node_type_col: Optional[str] = None,
-        properties: Optional[List[str]] = None,
-        metadata: Optional[List[str]] = None,
-        shared_metadata: Optional[PropInput] = None,
-        schema: Optional[
-            list[tuple[str, DataType | PropType | str]]
-            | dict[str, DataType | PropType | str]
-        ] = None,
-        csv_options: Optional[dict[str, str | bool]] = None,
-        event_id: Optional[str] = None,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-    ) -> None:
+    def load_nodes(self, data: Any, time: str, id: str, node_type: Optional[str] = None, node_type_col: Optional[str] = None, properties: Optional[List[str]] = None, metadata: Optional[List[str]] = None, shared_metadata: Optional[PropInput] = None, schema: Optional[list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str]] = None, csv_options: Optional[dict[str, str | bool]] = None, event_id: Optional[str] = None, layer: Optional[str] = None, layer_col: Optional[str] = None) -> None:
         """
         Load nodes into the graph from any data source that supports the ArrowStreamExportable protocol (by providing an __arrow_c_stream__() method),
         a path to a CSV or Parquet file, or a directory containing multiple CSV or Parquet files.
@@ -2208,10 +1899,10 @@ class PersistentGraph(GraphView):
 
     def save_to_file(self, path: str) -> None:
         """
-         Saves the PersistentGraph to the given path in parquet format.
+         Saves the PersistentGraph to a directory of files at the given path.
 
         Arguments:
-            path (str): The path to the file.
+            path (str): The path to the directory.
 
         Returns:
             None:
@@ -2219,10 +1910,11 @@ class PersistentGraph(GraphView):
 
     def save_to_zip(self, path: str) -> None:
         """
-         Saves the PersistentGraph to the given path.
+         Saves the PersistentGraph to a zip archive at the given path. `load_from_file()` reads it back.
 
         Arguments:
-            path (str): The path to the file.
+            path (str): The path to the zip archive.
+
         Returns:
             None:
         """
@@ -2235,9 +1927,7 @@ class PersistentGraph(GraphView):
           bytes:
         """
 
-    def set_indexed_properties(
-        self, props: Optional[list[str]] = None, index_gid: Optional[bool] = False
-    ) -> None:
+    def set_indexed_properties(self, props: Optional[list[str]] = None, index_gid: Optional[bool] = False) -> None:
         """
         Choose which node properties later index builds consider, without
         building now.
@@ -2264,12 +1954,12 @@ class PersistentGraph(GraphView):
             None:
         """
 
-    def update_metadata(self, metadata: dict) -> None:
+    def update_metadata(self, metadata: PropInput) -> None:
         """
         Updates metadata of the graph.
 
         Arguments:
-            metadata (dict): The static properties of the graph.
+            metadata (PropInput): The metadata to set.
 
         Returns:
             None: This function does not return a value, if the operation is successful.
@@ -2278,8 +1968,8 @@ class PersistentGraph(GraphView):
             GraphError: If the operation fails.
         """
 
-class Node(object):
-    """A node (or node) in the graph."""
+class Node(object): 
+    """A node (or vertex) in the graph."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -2340,14 +2030,16 @@ class Node(object):
 
     def default_layer(self) -> Node:
         """
-         Return a view of Node containing only the default edge layer
+         Return a view of Node containing only the default edge layer.
+
         Returns:
              Node: The layered view
         """
 
     def degree(self) -> int:
         """
-        Get the degree of this node (i.e., the number of edges that are incident to it).
+        Get the degree of this node: the number of distinct nodes it has an edge to or from,
+        itself included if it has a self-loop.
 
         Returns:
             int: The degree of this node.
@@ -2373,7 +2065,9 @@ class Node(object):
     @property
     def edges(self) -> Edges:
         """
-        Get the edges that are incident to this node.
+        Get the edges incident to the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              Edges: The incident edges.
@@ -2385,13 +2079,14 @@ class Node(object):
          Gets the latest time that this Node is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this Node is valid or None if the Node is valid for all times.
+           OptionalEventTime: The latest time that this Node is valid, or an empty OptionalEventTime (falsy, equal to None) if the Node is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> Node:
         """
-         Return a view of Node containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of Node containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -2402,7 +2097,8 @@ class Node(object):
 
     def exclude_layers(self, names: list[str]) -> Node:
         """
-         Return a view of Node containing all layers except the excluded `names`
+         Return a view of Node containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -2414,7 +2110,10 @@ class Node(object):
 
     def exclude_valid_layer(self, name: str) -> Node:
         """
-         Return a view of Node containing all layers except the excluded `name`
+         Return a view of Node containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -2424,7 +2123,10 @@ class Node(object):
 
     def exclude_valid_layers(self, names: list[str]) -> Node:
         """
-         Return a view of Node containing all layers except the excluded `names`
+         Return a view of Node containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -2432,20 +2134,22 @@ class Node(object):
              Node: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -2473,7 +2177,7 @@ class Node(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if Node has the layer `"name"`
+         Check if Node has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -2492,7 +2196,7 @@ class Node(object):
         """
 
     @property
-    def id(self) -> str | int:
+    def id(self) -> (str|int):
         """
         Returns the id of the node.
         This is a unique identifier for the node.
@@ -2503,7 +2207,8 @@ class Node(object):
 
     def in_degree(self) -> int:
         """
-        Get the in-degree of this node (i.e., the number of edges that are incident to it from other nodes).
+        Get the in-degree of this node: the number of distinct nodes with an edge to it,
+        itself included if it has a self-loop.
 
         Returns:
            int: The in-degree of this node.
@@ -2512,7 +2217,9 @@ class Node(object):
     @property
     def in_edges(self) -> Edges:
         """
-        Get the edges that point into this node.
+        Get the edges that point into the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              Edges: The inbound edges.
@@ -2521,7 +2228,9 @@ class Node(object):
     @property
     def in_neighbours(self) -> PathFromNode:
         """
-        Get the neighbours of this node that point into this node.
+        Get the nodes that have an edge into the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromNode: The in-neighbours.
@@ -2529,7 +2238,7 @@ class Node(object):
 
     def is_active(self) -> bool:
         """
-        Check if the node is active (it's history is not empty).
+        Check if the node is active (its history is not empty).
 
         Returns:
             bool:
@@ -2554,11 +2263,12 @@ class Node(object):
 
     def layer(self, name: str) -> Node:
         """
-         Return a view of Node containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of Node containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              Node: The layered view
@@ -2566,7 +2276,8 @@ class Node(object):
 
     def layers(self, names: list[str]) -> Node:
         """
-         Return a view of Node containing all layers `names`
+         Return a view of Node containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -2597,7 +2308,9 @@ class Node(object):
     @property
     def neighbours(self) -> PathFromNode:
         """
-        Get the neighbours of this node.
+        Get the nodes that have an edge to or from the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromNode: The neighbours (both inbound and outbound).
@@ -2614,7 +2327,8 @@ class Node(object):
 
     def out_degree(self) -> int:
         """
-        Get the out-degree of this node (i.e., the number of edges that are incident to it from this node).
+        Get the out-degree of this node: the number of distinct nodes it has an edge to,
+        itself included if it has a self-loop.
 
         Returns:
           int: The out-degree of this node.
@@ -2623,7 +2337,9 @@ class Node(object):
     @property
     def out_edges(self) -> Edges:
         """
-        Get the edges that point out of this node.
+        Get the edges that point out of the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              Edges: The outbound edges.
@@ -2632,7 +2348,9 @@ class Node(object):
     @property
     def out_neighbours(self) -> PathFromNode:
         """
-        Get the neighbours of this node that point out of this node.
+        Get the nodes that the node(s) have an edge to.
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromNode: The out-neighbours.
@@ -2644,31 +2362,31 @@ class Node(object):
         The properties of the node
 
         Returns:
-            Properties: A list of properties.
+            Properties: The node's properties, addressed by name.
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -2726,13 +2444,14 @@ class Node(object):
          Gets the start time for rolling and expanding windows for this Node
 
         Returns:
-            OptionalEventTime: The earliest time that this Node is valid or None if the Node is valid for all times.
+            OptionalEventTime: The earliest time that this Node is valid, or an empty OptionalEventTime (falsy, equal to None) if the Node is valid for all times.
         """
 
     def valid_layers(self, names: list[str]) -> Node:
         """
-         Return a view of Node containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of Node containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -2762,7 +2481,7 @@ class Node(object):
             Optional[int]:
         """
 
-class Nodes(object):
+class Nodes(object): 
     """A list of nodes that can be iterated over."""
 
     def __bool__(self):
@@ -2841,14 +2560,15 @@ class Nodes(object):
 
     def default_layer(self) -> Nodes:
         """
-         Return a view of Nodes containing only the default edge layer
+         Return a view of Nodes containing only the default edge layer.
+
         Returns:
              Nodes: The layered view
         """
 
     def degree(self) -> DegreeView:
         """
-        Returns the number of edges of the nodes.
+        Returns the degree of each node: the number of distinct nodes it has an edge to or from.
 
         Returns:
             DegreeView: a view of the undirected node degrees.
@@ -2874,7 +2594,9 @@ class Nodes(object):
     @property
     def edges(self) -> NestedEdges:
         """
-        Get the edges that are incident to this node.
+        Get the edges incident to the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              NestedEdges: The incident edges.
@@ -2886,13 +2608,14 @@ class Nodes(object):
          Gets the latest time that this Nodes is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this Nodes is valid or None if the Nodes is valid for all times.
+           OptionalEventTime: The latest time that this Nodes is valid, or an empty OptionalEventTime (falsy, equal to None) if the Nodes is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> Nodes:
         """
-         Return a view of Nodes containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of Nodes containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -2903,7 +2626,8 @@ class Nodes(object):
 
     def exclude_layers(self, names: list[str]) -> Nodes:
         """
-         Return a view of Nodes containing all layers except the excluded `names`
+         Return a view of Nodes containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -2915,7 +2639,10 @@ class Nodes(object):
 
     def exclude_valid_layer(self, name: str) -> Nodes:
         """
-         Return a view of Nodes containing all layers except the excluded `name`
+         Return a view of Nodes containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -2925,7 +2652,10 @@ class Nodes(object):
 
     def exclude_valid_layers(self, names: list[str]) -> Nodes:
         """
-         Return a view of Nodes containing all layers except the excluded `names`
+         Return a view of Nodes containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -2933,20 +2663,22 @@ class Nodes(object):
              Nodes: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -2974,7 +2706,7 @@ class Nodes(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if Nodes has the layer `"name"`
+         Check if Nodes has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -3003,7 +2735,7 @@ class Nodes(object):
 
     def in_degree(self) -> DegreeView:
         """
-        Returns the number of in edges of the nodes.
+        Returns the in-degree of each node: the number of distinct nodes with an edge to it.
 
         Returns:
             DegreeView: a view of the in-degrees of the nodes
@@ -3012,7 +2744,9 @@ class Nodes(object):
     @property
     def in_edges(self) -> NestedEdges:
         """
-        Get the edges that point into this node.
+        Get the edges that point into the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              NestedEdges: The inbound edges.
@@ -3021,7 +2755,9 @@ class Nodes(object):
     @property
     def in_neighbours(self) -> PathFromGraph:
         """
-        Get the neighbours of this node that point into this node.
+        Get the nodes that have an edge into the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromGraph: The in-neighbours.
@@ -3046,11 +2782,12 @@ class Nodes(object):
 
     def layer(self, name: str) -> Nodes:
         """
-         Return a view of Nodes containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of Nodes containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              Nodes: The layered view
@@ -3058,7 +2795,8 @@ class Nodes(object):
 
     def layers(self, names: list[str]) -> Nodes:
         """
-         Return a view of Nodes containing all layers `names`
+         Return a view of Nodes containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -3074,7 +2812,7 @@ class Nodes(object):
         The metadata of the nodes.
 
         Returns:
-            MetadataView: A view of the node properties.
+            MetadataView: A view of the metadata of the nodes.
         """
 
     @property
@@ -3089,7 +2827,9 @@ class Nodes(object):
     @property
     def neighbours(self) -> PathFromGraph:
         """
-        Get the neighbours of this node.
+        Get the nodes that have an edge to or from the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromGraph: The neighbours (both inbound and outbound).
@@ -3106,7 +2846,7 @@ class Nodes(object):
 
     def out_degree(self) -> DegreeView:
         """
-        Returns the number of out edges of the nodes.
+        Returns the out-degree of each node: the number of distinct nodes it has an edge to.
 
         Returns:
             DegreeView: a view of the out-degrees of the nodes.
@@ -3115,7 +2855,9 @@ class Nodes(object):
     @property
     def out_edges(self) -> NestedEdges:
         """
-        Get the edges that point out of this node.
+        Get the edges that point out of the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              NestedEdges: The outbound edges.
@@ -3124,7 +2866,9 @@ class Nodes(object):
     @property
     def out_neighbours(self) -> PathFromGraph:
         """
-        Get the neighbours of this node that point out of this node.
+        Get the nodes that the node(s) have an edge to.
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromGraph: The out-neighbours.
@@ -3139,28 +2883,28 @@ class Nodes(object):
             PropertiesView: A view of the node properties.
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -3230,18 +2974,17 @@ class Nodes(object):
          Gets the start time for rolling and expanding windows for this Nodes
 
         Returns:
-            OptionalEventTime: The earliest time that this Nodes is valid or None if the Nodes is valid for all times.
+            OptionalEventTime: The earliest time that this Nodes is valid, or an empty OptionalEventTime (falsy, equal to None) if the Nodes is valid for all times.
         """
 
-    def to_df(
-        self, include_property_history: bool = False, convert_datetime: bool = False
-    ) -> DataFrame:
+    def to_df(self, include_property_history: bool = False, convert_datetime: bool = False) -> DataFrame:
         """
         Converts the graph's nodes into a Pandas DataFrame.
 
         This method will create a DataFrame with the following columns:
         - "name": The name of the node.
-        - "properties": The properties of the node.
+        - "type": The node type, or an empty string if it has none.
+        - one column per property and metadata name; a name used for both gets `<name>_temporal` and `<name>_metadata` columns.
         - "update_history": The update history of the node.
 
         Args:
@@ -3265,8 +3008,9 @@ class Nodes(object):
 
     def valid_layers(self, names: list[str]) -> Nodes:
         """
-         Return a view of Nodes containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of Nodes containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -3296,7 +3040,9 @@ class Nodes(object):
             Optional[int]:
         """
 
-class PathFromNode(object):
+class PathFromNode(object): 
+    """The nodes reached from one node by a traversal such as `node.neighbours`."""
+
     def __bool__(self):
         """True if self else False"""
 
@@ -3363,7 +3109,8 @@ class PathFromNode(object):
 
     def default_layer(self) -> PathFromNode:
         """
-         Return a view of PathFromNode containing only the default edge layer
+         Return a view of PathFromNode containing only the default edge layer.
+
         Returns:
              PathFromNode: The layered view
         """
@@ -3396,7 +3143,9 @@ class PathFromNode(object):
     @property
     def edges(self) -> Edges:
         """
-        Get the edges that are incident to this node.
+        Get the edges incident to the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              Edges: The incident edges.
@@ -3408,13 +3157,14 @@ class PathFromNode(object):
          Gets the latest time that this PathFromNode is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this PathFromNode is valid or None if the PathFromNode is valid for all times.
+           OptionalEventTime: The latest time that this PathFromNode is valid, or an empty OptionalEventTime (falsy, equal to None) if the PathFromNode is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> PathFromNode:
         """
-         Return a view of PathFromNode containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of PathFromNode containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -3425,7 +3175,8 @@ class PathFromNode(object):
 
     def exclude_layers(self, names: list[str]) -> PathFromNode:
         """
-         Return a view of PathFromNode containing all layers except the excluded `names`
+         Return a view of PathFromNode containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -3437,7 +3188,10 @@ class PathFromNode(object):
 
     def exclude_valid_layer(self, name: str) -> PathFromNode:
         """
-         Return a view of PathFromNode containing all layers except the excluded `name`
+         Return a view of PathFromNode containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -3447,7 +3201,10 @@ class PathFromNode(object):
 
     def exclude_valid_layers(self, names: list[str]) -> PathFromNode:
         """
-         Return a view of PathFromNode containing all layers except the excluded `names`
+         Return a view of PathFromNode containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -3455,20 +3212,22 @@ class PathFromNode(object):
              PathFromNode: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -3496,7 +3255,7 @@ class PathFromNode(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if PathFromNode has the layer `"name"`
+         Check if PathFromNode has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -3525,7 +3284,9 @@ class PathFromNode(object):
     @property
     def in_edges(self) -> Edges:
         """
-        Get the edges that point into this node.
+        Get the edges that point into the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              Edges: The inbound edges.
@@ -3534,7 +3295,9 @@ class PathFromNode(object):
     @property
     def in_neighbours(self) -> PathFromNode:
         """
-        Get the neighbours of this node that point into this node.
+        Get the nodes that have an edge into the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromNode: The in-neighbours.
@@ -3559,11 +3322,12 @@ class PathFromNode(object):
 
     def layer(self, name: str) -> PathFromNode:
         """
-         Return a view of PathFromNode containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of PathFromNode containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              PathFromNode: The layered view
@@ -3571,7 +3335,8 @@ class PathFromNode(object):
 
     def layers(self, names: list[str]) -> PathFromNode:
         """
-         Return a view of PathFromNode containing all layers `names`
+         Return a view of PathFromNode containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -3602,7 +3367,9 @@ class PathFromNode(object):
     @property
     def neighbours(self) -> PathFromNode:
         """
-        Get the neighbours of this node.
+        Get the nodes that have an edge to or from the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromNode: The neighbours (both inbound and outbound).
@@ -3628,7 +3395,9 @@ class PathFromNode(object):
     @property
     def out_edges(self) -> Edges:
         """
-        Get the edges that point out of this node.
+        Get the edges that point out of the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              Edges: The outbound edges.
@@ -3637,7 +3406,9 @@ class PathFromNode(object):
     @property
     def out_neighbours(self) -> PathFromNode:
         """
-        Get the neighbours of this node that point out of this node.
+        Get the nodes that the node(s) have an edge to.
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromNode: The out-neighbours.
@@ -3652,28 +3423,28 @@ class PathFromNode(object):
             PropertiesView:
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -3731,7 +3502,7 @@ class PathFromNode(object):
          Gets the start time for rolling and expanding windows for this PathFromNode
 
         Returns:
-            OptionalEventTime: The earliest time that this PathFromNode is valid or None if the PathFromNode is valid for all times.
+            OptionalEventTime: The earliest time that this PathFromNode is valid, or an empty OptionalEventTime (falsy, equal to None) if the PathFromNode is valid for all times.
         """
 
     def type_filter(self, node_types: list[str]) -> PathFromNode:
@@ -3747,8 +3518,9 @@ class PathFromNode(object):
 
     def valid_layers(self, names: list[str]) -> PathFromNode:
         """
-         Return a view of PathFromNode containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of PathFromNode containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -3778,7 +3550,13 @@ class PathFromNode(object):
             Optional[int]:
         """
 
-class PathFromGraph(object):
+class PathFromGraph(object): 
+    """
+    The nodes reached by a traversal from each node of a `Nodes`, such as `nodes.neighbours`.
+
+    Iterating yields a `(Node, PathFromNode)` pair per starting node.
+    """
+
     def __bool__(self):
         """True if self else False"""
 
@@ -3845,7 +3623,8 @@ class PathFromGraph(object):
 
     def default_layer(self) -> PathFromGraph:
         """
-         Return a view of PathFromGraph containing only the default edge layer
+         Return a view of PathFromGraph containing only the default edge layer.
+
         Returns:
              PathFromGraph: The layered view
         """
@@ -3878,7 +3657,9 @@ class PathFromGraph(object):
     @property
     def edges(self) -> NestedEdges:
         """
-        Get the edges that are incident to this node.
+        Get the edges incident to the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              NestedEdges: The incident edges.
@@ -3890,13 +3671,14 @@ class PathFromGraph(object):
          Gets the latest time that this PathFromGraph is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this PathFromGraph is valid or None if the PathFromGraph is valid for all times.
+           OptionalEventTime: The latest time that this PathFromGraph is valid, or an empty OptionalEventTime (falsy, equal to None) if the PathFromGraph is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> PathFromGraph:
         """
-         Return a view of PathFromGraph containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of PathFromGraph containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -3907,7 +3689,8 @@ class PathFromGraph(object):
 
     def exclude_layers(self, names: list[str]) -> PathFromGraph:
         """
-         Return a view of PathFromGraph containing all layers except the excluded `names`
+         Return a view of PathFromGraph containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -3919,7 +3702,10 @@ class PathFromGraph(object):
 
     def exclude_valid_layer(self, name: str) -> PathFromGraph:
         """
-         Return a view of PathFromGraph containing all layers except the excluded `name`
+         Return a view of PathFromGraph containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -3929,7 +3715,10 @@ class PathFromGraph(object):
 
     def exclude_valid_layers(self, names: list[str]) -> PathFromGraph:
         """
-         Return a view of PathFromGraph containing all layers except the excluded `names`
+         Return a view of PathFromGraph containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -3937,20 +3726,22 @@ class PathFromGraph(object):
              PathFromGraph: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -3978,7 +3769,7 @@ class PathFromGraph(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if PathFromGraph has the layer `"name"`
+         Check if PathFromGraph has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -4016,7 +3807,9 @@ class PathFromGraph(object):
     @property
     def in_edges(self) -> NestedEdges:
         """
-        Get the edges that point into this node.
+        Get the edges that point into the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              NestedEdges: The inbound edges.
@@ -4025,7 +3818,9 @@ class PathFromGraph(object):
     @property
     def in_neighbours(self) -> PathFromGraph:
         """
-        Get the neighbours of this node that point into this node.
+        Get the nodes that have an edge into the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromGraph: The in-neighbours.
@@ -4050,11 +3845,12 @@ class PathFromGraph(object):
 
     def layer(self, name: str) -> PathFromGraph:
         """
-         Return a view of PathFromGraph containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of PathFromGraph containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              PathFromGraph: The layered view
@@ -4062,7 +3858,8 @@ class PathFromGraph(object):
 
     def layers(self, names: list[str]) -> PathFromGraph:
         """
-         Return a view of PathFromGraph containing all layers `names`
+         Return a view of PathFromGraph containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -4093,7 +3890,9 @@ class PathFromGraph(object):
     @property
     def neighbours(self) -> PathFromGraph:
         """
-        Get the neighbours of this node.
+        Get the nodes that have an edge to or from the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromGraph: The neighbours (both inbound and outbound).
@@ -4119,7 +3918,9 @@ class PathFromGraph(object):
     @property
     def out_edges(self) -> NestedEdges:
         """
-        Get the edges that point out of this node.
+        Get the edges that point out of the node(s).
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              NestedEdges: The outbound edges.
@@ -4128,7 +3929,9 @@ class PathFromGraph(object):
     @property
     def out_neighbours(self) -> PathFromGraph:
         """
-        Get the neighbours of this node that point out of this node.
+        Get the nodes that the node(s) have an edge to.
+
+        On `Nodes` and `PathFromGraph` there is one result per node.
 
         Returns:
              PathFromGraph: The out-neighbours.
@@ -4143,28 +3946,28 @@ class PathFromGraph(object):
             PyNestedPropsIterable:
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -4222,7 +4025,7 @@ class PathFromGraph(object):
          Gets the start time for rolling and expanding windows for this PathFromGraph
 
         Returns:
-            OptionalEventTime: The earliest time that this PathFromGraph is valid or None if the PathFromGraph is valid for all times.
+            OptionalEventTime: The earliest time that this PathFromGraph is valid, or an empty OptionalEventTime (falsy, equal to None) if the PathFromGraph is valid for all times.
         """
 
     def type_filter(self, node_types: list[str]) -> PathFromGraph:
@@ -4238,8 +4041,9 @@ class PathFromGraph(object):
 
     def valid_layers(self, names: list[str]) -> PathFromGraph:
         """
-         Return a view of PathFromGraph containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of PathFromGraph containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -4269,36 +4073,30 @@ class PathFromGraph(object):
             Optional[int]:
         """
 
-class MutableNode(Node):
+class MutableNode(Node): 
+    """A node of a `Graph` or `PersistentGraph` that can be updated, as returned by `add_node()` and `node()`."""
+
     def __repr__(self):
         """Return repr(self)."""
 
     def add_metadata(self, metadata: PropInput) -> None:
         """
         Add metadata to a node in the graph.
-        This function is used to add properties to a node that do not
-        change over time. These properties are fundamental attributes of the node.
 
         Arguments:
-            metadata (PropInput): A dictionary of properties to be added to the node. Each key is a string representing the property name, and each value is of type Prop representing the property value.
+            metadata (PropInput): The metadata to add.
 
         Returns:
             None:
         """
 
-    def add_updates(
-        self,
-        t: TimeInput,
-        properties: Optional[PropInput] = None,
-        event_id: Optional[int] = None,
-        layer: Optional[str] = None,
-    ) -> None:
+    def add_updates(self, t: UpdateTimeInput, properties: Optional[PropInput] = None, event_id: Optional[int] = None, layer: Optional[str] = None) -> None:
         """
         Add updates to a node in the graph at a specified time.
         This function allows for the addition of property updates to a node within the graph. The updates are time-stamped, meaning they are applied at the specified time.
 
         Arguments:
-           t (TimeInput): The timestamp at which the updates should be applied.
+           t (UpdateTimeInput): The timestamp at which the updates should be applied.
            properties (PropInput, optional): A dictionary of properties to update. Each key is a
                                              string representing the property name, and each value
                                              is of type Prop representing the property value.
@@ -4315,34 +4113,31 @@ class MutableNode(Node):
 
     def set_node_type(self, new_type: str) -> None:
         """
-        Set the type on the node. This only works if the type has not been previously set, otherwise will
-        throw an error
+        Set the type of the node. Setting the type it already has is accepted.
 
         Arguments:
             new_type (str): The new type to be set
 
         Returns:
             None:
+
+        Raises:
+            GraphError: If the node already has a different type.
         """
 
     def update_metadata(self, metadata: PropInput) -> None:
         """
         Update metadata of a node in the graph overwriting existing values.
-        This function is used to add properties to a node that do not
-        change over time. These properties are fundamental attributes of the node.
 
         Arguments:
-            metadata (PropInput): A dictionary of properties to be added to the node. Each key is a string representing the property name, and each value is of type Prop representing the property value.
+            metadata (PropInput): The metadata to set.
 
         Returns:
             None:
         """
 
-class Edge(object):
-    """
-    PyEdge is a Python class that represents an edge in the graph.
-    An edge is a directed connection between two nodes.
-    """
+class Edge(object): 
+    """An edge in the graph: a directed connection between two nodes."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -4403,7 +4198,8 @@ class Edge(object):
 
     def default_layer(self) -> Edge:
         """
-         Return a view of Edge containing only the default edge layer
+         Return a view of Edge containing only the default edge layer.
+
         Returns:
              Edge: The layered view
         """
@@ -4423,7 +4219,7 @@ class Edge(object):
         Returns the destination node of the edge.
 
         Returns:
-            Node:
+             Node:
         """
 
     @property
@@ -4441,13 +4237,14 @@ class Edge(object):
          Gets the latest time that this Edge is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this Edge is valid or None if the Edge is valid for all times.
+           OptionalEventTime: The latest time that this Edge is valid, or an empty OptionalEventTime (falsy, equal to None) if the Edge is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> Edge:
         """
-         Return a view of Edge containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of Edge containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -4458,7 +4255,8 @@ class Edge(object):
 
     def exclude_layers(self, names: list[str]) -> Edge:
         """
-         Return a view of Edge containing all layers except the excluded `names`
+         Return a view of Edge containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -4470,7 +4268,10 @@ class Edge(object):
 
     def exclude_valid_layer(self, name: str) -> Edge:
         """
-         Return a view of Edge containing all layers except the excluded `name`
+         Return a view of Edge containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -4480,7 +4281,10 @@ class Edge(object):
 
     def exclude_valid_layers(self, names: list[str]) -> Edge:
         """
-         Return a view of Edge containing all layers except the excluded `names`
+         Return a view of Edge containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -4488,20 +4292,22 @@ class Edge(object):
              Edge: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -4545,7 +4351,7 @@ class Edge(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if Edge has the layer `"name"`
+         Check if Edge has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -4564,12 +4370,12 @@ class Edge(object):
         """
 
     @property
-    def id(self) -> GID:
+    def id(self) -> tuple[GID, GID]:
         """
         The id of the edge.
 
         Returns:
-            GID:
+            tuple[GID, GID]: The ids of the source and destination nodes.
         """
 
     def is_active(self) -> bool:
@@ -4595,7 +4401,12 @@ class Edge(object):
 
     def is_valid(self) -> bool:
         """
-        Check if the edge is currently valid (i.e., not deleted)
+        Check if the edge is valid.
+
+        Note:
+            In the case of a persistent graph, an edge is valid if its last update is an addition.
+            In the case of an event graph, an edge is valid if it has at least one addition event.
+
         Returns:
             bool:
         """
@@ -4619,11 +4430,12 @@ class Edge(object):
 
     def layer(self, name: str) -> Edge:
         """
-         Return a view of Edge containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of Edge containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              Edge: The layered view
@@ -4632,10 +4444,13 @@ class Edge(object):
     @property
     def layer_name(self) -> str:
         """
-        Gets the name of the layer this edge belongs to - assuming it only belongs to one layer.
+        The name of the layer of an exploded edge (from `explode()` or `explode_layers()`).
 
         Returns:
-            str: The name of the layer
+            str: The name of the layer.
+
+        Raises:
+            GraphError: If the edge has not been exploded; use `layer_names` instead.
         """
 
     @property
@@ -4649,7 +4464,8 @@ class Edge(object):
 
     def layers(self, names: list[str]) -> Edge:
         """
-         Return a view of Edge containing all layers `names`
+         Return a view of Edge containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -4669,12 +4485,12 @@ class Edge(object):
         """
 
     @property
-    def nbr(self) -> Nodes:
+    def nbr(self) -> Node:
         """
         Returns the node at the other end of the edge (same as `dst()` for out-edges and `src()` for in-edges)
 
         Returns:
-            Nodes:
+             Node:
         """
 
     @property
@@ -4686,28 +4502,28 @@ class Edge(object):
           Properties: Properties on the Edge.
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -4760,12 +4576,12 @@ class Edge(object):
         """
 
     @property
-    def src(self) -> Nodes:
+    def src(self) -> Node:
         """
         Returns the source node of the edge.
 
         Returns:
-            Nodes:
+             Node:
         """
 
     @property
@@ -4774,22 +4590,26 @@ class Edge(object):
          Gets the start time for rolling and expanding windows for this Edge
 
         Returns:
-            OptionalEventTime: The earliest time that this Edge is valid or None if the Edge is valid for all times.
+            OptionalEventTime: The earliest time that this Edge is valid, or an empty OptionalEventTime (falsy, equal to None) if the Edge is valid for all times.
         """
 
     @property
-    def time(self) -> int:
+    def time(self) -> EventTime:
         """
         Gets the time of an exploded edge.
 
         Returns:
-            int: The time of an exploded edge
+            EventTime: The time of an exploded edge
+
+        Raises:
+            GraphError: If the edge has not been exploded.
         """
 
     def valid_layers(self, names: list[str]) -> Edge:
         """
-         Return a view of Edge containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of Edge containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -4819,7 +4639,7 @@ class Edge(object):
             Optional[int]:
         """
 
-class Edges(object):
+class Edges(object): 
     """A list of edges that can be iterated over."""
 
     def __bool__(self):
@@ -4880,7 +4700,8 @@ class Edges(object):
 
     def default_layer(self) -> Edges:
         """
-         Return a view of Edges containing only the default edge layer
+         Return a view of Edges containing only the default edge layer.
+
         Returns:
              Edges: The layered view
         """
@@ -4895,12 +4716,12 @@ class Edges(object):
         """
 
     @property
-    def dst(self) -> Node:
+    def dst(self) -> PathFromNode:
         """
         Returns the destination node of the edge.
 
         Returns:
-            Node:
+             PathFromNode:
         """
 
     @property
@@ -4918,13 +4739,14 @@ class Edges(object):
          Gets the latest time that this Edges is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this Edges is valid or None if the Edges is valid for all times.
+           OptionalEventTime: The latest time that this Edges is valid, or an empty OptionalEventTime (falsy, equal to None) if the Edges is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> Edges:
         """
-         Return a view of Edges containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of Edges containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -4935,7 +4757,8 @@ class Edges(object):
 
     def exclude_layers(self, names: list[str]) -> Edges:
         """
-         Return a view of Edges containing all layers except the excluded `names`
+         Return a view of Edges containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -4947,7 +4770,10 @@ class Edges(object):
 
     def exclude_valid_layer(self, name: str) -> Edges:
         """
-         Return a view of Edges containing all layers except the excluded `name`
+         Return a view of Edges containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -4957,7 +4783,10 @@ class Edges(object):
 
     def exclude_valid_layers(self, names: list[str]) -> Edges:
         """
-         Return a view of Edges containing all layers except the excluded `names`
+         Return a view of Edges containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -4965,20 +4794,22 @@ class Edges(object):
              Edges: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -5022,7 +4853,7 @@ class Edges(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if Edges has the layer `"name"`
+         Check if Edges has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -5075,7 +4906,11 @@ class Edges(object):
 
     def is_valid(self) -> BoolIterable:
         """
-        Check if the edges are valid (i.e. not deleted).
+        Check if the edges are valid.
+
+        Note:
+            In the case of a persistent graph, an edge is valid if its last update is an addition.
+            In the case of an event graph, an edge is valid if it has at least one addition event.
 
         Returns:
             BoolIterable:
@@ -5100,11 +4935,12 @@ class Edges(object):
 
     def layer(self, name: str) -> Edges:
         """
-         Return a view of Edges containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of Edges containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              Edges: The layered view
@@ -5113,16 +4949,19 @@ class Edges(object):
     @property
     def layer_name(self) -> ArcStringIterable:
         """
-        Get the layer name that all edges belong to - assuming they only belong to one layer
+        The layer name of each exploded edge (from `explode()` or `explode_layers()`).
 
         Returns:
          ArcStringIterable:
+
+        Raises:
+            GraphError: If the edge has not been exploded; use `layer_names` instead.
         """
 
     @property
     def layer_names(self) -> ArcStringVecIterable:
         """
-        Get the layer names that all edges belong to - assuming they only belong to one layer.
+        Returns the names of the layers the edges belong to.
 
         Returns:
           ArcStringVecIterable:
@@ -5130,7 +4969,8 @@ class Edges(object):
 
     def layers(self, names: list[str]) -> Edges:
         """
-         Return a view of Edges containing all layers `names`
+         Return a view of Edges containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -5150,12 +4990,12 @@ class Edges(object):
         """
 
     @property
-    def nbr(self) -> Nodes:
+    def nbr(self) -> PathFromNode:
         """
         Returns the node at the other end of the edge (same as `dst()` for out-edges and `src()` for in-edges)
 
         Returns:
-            Nodes:
+             PathFromNode:
         """
 
     @property
@@ -5167,28 +5007,28 @@ class Edges(object):
             PropertiesView:
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -5253,12 +5093,12 @@ class Edges(object):
         """
 
     @property
-    def src(self) -> Nodes:
+    def src(self) -> PathFromNode:
         """
         Returns the source node of the edge.
 
         Returns:
-            Nodes:
+             PathFromNode:
         """
 
     @property
@@ -5267,7 +5107,7 @@ class Edges(object):
          Gets the start time for rolling and expanding windows for this Edges
 
         Returns:
-            OptionalEventTime: The earliest time that this Edges is valid or None if the Edges is valid for all times.
+            OptionalEventTime: The earliest time that this Edges is valid, or an empty OptionalEventTime (falsy, equal to None) if the Edges is valid for all times.
         """
 
     @property
@@ -5279,12 +5119,7 @@ class Edges(object):
           EventTimeIterable: Iterable of `EventTime`s.
         """
 
-    def to_df(
-        self,
-        include_property_history: bool = True,
-        convert_datetime: bool = False,
-        explode: bool = False,
-    ) -> DataFrame:
+    def to_df(self, include_property_history: bool = True, convert_datetime: bool = False, explode: bool = False) -> DataFrame:
         """
         Converts the graph's edges into a Pandas DataFrame.
 
@@ -5292,8 +5127,8 @@ class Edges(object):
         - "src": The source node of the edge.
         - "dst": The destination node of the edge.
         - "layer": The layer of the edge.
-        - "properties": The properties of the edge.
-        - "update_history": The update history of the edge. This column will be included if `include_update_history` is set to `true`.
+        - one column per property and metadata name; a name used for both gets `<name>_temporal` and `<name>_metadata` columns.
+        - "update_history": The update history of the edge.
 
         Args:
             include_property_history (bool): A boolean, if set to `True`, the history of each property is included, if `False`, only the latest value is shown. Ignored if exploded. Defaults to True.
@@ -5306,8 +5141,9 @@ class Edges(object):
 
     def valid_layers(self, names: list[str]) -> Edges:
         """
-         Return a view of Edges containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of Edges containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -5337,7 +5173,7 @@ class Edges(object):
             Optional[int]:
         """
 
-class NestedEdges(object):
+class NestedEdges(object): 
     """A list of edges per node."""
 
     def __bool__(self):
@@ -5388,17 +5224,18 @@ class NestedEdges(object):
              NestedEdges:
         """
 
-    def collect(self) -> list[list[Edges]]:
+    def collect(self) -> list[list[Edge]]:
         """
          Collect all edges into a list
 
         Returns:
-             list[list[Edges]]: the list of edges
+             list[list[Edge]]: the list of edges
         """
 
     def default_layer(self) -> NestedEdges:
         """
-         Return a view of NestedEdges containing only the default edge layer
+         Return a view of NestedEdges containing only the default edge layer.
+
         Returns:
              NestedEdges: The layered view
         """
@@ -5413,12 +5250,12 @@ class NestedEdges(object):
         """
 
     @property
-    def dst(self) -> Node:
+    def dst(self) -> PathFromGraph:
         """
         Returns the destination node of the edge.
 
         Returns:
-            Node:
+             PathFromGraph:
         """
 
     @property
@@ -5436,13 +5273,14 @@ class NestedEdges(object):
          Gets the latest time that this NestedEdges is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this NestedEdges is valid or None if the NestedEdges is valid for all times.
+           OptionalEventTime: The latest time that this NestedEdges is valid, or an empty OptionalEventTime (falsy, equal to None) if the NestedEdges is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> NestedEdges:
         """
-         Return a view of NestedEdges containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of NestedEdges containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -5453,7 +5291,8 @@ class NestedEdges(object):
 
     def exclude_layers(self, names: list[str]) -> NestedEdges:
         """
-         Return a view of NestedEdges containing all layers except the excluded `names`
+         Return a view of NestedEdges containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -5465,7 +5304,10 @@ class NestedEdges(object):
 
     def exclude_valid_layer(self, name: str) -> NestedEdges:
         """
-         Return a view of NestedEdges containing all layers except the excluded `name`
+         Return a view of NestedEdges containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -5475,7 +5317,10 @@ class NestedEdges(object):
 
     def exclude_valid_layers(self, names: list[str]) -> NestedEdges:
         """
-         Return a view of NestedEdges containing all layers except the excluded `names`
+         Return a view of NestedEdges containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -5483,20 +5328,22 @@ class NestedEdges(object):
              NestedEdges: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -5540,7 +5387,7 @@ class NestedEdges(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if NestedEdges has the layer `"name"`
+         Check if NestedEdges has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -5593,7 +5440,11 @@ class NestedEdges(object):
 
     def is_valid(self) -> NestedBoolIterable:
         """
-        Check if edges are valid (i.e., not deleted).
+        Check if the edges are valid.
+
+        Note:
+            In the case of a persistent graph, an edge is valid if its last update is an addition.
+            In the case of an event graph, an edge is valid if it has at least one addition event.
 
         Returns:
             NestedBoolIterable:
@@ -5618,11 +5469,12 @@ class NestedEdges(object):
 
     def layer(self, name: str) -> NestedEdges:
         """
-         Return a view of NestedEdges containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of NestedEdges containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              NestedEdges: The layered view
@@ -5631,10 +5483,13 @@ class NestedEdges(object):
     @property
     def layer_name(self) -> NestedArcStringIterable:
         """
-        Returns the name of the layer the edges belong to - assuming they only belong to one layer.
+        The layer name of each exploded edge (from `explode()` or `explode_layers()`).
 
         Returns:
             NestedArcStringIterable:
+
+        Raises:
+            GraphError: If the edge has not been exploded; use `layer_names` instead.
         """
 
     @property
@@ -5648,7 +5503,8 @@ class NestedEdges(object):
 
     def layers(self, names: list[str]) -> NestedEdges:
         """
-         Return a view of NestedEdges containing all layers `names`
+         Return a view of NestedEdges containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -5668,12 +5524,12 @@ class NestedEdges(object):
         """
 
     @property
-    def nbr(self) -> Nodes:
+    def nbr(self) -> PathFromGraph:
         """
         Returns the node at the other end of the edge (same as `dst()` for out-edges and `src()` for in-edges)
 
         Returns:
-            Nodes:
+             PathFromGraph:
         """
 
     @property
@@ -5685,28 +5541,28 @@ class NestedEdges(object):
             PyNestedPropsIterable:
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -5759,12 +5615,12 @@ class NestedEdges(object):
         """
 
     @property
-    def src(self) -> Nodes:
+    def src(self) -> PathFromGraph:
         """
         Returns the source node of the edge.
 
         Returns:
-            Nodes:
+             PathFromGraph:
         """
 
     @property
@@ -5773,7 +5629,7 @@ class NestedEdges(object):
          Gets the start time for rolling and expanding windows for this NestedEdges
 
         Returns:
-            OptionalEventTime: The earliest time that this NestedEdges is valid or None if the NestedEdges is valid for all times.
+            OptionalEventTime: The earliest time that this NestedEdges is valid, or an empty OptionalEventTime (falsy, equal to None) if the NestedEdges is valid for all times.
         """
 
     @property
@@ -5790,8 +5646,9 @@ class NestedEdges(object):
 
     def valid_layers(self, names: list[str]) -> NestedEdges:
         """
-         Return a view of NestedEdges containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of NestedEdges containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -5821,37 +5678,31 @@ class NestedEdges(object):
             Optional[int]:
         """
 
-class MutableEdge(Edge):
+class MutableEdge(Edge): 
+    """An edge of a `Graph` or `PersistentGraph` that can be updated, as returned by `add_edge()` and `edge()`."""
+
     def __repr__(self):
         """Return repr(self)."""
 
     def add_metadata(self, metadata: PropInput, layer: Optional[str] = None) -> None:
         """
         Add metadata to an edge in the graph.
-        This function is used to add properties to an edge that do not
-        change over time. These properties are fundamental attributes of the edge.
 
         Arguments:
-            metadata (PropInput): A dictionary of properties to be added to the edge.
+            metadata (PropInput): The metadata to add.
             layer (str, optional): The layer you want these properties to be added on to.
 
         Returns:
             None:
         """
 
-    def add_updates(
-        self,
-        t: TimeInput,
-        properties: Optional[PropInput] = None,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> None:
+    def add_updates(self, t: UpdateTimeInput, properties: Optional[PropInput] = None, layer: Optional[str] = None, event_id: Optional[int] = None) -> None:
         """
         Add updates to an edge in the graph at a specified time.
         This function allows for the addition of property updates to an edge within the graph. The updates are time-stamped, meaning they are applied at the specified time.
 
         Arguments:
-           t (TimeInput): The timestamp at which the updates should be applied.
+           t (UpdateTimeInput): The timestamp at which the updates should be applied.
            properties (PropInput, optional): A dictionary of properties to update.
            layer (str, optional): The layer you want these properties to be added on to.
            event_id (int, optional): The optional integer which will be used as an event id
@@ -5863,14 +5714,12 @@ class MutableEdge(Edge):
             GraphError: If the operation fails.
         """
 
-    def delete(
-        self, t: TimeInput, layer: Optional[str] = None, event_id: Optional[int] = None
-    ) -> None:
+    def delete(self, t: UpdateTimeInput, layer: Optional[str] = None, event_id: Optional[int] = None) -> None:
         """
         Mark the edge as deleted at the specified time.
 
         Arguments:
-            t (TimeInput): The timestamp at which the deletion should be applied.
+            t (UpdateTimeInput): The timestamp at which the deletion should be applied.
             layer (str, optional): The layer you want the deletion applied to.
             event_id (int, optional): The event id for the deletion's time entry.
 
@@ -5884,18 +5733,16 @@ class MutableEdge(Edge):
     def update_metadata(self, metadata: PropInput, layer: Optional[str] = None) -> None:
         """
         Update metadata of an edge in the graph overwriting existing values.
-        This function is used to add properties to an edge that does not
-        change over time. These properties are fundamental attributes of the edge.
 
         Arguments:
-            metadata (PropInput): A dictionary of properties to be added to the edge.
+            metadata (PropInput): The metadata to set.
             layer (str, optional): The layer you want these properties to be added on to.
 
         Returns:
             None:
         """
 
-class SortByTime(object):
+class SortByTime(object): 
     """Which time boundary of a member to sort by."""
 
     def __eq__(self, value):
@@ -5922,7 +5769,7 @@ class SortByTime(object):
     def __repr__(self):
         """Return repr(self)."""
 
-class NodeSortBy(object):
+class NodeSortBy(object): 
     """
     One entry in a `Nodes.sorted(...)` sort key list. Construct with the
     static factories `by_id` / `by_name` / `by_type` / `by_time` /
@@ -5991,7 +5838,7 @@ class NodeSortBy(object):
             NodeSortBy: a sort key usable in `Nodes.sorted(...)`.
         """
 
-class EdgeSortBy(object):
+class EdgeSortBy(object): 
     """
     One entry in an `Edges.sorted(...)` sort key list. Construct with the
     static factories `by_src` / `by_dst` / `by_neighbour` / `by_time` /
@@ -6065,7 +5912,7 @@ class EdgeSortBy(object):
             EdgeSortBy: a sort key usable in `Edges.sorted(...)`.
         """
 
-class Properties(object):
+class Properties(object): 
     """A view of the properties of an entity"""
 
     def __contains__(self, key):
@@ -6109,18 +5956,17 @@ class Properties(object):
             dict[str, PropValue]:
         """
 
-    def get(self, key: str) -> PropValue:
+    def get(self, key: str) -> Optional[PropValue]:
         """
-        Get property value.
+        Get the latest value of a property.
 
-        First searches temporal properties and returns latest value if it exists.
-        If not, it falls back to static properties.
+        Metadata is not searched; use `metadata` for it.
 
         Arguments:
             key (str): the name of the property.
 
         Returns:
-            PropValue:
+            Optional[PropValue]: the latest value, or None if the property has no value.
         """
 
     def get_dtype_of(self, key: str) -> PropType:
@@ -6171,7 +6017,9 @@ class Properties(object):
             list[PropValue]:
         """
 
-class PyPropValueList(object):
+class PyPropValueList(object): 
+    """A lazy list of property values, one per entity (None where the entity does not have the property)."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -6214,79 +6062,79 @@ class PyPropValueList(object):
             OutputNodeState: the values as a node state with one column named `col_name`
         """
 
-    def average(self) -> PropValue:
+    def average(self) -> Optional[float]:
         """
-        Compute the average of all property values. Alias for mean().
+        Mean of the property values, ignoring None. Alias for mean().
 
         Returns:
-            PropValue: The average of each property values, or None if count is zero.
+            Optional[float]: The mean, or None if there are no values or any value is not numeric.
         """
 
-    def collect(self) -> list:
+    def collect(self) -> list[Optional[PropValue]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Optional[PropValue]]: The values.
         """
 
     def count(self) -> int:
         """
-        Number of properties (or rows of properties).
+        Number of entries in the list, including None.
 
         Returns:
-            int:
+            int: The number of entries.
         """
 
-    def drop_none(self) -> list[PropValue]:
+    def drop_none(self) -> PyPropValueList:
         """
-        Drop none.
-
-        Returns:
-            list[PropValue]:
-        """
-
-    def max(self) -> PropValue:
-        """
-        Find the maximum property value and its associated time.
+        Drop the None entries.
 
         Returns:
-            PropValue:
+            PyPropValueList: The entries that are not None.
         """
 
-    def mean(self) -> PropValue:
+    def max(self) -> Optional[PropValue]:
         """
-        Compute the mean of all property values.
-
-        Returns:
-            PropValue: The mean of each property values, or None if count is zero.
-        """
-
-    def median(self) -> PropValue:
-        """
-        Compute the median of all property values.
+        Maximum property value, ignoring None.
 
         Returns:
-            PropValue:
+            Optional[PropValue]: The maximum, or None if there are no values or they cannot be compared.
         """
 
-    def min(self) -> PropValue:
+    def mean(self) -> Optional[float]:
         """
-        Min property value.
-
-        Returns:
-            PropValue:
-        """
-
-    def sum(self) -> PropValue:
-        """
-        Sum of property values.
+        Mean of the property values, ignoring None.
 
         Returns:
-            PropValue:
+            Optional[float]: The mean, or None if there are no values or any value is not numeric.
         """
 
-class PropType(object):
+    def median(self) -> Optional[float]:
+        """
+        Median of the property values, ignoring None.
+
+        Returns:
+            Optional[float]: The median, or None if there are no values or any value is not numeric.
+        """
+
+    def min(self) -> Optional[PropValue]:
+        """
+        Minimum property value, ignoring None.
+
+        Returns:
+            Optional[PropValue]: The minimum, or None if there are no values or they cannot be compared.
+        """
+
+    def sum(self) -> Optional[PropValue]:
+        """
+        Sum of the property values, ignoring None.
+
+        Returns:
+            Optional[PropValue]: The sum, or None if there are no values or they cannot be added.
+        """
+
+class PropType(object): 
     """
     PropType provides access to the types used by Raphtory. They can be used to specify the data type of different properties,
     which is especially useful if one wishes to cast some input column from one type to another during ingestion.
@@ -6339,8 +6187,8 @@ class PropType(object):
     @staticmethod
     def decimal(scale: int) -> PropType:
         """
-        Arbitrary-precision decimal type with a fixed scale (number of digits
-        after the decimal point).
+        Decimal type of up to 38 significant digits with a fixed scale (number of digits
+        after the decimal point, at most 38).
 
         Arguments:
             scale (int): the number of digits after the decimal point.
@@ -6463,7 +6311,7 @@ class PropType(object):
             PropType:
         """
 
-class Metadata(object):
+class Metadata(object): 
     """A view of metadata of an entity"""
 
     def __contains__(self, key):
@@ -6501,15 +6349,13 @@ class Metadata(object):
 
     def as_dict(self) -> dict[str, PropValue]:
         """
-        as_dict() -> dict[str, Any]
-
-        Convert the properties view to a python dict
+        Convert the metadata to a Python dict.
 
         Returns:
             dict[str, PropValue]:
         """
 
-    def get(self, key: str) -> PropValue:
+    def get(self, key: str) -> Optional[PropValue]:
         """
         get property value by key
 
@@ -6517,7 +6363,7 @@ class Metadata(object):
             key (str): the name of the property
 
         Returns:
-            PropValue: the property value or `None` if value for `key` does not exist
+            Optional[PropValue]: the metadata value or `None` if value for `key` does not exist
         """
 
     def items(self) -> list[Tuple[str, PropValue]]:
@@ -6548,7 +6394,9 @@ class Metadata(object):
             list[PropValue]:
         """
 
-class MetadataView(object):
+class MetadataView(object): 
+    """The metadata of a collection of nodes or edges, such as `nodes.metadata`."""
+
     def __contains__(self, key):
         """Return bool(key in self)."""
 
@@ -6620,7 +6468,7 @@ class MetadataView(object):
             list[PyPropValueList]:
         """
 
-class TemporalProperties(object):
+class TemporalProperties(object): 
     """A view of the temporal properties of an entity"""
 
     def __contains__(self, key):
@@ -6711,7 +6559,9 @@ class TemporalProperties(object):
             list[TemporalProperty]: the list of property views
         """
 
-class PropertiesView(object):
+class PropertiesView(object): 
+    """The properties of a collection of nodes or edges, such as `nodes.properties`."""
+
     def __contains__(self, key):
         """Return bool(key in self)."""
 
@@ -6778,23 +6628,23 @@ class PropertiesView(object):
         """
 
     @property
-    def temporal(self) -> list[TemporalProperty]:
+    def temporal(self) -> PyTemporalPropsList:
         """
         Get a view of the temporal properties only.
 
         Returns:
-            list[TemporalProperty]:
+            PyTemporalPropsList:
         """
 
-    def values(self) -> list[list[PropValue]]:
+    def values(self) -> PyPropValueListList:
         """
         Get the values of the properties.
 
         Returns:
-            list[list[PropValue]]:
+            PyPropValueListList:
         """
 
-class TemporalProperty(object):
+class TemporalProperty(object): 
     """A view of a temporal property"""
 
     def __eq__(self, value):
@@ -6875,7 +6725,7 @@ class TemporalProperty(object):
 
     def mean(self) -> PropValue:
         """
-        Compute the mean of all property values. Alias for mean().
+        Compute the mean of all property values.
 
         Returns:
             PropValue: The mean of each property values, or None if count is zero.
@@ -6901,8 +6751,10 @@ class TemporalProperty(object):
         """
         List of ordered deduplicated property values.
 
+        Each run of equal consecutive values is collapsed into one entry.
+
         Arguments:
-            latest_time (bool): Enable to check the latest time only.
+            latest_time (bool): If True, each run is reported at its last time, otherwise at its first time.
 
         Returns:
             List[Tuple[EventTime, PropValue]]:
@@ -6940,7 +6792,7 @@ class TemporalProperty(object):
             NDArray: a numpy array of values, one per update.
         """
 
-class EventTime(object):
+class EventTime(object): 
     """
     Raphtory's EventTime.
     Represents a unique timepoint in the graph's history as (timestamp, event_id).
@@ -6983,18 +6835,14 @@ class EventTime(object):
     def __ne__(self, value):
         """Return self!=value."""
 
-    def __new__(
-        cls,
-        timestamp: int | float | datetime | str,
-        event_id: int | float | datetime | str | None = None,
-    ) -> EventTime:
+    def __new__(cls, timestamp: int | float | datetime | str, event_id: int | float | datetime | str | None = None) -> EventTime:
         """Create and return a new object.  See help(type) for accurate signature."""
 
     def __repr__(self):
         """Return repr(self)."""
 
     @property
-    def as_tuple(self) -> tuple[int, int]:
+    def as_tuple(self) -> tuple[int,int]:
         """
         Return this entry as a tuple of (timestamp, event_id), where the timestamp is in milliseconds.
 
@@ -7011,7 +6859,7 @@ class EventTime(object):
             datetime: The UTC datetime.
 
         Raises:
-            TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
+            RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
     @property
@@ -7032,7 +6880,7 @@ class EventTime(object):
             int: Milliseconds since the Unix epoch.
         """
 
-class OptionalEventTime(object):
+class OptionalEventTime(object): 
     """
     Raphtory’s optional EventTime type. Instances of OptionalEventTime may contain an EventTime, or be empty.
     This is used for functions that may not return data (such as earliest_time and latest_time) because the data is unavailable.
@@ -7087,7 +6935,7 @@ class OptionalEventTime(object):
             Optional[datetime]: The UTC datetime.
 
         Raises:
-            TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
+            RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
     @property
@@ -7132,7 +6980,7 @@ class OptionalEventTime(object):
             Optional[int]: Milliseconds since the Unix epoch.
         """
 
-class History(object):
+class History(object): 
     """History of updates for an object. Provides access to time entries and derived views such as timestamps, datetimes, event ids, and intervals."""
 
     def __contains__(self, key):
@@ -7218,7 +7066,7 @@ class History(object):
         Get the earliest time entry.
 
         Returns:
-            OptionalEventTime: Earliest time entry, or None if empty.
+            OptionalEventTime: Earliest time entry, or an empty OptionalEventTime (falsy, equal to None) if empty.
         """
 
     @property
@@ -7252,7 +7100,7 @@ class History(object):
         Get the latest time entry.
 
         Returns:
-            OptionalEventTime: Latest time entry, or None if empty.
+            OptionalEventTime: Latest time entry, or an empty OptionalEventTime (falsy, equal to None) if empty.
         """
 
     def merge(self, other: History) -> History:
@@ -7277,13 +7125,13 @@ class History(object):
     @property
     def t(self) -> HistoryTimestamp:
         """
-        Access history events as timestamps (milliseconds since Unix the epoch).
+        Access history events as timestamps (milliseconds since the Unix epoch).
 
         Returns:
             HistoryTimestamp: Timestamp (as int) view of this history.
         """
 
-class HistoryTimestamp(object):
+class HistoryTimestamp(object): 
     """History view that exposes timestamps in milliseconds since the Unix epoch."""
 
     def __contains__(self, key):
@@ -7340,7 +7188,7 @@ class HistoryTimestamp(object):
             NDArray[np.int64]: Timestamps in milliseconds since the Unix epoch in reverse order.
         """
 
-class HistoryDateTime(object):
+class HistoryDateTime(object): 
     """History view that exposes UTC datetimes."""
 
     def __contains__(self, key):
@@ -7381,7 +7229,7 @@ class HistoryDateTime(object):
             Iterator[datetime]: Iterator over UTC datetimes in reverse order.
 
         Raises:
-            TimeError: May be raised during iteration if a timestamp cannot be converted.
+            RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
     def collect(self) -> list[datetime]:
@@ -7392,7 +7240,7 @@ class HistoryDateTime(object):
             list[datetime]: Collected UTC datetimes.
 
         Raises:
-            TimeError: If a timestamp cannot be converted to a datetime.
+            RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
     def collect_rev(self) -> list[datetime]:
@@ -7403,10 +7251,10 @@ class HistoryDateTime(object):
             list[datetime]: Collected UTC datetimes in reverse order.
 
         Raises:
-            TimeError: If a timestamp cannot be converted to a datetime.
+            RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
-class HistoryEventId(object):
+class HistoryEventId(object): 
     """History view that exposes event ids of time entries. They are used for ordering within the same timestamp."""
 
     def __contains__(self, key):
@@ -7463,7 +7311,7 @@ class HistoryEventId(object):
             NDArray[np.uintp]: Event ids in reverse order.
         """
 
-class Intervals(object):
+class Intervals(object): 
     """View over the intervals between consecutive timestamps, expressed in milliseconds."""
 
     def __contains__(self, key):
@@ -7552,7 +7400,13 @@ class Intervals(object):
             Optional[int]: Minimum interval, or None if fewer than 1 interval.
         """
 
-class WindowSet(object):
+class WindowSet(object): 
+    """
+    A sequence of windowed views of a source view, as returned by `rolling()` and `expanding()`.
+
+    Iterating yields one view per window, as `window()` would return it.
+    """
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -7567,10 +7421,15 @@ class WindowSet(object):
             center (bool): If True time indexes are centered. Defaults to False.
 
         Returns:
-            Iterable: The time index.
+            Iterable: One time per window: a datetime if the window or step is a duration string, else an int.
         """
 
-class Prop(object):
+class Prop(object): 
+    """
+    A typed property value, built with the static constructors such as `Prop.u8()` or `Prop.decimal()`
+    to fix the stored type instead of inferring it from the Python value.
+    """
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7598,12 +7457,13 @@ class Prop(object):
     @staticmethod
     def aware_datetime(value: datetime) -> Prop:
         """
-        Construct a `Prop` holding a timezone-aware datetime (stored as UTC).
-        Naive datetimes are accepted and interpreted as UTC, matching the
-        convention used elsewhere in Raphtory's time inputs.
+        Construct a `Prop` holding a timezone-aware UTC datetime.
+
+        Accepts a datetime whose tzinfo is `datetime.timezone.utc`, or a naive datetime,
+        which is treated as UTC. Any other tzinfo raises `TypeError`.
 
         Arguments:
-            value (datetime): a datetime. Naive datetimes are treated as UTC.
+            value (datetime): a UTC or naive datetime.
 
         Returns:
             Prop:
@@ -7624,7 +7484,7 @@ class Prop(object):
     @staticmethod
     def decimal(value: Decimal | str | int | float) -> Prop:
         """
-        Construct a `Prop` holding an arbitrary-precision decimal.
+        Construct a `Prop` holding a decimal of up to 38 significant digits, with a scale of at most 38.
 
         Arguments:
             value (Decimal | str | int | float): the value to wrap. Strings must
@@ -7720,8 +7580,10 @@ class Prop(object):
         """
         Construct a `Prop` holding a naive (timezone-unaware) datetime.
 
+        A datetime with a tzinfo raises `TypeError`.
+
         Arguments:
-            value (datetime): the value to wrap (any tz info is dropped).
+            value (datetime): a naive datetime.
 
         Returns:
             Prop:
@@ -7795,7 +7657,7 @@ def version() -> str:
         str:
     """
 
-class RdfView(object):
+class RdfView(object): 
     """
     A view of an RdfGraph: one RDF triple per edge and layer visible in a persistent graph view.
 
@@ -7845,7 +7707,8 @@ class RdfView(object):
 
     def default_layer(self) -> RdfView:
         """
-         Return a view of RdfView containing only the default edge layer
+         Return a view of RdfView containing only the default edge layer.
+
         Returns:
              RdfView: The layered view
         """
@@ -7856,13 +7719,14 @@ class RdfView(object):
          Gets the latest time that this RdfView is valid.
 
         Returns:
-           OptionalEventTime: The latest time that this RdfView is valid or None if the RdfView is valid for all times.
+           OptionalEventTime: The latest time that this RdfView is valid, or an empty OptionalEventTime (falsy, equal to None) if the RdfView is valid for all times.
         """
 
     def exclude_layer(self, name: str) -> RdfView:
         """
-         Return a view of RdfView containing all layers except the excluded `name`
-        Errors if any of the layers do not exist.
+         Return a view of RdfView containing all layers except the excluded `name`.
+
+        Errors if the layer does not exist.
 
         Arguments:
             name (str): layer name that is excluded for the new view
@@ -7873,7 +7737,8 @@ class RdfView(object):
 
     def exclude_layers(self, names: list[str]) -> RdfView:
         """
-         Return a view of RdfView containing all layers except the excluded `names`
+         Return a view of RdfView containing all layers except the excluded `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -7896,7 +7761,10 @@ class RdfView(object):
 
     def exclude_valid_layer(self, name: str) -> RdfView:
         """
-         Return a view of RdfView containing all layers except the excluded `name`
+         Return a view of RdfView containing all layers except the excluded `name`.
+
+        A name that is not a layer is ignored.
+
         Arguments:
             name (str): layer name that is excluded for the new view
 
@@ -7906,7 +7774,10 @@ class RdfView(object):
 
     def exclude_valid_layers(self, names: list[str]) -> RdfView:
         """
-         Return a view of RdfView containing all layers except the excluded `names`
+         Return a view of RdfView containing all layers except the excluded `names`.
+
+        Names that are not layers are ignored.
+
         Arguments:
             names (list[str]): list of layer names that are excluded for the new view
 
@@ -7914,20 +7785,22 @@ class RdfView(object):
              RdfView: The layered view
         """
 
-    def expanding(
-        self, step: int | str, alignment_unit: str | None = None
-    ) -> WindowSet:
+    def expanding(self, step: int | str, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `step` size using an expanding window.
 
         An expanding window is a window that grows by `step` size at each iteration.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             step (int | str): The step size of the window.
             alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
                 to the smallest unit of time passed to step. For example, if the step is "1 month and 1 day",
                 the windows will be aligned on days (00:00:00 to 23:59:59).
-                If set to "unaligned", the first window will begin at the first time event.
+                If set to "unaligned", the first window will end one `step` after the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -7964,7 +7837,7 @@ class RdfView(object):
 
     def has_layer(self, name: str) -> bool:
         """
-         Check if RdfView has the layer `"name"`
+         Check if RdfView has the layer `"name"`.
 
         Arguments:
             name (str): the name of the layer to check
@@ -7983,11 +7856,12 @@ class RdfView(object):
 
     def layer(self, name: str) -> RdfView:
         """
-         Return a view of RdfView containing the layer `"name"`
-        Errors if the layer does not exist
+         Return a view of RdfView containing the layer `"name"`.
+
+        Errors if the layer does not exist.
 
         Arguments:
-            name (str): then name of the layer.
+            name (str): the name of the layer.
 
         Returns:
              RdfView: The layered view
@@ -7995,7 +7869,8 @@ class RdfView(object):
 
     def layers(self, names: list[str]) -> RdfView:
         """
-         Return a view of RdfView containing all layers `names`
+         Return a view of RdfView containing all layers `names`.
+
         Errors if any of the layers do not exist.
 
         Arguments:
@@ -8005,28 +7880,28 @@ class RdfView(object):
              RdfView: The layered view
         """
 
-    def rolling(
-        self,
-        window: int | str,
-        step: int | str | None = None,
-        alignment_unit: str | None = None,
-    ) -> WindowSet:
+    def rolling(self, window: int | str, step: int | str | None = None, alignment_unit: str | None = None) -> WindowSet:
         """
         Creates a `WindowSet` with the given `window` size and optional `step` using a rolling window.
         If `alignment_unit` is not "unaligned" and a `step` larger than `window` is provided, some time entries
         may appear before the start of the first window and/or after the end of the last window (i.e. not included in any window).
 
         A rolling window is a window that moves forward by `step` size at each iteration.
+        The first window ends one `step` after the alignment point and each window starts `window` before its end.
+
+        An int is a number of milliseconds (the graph's time unit). A string is a duration such as
+        "1 day", "2 hours" or "1 month and 1 day": pairs of a number and a unit (year, month, week,
+        day, hour, minute, second or millisecond, singular or plural), optionally joined by "and" or commas.
 
         Arguments:
             window (int | str): The size of the window.
             step (int | str | None): The step size of the window.
                 `step` defaults to `window`.
-            alignment_unit (str | None): If no alignment_unit is passed, aligns the start of the first window
-                to the smallest unit of time passed to step (or window if no step is passed).
+            alignment_unit (str | None): If no alignment_unit is passed, the alignment point is the first time event
+                rounded down to the smallest unit of time passed to step (or window if no step is passed).
                 For example, if the step is "1 month and 1 day",
-                the first window will begin at the start of the day of the first time event.
-                If set to "unaligned", the first window will begin at the first time event.
+                the alignment point is the start of the day of the first time event.
+                If set to "unaligned", the alignment point is the first time event.
                 If any other alignment unit is passed, the windows will be aligned to that unit.
                 alignment_unit defaults to None.
 
@@ -8078,9 +7953,7 @@ class RdfView(object):
              RdfView:
         """
 
-    def sparql(
-        self, query: str, format: Optional[str] = None
-    ) -> Union[list[dict[str, Optional[str]]], bool, list[tuple[str, str, str]], str]:
+    def sparql(self, query: str, format: Optional[str] = None) -> Union[list[dict[str, Optional[str]]], bool, list[tuple[str, str, str]], str]:
         """
         Runs a SPARQL 1.1 query on the RDF triples of this view.
 
@@ -8105,7 +7978,7 @@ class RdfView(object):
          Gets the start time for rolling and expanding windows for this RdfView
 
         Returns:
-            OptionalEventTime: The earliest time that this RdfView is valid or None if the RdfView is valid for all times.
+            OptionalEventTime: The earliest time that this RdfView is valid, or an empty OptionalEventTime (falsy, equal to None) if the RdfView is valid for all times.
         """
 
     def subgraph(self, nodes: list[NodeInput]) -> RdfView:
@@ -8130,9 +8003,7 @@ class RdfView(object):
             RdfView: The view.
         """
 
-    def to_rdf(
-        self, path: Optional[str | PathLike] = None, format: Optional[str] = None
-    ) -> Optional[str]:
+    def to_rdf(self, path: Optional[str | PathLike] = None, format: Optional[str] = None) -> Optional[str]:
         """
         Exports the RDF triples of this view, the ones sparql() sees.
 
@@ -8160,8 +8031,9 @@ class RdfView(object):
 
     def valid_layers(self, names: list[str]) -> RdfView:
         """
-         Return a view of RdfView containing all layers `names`
-        Any layers that do not exist are ignored
+         Return a view of RdfView containing all layers `names`.
+
+        Any layers that do not exist are ignored.
 
         Arguments:
             names (list[str]): list of layer names for the new view
@@ -8170,13 +8042,7 @@ class RdfView(object):
              RdfView: The layered view
         """
 
-    def validate_shacl(
-        self,
-        shapes: bytes | str | PathLike,
-        format: Optional[str] = None,
-        base_iri: Optional[str] = None,
-        report_format: Optional[str] = None,
-    ) -> Union[dict[str, Any], str]:
+    def validate_shacl(self, shapes: bytes | str | PathLike, format: Optional[str] = None, base_iri: Optional[str] = None, report_format: Optional[str] = None) -> Union[dict[str, Any], str]:
         """
         Validates the triples of this view (those to_rdf() writes) against a SHACL shapes graph.
 
@@ -8218,7 +8084,7 @@ class RdfView(object):
             Optional[int]:
         """
 
-class RdfGraph(RdfView):
+class RdfGraph(RdfView): 
     """
     A graph viewed as RDF with persistent semantics: the place to load, retract and query triples.
 
@@ -8231,14 +8097,7 @@ class RdfGraph(RdfView):
     def __new__(cls, graph: Optional[Graph | PersistentGraph] = None) -> RdfGraph:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-    def add_triple(
-        self,
-        timestamp: TimeInput,
-        subject: str,
-        predicate: str,
-        object: str,
-        event_id: Optional[int] = None,
-    ) -> None:
+    def add_triple(self, timestamp: TimeInput, subject: str, predicate: str, object: str, event_id: Optional[int] = None) -> None:
         """
         Asserts one triple at timestamp.
 
@@ -8267,14 +8126,7 @@ class RdfGraph(RdfView):
             PersistentGraph: The graph.
         """
 
-    def load_rdf(
-        self,
-        timestamp: TimeInput,
-        source: bytes | str | PathLike,
-        format: Optional[str] = None,
-        base_iri: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> int:
+    def load_rdf(self, timestamp: TimeInput, source: bytes | str | PathLike, format: Optional[str] = None, base_iri: Optional[str] = None, event_id: Optional[int] = None) -> int:
         """
         Asserts every triple of an RDF document at timestamp.
 
@@ -8296,14 +8148,7 @@ class RdfGraph(RdfView):
             TypeError: If source is neither bytes nor a path.
         """
 
-    def retract_rdf(
-        self,
-        timestamp: TimeInput,
-        source: bytes | str | PathLike,
-        format: Optional[str] = None,
-        base_iri: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> int:
+    def retract_rdf(self, timestamp: TimeInput, source: bytes | str | PathLike, format: Optional[str] = None, base_iri: Optional[str] = None, event_id: Optional[int] = None) -> int:
         """
         Retracts every triple of an RDF document at timestamp.
 
@@ -8325,14 +8170,7 @@ class RdfGraph(RdfView):
             TypeError: If source is neither bytes nor a path.
         """
 
-    def retract_triple(
-        self,
-        timestamp: TimeInput,
-        subject: str,
-        predicate: str,
-        object: str,
-        event_id: Optional[int] = None,
-    ) -> None:
+    def retract_triple(self, timestamp: TimeInput, subject: str, predicate: str, object: str, event_id: Optional[int] = None) -> None:
         """
         Retracts one triple at timestamp.
 

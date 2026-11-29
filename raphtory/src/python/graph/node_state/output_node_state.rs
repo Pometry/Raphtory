@@ -41,6 +41,7 @@ type PyNodeGroup = (
     Nodes<'static, DynamicGraph>,
 );
 
+/// An arrow-backed node state mapping each node to a row of named columns, such as the result of an algorithm.
 #[pyclass(name = "OutputNodeState", module = "raphtory.node_state", frozen)]
 pub struct PyOutputNodeState {
     pub inner: OutputTypedNodeState<'static, DynamicGraph>,
@@ -194,10 +195,10 @@ impl PyOutputNodeState {
         self.__iter__()
     }
 
-    /// Get value for node
+    /// Sort the nodes by one or more columns
     ///
     /// Arguments:
-    ///     sort_params (Dict): Map of sort keys to sort option ('asc' or 'desc'). None defaults to 'asc'
+    ///     sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "desc"}`. None defaults to 'asc'
     ///
     /// Returns:
     ///     OutputNodeState: Sorted NodeState
@@ -209,10 +210,10 @@ impl PyOutputNodeState {
         Ok(self.inner.state.sort_by(sort_params)?.to_output_nodestate())
     }
 
-    /// Get value for node
+    /// Sort the nodes by one or more columns and keep the first k
     ///
     /// Arguments:
-    ///     sort_params (Dict): Map of sort keys to sort option ('asc' or 'desc'). None defaults to 'asc'
+    ///     sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "desc"}`. None defaults to 'asc'
     ///     k (int): Number of top entries to return.
     ///
     /// Returns:
@@ -233,7 +234,7 @@ impl PyOutputNodeState {
     /// Group by value
     ///
     /// Arguments:
-    ///     cols (list[str]): columns by which to group nodes
+    ///     cols (list[str]): names of existing columns of this state by which to group nodes
     ///
     /// Returns:
     ///     list[tuple[dict, Nodes]]: The grouped nodes

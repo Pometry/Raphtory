@@ -214,7 +214,7 @@ impl PyEventTime {
     ///     datetime: The UTC datetime.
     ///
     /// Raises:
-    ///     TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     #[getter]
     pub fn dt(&self) -> Result<DateTime<Utc>, TimeError> {
         self.time.dt()
@@ -386,7 +386,7 @@ impl PyOptionalEventTime {
     ///     Optional[datetime]: The UTC datetime.
     ///
     /// Raises:
-    ///     TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     #[getter]
     pub fn dt(&self) -> PyResult<Option<DateTime<Utc>>> {
         self.inner.map(|t| t.dt().map_err(PyErr::from)).transpose()

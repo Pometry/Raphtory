@@ -20,9 +20,9 @@ use raphtory::{
 use raphtory_api::core::entities::LayerIds;
 use raphtory_storage::core_ops::CoreGraphOps;
 
-/// Describes nodes of a specific type in a graph — its property keys and
-/// observed value types (and, for string-valued properties, the set of
-/// distinct values seen). One `NodeSchema` per node type.
+/// Describes nodes of a specific type in a graph: its property and metadata
+/// keys, their types and, on small graphs, the distinct values seen
+/// (`variants`). One `NodeSchema` per node type.
 #[derive(Clone, ResolvedObject)]
 pub(crate) struct NodeSchema {
     pub(crate) type_id: usize,
@@ -47,8 +47,10 @@ impl NodeSchema {
     }
 
     /// Property schemas seen on nodes of this type — one entry per property key
-    /// ever set on a node of this type, with its observed `PropertyType` and (for
-    /// string-valued properties) the set of distinct values.
+    /// ever set on a node of this type, with its observed `PropertyType` and
+    /// `variants`: the distinct latest values of each node, of any type, as text.
+    /// `variants` is empty for a key with more than 20 distinct values, and for
+    /// every key when the graph has more than 1000 nodes.
     pub async fn properties(&self) -> Result<Vec<PropertySchema>, GQLError> {
         let self_clone = self.clone();
         blocking_compute(move || self_clone.properties_inner())

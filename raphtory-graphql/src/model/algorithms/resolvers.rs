@@ -619,7 +619,7 @@ impl GqlAlgorithms {
     }
 
     /// Returns the graph-wide temporal three-node motif counts: 40 counts in a
-    /// fixed order (8 two-node, 24 star, then 8 triangle motifs).
+    /// fixed order (24 star, 8 two-node, then 8 triangle motifs).
     pub async fn global_temporal_three_node_motif(
         &self,
         #[graphql(desc = "Maximum time difference between the first and last edge of a motif.")]

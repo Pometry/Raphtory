@@ -29,45 +29,8 @@ import networkx as nx  # type: ignore
 import pyvis  # type: ignore
 from raphtory.iterables import *
 
-__all__ = [
-    "GraphServer",
-    "RunningGraphServer",
-    "RaphtoryClient",
-    "RemoteGraph",
-    "RemoteEdge",
-    "RemoteNode",
-    "RemoteNodes",
-    "RemotePathFromNode",
-    "RemotePathFromGraph",
-    "RemoteEdges",
-    "RemoteNestedEdges",
-    "RemoteHistory",
-    "RemoteHistoryTimestamps",
-    "RemoteHistoryEventIds",
-    "RemoteHistoryDateTimes",
-    "RemoteIntervals",
-    "RemoteMetadata",
-    "RemoteProperties",
-    "RemoteMetadataView",
-    "RemotePropertiesView",
-    "RemoteTemporalProperties",
-    "RemoteTemporalProperty",
-    "RemoteGraphSchema",
-    "RemoteNodeSchema",
-    "RemoteLayerSchema",
-    "RemotePropertySchema",
-    "RemoteNodeAddition",
-    "RemoteUpdate",
-    "RemoteEdgeAddition",
-    "RemotePermissionError",
-    "encode_graph",
-    "decode_graph",
-    "schema",
-    "cli",
-    "has_extension",
-]
-
-class GraphServer(object):
+__all__ = ['GraphServer', 'RunningGraphServer', 'RaphtoryClient', 'RemoteGraph', 'RemoteEdge', 'RemoteNode', 'RemoteNodes', 'RemotePathFromNode', 'RemotePathFromGraph', 'RemoteEdges', 'RemoteNestedEdges', 'RemoteHistory', 'RemoteHistoryTimestamps', 'RemoteHistoryEventIds', 'RemoteHistoryDateTimes', 'RemoteIntervals', 'RemoteMetadata', 'RemoteProperties', 'RemoteMetadataView', 'RemotePropertiesView', 'RemoteTemporalProperties', 'RemoteTemporalProperty', 'RemoteGraphSchema', 'RemoteNodeSchema', 'RemoteLayerSchema', 'RemotePropertySchema', 'RemoteNodeAddition', 'RemoteUpdate', 'RemoteEdgeAddition', 'RemotePermissionError', 'encode_graph', 'decode_graph', 'schema', 'cli', 'has_extension']
+class GraphServer(object): 
     """
     A class for defining and running a Raphtory GraphQL server
 
@@ -80,15 +43,22 @@ class GraphServer(object):
 
                                  * `logging`: `log_level` (str)
                                  * `cache`: `capacity` (int) - maximum number of graphs to keep
-                                   in memory at once
-                                 * `tracing`: `enabled` (bool), `level` (str, e.g. "ERROR",
-                                   "WARN", "INFO", "DEBUG", "TRACE"), `agent_host` (str),
+                                   in memory at once, `read_only` (bool, serve every graph
+                                   read-only; mutations fail), `read_only_graphs` (list[str],
+                                   paths relative to the work dir of the only graphs served
+                                   read-only; supersedes `read_only`)
+                                 * `tracing`: `enabled` (bool), `level` (str, one of "COMPLETE",
+                                   "ESSENTIAL", "MINIMAL", case-insensitive), `agent_host` (str),
                                    `service_name` (str), `transport_protocol` (str),
                                    `transport_headers` (dict[str, str]),
                                    `transport_certificate` (str | PathLike)
                                  * `auth`: `public_key` (str, base64-encoded key used to verify
                                    bearer tokens), `require_auth_for_reads` (bool),
-                                   `audience` (str), `issuer` (str), `role_claim` (str)
+                                   `audience` (str), `issuer` (str), `role_claim` (str).
+                                   A token gets write access only with the claim
+                                   `"access": "rw"`; `"ro"` or no `access` claim is read-only.
+                                   Values are lowercase; any other value fails validation and
+                                   the request is treated as having no token
                                  * `concurrency`: `heavy_query_limit` (int, maximum number of
                                    expensive traversal queries allowed to run simultaneously;
                                    extra queries are parked on a semaphore; also bounds SPARQL
@@ -114,13 +84,22 @@ class GraphServer(object):
                                    results of a SHACL validation, split evenly across the shapes
                                    with targets; default 10000, null for unlimited),
                                    `max_shacl_validation_ms` (int, maximum time in milliseconds a
-                                   SHACL validation may run; default 30000, null for unlimited)
+                                   SHACL validation may run; default 30000, null for unlimited),
+                                   `max_concurrent_loads` (int, maximum graph loads decoding at
+                                   once; null for cores / 4, at least 2), `caching_threads` (int,
+                                   threads caching filtered graph views; null for 4 with more
+                                   than 6 cores, otherwise cores / 2), `max_concurrent_compute`
+                                   (int, maximum compute jobs at once, at least 1; null for 8
+                                   times the compute threads), `compute_stack_size` (int, stack
+                                   size in bytes of each compute thread; null for 256KB per
+                                   concurrent compute job, at least 64MB)
                                  * `schema`: `max_query_depth` (int), `max_query_complexity`
                                    (int, based on the number of fields selected),
                                    `max_recursive_depth` (int, safety limit against stack
                                    overflows from pathologically structured queries),
                                    `max_directives_per_field` (int),
                                    `disable_introspection` (bool),
+                                   `disable_ui` (bool, do not serve the browser UI),
                                    `disable_rdf` (bool, leave `rdfGraph` out of the schema; also
                                    turns off the SPARQL endpoint and SHACL),
                                    `disable_sparql_endpoint` (bool, do not serve `/sparql`),
@@ -138,12 +117,7 @@ class GraphServer(object):
                                  depends on which extensions the build has.
     """
 
-    def __new__(
-        cls,
-        work_dir: str | PathLike,
-        config_path: Optional[str | PathLike] = None,
-        config: Optional[dict] = None,
-    ) -> GraphServer:
+    def __new__(cls, work_dir: str | PathLike, config_path: Optional[str | PathLike] = None, config: Optional[dict] = None) -> GraphServer:
         """Create and return a new object.  See help(type) for accurate signature."""
 
     def config_schema(self) -> dict:
@@ -156,7 +130,7 @@ class GraphServer(object):
 
     def run(self, port: Optional[int] = None, timeout_ms: int = 180000) -> None:
         """
-        Run the server until completion.
+        Run the server, blocking the calling thread until it stops (e.g. on Ctrl-C).
 
         Arguments:
             port (int, optional): The port to use. If not specified, tries 1736 by default and if that is not available starts on an arbitrary port.
@@ -165,11 +139,13 @@ class GraphServer(object):
 
         Returns:
             None:
+
+        Raises:
+            RuntimeError: if the server is not online within `timeout_ms`.
+            Exception: if the server fails to start or exits with an error.
         """
 
-    def start(
-        self, port: Optional[int] = None, timeout_ms: int = 5000
-    ) -> RunningGraphServer:
+    def start(self, port: Optional[int] = None, timeout_ms: int = 5000) -> RunningGraphServer:
         """
         Start the server and return a handle to it.
 
@@ -178,18 +154,15 @@ class GraphServer(object):
                                   If specified and the port is in use, the server will fail to start.
             timeout_ms (int): wait for server to be online. Defaults to 5000.
 
-        The server is stopped if not online within timeout_ms but manages to come online as soon as timeout_ms finishes!
-
         Returns:
             RunningGraphServer: The running server
+
+        Raises:
+            RuntimeError: if the server is not online within `timeout_ms`; a server that comes online later is stopped.
+            Exception: if the server fails to start, with the server's error.
         """
 
-    def vectorise_all_graphs(
-        self,
-        embeddings: OpenAIEmbeddings,
-        nodes: bool | str = True,
-        edges: bool | str = True,
-    ) -> None:
+    def vectorise_all_graphs(self, embeddings: OpenAIEmbeddings, nodes: bool | str = True, edges: bool | str = True) -> None:
         """
         Vectorise all graphs in the server working directory.
 
@@ -202,18 +175,12 @@ class GraphServer(object):
             None:
         """
 
-    def vectorise_graph(
-        self,
-        name: list[str],
-        embeddings: OpenAIEmbeddings,
-        nodes: bool | str = True,
-        edges: bool | str = True,
-    ) -> None:
+    def vectorise_graph(self, name: str, embeddings: OpenAIEmbeddings, nodes: bool | str = True, edges: bool | str = True) -> None:
         """
         Vectorise the graph name in the server working directory.
 
         Arguments:
-            name (list[str]): the name of the graph to vectorise.
+            name (str): the path of the graph to vectorise, relative to the server's working directory.
             embeddings (OpenAIEmbeddings): the embeddings to use
             nodes (bool | str): if nodes have to be embedded or not or the custom template to use if a str is provided. Defaults to True.
             edges (bool | str): if edges have to be embedded or not or the custom template to use if a str is provided. Defaults to True.
@@ -222,11 +189,15 @@ class GraphServer(object):
             None:
         """
 
-class RunningGraphServer(object):
+class RunningGraphServer(object): 
     """A Raphtory server handler that also enables querying the server"""
 
-    def __enter__(self): ...
-    def __exit__(self, exc_type, _exc_val, _exc_tb): ...
+    def __enter__(self):
+        ...
+
+    def __exit__(self, exc_type, _exc_val, _exc_tb):
+        ...
+
     def get_client(self) -> RaphtoryClient:
         """
         Get the client for the server.
@@ -251,14 +222,16 @@ class RunningGraphServer(object):
             None:
         """
 
-class RaphtoryClient(object):
+class RaphtoryClient(object): 
     """
     A client for handling GraphQL operations in the context of Raphtory.
 
     Arguments:
         url (str): the URL of the Raphtory GraphQL server
         token (str, optional): a bearer token sent with every request; omit for
-            an unauthenticated server.
+            an unauthenticated server. The token writes only with the claim
+            `"access": "rw"`; `"ro"` or no `access` claim is read-only. Values are
+            lowercase; any other value is treated as no token.
     """
 
     def __new__(cls, url: str, token: Optional[str] = None) -> RaphtoryClient:
@@ -266,7 +239,9 @@ class RaphtoryClient(object):
 
     def copy_graph(self, path: str, new_path: str) -> None:
         """
-        Copy graph from a path path on the server to a new_path on the server
+        Copy the graph at `path` on the server to `new_path` on the server.
+
+        Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
 
         Arguments:
             path (str): the path of the graph to be copied
@@ -274,17 +249,27 @@ class RaphtoryClient(object):
 
         Returns:
             None:
+
+        Raises:
+            RemotePermissionError: if the token lacks permission.
+            Exception: if the graph does not exist, `new_path` already exists, or a path is invalid.
         """
 
     def delete_graph(self, path: str) -> None:
         """
-        Delete graph from a path path on the server
+        Delete the graph at `path` on the server.
+
+        Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
 
         Arguments:
             path (str): the path of the graph to be deleted
 
         Returns:
             None:
+
+        Raises:
+            RemotePermissionError: if the token lacks permission.
+            Exception: if the graph does not exist or the path is invalid.
         """
 
     def is_server_online(self) -> bool:
@@ -297,7 +282,9 @@ class RaphtoryClient(object):
 
     def move_graph(self, path: str, new_path: str) -> None:
         """
-        Move graph from a path path on the server to a new_path on the server
+        Move the graph at `path` on the server to `new_path` on the server.
+
+        Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
 
         Arguments:
             path (str): the path of the graph to be moved
@@ -305,13 +292,17 @@ class RaphtoryClient(object):
 
         Returns:
             None:
+
+        Raises:
+            RemotePermissionError: if the token lacks permission.
+            Exception: if the graph does not exist, `new_path` already exists, or a path is invalid.
         """
 
-    def new_graph(
-        self, path: str, graph_type: Literal["EVENT", "PERSISTENT"]
-    ) -> RemoteGraph:
+    def new_graph(self, path: str, graph_type: Literal["EVENT", "PERSISTENT"]) -> RemoteGraph:
         """
-        Create a new empty Graph on the server at path
+        Create a new empty Graph on the server at path.
+
+        Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
 
         Arguments:
             path (str): the path of the graph to be created
@@ -320,11 +311,13 @@ class RaphtoryClient(object):
         Returns:
             RemoteGraph: a reference to the newly created graph.
 
+        Raises:
+            ValueError: if `graph_type` is not EVENT or PERSISTENT.
+            RemotePermissionError: if the token lacks permission.
+            Exception: if `path` already exists or is invalid.
         """
 
-    def query(
-        self, query: str, variables: Optional[dict[str, Any]] = None
-    ) -> dict[str, Any]:
+    def query(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         """
         Make a GraphQL query against the server.
 
@@ -338,7 +331,9 @@ class RaphtoryClient(object):
 
     def receive_graph(self, path: str) -> Union[Graph, PersistentGraph]:
         """
-        Receive graph from a path path on the server
+        Receive the graph at `path` on the server.
+
+        Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
 
         Note:
         This downloads a copy of the graph. Modifications are not persisted to the server.
@@ -348,6 +343,10 @@ class RaphtoryClient(object):
 
         Returns:
             Union[Graph, PersistentGraph]: A copy of the graph
+
+        Raises:
+            RemotePermissionError: if the token lacks permission.
+            Exception: if the graph does not exist or the path is invalid.
         """
 
     def remote_graph(self, path: str) -> RemoteGraph:
@@ -362,9 +361,7 @@ class RaphtoryClient(object):
 
         """
 
-    def send_graph(
-        self, path: str, graph: Graph | PersistentGraph, overwrite: bool = False
-    ) -> None:
+    def send_graph(self, path: str, graph: Graph | PersistentGraph, overwrite: bool = False) -> None:
         """
         Send a graph to the server
 
@@ -406,18 +403,20 @@ class RaphtoryClient(object):
             RaphtoryClient: a new client using the given token.
         """
 
-class RemoteGraph(object):
-    def add_edge(
-        self,
-        timestamp: int | str | datetime,
-        src: str | int,
-        dst: str | int,
-        properties: Optional[dict] = None,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> RemoteEdge:
+class RemoteGraph(object): 
+    """
+    A handle to a graph on a Raphtory GraphQL server.
+
+    Obtained from `RaphtoryClient.remote_graph()` or `RaphtoryClient.new_graph()`.
+    View methods (`window`, `layer`, ...) are lazy and send no request; property
+    reads, terminals and updates each send a request to the server.
+    """
+
+    def add_edge(self, timestamp: int | str | datetime, src: str | int, dst: str | int, properties: Optional[dict] = None, layer: Optional[str] = None, event_id: Optional[int] = None) -> RemoteEdge:
         """
-        Adds a new edge with the given source and destination nodes and properties to the remote graph.
+        Adds an edge update with the given source and destination nodes and properties to the remote graph.
+
+        Creates the edge if it does not exist, otherwise appends the update to it.
 
         Arguments:
             timestamp (int | str | datetime): The timestamp of the edge.
@@ -436,11 +435,17 @@ class RemoteGraph(object):
         """
         Batch add edge updates to the remote graph
 
+        Not all-or-nothing: each entry is applied in turn, and entries that succeed
+        stay written when others fail.
+
         Arguments:
             updates (List[RemoteEdgeAddition]): The list of updates you want to apply to the remote graph
 
         Returns:
             None:
+
+        Raises:
+            Exception: if any entry fails; the message lists the index of each failed entry and its error.
         """
 
     def add_metadata(self, metadata: dict) -> None:
@@ -452,19 +457,17 @@ class RemoteGraph(object):
 
         Returns:
             None:
+
+        Raises:
+            Exception: if any of the keys already exists; use `update_metadata` to overwrite.
         """
 
-    def add_node(
-        self,
-        timestamp: int | str | datetime,
-        id: str | int,
-        properties: Optional[dict] = None,
-        node_type: Optional[str] = None,
-        event_id: Optional[int] = None,
-        layer: Optional[str] = None,
-    ) -> RemoteNode:
+    def add_node(self, timestamp: int | str | datetime, id: str | int, properties: Optional[dict] = None, node_type: Optional[str] = None, event_id: Optional[int] = None, layer: Optional[str] = None) -> RemoteNode:
         """
-        Adds a new node with the given id and properties to the remote graph.
+        Adds a node update with the given id and properties to the remote graph.
+
+        Creates the node if it does not exist, otherwise appends the update to it.
+        Use `create_node` to fail on an existing node.
 
         Arguments:
             timestamp (int | str | datetime): The timestamp of the node.
@@ -483,19 +486,20 @@ class RemoteGraph(object):
         """
         Batch add node updates to the remote graph
 
+        Not all-or-nothing: each entry is applied in turn, and entries that succeed
+        stay written when others fail.
+
         Arguments:
             updates (List[RemoteNodeAddition]): The list of updates you want to apply to the remote graph
 
         Returns:
             None:
+
+        Raises:
+            Exception: if any entry fails; the message lists the index of each failed entry and its error.
         """
 
-    def add_properties(
-        self,
-        timestamp: int | str | datetime,
-        properties: dict,
-        event_id: Optional[int] = None,
-    ) -> None:
+    def add_properties(self, timestamp: int | str | datetime, properties: dict, event_id: Optional[int] = None) -> None:
         """
         Adds temporal properties to the remote graph.
 
@@ -529,7 +533,7 @@ class RemoteGraph(object):
             time (TimeInput): the time to view.
 
         Returns:
-            RemoteGraph: a new view snapshotted at that time.
+            RemoteGraph: a new view including only events at that time.
         """
 
     def before(self, time: TimeInput) -> RemoteGraph:
@@ -568,15 +572,7 @@ class RemoteGraph(object):
             int: the number of edge updates.
         """
 
-    def create_node(
-        self,
-        timestamp: int | str | datetime,
-        id: str | int,
-        properties: Optional[dict] = None,
-        node_type: Optional[str] = None,
-        event_id: Optional[int] = None,
-        layer: Optional[str] = None,
-    ) -> RemoteNode:
+    def create_node(self, timestamp: int | str | datetime, id: str | int, properties: Optional[dict] = None, node_type: Optional[str] = None, event_id: Optional[int] = None, layer: Optional[str] = None) -> RemoteNode:
         """
         Create a new node with the given id and properties to the remote graph and fail if the node already exists.
 
@@ -609,19 +605,12 @@ class RemoteGraph(object):
             RemoteGraph: a new view restricted to the default layer.
         """
 
-    def delete_edge(
-        self,
-        timestamp: int,
-        src: str | int,
-        dst: str | int,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> RemoteEdge:
+    def delete_edge(self, timestamp: int | str | datetime, src: str | int, dst: str | int, layer: Optional[str] = None, event_id: Optional[int] = None) -> RemoteEdge:
         """
         Deletes an edge in the remote graph, given the timestamp, src and dst nodes and layer (optional)
 
         Arguments:
-            timestamp (int): The timestamp of the edge.
+            timestamp (int | str | datetime): The timestamp of the deletion.
             src (str | int): The id of the source node.
             dst (str | int): The id of the destination node.
             layer (str, optional): The layer of the edge.
@@ -647,8 +636,8 @@ class RemoteGraph(object):
     @property
     def earliest_time(self) -> OptionalEventTime:
         """
-        Earliest event time under the current view. `None` if the view has no
-        events. Property — attribute access fires one RPC.
+        Earliest event time under the current view. Empty `OptionalEventTime` if the
+        view has no events. Property — attribute access fires one RPC.
 
         Returns:
             OptionalEventTime: the earliest event time, or empty if the view has no
@@ -683,7 +672,7 @@ class RemoteGraph(object):
     @property
     def end(self) -> OptionalEventTime:
         """
-        View end bound. `None` for an unbounded view. Property — fires one RPC.
+        View end bound. Empty `OptionalEventTime` for an unbounded view. Property — fires one RPC.
 
         Returns:
             OptionalEventTime: the view end bound, or empty if unbounded.
@@ -1044,7 +1033,7 @@ class RemoteGraph(object):
     @property
     def start(self) -> OptionalEventTime:
         """
-        View start bound. `None` for an unbounded view. Property — fires one RPC.
+        View start bound. Empty `OptionalEventTime` for an unbounded view. Property — fires one RPC.
 
         Returns:
             OptionalEventTime: the view start bound, or empty if unbounded.
@@ -1083,7 +1072,8 @@ class RemoteGraph(object):
 
     def update_metadata(self, metadata: dict) -> None:
         """
-        Updates metadata on the remote graph.
+        Updates metadata on the remote graph, replacing the values of existing keys
+        and adding keys that are missing.
 
         Arguments:
             metadata (dict): The metadata of the graph.
@@ -1113,9 +1103,7 @@ class RemoteGraph(object):
             RemoteGraph: a new view restricted to those valid layers.
         """
 
-    def window(
-        self, start: int | str | datetime, end: int | str | datetime
-    ) -> RemoteGraph:
+    def window(self, start: int | str | datetime, end: int | str | datetime) -> RemoteGraph:
         """
         Restrict the graph to a time window `[start, end)`.
 
@@ -1142,7 +1130,7 @@ class RemoteGraph(object):
             Optional[int]: the size of the window, or `None` if the view is unbounded.
         """
 
-class RemoteEdge(object):
+class RemoteEdge(object): 
     """
     A remote edge reference
 
@@ -1151,9 +1139,7 @@ class RemoteEdge(object):
     and [RemoteGraph.delete_edge][raphtory.graphql.RemoteGraph.delete_edge].
     """
 
-    def add_metadata(
-        self, metadata: dict[str, PropValue], layer: Optional[str] = None
-    ) -> None:
+    def add_metadata(self, metadata: dict[str, PropValue], layer: Optional[str] = None) -> None:
         """
         Add metadata to the edge within the remote graph.
         This function is used to add metadata to an edge that does not
@@ -1167,13 +1153,7 @@ class RemoteEdge(object):
           None:
         """
 
-    def add_updates(
-        self,
-        t: int | str | datetime,
-        properties: Optional[dict[str, PropValue]] = None,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> None:
+    def add_updates(self, t: int | str | datetime, properties: Optional[dict[str, PropValue]] = None, layer: Optional[str] = None, event_id: Optional[int] = None) -> None:
         """
         Add updates to an edge in the remote graph at a specified time.
 
@@ -1232,12 +1212,7 @@ class RemoteEdge(object):
             RemoteEdge: a new view restricted to the default layer.
         """
 
-    def delete(
-        self,
-        t: int | str | datetime,
-        layer: Optional[str] = None,
-        event_id: Optional[int] = None,
-    ) -> None:
+    def delete(self, t: int | str | datetime, layer: Optional[str] = None, event_id: Optional[int] = None) -> None:
         """
         Mark the edge as deleted at the specified time.
 
@@ -1251,7 +1226,7 @@ class RemoteEdge(object):
           None:
 
         Raises:
-          GraphError: If the operation fails.
+          Exception: If the operation fails.
         """
 
     @property
@@ -1277,8 +1252,8 @@ class RemoteEdge(object):
     @property
     def earliest_time(self) -> OptionalEventTime:
         """
-        Earliest event time on this edge under the current view. `None` if the
-        edge has no events in the view. Property — attribute access fires one RPC.
+        Earliest event time on this edge under the current view. Empty
+        `OptionalEventTime` if the edge has no events in the view. Property — attribute access fires one RPC.
 
         Returns:
             OptionalEventTime: the earliest event time on the edge, or empty if it has no
@@ -1388,7 +1363,7 @@ class RemoteEdge(object):
     def history(self) -> RemoteHistory:
         """
         The event history of this edge — a `RemoteHistory` container with
-        terminals like `count()`, `collect()`, `earliest_time()`, and the
+        terminals like `len()`, `collect()`, `earliest_time()`, and the
         `.t` / `.dt` / `.event_id` / `.intervals` sub-container accessors.
         Lazy — no RPC.
 
@@ -1418,6 +1393,7 @@ class RemoteEdge(object):
     def is_deleted(self) -> bool:
         """
         Whether the edge has been deleted at the current time. Fires one RPC.
+        See `is_valid`.
 
         Returns:
             bool: True if the edge has been deleted at the current time.
@@ -1434,6 +1410,10 @@ class RemoteEdge(object):
     def is_valid(self) -> bool:
         """
         Whether the edge is valid at the current time. Fires one RPC.
+
+        On an event graph, an edge is valid if it has an addition in the view and
+        deleted if it has a deletion in the view, so both can be true. On a
+        persistent graph, valid means alive at the end of the view.
 
         Returns:
             bool: True if the edge is valid at the current time.
@@ -1471,11 +1451,12 @@ class RemoteEdge(object):
     @property
     def layer_name(self) -> str:
         """
-        Single layer name for a layer-restricted view of this edge. Raises if
-        the edge isn't scoped to exactly one layer. Property — fires one RPC.
+        Layer name of this exploded edge. Only valid once the edge has been
+        exploded (`explode()` or `explode_layers()`); raises otherwise, even on a
+        single-layer view. Property — fires one RPC.
 
         Returns:
-            str: the single layer name of this view.
+            str: the layer name of this exploded edge.
         """
 
     @property
@@ -1589,17 +1570,14 @@ class RemoteEdge(object):
     @property
     def time(self) -> OptionalEventTime:
         """
-        The event time this exploded edge event happened at. Meaningful
-        primarily on `explode()`'d views. Property — attribute access fires one RPC.
+        The event time this exploded edge event happened at. Only valid once the
+        edge has been exploded; raises otherwise. Property — attribute access fires one RPC.
 
         Returns:
-            OptionalEventTime: the event time of this exploded edge event, or empty if
-                there is none.
+            OptionalEventTime: the event time of this exploded edge event.
         """
 
-    def update_metadata(
-        self, metadata: dict[str, PropValue], layer: Optional[str] = None
-    ) -> None:
+    def update_metadata(self, metadata: dict[str, PropValue], layer: Optional[str] = None) -> None:
         """
         Update metadata of an edge in the remote graph overwriting existing values.
         This function is used to add properties to an edge that does not
@@ -1646,7 +1624,15 @@ class RemoteEdge(object):
             Optional[int]: the size of the window, or `None` if the view is unbounded.
         """
 
-class RemoteNode(object):
+class RemoteNode(object): 
+    """
+    A handle to a node of a graph on a Raphtory GraphQL server.
+
+    Obtained from `RemoteGraph.node()`, `RemoteGraph.add_node()` or
+    `RemoteGraph.create_node()`. View methods are lazy and send no request;
+    property reads, terminals and updates each send a request to the server.
+    """
+
     def add_metadata(self, metadata: dict[str, PropValue]) -> None:
         """
         Add metadata to a node in the remote graph.
@@ -1660,13 +1646,7 @@ class RemoteNode(object):
           None:
         """
 
-    def add_updates(
-        self,
-        t: int | str | datetime,
-        properties: Optional[dict[str, PropValue]] = None,
-        event_id: Optional[int] = None,
-        layer: Optional[str] = None,
-    ) -> None:
+    def add_updates(self, t: int | str | datetime, properties: Optional[dict[str, PropValue]] = None, event_id: Optional[int] = None, layer: Optional[str] = None) -> None:
         """
         Add updates to a node in the remote graph at a specified time.
         This function allows for the addition of property updates to a node within the graph. The updates are time-stamped, meaning they are applied at the specified time.
@@ -1738,8 +1718,8 @@ class RemoteNode(object):
     @property
     def earliest_time(self) -> OptionalEventTime:
         """
-        Earliest event time on this node under the current view. `None` if the
-        node has no events. Property — attribute access fires one RPC.
+        Earliest event time on this node under the current view. Empty
+        `OptionalEventTime` if the node has no events. Property — attribute access fires one RPC.
 
         Returns:
             OptionalEventTime: the earliest event time on the node, or empty if it has no
@@ -1847,7 +1827,7 @@ class RemoteNode(object):
     def history(self) -> RemoteHistory:
         """
         The event history of this node — a `RemoteHistory` container with
-        terminals like `count()`, `collect()`, `earliest_time()`, and the
+        terminals like `len()`, `collect()`, `earliest_time()`, and the
         `.t` / `.dt` / `.event_id` / `.intervals` sub-container accessors.
         Lazy — no RPC.
 
@@ -1856,9 +1836,9 @@ class RemoteNode(object):
         """
 
     @property
-    def id(self) -> str | int:
+    def id(self) -> str|int:
         """
-        The node's id (as a string, even if the graph uses integer GIDs).
+        The node's id.
         Property — attribute access fires one RPC.
 
         Returns:
@@ -1870,7 +1850,8 @@ class RemoteNode(object):
     def in_component(self) -> RemoteNodes:
         """
         The in-component of this node — nodes that can reach this node via
-        incoming edges (ancestors, not including self). Lazy — no RPC.
+        incoming edges (ancestors). Includes this node only if it lies on a
+        cycle. Lazy — no RPC.
 
         Returns:
             RemoteNodes: the nodes that can reach this node.
@@ -1975,7 +1956,7 @@ class RemoteNode(object):
         """
         This node's neighbours (both directions). Lazy — no RPC. Returns a
         `RemotePathFromNode` (not `RemoteNodes`) — see that type for the
-        available methods; `sorted` and `default_layer` are not available.
+        available methods; `sorted` is not available.
 
         Returns:
             RemotePathFromNode: the neighbouring nodes.
@@ -1994,7 +1975,8 @@ class RemoteNode(object):
     def out_component(self) -> RemoteNodes:
         """
         The out-component of this node — nodes reachable from this node via
-        outgoing edges (descendants, not including self). Lazy — no RPC.
+        outgoing edges (descendants). Includes this node only if it lies on a
+        cycle. Lazy — no RPC.
 
         Returns:
             RemoteNodes: the nodes reachable from this node.
@@ -2040,14 +2022,17 @@ class RemoteNode(object):
 
     def set_node_type(self, new_type: str) -> None:
         """
-        Set the type on the node. This only works if the type has not been previously set, otherwise will
-        throw an error
+        Set the type on the node. Setting the type it already has succeeds; setting a
+        different type once one is set raises an error.
 
         Arguments:
           new_type (str): The new type to be set
 
         Returns:
           None:
+
+        Raises:
+          Exception: if the node already has a different type.
         """
 
     def shrink_end(self, end: TimeInput) -> RemoteNode:
@@ -2146,14 +2131,13 @@ class RemoteNode(object):
             Optional[int]: the size of the window, or `None` if the view is unbounded.
         """
 
-class RemoteNodes(object):
+class RemoteNodes(object): 
     """
     A handle to a remote collection of nodes.
 
     Returned by [RemoteGraph.nodes][raphtory.graphql.RemoteGraph.nodes] and by
-    [RemoteNode.neighbours][raphtory.graphql.RemoteNode.neighbours] /
-    [RemoteNode.in_neighbours][raphtory.graphql.RemoteNode.in_neighbours] /
-    [RemoteNode.out_neighbours][raphtory.graphql.RemoteNode.out_neighbours].
+    [RemoteNode.in_component][raphtory.graphql.RemoteNode.in_component] /
+    [RemoteNode.out_component][raphtory.graphql.RemoteNode.out_component].
     """
 
     def __bool__(self):
@@ -2318,7 +2302,8 @@ class RemoteNodes(object):
         (the same builder used by local graphs). Every node stays in the
         collection; the filter scopes what is reached through them (their
         `.neighbours`, `.edges`, properties) and carries through later
-        traversals. To keep only the matching nodes, use `.select(...)`.
+        traversals. To keep only the matching nodes, index with the filter:
+        `nodes[filter]`.
         Lazy — no RPC.
 
         Arguments:
@@ -2609,7 +2594,7 @@ class RemoteNodes(object):
             Optional[int]: the size of the window, or `None` if the view is unbounded.
         """
 
-class RemotePathFromNode(object):
+class RemotePathFromNode(object): 
     """
     A handle to a "path from node" collection.
 
@@ -3065,7 +3050,7 @@ class RemotePathFromNode(object):
             Optional[int]: the size of the window, or `None` if the view is unbounded.
         """
 
-class RemotePathFromGraph(object):
+class RemotePathFromGraph(object): 
     """
     A handle to a "path from graph" collection.
 
@@ -3076,7 +3061,7 @@ class RemotePathFromGraph(object):
     Distinct from `RemotePathFromNode` because it is **nested** — the server
     type (`GqlPathFromGraph`) groups results per source node. `.id` returns
     `list[list[str]]`, `collect()` returns `list[list[RemoteNode]]`, and
-    `count()` is the number of source paths.
+    `len()` is the number of source paths.
     """
 
     def __bool__(self):
@@ -3528,7 +3513,7 @@ class RemotePathFromGraph(object):
             Optional[int]: the size of the window, or `None` if the view is unbounded.
         """
 
-class RemoteEdges(object):
+class RemoteEdges(object): 
     """
     A handle to a remote collection of edges.
 
@@ -3539,7 +3524,7 @@ class RemoteEdges(object):
 
     Edges are identified by `(src, dst)` pairs rather than a single-string id;
     the `.id` accessor returns those `(src, dst)` pairs. Terminals include
-    `count()` and `collect()`.
+    `len()` and `collect()`.
     """
 
     def __bool__(self):
@@ -3701,8 +3686,8 @@ class RemoteEdges(object):
         """
         Filter this collection by a filter expression. Every edge stays in the
         collection; the filter scopes what is reached through them and carries
-        through later traversals. To keep only the matching edges, use
-        `.select(...)`. Lazy — no RPC.
+        through later traversals. To keep only the matching edges, index with
+        the filter: `edges[filter]`. Lazy — no RPC.
 
         Arguments:
             filter (filter.FilterExpr): a filter expression from `raphtory.filter`.
@@ -3750,7 +3735,7 @@ class RemoteEdges(object):
     def is_deleted(self) -> list[bool]:
         """
         Whether each edge has been deleted at the current time. Method —
-        mirrors the local `Edges.is_deleted`. Fires one RPC.
+        mirrors the local `Edges.is_deleted`. Fires one RPC. See `is_valid`.
 
         Returns:
           list[bool]: one flag per edge, in collection order.
@@ -3767,8 +3752,12 @@ class RemoteEdges(object):
 
     def is_valid(self) -> list[bool]:
         """
-        Whether each edge is valid (not deleted) at the current time. Method —
-        mirrors the local `Edges.is_valid`. Fires one RPC.
+        Whether each edge is valid at the current time. Method — mirrors the
+        local `Edges.is_valid`. Fires one RPC.
+
+        On an event graph, an edge is valid if it has an addition in the view and
+        deleted if it has a deletion in the view, so both can be true. On a
+        persistent graph, valid means alive at the end of the view.
 
         Returns:
           list[bool]: one flag per edge, in collection order.
@@ -3984,7 +3973,7 @@ class RemoteEdges(object):
             Optional[int]: the size of the window, or `None` if the view is unbounded.
         """
 
-class RemoteNestedEdges(object):
+class RemoteNestedEdges(object): 
     """
     A handle to a nested edges collection.
 
@@ -3994,7 +3983,7 @@ class RemoteNestedEdges(object):
 
     Distinct from `RemoteEdges` because it is **nested** — the server type
     (`GqlNestedEdges`) groups results per source node. `collect()` returns
-    `list[list[RemoteEdge]]`, and `count()` is the number of source edge
+    `list[list[RemoteEdge]]`, and `len()` is the number of source edge
     collections. Edges are identified by `(src, dst)` pairs rather than a
     single string id; the `.id` accessor returns those pairs, nested per
     source node.
@@ -4212,7 +4201,7 @@ class RemoteNestedEdges(object):
         """
         Whether each edge has been deleted at the current time, grouped per
         source node. Method — mirrors the local `NestedEdges.is_deleted`. Fires
-        one RPC.
+        one RPC. See `is_valid`.
 
         Returns:
           list[list[bool]]: one flag per edge, grouped per source node.
@@ -4230,9 +4219,12 @@ class RemoteNestedEdges(object):
 
     def is_valid(self) -> list[list[bool]]:
         """
-        Whether each edge is valid (not deleted) at the current time, grouped
-        per source node. Method — mirrors the local `NestedEdges.is_valid`.
-        Fires one RPC.
+        Whether each edge is valid at the current time, grouped per source
+        node. Method — mirrors the local `NestedEdges.is_valid`. Fires one RPC.
+
+        On an event graph, an edge is valid if it has an addition in the view and
+        deleted if it has a deletion in the view, so both can be true. On a
+        persistent graph, valid means alive at the end of the view.
 
         Returns:
           list[list[bool]]: one flag per edge, grouped per source node.
@@ -4438,7 +4430,7 @@ class RemoteNestedEdges(object):
             Optional[int]: the size of the window, or `None` if the view is unbounded.
         """
 
-class RemoteHistory(object):
+class RemoteHistory(object): 
     """
     A handle to the event history of a remote node or edge.
 
@@ -4447,7 +4439,7 @@ class RemoteHistory(object):
     [RemoteEdge.deletions][raphtory.graphql.RemoteEdge.deletions].
 
     Mirrors the shape of the local Python API's `History` type. Exposes scalar
-    terminals (`count`, `is_empty`, `earliest_time`, `latest_time`), the
+    terminals (`len()`, `is_empty`, `earliest_time`, `latest_time`), the
     `collect` / `collect_rev` / `page` / `page_rev` list terminals, and the
     `.t` / `.dt` / `.event_id` / `.intervals` sub-container accessors.
     """
@@ -4490,7 +4482,7 @@ class RemoteHistory(object):
     @property
     def dt(self) -> RemoteHistoryDateTimes:
         """
-        Datetime view of this history (RFC 3339 strings), mirroring the
+        Datetime view of this history (UTC `datetime` objects), mirroring the
         local `History.dt`. Lazy — no RPC.
 
         Returns:
@@ -4499,7 +4491,7 @@ class RemoteHistory(object):
 
     def earliest_time(self) -> OptionalEventTime:
         """
-        Earliest event time in this history — `None` if empty. Fires one RPC.
+        Earliest event time in this history — empty `OptionalEventTime` if empty. Fires one RPC.
 
         Returns:
           OptionalEventTime: the earliest event time, or empty.
@@ -4534,15 +4526,13 @@ class RemoteHistory(object):
 
     def latest_time(self) -> OptionalEventTime:
         """
-        Latest event time in this history — `None` if empty. Fires one RPC.
+        Latest event time in this history — empty `OptionalEventTime` if empty. Fires one RPC.
 
         Returns:
           OptionalEventTime: the latest event time, or empty.
         """
 
-    def page(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[EventTime]:
+    def page(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[EventTime]:
         """
         A page of events in ascending time order — at most `limit` items,
         starting `page_index * limit + offset` items in. Both `offset` and
@@ -4557,9 +4547,7 @@ class RemoteHistory(object):
           list[EventTime]: at most `limit` events.
         """
 
-    def page_rev(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[EventTime]:
+    def page_rev(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[EventTime]:
         """
         A page of events in descending time order. Same args as `page()`.
         Fires one RPC.
@@ -4592,7 +4580,7 @@ class RemoteHistory(object):
             RemoteHistoryTimestamps: the timestamps view of this history.
         """
 
-class RemoteHistoryTimestamps(object):
+class RemoteHistoryTimestamps(object): 
     """Timestamps view of a `RemoteHistory`. Lists / pages return `list[int]`."""
 
     def __contains__(self, key):
@@ -4616,7 +4604,7 @@ class RemoteHistoryTimestamps(object):
 
     def collect(self) -> list[int]:
         """
-        Fires one RPC.
+        All timestamps in ascending time order. Fires one RPC.
 
         Returns:
             list[int]: all timestamps in ascending time order.
@@ -4624,17 +4612,15 @@ class RemoteHistoryTimestamps(object):
 
     def collect_rev(self) -> list[int]:
         """
-        Fires one RPC.
+        All timestamps in descending time order. Fires one RPC.
 
         Returns:
             list[int]: all timestamps in descending time order.
         """
 
-    def page(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[int]:
+    def page(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[int]:
         """
-        Fires one RPC.
+        A page of timestamps in ascending time order. Fires one RPC.
 
         Arguments:
             limit (int): maximum number of items on this page.
@@ -4645,11 +4631,9 @@ class RemoteHistoryTimestamps(object):
             list[int]: at most `limit` timestamps, in ascending time order.
         """
 
-    def page_rev(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[int]:
+    def page_rev(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[int]:
         """
-        Fires one RPC.
+        A page of timestamps in descending time order. Fires one RPC.
 
         Arguments:
             limit (int): maximum number of items on this page.
@@ -4660,7 +4644,7 @@ class RemoteHistoryTimestamps(object):
             list[int]: at most `limit` timestamps, in descending time order.
         """
 
-class RemoteHistoryEventIds(object):
+class RemoteHistoryEventIds(object): 
     """Event-id view of a `RemoteHistory`. Lists / pages return `list[int]`."""
 
     def __contains__(self, key):
@@ -4684,7 +4668,7 @@ class RemoteHistoryEventIds(object):
 
     def collect(self) -> list[int]:
         """
-        Fires one RPC.
+        All event ids in ascending time order. Fires one RPC.
 
         Returns:
             list[int]: all event ids in ascending time order.
@@ -4692,17 +4676,15 @@ class RemoteHistoryEventIds(object):
 
     def collect_rev(self) -> list[int]:
         """
-        Fires one RPC.
+        All event ids in descending time order. Fires one RPC.
 
         Returns:
             list[int]: all event ids in descending time order.
         """
 
-    def page(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[int]:
+    def page(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[int]:
         """
-        Fires one RPC.
+        A page of event ids in ascending time order. Fires one RPC.
 
         Arguments:
             limit (int): maximum number of items on this page.
@@ -4713,11 +4695,9 @@ class RemoteHistoryEventIds(object):
             list[int]: at most `limit` event ids, in ascending time order.
         """
 
-    def page_rev(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[int]:
+    def page_rev(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[int]:
         """
-        Fires one RPC.
+        A page of event ids in descending time order. Fires one RPC.
 
         Arguments:
             limit (int): maximum number of items on this page.
@@ -4728,7 +4708,7 @@ class RemoteHistoryEventIds(object):
             list[int]: at most `limit` event ids, in descending time order.
         """
 
-class RemoteHistoryDateTimes(object):
+class RemoteHistoryDateTimes(object): 
     """
     Datetime view of a `RemoteHistory`. Lists / pages return `list[datetime]`
     (UTC), mirroring the local `History.dt`.
@@ -4755,7 +4735,7 @@ class RemoteHistoryDateTimes(object):
 
     def collect(self) -> list[datetime]:
         """
-        Fires one RPC.
+        All datetimes (UTC) in ascending time order. Fires one RPC.
 
         Returns:
             list[datetime]: all datetimes (UTC) in ascending time order.
@@ -4763,17 +4743,15 @@ class RemoteHistoryDateTimes(object):
 
     def collect_rev(self) -> list[datetime]:
         """
-        Fires one RPC.
+        All datetimes (UTC) in descending time order. Fires one RPC.
 
         Returns:
             list[datetime]: all datetimes (UTC) in descending time order.
         """
 
-    def page(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[datetime]:
+    def page(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[datetime]:
         """
-        Fires one RPC.
+        A page of datetimes (UTC) in ascending time order. Fires one RPC.
 
         Arguments:
             limit (int): maximum number of items on this page.
@@ -4784,11 +4762,9 @@ class RemoteHistoryDateTimes(object):
             list[datetime]: at most `limit` datetimes (UTC), in ascending time order.
         """
 
-    def page_rev(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[datetime]:
+    def page_rev(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[datetime]:
         """
-        Fires one RPC.
+        A page of datetimes (UTC) in descending time order. Fires one RPC.
 
         Arguments:
             limit (int): maximum number of items on this page.
@@ -4799,7 +4775,7 @@ class RemoteHistoryDateTimes(object):
             list[datetime]: at most `limit` datetimes (UTC), in descending time order.
         """
 
-class RemoteIntervals(object):
+class RemoteIntervals(object): 
     """
     Intervals view of a `RemoteHistory` — inter-event gaps plus summary
     stats (`mean`, `median`, `max`, `min`).
@@ -4826,7 +4802,7 @@ class RemoteIntervals(object):
 
     def collect(self) -> list[int]:
         """
-        Fires one RPC.
+        All intervals in ascending time order. Fires one RPC.
 
         Returns:
             list[int]: all intervals in ascending time order.
@@ -4834,7 +4810,7 @@ class RemoteIntervals(object):
 
     def collect_rev(self) -> list[int]:
         """
-        Fires one RPC.
+        All intervals in descending time order. Fires one RPC.
 
         Returns:
             list[int]: all intervals in descending time order.
@@ -4876,11 +4852,9 @@ class RemoteIntervals(object):
             Optional[int]: the smallest interval, or `None` if fewer than 2 events.
         """
 
-    def page(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[int]:
+    def page(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[int]:
         """
-        Fires one RPC.
+        A page of intervals in ascending time order. Fires one RPC.
 
         Arguments:
             limit (int): maximum number of items on this page.
@@ -4891,11 +4865,9 @@ class RemoteIntervals(object):
             list[int]: at most `limit` intervals, in ascending time order.
         """
 
-    def page_rev(
-        self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None
-    ) -> list[int]:
+    def page_rev(self, limit: int, offset: Optional[int] = None, page_index: Optional[int] = None) -> list[int]:
         """
-        Fires one RPC.
+        A page of intervals in descending time order. Fires one RPC.
 
         Arguments:
             limit (int): maximum number of items on this page.
@@ -4906,7 +4878,7 @@ class RemoteIntervals(object):
             list[int]: at most `limit` intervals, in descending time order.
         """
 
-class RemoteMetadata(object):
+class RemoteMetadata(object): 
     """
     A handle to the metadata container of a remote graph, node, or edge —
     the non-temporal properties whose values don't change over the graph's
@@ -4979,15 +4951,15 @@ class RemoteMetadata(object):
             list[PropValue]: the metadata values.
         """
 
-class RemoteProperties(object):
+class RemoteProperties(object): 
     """
-    A handle to the full properties container of a remote graph, node, or
-    edge — includes both non-temporal metadata and temporal properties.
+    A handle to the temporal properties of a remote graph, node, or edge.
+    Metadata is on the separate `metadata` container.
 
-    Same terminal shape as `RemoteMetadata` (`get`/`contains`/`keys`/`values`).
-    For temporal properties, `.get(key)` and `.values()` yield the property's
-    most recent value under the current view; drill into a property's timeline
-    via `.temporal()`.
+    Same terminal shape as `RemoteMetadata` (`get`/`keys`/`values`/`items`, and
+    `key in props`). `.get(key)` and `.values()` yield each property's most
+    recent value under the current view; drill into a property's timeline via
+    the `.temporal` property.
 
     Returned by [RemoteGraph.properties][raphtory.graphql.RemoteGraph.properties],
     [RemoteNode.properties][raphtory.graphql.RemoteNode.properties], and
@@ -5082,7 +5054,7 @@ class RemoteProperties(object):
             list[PropValue]: the property values.
         """
 
-class RemoteMetadataView(object):
+class RemoteMetadataView(object): 
     """
     A columnar view over the non-temporal metadata of a remote node/edge
     collection. Every accessor returns one value per member (nested per source
@@ -5143,7 +5115,7 @@ class RemoteMetadataView(object):
            list: one column per key, in key order.
         """
 
-class RemotePropertiesView(object):
+class RemotePropertiesView(object): 
     """
     A columnar view over the properties of a remote node/edge collection
     (temporal properties yield their most recent value under the current view).
@@ -5203,12 +5175,12 @@ class RemotePropertiesView(object):
            list: one column per key, in key order.
         """
 
-class RemoteTemporalProperties(object):
+class RemoteTemporalProperties(object): 
     """
     A handle to the temporal-only view of a properties container. Each
     property has a full history over time.
 
-    Returned by `PyRemoteProperties.temporal`.
+    Returned by [RemoteProperties.temporal][raphtory.graphql.RemoteProperties.temporal].
     """
 
     def __contains__(self, key):
@@ -5295,13 +5267,13 @@ class RemoteTemporalProperties(object):
             list[RemoteTemporalProperty]: the temporal property handles.
         """
 
-class RemoteTemporalProperty(object):
+class RemoteTemporalProperty(object): 
     """
     A handle to a single temporal property — one key with its full history
     of updates, plus statistical summaries and time-indexed accessors.
 
-    Returned by [PyRemoteTemporalProperties.get][raphtory.graphql.RemoteTemporalProperties.get]
-    and [PyRemoteTemporalProperties.values][raphtory.graphql.RemoteTemporalProperties.values].
+    Returned by [RemoteTemporalProperties.get][raphtory.graphql.RemoteTemporalProperties.get]
+    and [RemoteTemporalProperties.values][raphtory.graphql.RemoteTemporalProperties.values].
     """
 
     def __iter__(self):
@@ -5456,7 +5428,7 @@ class RemoteTemporalProperty(object):
             list[PropValue]: every value the property has taken, in temporal order.
         """
 
-class RemoteGraphSchema(object):
+class RemoteGraphSchema(object): 
     """
     The full schema of a remote graph — the tree of node types, edge
     layers, and their observed property/metadata fields.
@@ -5485,7 +5457,7 @@ class RemoteGraphSchema(object):
             list[RemoteNodeSchema]: one entry per node type.
         """
 
-class RemoteNodeSchema(object):
+class RemoteNodeSchema(object): 
     """Schema for nodes of a specific type."""
 
     def __repr__(self):
@@ -5518,7 +5490,7 @@ class RemoteNodeSchema(object):
             str: the node type name.
         """
 
-class RemoteLayerSchema(object):
+class RemoteLayerSchema(object): 
     """Schema for a single edge layer."""
 
     def __repr__(self):
@@ -5551,7 +5523,7 @@ class RemoteLayerSchema(object):
             list[RemotePropertySchema]: one entry per property key.
         """
 
-class RemotePropertySchema(object):
+class RemotePropertySchema(object): 
     """
     One property key on a node/edge type, with its observed property type
     and (for string-valued properties) the set of distinct values seen.
@@ -5587,9 +5559,9 @@ class RemotePropertySchema(object):
             list[str]: the distinct values seen.
         """
 
-class RemoteNodeAddition(object):
+class RemoteNodeAddition(object): 
     """
-    Node addition update
+    Node addition update, the input of `RemoteGraph.add_nodes()`.
 
     Arguments:
         name (GID): the id of the node
@@ -5598,32 +5570,24 @@ class RemoteNodeAddition(object):
         updates (list[RemoteUpdate], optional): the temporal updates
     """
 
-    def __new__(
-        cls,
-        name: GID,
-        node_type: Optional[str] = None,
-        metadata: Optional[PropInput] = None,
-        updates: Optional[list[RemoteUpdate]] = None,
-    ) -> RemoteNodeAddition:
+    def __new__(cls, name: GID, node_type: Optional[str] = None, metadata: Optional[PropInput] = None, updates: Optional[list[RemoteUpdate]] = None) -> RemoteNodeAddition:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-class RemoteUpdate(object):
+class RemoteUpdate(object): 
     """
-    A temporal update
+    A temporal update, for the `updates` list of `RemoteNodeAddition` and `RemoteEdgeAddition`.
 
     Arguments:
         time (TimeInput): the timestamp for the update
         properties (PropInput, optional): the properties for the update
     """
 
-    def __new__(
-        cls, time: TimeInput, properties: Optional[PropInput] = None
-    ) -> RemoteUpdate:
+    def __new__(cls, time: TimeInput, properties: Optional[PropInput] = None) -> RemoteUpdate:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-class RemoteEdgeAddition(object):
+class RemoteEdgeAddition(object): 
     """
-    An edge update
+    An edge addition update, the input of `RemoteGraph.add_edges()`.
 
     Arguments:
         src (GID): the id of the source node
@@ -5633,17 +5597,10 @@ class RemoteEdgeAddition(object):
         updates (list[RemoteUpdate], optional): the temporal updates for the edge
     """
 
-    def __new__(
-        cls,
-        src: GID,
-        dst: GID,
-        layer: Optional[str] = None,
-        metadata: Optional[PropInput] = None,
-        updates: Optional[list[RemoteUpdate]] = None,
-    ) -> RemoteEdgeAddition:
+    def __new__(cls, src: GID, dst: GID, layer: Optional[str] = None, metadata: Optional[PropInput] = None, updates: Optional[list[RemoteUpdate]] = None) -> RemoteEdgeAddition:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-class RemotePermissionError(Exception):
+class RemotePermissionError(Exception): 
     """Raised when the server denies a request for lack of permission. A denied request is distinct from a missing graph: a forbidden-but-hidden graph is reported as not found, never as this error."""
 
     @property

@@ -7,7 +7,9 @@ macro_rules! impl_nodeviewops {
 
         #[pyo3::pymethods]
         impl $obj {
-            /// Get the edges that are incident to this node.
+            /// Get the edges incident to the node(s).
+            ///
+            /// On `Nodes` and `PathFromGraph` there is one result per node.
             ///
             /// Returns:
             #[doc = concat!("     ", $edge_type, ": The incident edges.")]
@@ -16,7 +18,9 @@ macro_rules! impl_nodeviewops {
                 self.$field.edges()
             }
 
-            /// Get the edges that point into this node.
+            /// Get the edges that point into the node(s).
+            ///
+            /// On `Nodes` and `PathFromGraph` there is one result per node.
             ///
             /// Returns:
             #[doc = concat!("     ", $edge_type, ": The inbound edges.")]
@@ -25,7 +29,9 @@ macro_rules! impl_nodeviewops {
                 self.$field.in_edges()
             }
 
-            /// Get the edges that point out of this node.
+            /// Get the edges that point out of the node(s).
+            ///
+            /// On `Nodes` and `PathFromGraph` there is one result per node.
             ///
             /// Returns:
             #[doc = concat!("     ", $edge_type, ": The outbound edges.")]
@@ -34,7 +40,9 @@ macro_rules! impl_nodeviewops {
                 self.$field.out_edges()
             }
 
-            /// Get the neighbours of this node.
+            /// Get the nodes that have an edge to or from the node(s).
+            ///
+            /// On `Nodes` and `PathFromGraph` there is one result per node.
             ///
             /// Returns:
             #[doc = concat!("     ", $path_type, ": The neighbours (both inbound and outbound).")]
@@ -43,7 +51,9 @@ macro_rules! impl_nodeviewops {
                 self.$field.neighbours()
             }
 
-            /// Get the neighbours of this node that point into this node.
+            /// Get the nodes that have an edge into the node(s).
+            ///
+            /// On `Nodes` and `PathFromGraph` there is one result per node.
             ///
             /// Returns:
             #[doc = concat!("     ", $path_type, ": The in-neighbours.")]
@@ -52,7 +62,9 @@ macro_rules! impl_nodeviewops {
                 self.$field.in_neighbours()
             }
 
-            /// Get the neighbours of this node that point out of this node.
+            /// Get the nodes that the node(s) have an edge to.
+            ///
+            /// On `Nodes` and `PathFromGraph` there is one result per node.
             ///
             /// Returns:
             #[doc = concat!("     ", $path_type, ": The out-neighbours.")]

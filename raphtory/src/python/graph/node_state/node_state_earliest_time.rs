@@ -42,6 +42,7 @@ use crate::{
 };
 type EarliestTimeOp = ops::history::EarliestTime<DynamicGraph>;
 impl_lazy_node_state_ord!(
+    /// A lazy view over the earliest time of each node.
     EarliestTimeView<EarliestTimeOp>,
     "NodeStateOptionEventTime",
     "Optional[EventTime]"
@@ -95,6 +96,7 @@ type EarliestDateTime =
 type EarliestDateTimeOutput = <EarliestDateTime as NodeOp>::Output;
 
 impl_lazy_node_state_ord!(
+    /// A lazy view over the earliest time of each node as a timestamp in milliseconds.
     EarliestTimestampView<EarliestTimestamp>,
     "NodeStateOptionI64",
     "Optional[int]"
@@ -102,13 +104,14 @@ impl_lazy_node_state_ord!(
 impl_node_state_group_by_ops!(EarliestTimestampView, Option<i64>);
 
 impl_lazy_node_state_ord!(
+    /// A lazy view over the event id of the earliest time of each node.
     EarliestEventIdView<EarliestEventId>,
     "NodeStateOptionUsize",
     "Optional[int]"
 ); // usize gets converted to int in python
 impl_node_state_group_by_ops!(EarliestEventIdView, Option<usize>);
 
-/// A lazy view over EarliestDateTime values for each node.
+/// A lazy view over the earliest time of each node as a UTC datetime.
 #[pyclass(module = "raphtory.node_state", frozen)]
 pub struct EarliestDateTimeView {
     inner: LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>,
@@ -128,20 +131,23 @@ impl EarliestDateTimeView {
 
 #[pymethods]
 impl EarliestDateTimeView {
-    /// Compute all DateTime values and return the result as a NodeState. Fails if any DateTime error is encountered.
+    /// Compute all datetimes and return the result as a node state.
     ///
     /// Returns:
-    ///     NodeStateOptionDateTime: the computed `NodeState`
+    ///     NodeStateOptionDateTime: the computed values
+    ///
+    /// Raises:
+    ///     RuntimeError: If a time is outside the range `datetime` supports.
     fn compute(
         &self,
     ) -> Result<NodeState<'static, Option<DateTime<Utc>>, DynamicGraph>, TimeError> {
         self.inner.compute_result_type()
     }
 
-    /// Compute all values and only return the valid results as a NodeState. DateTime errors are ignored.
+    /// Compute all datetimes and return the result as a node state, skipping nodes whose time is outside the range `datetime` supports.
     ///
     /// Returns:
-    ///     NodeStateOptionDateTime: the computed `NodeState`
+    ///     NodeStateOptionDateTime: the computed values
     fn compute_valid(&self) -> NodeState<'static, Option<DateTime<Utc>>, DynamicGraph> {
         self.inner.compute_valid_results()
     }
@@ -331,17 +337,20 @@ impl EarliestDateTimeView {
         self.iter_valid()
     }
 
-    /// Sort results by node id. Fails if any DateTime error is encountered.
+    /// Sort results by node id.
     ///
     /// Returns:
     ///     NodeStateOptionDateTime: The sorted node state
+    ///
+    /// Raises:
+    ///     RuntimeError: If a time is outside the range `datetime` supports.
     fn sorted_by_id(
         &self,
     ) -> Result<NodeState<'static, Option<DateTime<Utc>>, DynamicGraph>, TimeError> {
         self.compute().map(|ns| ns.sort_by_id())
     }
 
-    /// Sort only non-error DateTimes  by node id. DateTime errors are ignored.
+    /// Sort results by node id, skipping nodes whose time is outside the range `datetime` supports.
     ///
     /// Returns:
     ///     NodeStateOptionDateTime: The sorted node state

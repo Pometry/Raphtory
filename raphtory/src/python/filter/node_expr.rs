@@ -956,7 +956,8 @@ impl PyNodeFilter {
     /// Reads through a view of the edges that are valid in the current view.
     ///
     /// On a persistent graph an edge is valid when its last update is an addition;
-    /// on an event graph when it has at least one addition. Nodes are untouched.
+    /// on an event graph when it has at least one addition. A node with no update of its own
+    /// leaves the view with its last valid edge.
     ///
     /// Returns:
     ///     filter.NodeFilter:
@@ -1327,7 +1328,8 @@ impl PyNode {
     /// Reads through a view of the edges that are valid in the current view.
     ///
     /// On a persistent graph an edge is valid when its last update is an addition;
-    /// on an event graph when it has at least one addition. Nodes are untouched.
+    /// on an event graph when it has at least one addition. A node with no update of its own
+    /// leaves the view with its last valid edge.
     ///
     /// Returns:
     ///     filter.NodeFilter:

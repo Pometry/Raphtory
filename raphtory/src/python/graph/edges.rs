@@ -50,7 +50,8 @@ impl_edgeviewops!(
     edges,
     Edges<'static, DynamicGraph, DynEdgeItem>,
     "Edges",
-    "Edges"
+    "Edges",
+    "PathFromNode"
 );
 impl_iterable_mixin!(
     PyEdges,
@@ -197,7 +198,11 @@ impl PyEdges {
         (move || edges.deletions().map(|history| history.into_arc_dyn())).into()
     }
 
-    /// Check if the edges are valid (i.e. not deleted).
+    /// Check if the edges are valid.
+    ///
+    /// Note:
+    ///     In the case of a persistent graph, an edge is valid if its last update is an addition.
+    ///     In the case of an event graph, an edge is valid if it has at least one addition event.
     ///
     /// Returns:
     ///     BoolIterable:
@@ -233,10 +238,13 @@ impl PyEdges {
         (move || edges.is_deleted()).into()
     }
 
-    /// Get the layer name that all edges belong to - assuming they only belong to one layer
+    /// The layer name of each exploded edge (from `explode()` or `explode_layers()`).
     ///
     /// Returns:
     ///  ArcStringIterable:
+    ///
+    /// Raises:
+    ///     GraphError: If the edge has not been exploded; use `layer_names` instead.
     #[getter]
     fn layer_name(&self) -> Result<ArcStringIterable, GraphError> {
         match self.edges.layer_name().next() {
@@ -248,7 +256,7 @@ impl PyEdges {
         }
     }
 
-    /// Get the layer names that all edges belong to - assuming they only belong to one layer.
+    /// Returns the names of the layers the edges belong to.
     ///
     /// Returns:
     ///   ArcStringVecIterable:
@@ -264,8 +272,8 @@ impl PyEdges {
     /// - "src": The source node of the edge.
     /// - "dst": The destination node of the edge.
     /// - "layer": The layer of the edge.
-    /// - "properties": The properties of the edge.
-    /// - "update_history": The update history of the edge. This column will be included if `include_update_history` is set to `true`.
+    /// - one column per property and metadata name; a name used for both gets `<name>_temporal` and `<name>_metadata` columns.
+    /// - "update_history": The update history of the edge.
     ///
     /// Args:
     ///     include_property_history (bool): A boolean, if set to `True`, the history of each property is included, if `False`, only the latest value is shown. Ignored if exploded. Defaults to True.
@@ -377,13 +385,14 @@ impl_edgeviewops!(
     edges,
     NestedEdges<'static, DynamicGraph, DynEdgeItem>,
     "NestedEdges",
-    "NestedEdges"
+    "NestedEdges",
+    "PathFromGraph"
 );
 impl_iterable_mixin!(
     PyNestedEdges,
     edges,
     Vec<Vec<EdgeView<DynamicGraph>>>,
-    "list[list[Edges]]",
+    "list[list[Edge]]",
     "edge"
 );
 
@@ -471,10 +480,13 @@ impl PyNestedEdges {
         }
     }
 
-    /// Returns the name of the layer the edges belong to - assuming they only belong to one layer.
+    /// The layer name of each exploded edge (from `explode()` or `explode_layers()`).
     ///
     /// Returns:
     ///     NestedArcStringIterable:
+    ///
+    /// Raises:
+    ///     GraphError: If the edge has not been exploded; use `layer_names` instead.
     #[getter]
     fn layer_name(&self) -> Result<NestedArcStringIterable, GraphError> {
         match self.edges.layer_name().flatten().next() {
@@ -567,7 +579,11 @@ impl PyNestedEdges {
         .into()
     }
 
-    /// Check if edges are valid (i.e., not deleted).
+    /// Check if the edges are valid.
+    ///
+    /// Note:
+    ///     In the case of a persistent graph, an edge is valid if its last update is an addition.
+    ///     In the case of an event graph, an edge is valid if it has at least one addition event.
     ///
     /// Returns:
     ///     NestedBoolIterable:

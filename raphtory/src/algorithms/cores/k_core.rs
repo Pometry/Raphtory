@@ -30,7 +30,7 @@ impl Default for KCoreState {
 /// # Arguments
 ///
 /// - `g` - A reference to the graph
-/// - `k` - Value of k such that the returned nodes have degree > k (recursively)
+/// - `k` - Value of k such that the returned nodes have degree >= k (recursively)
 /// - `iter_count` - The number of iterations to run
 /// - `threads` - number of threads to run on
 ///

@@ -72,7 +72,7 @@ use std::{
     sync::Arc,
 };
 
-/// A node (or node) in the graph.
+/// A node (or vertex) in the graph.
 #[pyclass(name = "Node", subclass, module = "raphtory", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct PyNode {
@@ -103,9 +103,7 @@ impl AsNodeRef for PyNode {
     }
 }
 
-/// Defines the `Node`, which represents a node in the graph.
-/// A node is a node in the graph, and can have properties and edges.
-/// It can also be used to navigate the graph.
+/// A node (or vertex) in the graph.
 #[pymethods]
 impl PyNode {
     /// checks if a node is equal to another by their id (ids are unique)
@@ -187,7 +185,7 @@ impl PyNode {
     /// The properties of the node
     ///
     /// Returns:
-    ///     Properties: A list of properties.
+    ///     Properties: The node's properties, addressed by name.
     #[getter]
     pub fn properties(&self) -> Properties<NodeView<'static, DynamicGraph>> {
         self.node.properties()
@@ -211,7 +209,8 @@ impl PyNode {
         self.node.node_type()
     }
 
-    /// Get the degree of this node (i.e., the number of edges that are incident to it).
+    /// Get the degree of this node: the number of distinct nodes it has an edge to or from,
+    /// itself included if it has a self-loop.
     ///
     /// Returns:
     ///     int: The degree of this node.
@@ -219,7 +218,8 @@ impl PyNode {
         self.node.degree()
     }
 
-    /// Get the in-degree of this node (i.e., the number of edges that are incident to it from other nodes).
+    /// Get the in-degree of this node: the number of distinct nodes with an edge to it,
+    /// itself included if it has a self-loop.
     ///
     /// Returns:
     ///    int: The in-degree of this node.
@@ -227,7 +227,8 @@ impl PyNode {
         self.node.in_degree()
     }
 
-    /// Get the out-degree of this node (i.e., the number of edges that are incident to it from this node).
+    /// Get the out-degree of this node: the number of distinct nodes it has an edge to,
+    /// itself included if it has a self-loop.
     ///
     /// Returns:
     ///   int: The out-degree of this node.
@@ -252,7 +253,7 @@ impl PyNode {
         self.node.edge_history_count()
     }
 
-    /// Check if the node is active (it's history is not empty).
+    /// Check if the node is active (its history is not empty).
     ///
     /// Returns:
     ///     bool:
@@ -298,6 +299,7 @@ impl<'graph, G: GraphViewOps<'graph>> Repr for NodeView<'graph, G> {
     }
 }
 
+/// A node of a `Graph` or `PersistentGraph` that can be updated, as returned by `add_node()` and `node()`.
 #[pyclass(name = "MutableNode", extends = PyNode, module="raphtory", frozen)]
 pub struct PyMutableNode {
     node: NodeView<'static, MaterializedGraph>,
@@ -346,14 +348,16 @@ impl<G: Into<MaterializedGraph>> From<NodeView<'static, G>> for PyMutableNode {
 
 #[pymethods]
 impl PyMutableNode {
-    /// Set the type on the node. This only works if the type has not been previously set, otherwise will
-    /// throw an error
+    /// Set the type of the node. Setting the type it already has is accepted.
     ///
     /// Arguments:
     ///     new_type (str): The new type to be set
     ///
     /// Returns:
     ///     None:
+    ///
+    /// Raises:
+    ///     GraphError: If the node already has a different type.
     pub fn set_node_type(&self, new_type: &str) -> Result<(), GraphError> {
         self.node.set_node_type(new_type)
     }
@@ -362,7 +366,7 @@ impl PyMutableNode {
     /// This function allows for the addition of property updates to a node within the graph. The updates are time-stamped, meaning they are applied at the specified time.
     ///
     /// Arguments:
-    ///    t (TimeInput): The timestamp at which the updates should be applied.
+    ///    t (UpdateTimeInput): The timestamp at which the updates should be applied.
     ///    properties (PropInput, optional): A dictionary of properties to update. Each key is a
     ///                                      string representing the property name, and each value
     ///                                      is of type Prop representing the property value.
@@ -395,11 +399,9 @@ impl PyMutableNode {
     }
 
     /// Add metadata to a node in the graph.
-    /// This function is used to add properties to a node that do not
-    /// change over time. These properties are fundamental attributes of the node.
     ///
     /// Arguments:
-    ///     metadata (PropInput): A dictionary of properties to be added to the node. Each key is a string representing the property name, and each value is of type Prop representing the property value.
+    ///     metadata (PropInput): The metadata to add.
     ///
     /// Returns:
     ///     None:
@@ -408,11 +410,9 @@ impl PyMutableNode {
     }
 
     /// Update metadata of a node in the graph overwriting existing values.
-    /// This function is used to add properties to a node that do not
-    /// change over time. These properties are fundamental attributes of the node.
     ///
     /// Arguments:
-    ///     metadata (PropInput): A dictionary of properties to be added to the node. Each key is a string representing the property name, and each value is of type Prop representing the property value.
+    ///     metadata (PropInput): The metadata to set.
     ///
     /// Returns:
     ///     None:
@@ -689,14 +689,14 @@ impl PyNodes {
     /// The metadata of the nodes.
     ///
     /// Returns:
-    ///     MetadataView: A view of the node properties.
+    ///     MetadataView: A view of the metadata of the nodes.
     #[getter]
     fn metadata(&self) -> MetadataView {
         let nodes = self.nodes.clone();
         (move || nodes.metadata().into_iter_values()).into()
     }
 
-    /// Returns the number of edges of the nodes.
+    /// Returns the degree of each node: the number of distinct nodes it has an edge to or from.
     ///
     /// Returns:
     ///     DegreeView: a view of the undirected node degrees.
@@ -707,7 +707,7 @@ impl PyNodes {
         self.nodes.degree()
     }
 
-    /// Returns the number of in edges of the nodes.
+    /// Returns the in-degree of each node: the number of distinct nodes with an edge to it.
     ///
     /// Returns:
     ///     DegreeView: a view of the in-degrees of the nodes
@@ -718,7 +718,7 @@ impl PyNodes {
         self.nodes.in_degree()
     }
 
-    /// Returns the number of out edges of the nodes.
+    /// Returns the out-degree of each node: the number of distinct nodes it has an edge to.
     ///
     /// Returns:
     ///     DegreeView: a view of the out-degrees of the nodes.
@@ -733,7 +733,8 @@ impl PyNodes {
     ///
     /// This method will create a DataFrame with the following columns:
     /// - "name": The name of the node.
-    /// - "properties": The properties of the node.
+    /// - "type": The node type, or an empty string if it has none.
+    /// - one column per property and metadata name; a name used for both gets `<name>_temporal` and `<name>_metadata` columns.
     /// - "update_history": The update history of the node.
     ///
     /// Args:
@@ -831,6 +832,9 @@ impl<'graph, G: GraphViewOps<'graph>, GH: GraphViewOps<'graph>, F: NodeFilterOp 
     }
 }
 
+/// The nodes reached by a traversal from each node of a `Nodes`, such as `nodes.neighbours`.
+///
+/// Iterating yields a `(Node, PathFromNode)` pair per starting node.
 #[pyclass(name = "PathFromGraph", module = "raphtory")]
 pub struct PyPathFromGraph {
     path: PathFromGraph<'static, DynamicGraph>,
@@ -1026,6 +1030,7 @@ impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py> for PathFromGra
     }
 }
 
+/// The nodes reached from one node by a traversal such as `node.neighbours`.
 #[pyclass(name = "PathFromNode", module = "raphtory")]
 pub struct PyPathFromNode {
     path: PathFromNode<'static, DynamicGraph>,

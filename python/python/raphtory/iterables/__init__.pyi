@@ -29,68 +29,10 @@ from decimal import Decimal
 import networkx as nx  # type: ignore
 import pyvis  # type: ignore
 
-__all__ = [
-    "NestedUtcDateTimeIterable",
-    "NestedGIDIterable",
-    "GIDIterable",
-    "StringIterable",
-    "OptionArcStringIterable",
-    "UsizeIterable",
-    "OptionI64Iterable",
-    "NestedOptionArcStringIterable",
-    "NestedStringIterable",
-    "NestedOptionI64Iterable",
-    "NestedI64VecIterable",
-    "NestedUsizeIterable",
-    "BoolIterable",
-    "ArcStringIterable",
-    "NestedVecUtcDateTimeIterable",
-    "OptionVecUtcDateTimeIterable",
-    "GIDGIDIterable",
-    "NestedGIDGIDIterable",
-    "NestedBoolIterable",
-    "U64Iterable",
-    "OptionUtcDateTimeIterable",
-    "ArcStringVecIterable",
-    "NestedArcStringVecIterable",
-    "NestedEventTimeIterable",
-    "NestedArcStringIterable",
-    "NestedOptionEventTimeIterable",
-    "NestedHistoryIterable",
-    "EventTimeIterable",
-    "OptionEventTimeIterable",
-    "HistoryIterable",
-    "HistoryTimestampIterable",
-    "IntervalsIterable",
-    "HistoryEventIdIterable",
-    "HistoryDateTimeIterable",
-    "OptionUsizeIterable",
-    "ResultOptionUtcDateTimeIterable",
-    "I64Iterable",
-    "ResultUtcDateTimeIterable",
-    "NestedHistoryTimestampIterable",
-    "NestedIntervalsIterable",
-    "NestedHistoryEventIdIterable",
-    "NestedHistoryDateTimeIterable",
-    "NestedOptionUsizeIterable",
-    "NestedResultOptionUtcDateTimeIterable",
-    "NestedI64Iterable",
-    "NestedResultUtcDateTimeIterable",
-    "MetadataListList",
-    "PyNestedPropsIterable",
-    "PyPropValueListList",
-    "PyTemporalPropsList",
-    "PyTemporalPropsListList",
-    "PyPropHistValueList",
-    "PyPropHistValueListList",
-    "PyTemporalPropList",
-    "PyTemporalPropListList",
-    "PyPropHistItemsList",
-    "PyPropHistItemsListList",
-    "PropIterable",
-]
+__all__ = ['NestedUtcDateTimeIterable', 'NestedGIDIterable', 'GIDIterable', 'StringIterable', 'OptionArcStringIterable', 'UsizeIterable', 'OptionI64Iterable', 'NestedOptionArcStringIterable', 'NestedStringIterable', 'NestedOptionI64Iterable', 'NestedI64VecIterable', 'NestedUsizeIterable', 'BoolIterable', 'ArcStringIterable', 'NestedVecUtcDateTimeIterable', 'OptionVecUtcDateTimeIterable', 'GIDGIDIterable', 'NestedGIDGIDIterable', 'NestedBoolIterable', 'U64Iterable', 'OptionUtcDateTimeIterable', 'ArcStringVecIterable', 'NestedArcStringVecIterable', 'NestedEventTimeIterable', 'NestedArcStringIterable', 'NestedOptionEventTimeIterable', 'NestedHistoryIterable', 'EventTimeIterable', 'OptionEventTimeIterable', 'HistoryIterable', 'HistoryTimestampIterable', 'IntervalsIterable', 'HistoryEventIdIterable', 'HistoryDateTimeIterable', 'OptionUsizeIterable', 'ResultOptionUtcDateTimeIterable', 'I64Iterable', 'ResultUtcDateTimeIterable', 'NestedHistoryTimestampIterable', 'NestedIntervalsIterable', 'NestedHistoryEventIdIterable', 'NestedHistoryDateTimeIterable', 'NestedOptionUsizeIterable', 'NestedResultOptionUtcDateTimeIterable', 'NestedI64Iterable', 'NestedResultUtcDateTimeIterable', 'MetadataListList', 'PyNestedPropsIterable', 'PyPropValueListList', 'PyTemporalPropsList', 'PyTemporalPropsListList', 'PyPropHistValueList', 'PyPropHistValueListList', 'PyTemporalPropList', 'PyTemporalPropListList', 'PyPropHistItemsList', 'PyPropHistItemsListList', 'PropIterable', 'Float64Iterable', 'OptionGIDIterable', 'OptionGIDGIDIterable', 'OptionOptionI64Iterable', 'OptionOptionUsizeIterable', 'OptionOptionEventTimeIterable']
+class NestedUtcDateTimeIterable(object): 
+    """A lazy nested iterable of optional UTC datetimes, one inner iterable per outer element."""
 
-class NestedUtcDateTimeIterable(object):
     def __eq__(self, value):
         """Return self==value."""
 
@@ -118,15 +60,17 @@ class NestedUtcDateTimeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Optional[datetime]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Optional[datetime]]]: One inner list per outer element.
         """
 
-class NestedGIDIterable(object):
+class NestedGIDIterable(object): 
+    """A lazy nested iterable of node ids, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -154,31 +98,33 @@ class NestedGIDIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[GID]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[GID]]: One inner list per outer element.
         """
 
-    def max(self) -> Any:
+    def max(self) -> OptionGIDIterable:
         """
         Per-row maximum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionGIDIterable: The maximum of each row.
         """
 
-    def min(self) -> Any:
+    def min(self) -> OptionGIDIterable:
         """
         Per-row minimum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionGIDIterable: The minimum of each row.
         """
 
-class GIDIterable(object):
+class GIDIterable(object): 
+    """A lazy iterable of node ids."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -206,31 +152,33 @@ class GIDIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[GID]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[GID]: The values.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[GID]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[GID]: The maximum value.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[GID]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[GID]: The minimum value.
         """
 
-class StringIterable(object):
+class StringIterable(object): 
+    """A lazy iterable of strings."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -258,15 +206,17 @@ class StringIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[str]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[str]: The values.
         """
 
-class OptionArcStringIterable(object):
+class OptionArcStringIterable(object): 
+    """A lazy iterable of optional strings."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -294,15 +244,17 @@ class OptionArcStringIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[Optional[str]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Optional[str]]: The values.
         """
 
-class UsizeIterable(object):
+class UsizeIterable(object): 
+    """A lazy iterable of non-negative integers, such as counts and event ids."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -330,20 +282,20 @@ class UsizeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[int]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[int]: The values.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[int]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The maximum value.
         """
 
     def mean(self) -> float:
@@ -351,26 +303,28 @@ class UsizeIterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float:
+            float: The mean, or 0.0 if the iterable is empty.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[int]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The minimum value.
         """
 
-    def sum(self) -> Any:
+    def sum(self) -> int:
         """
         Sum of all values in the iterable.
 
         Returns:
-            Any:
+            int: The sum, or 0 if the iterable is empty.
         """
 
-class OptionI64Iterable(object):
+class OptionI64Iterable(object): 
+    """A lazy iterable of optional integers."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -398,31 +352,33 @@ class OptionI64Iterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[Optional[int]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Optional[int]]: The values.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[int]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The maximum value.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[int]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The minimum value.
         """
 
-class NestedOptionArcStringIterable(object):
+class NestedOptionArcStringIterable(object): 
+    """A lazy nested iterable of optional strings, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -450,15 +406,17 @@ class NestedOptionArcStringIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Optional[str]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Optional[str]]]: One inner list per outer element.
         """
 
-class NestedStringIterable(object):
+class NestedStringIterable(object): 
+    """A lazy nested iterable of strings, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -486,15 +444,17 @@ class NestedStringIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[str]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[str]]: One inner list per outer element.
         """
 
-class NestedOptionI64Iterable(object):
+class NestedOptionI64Iterable(object): 
+    """A lazy nested iterable of optional integers, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -522,31 +482,33 @@ class NestedOptionI64Iterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Optional[int]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Optional[int]]]: One inner list per outer element.
         """
 
-    def max(self) -> Any:
+    def max(self) -> OptionOptionI64Iterable:
         """
         Per-row maximum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionOptionI64Iterable: The maximum of each row.
         """
 
-    def min(self) -> Any:
+    def min(self) -> OptionOptionI64Iterable:
         """
         Per-row minimum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionOptionI64Iterable: The minimum of each row.
         """
 
-class NestedI64VecIterable(object):
+class NestedI64VecIterable(object): 
+    """A lazy nested iterable of lists of integers, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -574,15 +536,17 @@ class NestedI64VecIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[list[int]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[list[int]]]: One inner list per outer element.
         """
 
-class NestedUsizeIterable(object):
+class NestedUsizeIterable(object): 
+    """A lazy nested iterable of non-negative integers, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -610,47 +574,49 @@ class NestedUsizeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[int]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[int]]: One inner list per outer element.
         """
 
-    def max(self) -> Any:
+    def max(self) -> OptionUsizeIterable:
         """
         Per-row maximum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionUsizeIterable: The maximum of each row.
         """
 
-    def mean(self) -> Any:
+    def mean(self) -> Float64Iterable:
         """
-        Per-row mean of values (one entry per outer row).
+        Per-row mean of values (one entry per outer row, 0.0 for empty rows).
 
         Returns:
-            Any:
+            Float64Iterable: The mean of each row.
         """
 
-    def min(self) -> Any:
+    def min(self) -> OptionUsizeIterable:
         """
         Per-row minimum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionUsizeIterable: The minimum of each row.
         """
 
-    def sum(self) -> Any:
+    def sum(self) -> UsizeIterable:
         """
-        Per-row sum of values (one entry per outer row).
+        Per-row sum of values (one entry per outer row, 0 for empty rows).
 
         Returns:
-            Any:
+            UsizeIterable: The sum of each row.
         """
 
-class BoolIterable(object):
+class BoolIterable(object): 
+    """A lazy iterable of booleans."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -678,15 +644,17 @@ class BoolIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[bool]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[bool]: The values.
         """
 
-class ArcStringIterable(object):
+class ArcStringIterable(object): 
+    """A lazy iterable of strings."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -696,15 +664,17 @@ class ArcStringIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[str]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[str]: The values.
         """
 
-class NestedVecUtcDateTimeIterable(object):
+class NestedVecUtcDateTimeIterable(object): 
+    """A lazy nested iterable of optional lists of UTC datetimes, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -732,15 +702,17 @@ class NestedVecUtcDateTimeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Optional[list[datetime]]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Optional[list[datetime]]]]: One inner list per outer element.
         """
 
-class OptionVecUtcDateTimeIterable(object):
+class OptionVecUtcDateTimeIterable(object): 
+    """A lazy iterable of optional lists of UTC datetimes."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -768,15 +740,17 @@ class OptionVecUtcDateTimeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[Optional[list[datetime]]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Optional[list[datetime]]]: The values.
         """
 
-class GIDGIDIterable(object):
+class GIDGIDIterable(object): 
+    """A lazy iterable of (source id, destination id) pairs."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -804,31 +778,33 @@ class GIDGIDIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[Tuple[GID, GID]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Tuple[GID, GID]]: The values.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[Tuple[GID, GID]]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[Tuple[GID, GID]]: The maximum value.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[Tuple[GID, GID]]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[Tuple[GID, GID]]: The minimum value.
         """
 
-class NestedGIDGIDIterable(object):
+class NestedGIDGIDIterable(object): 
+    """A lazy nested iterable of (source id, destination id) pairs, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -856,31 +832,33 @@ class NestedGIDGIDIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Tuple[GID, GID]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Tuple[GID, GID]]]: One inner list per outer element.
         """
 
-    def max(self) -> Any:
+    def max(self) -> OptionGIDGIDIterable:
         """
         Per-row maximum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionGIDGIDIterable: The maximum of each row.
         """
 
-    def min(self) -> Any:
+    def min(self) -> OptionGIDGIDIterable:
         """
         Per-row minimum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionGIDGIDIterable: The minimum of each row.
         """
 
-class NestedBoolIterable(object):
+class NestedBoolIterable(object): 
+    """A lazy nested iterable of booleans, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -908,15 +886,17 @@ class NestedBoolIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[bool]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[bool]]: One inner list per outer element.
         """
 
-class U64Iterable(object):
+class U64Iterable(object): 
+    """A lazy iterable of unsigned integers."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -944,20 +924,20 @@ class U64Iterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[int]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[int]: The values.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[int]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The maximum value.
         """
 
     def mean(self) -> float:
@@ -965,26 +945,28 @@ class U64Iterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float:
+            float: The mean, or 0.0 if the iterable is empty.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[int]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The minimum value.
         """
 
-    def sum(self) -> Any:
+    def sum(self) -> int:
         """
         Sum of all values in the iterable.
 
         Returns:
-            Any:
+            int: The sum, or 0 if the iterable is empty.
         """
 
-class OptionUtcDateTimeIterable(object):
+class OptionUtcDateTimeIterable(object): 
+    """A lazy iterable of optional UTC datetimes."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1012,15 +994,17 @@ class OptionUtcDateTimeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[Optional[datetime]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Optional[datetime]]: The values.
         """
 
-class ArcStringVecIterable(object):
+class ArcStringVecIterable(object): 
+    """A lazy iterable of lists of strings."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1048,15 +1032,17 @@ class ArcStringVecIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[list[str]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[list[str]]: The values.
         """
 
-class NestedArcStringVecIterable(object):
+class NestedArcStringVecIterable(object): 
+    """A lazy nested iterable of lists of strings, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1084,15 +1070,17 @@ class NestedArcStringVecIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[list[str]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[list[str]]]: One inner list per outer element.
         """
 
-class NestedEventTimeIterable(object):
+class NestedEventTimeIterable(object): 
+    """A lazy nested iterable of event times, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1120,24 +1108,22 @@ class NestedEventTimeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[EventTime]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[EventTime]]: One inner list per outer element.
         """
 
     @property
     def dt(self) -> NestedResultUtcDateTimeIterable:
         """
         Change this nested Iterable of EventTime into a nested Iterable of corresponding UTC DateTimes.
+        Out-of-range timestamps raise RuntimeError when the result is iterated or collected.
 
         Returns:
             NestedResultUtcDateTimeIterable: Nested iterable of UTC datetimes for each EventTime.
-
-        Raises:
-            TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
         """
 
     @property
@@ -1149,20 +1135,20 @@ class NestedEventTimeIterable(object):
             NestedUsizeIterable: Nested iterable of event ids associated to each EventTime.
         """
 
-    def max(self) -> Any:
+    def max(self) -> OptionEventTimeIterable:
         """
         Per-row maximum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionEventTimeIterable: The maximum of each row.
         """
 
-    def min(self) -> Any:
+    def min(self) -> OptionEventTimeIterable:
         """
         Per-row minimum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionEventTimeIterable: The minimum of each row.
         """
 
     @property
@@ -1174,7 +1160,9 @@ class NestedEventTimeIterable(object):
             NestedI64Iterable: Nested iterable of millisecond timestamps since the Unix epoch for each EventTime.
         """
 
-class NestedArcStringIterable(object):
+class NestedArcStringIterable(object): 
+    """A lazy nested iterable of strings, one inner iterable per outer element."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1184,15 +1172,17 @@ class NestedArcStringIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[str]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[str]]: One inner list per outer element.
         """
 
-class NestedOptionEventTimeIterable(object):
+class NestedOptionEventTimeIterable(object): 
+    """A lazy nested iterable of optional event times, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1220,24 +1210,22 @@ class NestedOptionEventTimeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Optional[EventTime]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Optional[EventTime]]]: One inner list per outer element.
         """
 
     @property
     def dt(self) -> NestedResultOptionUtcDateTimeIterable:
         """
         Change this nested Iterable of Optional[EventTime] into a nested Iterable of corresponding UTC DateTimes.
+        Out-of-range timestamps raise RuntimeError when the result is iterated or collected.
 
         Returns:
             NestedResultOptionUtcDateTimeIterable: Nested iterable of UTC datetimes for each EventTime, if available.
-
-        Raises:
-            TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
         """
 
     @property
@@ -1249,20 +1237,20 @@ class NestedOptionEventTimeIterable(object):
             NestedOptionUsizeIterable: Nested iterable of event ids associated to each EventTime, if available.
         """
 
-    def max(self) -> Any:
+    def max(self) -> OptionOptionEventTimeIterable:
         """
         Per-row maximum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionOptionEventTimeIterable: The maximum of each row.
         """
 
-    def min(self) -> Any:
+    def min(self) -> OptionOptionEventTimeIterable:
         """
         Per-row minimum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionOptionEventTimeIterable: The minimum of each row.
         """
 
     @property
@@ -1274,7 +1262,9 @@ class NestedOptionEventTimeIterable(object):
             NestedOptionI64Iterable: Nested iterable of millisecond timestamps since the Unix epoch for each EventTime, if available.
         """
 
-class NestedHistoryIterable(object):
+class NestedHistoryIterable(object): 
+    """A lazy nested iterable of History objects, one inner iterable per outer element."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1336,7 +1326,9 @@ class NestedHistoryIterable(object):
             NestedHistoryTimestampIterable: Iterable of iterables of HistoryTimestamp objects.
         """
 
-class EventTimeIterable(object):
+class EventTimeIterable(object): 
+    """A lazy iterable of event times."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1364,24 +1356,22 @@ class EventTimeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[EventTime]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[EventTime]: The values.
         """
 
     @property
     def dt(self) -> ResultUtcDateTimeIterable:
         """
         Change this Iterable of EventTime into an Iterable of corresponding UTC DateTimes.
+        Out-of-range timestamps raise RuntimeError when the result is iterated or collected.
 
         Returns:
             ResultUtcDateTimeIterable: Iterable of UTC datetimes for each EventTime.
-
-        Raises:
-            TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
         """
 
     @property
@@ -1393,20 +1383,20 @@ class EventTimeIterable(object):
             UsizeIterable: Iterable of event ids associated to each EventTime.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[EventTime]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[EventTime]: The maximum value.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[EventTime]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[EventTime]: The minimum value.
         """
 
     @property
@@ -1418,7 +1408,9 @@ class EventTimeIterable(object):
             I64Iterable: Iterable of millisecond timestamps since the Unix epoch for each EventTime.
         """
 
-class OptionEventTimeIterable(object):
+class OptionEventTimeIterable(object): 
+    """A lazy iterable of optional event times."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1446,24 +1438,22 @@ class OptionEventTimeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[Optional[EventTime]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Optional[EventTime]]: The values.
         """
 
     @property
     def dt(self) -> ResultOptionUtcDateTimeIterable:
         """
         Change this Iterable of Optional[EventTime] into an Iterable of corresponding UTC DateTimes.
+        Out-of-range timestamps raise RuntimeError when the result is iterated or collected.
 
         Returns:
             ResultOptionUtcDateTimeIterable: Iterable of UTC datetimes for each EventTime, if available.
-
-        Raises:
-            TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
         """
 
     @property
@@ -1475,20 +1465,20 @@ class OptionEventTimeIterable(object):
             OptionUsizeIterable: Iterable of event ids associated to each EventTime, if available.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[EventTime]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[EventTime]: The maximum value.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[EventTime]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[EventTime]: The minimum value.
         """
 
     @property
@@ -1500,7 +1490,9 @@ class OptionEventTimeIterable(object):
             OptionI64Iterable: Iterable of millisecond timestamps since the Unix epoch for each EventTime, if available.
         """
 
-class HistoryIterable(object):
+class HistoryIterable(object): 
+    """A lazy iterable of History objects, one per entity."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1562,7 +1554,9 @@ class HistoryIterable(object):
             HistoryTimestampIterable: Iterable of HistoryTimestamp objects, one for each item.
         """
 
-class HistoryTimestampIterable(object):
+class HistoryTimestampIterable(object): 
+    """A lazy iterable of HistoryTimestamp objects, one per entity."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1580,7 +1574,9 @@ class HistoryTimestampIterable(object):
             list[NDArray[np.int64]]: NumPy NDArray of timestamps in milliseconds per history.
         """
 
-class IntervalsIterable(object):
+class IntervalsIterable(object): 
+    """A lazy iterable of Intervals objects, one per entity."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1598,7 +1594,9 @@ class IntervalsIterable(object):
             list[NDArray[np.int64]]: NumPy NDArray of intervals per history.
         """
 
-class HistoryEventIdIterable(object):
+class HistoryEventIdIterable(object): 
+    """A lazy iterable of HistoryEventId objects, one per entity."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1616,7 +1614,9 @@ class HistoryEventIdIterable(object):
             list[NDArray[np.uintp]]: NumPy NDArray of event ids per history.
         """
 
-class HistoryDateTimeIterable(object):
+class HistoryDateTimeIterable(object): 
+    """A lazy iterable of HistoryDateTime objects, one per entity."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1634,10 +1634,12 @@ class HistoryDateTimeIterable(object):
             list[list[datetime]]: UTC datetimes per history.
 
         Raises:
-            TimeError: If a timestamp cannot be converted to a datetime.
+            RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
-class OptionUsizeIterable(object):
+class OptionUsizeIterable(object): 
+    """A lazy iterable of optional non-negative integers."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1665,31 +1667,32 @@ class OptionUsizeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[Optional[int]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Optional[int]]: The values.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[int]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The maximum value.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[int]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The minimum value.
         """
 
-class ResultOptionUtcDateTimeIterable(object):
+class ResultOptionUtcDateTimeIterable(object): 
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1705,9 +1708,14 @@ class ResultOptionUtcDateTimeIterable(object):
 
         Returns:
             list[Optional[datetime]]: one entry per element (None where absent).
+
+        Raises:
+            RuntimeError: if an element is a timestamp outside the range `datetime` supports.
         """
 
-class I64Iterable(object):
+class I64Iterable(object): 
+    """A lazy iterable of integers."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1735,20 +1743,20 @@ class I64Iterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[int]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[int]: The values.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[int]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The maximum value.
         """
 
     def mean(self) -> float:
@@ -1756,26 +1764,27 @@ class I64Iterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float:
+            float: The mean, or 0.0 if the iterable is empty.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[int]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The minimum value.
         """
 
-    def sum(self) -> Any:
+    def sum(self) -> int:
         """
         Sum of all values in the iterable.
 
         Returns:
-            Any:
+            int: The sum, or 0 if the iterable is empty.
         """
 
-class ResultUtcDateTimeIterable(object):
+class ResultUtcDateTimeIterable(object): 
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1791,9 +1800,14 @@ class ResultUtcDateTimeIterable(object):
 
         Returns:
             list[datetime]: one datetime per element.
+
+        Raises:
+            RuntimeError: if an element is a timestamp outside the range `datetime` supports.
         """
 
-class NestedHistoryTimestampIterable(object):
+class NestedHistoryTimestampIterable(object): 
+    """A lazy nested iterable of HistoryTimestamp objects, one inner iterable per outer element."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1827,7 +1841,9 @@ class NestedHistoryTimestampIterable(object):
             list[int]: List of timestamps in milliseconds.
         """
 
-class NestedIntervalsIterable(object):
+class NestedIntervalsIterable(object): 
+    """A lazy nested iterable of Intervals objects, one inner iterable per outer element."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1861,7 +1877,9 @@ class NestedIntervalsIterable(object):
             list[int]: List of intervals.
         """
 
-class NestedHistoryEventIdIterable(object):
+class NestedHistoryEventIdIterable(object): 
+    """A lazy nested iterable of HistoryEventId objects, one inner iterable per outer element."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1892,10 +1910,12 @@ class NestedHistoryEventIdIterable(object):
         Flatten the nested iterable of history objects into a single list of all contained event ids.
 
         Returns:
-            list[int]: List of timestamps in milliseconds.
+            list[int]: List of event ids.
         """
 
-class NestedHistoryDateTimeIterable(object):
+class NestedHistoryDateTimeIterable(object): 
+    """A lazy nested iterable of HistoryDateTime objects, one inner iterable per outer element."""
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1913,7 +1933,7 @@ class NestedHistoryDateTimeIterable(object):
             list[list[list[datetime]]]: UTC datetimes per nested history.
 
         Raises:
-            TimeError: If a timestamp cannot be converted to a datetime.
+            RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
     def flatten(self) -> list[datetime]:
@@ -1924,10 +1944,12 @@ class NestedHistoryDateTimeIterable(object):
             list[datetime]: List of UTC datetimes.
 
         Raises:
-            TimeError: If a timestamp cannot be converted to a datetime.
+            RuntimeError: If a timestamp is outside the range `datetime` supports.
         """
 
-class NestedOptionUsizeIterable(object):
+class NestedOptionUsizeIterable(object): 
+    """A lazy nested iterable of optional non-negative integers, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1955,31 +1977,32 @@ class NestedOptionUsizeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Optional[int]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Optional[int]]]: One inner list per outer element.
         """
 
-    def max(self) -> Any:
+    def max(self) -> OptionOptionUsizeIterable:
         """
         Per-row maximum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionOptionUsizeIterable: The maximum of each row.
         """
 
-    def min(self) -> Any:
+    def min(self) -> OptionOptionUsizeIterable:
         """
         Per-row minimum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionOptionUsizeIterable: The minimum of each row.
         """
 
-class NestedResultOptionUtcDateTimeIterable(object):
+class NestedResultOptionUtcDateTimeIterable(object): 
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -1995,9 +2018,14 @@ class NestedResultOptionUtcDateTimeIterable(object):
 
         Returns:
             list[list[Optional[datetime]]]: one inner list per outer element (entries are None where absent).
+
+        Raises:
+            RuntimeError: if an element is a timestamp outside the range `datetime` supports.
         """
 
-class NestedI64Iterable(object):
+class NestedI64Iterable(object): 
+    """A lazy nested iterable of integers, one inner iterable per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2025,47 +2053,48 @@ class NestedI64Iterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[int]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[int]]: One inner list per outer element.
         """
 
-    def max(self) -> Any:
+    def max(self) -> OptionI64Iterable:
         """
         Per-row maximum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionI64Iterable: The maximum of each row.
         """
 
-    def mean(self) -> Any:
+    def mean(self) -> Float64Iterable:
         """
-        Per-row mean of values (one entry per outer row).
+        Per-row mean of values (one entry per outer row, 0.0 for empty rows).
 
         Returns:
-            Any:
+            Float64Iterable: The mean of each row.
         """
 
-    def min(self) -> Any:
+    def min(self) -> OptionI64Iterable:
         """
         Per-row minimum value (or None for empty rows).
 
         Returns:
-            Any:
+            OptionI64Iterable: The minimum of each row.
         """
 
-    def sum(self) -> Any:
+    def sum(self) -> I64Iterable:
         """
-        Per-row sum of values (one entry per outer row).
+        Per-row sum of values (one entry per outer row, 0 for empty rows).
 
         Returns:
-            Any:
+            I64Iterable: The sum of each row.
         """
 
-class NestedResultUtcDateTimeIterable(object):
+class NestedResultUtcDateTimeIterable(object): 
+
     def __iter__(self):
         """Implement iter(self)."""
 
@@ -2081,9 +2110,13 @@ class NestedResultUtcDateTimeIterable(object):
 
         Returns:
             list[list[datetime]]: one inner list per outer element.
+
+        Raises:
+            RuntimeError: if an element is a timestamp outside the range `datetime` supports.
         """
 
-class MetadataListList(object):
+class MetadataListList(object): 
+
     def __contains__(self, key):
         """Return bool(key in self)."""
 
@@ -2154,7 +2187,9 @@ class MetadataListList(object):
             list[PyPropValueListList]:
         """
 
-class PyNestedPropsIterable(object):
+class PyNestedPropsIterable(object): 
+    """The properties of a nested collection of nodes or edges, one inner list per outer element."""
+
     def __contains__(self, key):
         """Return bool(key in self)."""
 
@@ -2201,12 +2236,12 @@ class PyNestedPropsIterable(object):
             Optional[PyPropValueListList]:
         """
 
-    def items(self) -> list[Tuple[str, List[PropValue]]]:
+    def items(self) -> list[Tuple[str, PyPropValueListList]]:
         """
         Get a list of key-value pairs.
 
         Returns:
-            list[Tuple[str, List[PropValue]]]:
+            list[Tuple[str, PyPropValueListList]]:
         """
 
     def keys(self) -> list[str]:
@@ -2218,24 +2253,25 @@ class PyNestedPropsIterable(object):
         """
 
     @property
-    def temporal(self) -> list[list[TemporalProperty]]:
+    def temporal(self) -> PyTemporalPropsListList:
         """
         Get a view of the temporal properties only.
 
         Returns:
-            list[list[TemporalProperty]]:
+            PyTemporalPropsListList:
         """
 
-    def values(self) -> list[list[list[PropValue]]]:
+    def values(self) -> list[PyPropValueListList]:
         """
         Get the values of the properties.
 
-
         Returns:
-            list[list[list[PropValue]]]:
+            list[PyPropValueListList]: one nested list of values per property key.
         """
 
-class PyPropValueListList(object):
+class PyPropValueListList(object): 
+    """A lazy nested list of property values, one inner list per outer element (None where the entity does not have the property)."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2263,28 +2299,28 @@ class PyPropValueListList(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def average(self) -> list[PropValue]:
+    def average(self) -> PyPropValueList:
         """
-        Compute the average of all property values. Alias for mean().
+        Mean of the property values in each row, ignoring None. Alias for mean().
 
         Returns:
-            list[PropValue]:
+            PyPropValueList: The mean per row, or None where a row has no values or has a non-numeric value.
         """
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Optional[PropValue]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Optional[PropValue]]]: One inner list per outer element.
         """
 
     def count(self) -> UsizeIterable:
         """
-        Number of properties (or rows of properties).
+        Number of entries in each row, including None.
 
         Returns:
-            UsizeIterable:
+            UsizeIterable: The number of entries per row.
         """
 
     def drop_none(self) -> PyPropValueListList:
@@ -2303,47 +2339,49 @@ class PyPropValueListList(object):
             PyPropValueList:
         """
 
-    def max(self) -> list[PropValue]:
+    def max(self) -> PyPropValueList:
         """
-        Find the maximum property value and its associated time.
+        Maximum property value in each row, ignoring None.
 
         Returns:
-            list[PropValue]:
+            PyPropValueList: The maximum per row, or None where a row has no values or they cannot be compared.
         """
 
     def mean(self) -> PyPropValueList:
         """
-        Mean property value across each row.
+        Mean of the property values in each row, ignoring None.
 
         Returns:
-            PyPropValueList:
+            PyPropValueList: The mean per row, or None where a row has no values or has a non-numeric value.
         """
 
     def median(self) -> PyPropValueList:
         """
-        Median property value across each row.
+        Median of the property values in each row, ignoring None.
 
         Returns:
-            PyPropValueList:
+            PyPropValueList: The median per row, or None where a row has no values or has a non-numeric value.
         """
 
-    def min(self) -> list[PropValue]:
+    def min(self) -> PyPropValueList:
         """
-        Min property value.
-
-        Returns:
-            list[PropValue]:
-        """
-
-    def sum(self) -> list[PropValue]:
-        """
-        Sum of property values.
+        Minimum property value in each row, ignoring None.
 
         Returns:
-            list[PropValue]:
+            PyPropValueList: The minimum per row, or None where a row has no values or they cannot be compared.
         """
 
-class PyTemporalPropsList(object):
+    def sum(self) -> PyPropValueList:
+        """
+        Sum of the property values in each row, ignoring None.
+
+        Returns:
+            PyPropValueList: The sum per row, or None where a row has no values or they cannot be added.
+        """
+
+class PyTemporalPropsList(object): 
+    """A lazy list of temporal property views, one per entity."""
+
     def __contains__(self, key):
         """Return bool(key in self)."""
 
@@ -2422,7 +2460,9 @@ class PyTemporalPropsList(object):
             list[PyTemporalPropList]:
         """
 
-class PyTemporalPropsListList(object):
+class PyTemporalPropsListList(object): 
+    """A lazy nested list of temporal property views, one inner list per outer element."""
+
     def __contains__(self, key):
         """Return bool(key in self)."""
 
@@ -2501,7 +2541,9 @@ class PyTemporalPropsListList(object):
             list[PyTemporalPropListList]:
         """
 
-class PyPropHistValueList(object):
+class PyPropHistValueList(object): 
+    """A lazy list of property histories, one list of values per entity."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2529,28 +2571,28 @@ class PyPropHistValueList(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def average(self) -> list[PropValue]:
+    def average(self) -> PyPropValueList:
         """
-        Compute the average of all property values. Alias for mean().
+        Mean of the property values in each row. Alias for mean().
 
         Returns:
-            list[PropValue]:
+            PyPropValueList: The mean per row, or None where a row is empty or has a non-numeric value.
         """
 
-    def collect(self) -> list:
+    def collect(self) -> list[list[PropValue]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[list[PropValue]]: The values.
         """
 
     def count(self) -> UsizeIterable:
         """
-        Number of properties (or rows of properties).
+        Number of property values in each row.
 
         Returns:
-            UsizeIterable:
+            UsizeIterable: The number of values per row.
         """
 
     def flatten(self) -> PropIterable:
@@ -2561,47 +2603,49 @@ class PyPropHistValueList(object):
             PropIterable:
         """
 
-    def max(self) -> list[PropValue]:
+    def max(self) -> PyPropValueList:
         """
-        Find the maximum property value and its associated time.
+        Maximum property value in each row.
 
         Returns:
-            list[PropValue]:
+            PyPropValueList: The maximum per row, or None where a row is empty or its values cannot be compared.
         """
 
-    def mean(self) -> list[PropValue]:
+    def mean(self) -> PyPropValueList:
         """
-        Compute the mean of all property values.
+        Mean of the property values in each row.
 
         Returns:
-            list[PropValue]: The mean of each property values, or None if count is zero.
+            PyPropValueList: The mean per row, or None where a row is empty or has a non-numeric value.
         """
 
     def median(self) -> PyPropValueList:
         """
-        Median property value of each row.
+        Median of the property values in each row.
 
         Returns:
-            PyPropValueList:
+            PyPropValueList: The median per row, or None where a row is empty or has a non-numeric value.
         """
 
-    def min(self) -> list[PropValue]:
+    def min(self) -> PyPropValueList:
         """
-        Min property value.
-
-        Returns:
-            list[PropValue]:
-        """
-
-    def sum(self) -> list[PropValue]:
-        """
-        Sum of property values.
+        Minimum property value in each row.
 
         Returns:
-            list[PropValue]:
+            PyPropValueList: The minimum per row, or None where a row is empty or its values cannot be compared.
         """
 
-class PyPropHistValueListList(object):
+    def sum(self) -> PyPropValueList:
+        """
+        Sum of the property values in each row.
+
+        Returns:
+            PyPropValueList: The sum per row, or None where a row is empty or its values cannot be added.
+        """
+
+class PyPropHistValueListList(object): 
+    """A lazy nested list of property histories, one inner list per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2629,20 +2673,20 @@ class PyPropHistValueListList(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[list[PropValue]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[list[PropValue]]]: One inner list per outer element.
         """
 
     def count(self) -> NestedUsizeIterable:
         """
-        Number of properties (or rows of properties).
+        Number of property values in each row.
 
         Returns:
-            NestedUsizeIterable:
+            NestedUsizeIterable: The number of values per row.
         """
 
     def flatten(self) -> PyPropHistValueList:
@@ -2653,47 +2697,49 @@ class PyPropHistValueListList(object):
             PyPropHistValueList:
         """
 
-    def max(self) -> list[list[PropValue]]:
+    def max(self) -> PyPropValueListList:
         """
-        Find the maximum property value and its associated time.
+        Maximum property value in each row.
 
         Returns:
-            list[list[PropValue]]:
+            PyPropValueListList: The maximum per row, or None where a row is empty or its values cannot be compared.
         """
 
     def mean(self) -> PyPropValueListList:
         """
-        Mean property value across each row.
+        Mean of the property values in each row.
 
         Returns:
-            PyPropValueListList:
+            PyPropValueListList: The mean per row, or None where a row is empty or has a non-numeric value.
         """
 
-    def median(self) -> list[list[PropValue]]:
+    def median(self) -> PyPropValueListList:
         """
-        Median
-
-         Returns:
-            list[list[PropValue]]:
-        """
-
-    def min(self) -> list[list[PropValue]]:
-        """
-        Min property value.
+        Median of the property values in each row.
 
         Returns:
-            list[list[PropValue]]:
+            PyPropValueListList: The median per row, or None where a row is empty or has a non-numeric value.
         """
 
-    def sum(self) -> list[list[PropValue]]:
+    def min(self) -> PyPropValueListList:
         """
-        Sum of property values.
+        Minimum property value in each row.
 
         Returns:
-            list[list[PropValue]]:
+            PyPropValueListList: The minimum per row, or None where a row is empty or its values cannot be compared.
         """
 
-class PyTemporalPropList(object):
+    def sum(self) -> PyPropValueListList:
+        """
+        Sum of the property values in each row.
+
+        Returns:
+            PyPropValueListList: The sum per row, or None where a row is empty or its values cannot be added.
+        """
+
+class PyTemporalPropList(object): 
+    """A lazy list of one temporal property, one entry per entity (None where the entity does not have it)."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2732,12 +2778,12 @@ class PyTemporalPropList(object):
             PyPropValueList:
         """
 
-    def collect(self) -> list:
+    def collect(self) -> list[Optional[TemporalProperty]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[Optional[TemporalProperty]]: The values.
         """
 
     @property
@@ -2773,7 +2819,9 @@ class PyTemporalPropList(object):
             PyPropHistValueList:
         """
 
-class PyTemporalPropListList(object):
+class PyTemporalPropListList(object): 
+    """A lazy nested list of one temporal property, one inner list per outer element (None where the entity does not have it)."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2812,12 +2860,12 @@ class PyTemporalPropListList(object):
             PyPropValueListList:
         """
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[Optional[TemporalProperty]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[Optional[TemporalProperty]]]: One inner list per outer element.
         """
 
     def flatten(self) -> PyTemporalPropList:
@@ -2861,7 +2909,9 @@ class PyTemporalPropListList(object):
             PyPropHistValueListList:
         """
 
-class PyPropHistItemsList(object):
+class PyPropHistItemsList(object): 
+    """A lazy list of property histories, one list of (time, value) pairs per entity."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2889,15 +2939,17 @@ class PyPropHistItemsList(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[list[Tuple[EventTime, PropValue]]]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[list[Tuple[EventTime, PropValue]]]: The values.
         """
 
-class PyPropHistItemsListList(object):
+class PyPropHistItemsListList(object): 
+    """A lazy nested list of property histories as (time, value) pairs, one inner list per outer element."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2925,15 +2977,17 @@ class PyPropHistItemsListList(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list[list]:
+    def collect(self) -> list[list[list[Tuple[EventTime, PropValue]]]]:
         """
         Materialise the nested iterable as a list of lists.
 
         Returns:
-            list[list]:
+            list[list[list[Tuple[EventTime, PropValue]]]]: One inner list per outer element.
         """
 
-class PropIterable(object):
+class PropIterable(object): 
+    """A lazy iterable of property values."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -2961,66 +3015,374 @@ class PropIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def average(self) -> PropValue:
+    def average(self) -> Optional[float]:
         """
-        Compute the average of all property values. Alias for mean().
+        Mean of the property values. Alias for mean().
 
         Returns:
-            PropValue: The average of each property values, or None if count is zero.
+            Optional[float]: The mean, or None if empty or any value is not numeric.
         """
 
-    def collect(self) -> list:
+    def collect(self) -> list[PropValue]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[PropValue]: The values.
         """
 
     def count(self) -> int:
         """
-        Number of properties (or rows of properties).
+        Number of property values.
 
         Returns:
-            int:
+            int: The number of values.
         """
 
-    def max(self) -> PropValue:
+    def max(self) -> Optional[PropValue]:
         """
-        Find the maximum property value and its associated time.
-
-        Returns:
-            PropValue:
-        """
-
-    def mean(self) -> PropValue:
-        """
-        Compute the mean of all property values.
+        Maximum property value.
 
         Returns:
-            PropValue: The mean of each property values, or None if count is zero.
+            Optional[PropValue]: The maximum, or None if empty or the values cannot be compared.
         """
 
-    def median(self) -> PropValue:
+    def mean(self) -> Optional[float]:
         """
-        Median property values.
-
-        Returns:
-            PropValue:
-        """
-
-    def min(self) -> PropValue:
-        """
-        Min property value.
+        Mean of the property values.
 
         Returns:
-            PropValue:
+            Optional[float]: The mean, or None if empty or any value is not numeric.
         """
 
-    def sum(self) -> PropValue:
+    def median(self) -> Optional[float]:
         """
-        Sum of property values.
+        Median of the property values.
 
         Returns:
-            PropValue:
+            Optional[float]: The median, or None if empty or any value is not numeric.
+        """
+
+    def min(self) -> Optional[PropValue]:
+        """
+        Minimum property value.
+
+        Returns:
+            Optional[PropValue]: The minimum, or None if empty or the values cannot be compared.
+        """
+
+    def sum(self) -> Optional[PropValue]:
+        """
+        Sum of the property values.
+
+        Returns:
+            Optional[PropValue]: The sum, or None if empty or the values cannot be added.
+        """
+
+class Float64Iterable(object): 
+    """A lazy iterable of floats."""
+
+    def __eq__(self, value):
+        """Return self==value."""
+
+    def __ge__(self, value):
+        """Return self>=value."""
+
+    def __gt__(self, value):
+        """Return self>value."""
+
+    def __iter__(self):
+        """Implement iter(self)."""
+
+    def __le__(self, value):
+        """Return self<=value."""
+
+    def __len__(self):
+        """Return len(self)."""
+
+    def __lt__(self, value):
+        """Return self<value."""
+
+    def __ne__(self, value):
+        """Return self!=value."""
+
+    def __repr__(self):
+        """Return repr(self)."""
+
+    def collect(self) -> list[float]:
+        """
+        Materialise the iterable as a Python list.
+
+        Returns:
+            list[float]: The values.
+        """
+
+    def max(self) -> Optional[float]:
+        """
+        Maximum value in the iterable, or `None` if empty.
+
+        Returns:
+            Optional[float]: The maximum value.
+        """
+
+    def mean(self) -> float:
+        """
+        Mean of all values in the iterable.
+
+        Returns:
+            float: The mean, or 0.0 if the iterable is empty.
+        """
+
+    def min(self) -> Optional[float]:
+        """
+        Minimum value in the iterable, or `None` if empty.
+
+        Returns:
+            Optional[float]: The minimum value.
+        """
+
+    def sum(self) -> float:
+        """
+        Sum of all values in the iterable.
+
+        Returns:
+            float: The sum, or 0 if the iterable is empty.
+        """
+
+class OptionGIDIterable(object): 
+    """A lazy iterable of optional node ids."""
+
+    def __eq__(self, value):
+        """Return self==value."""
+
+    def __ge__(self, value):
+        """Return self>=value."""
+
+    def __gt__(self, value):
+        """Return self>value."""
+
+    def __iter__(self):
+        """Implement iter(self)."""
+
+    def __le__(self, value):
+        """Return self<=value."""
+
+    def __len__(self):
+        """Return len(self)."""
+
+    def __lt__(self, value):
+        """Return self<value."""
+
+    def __ne__(self, value):
+        """Return self!=value."""
+
+    def __repr__(self):
+        """Return repr(self)."""
+
+    def collect(self) -> list[Optional[GID]]:
+        """
+        Materialise the iterable as a Python list.
+
+        Returns:
+            list[Optional[GID]]: The values.
+        """
+
+class OptionGIDGIDIterable(object): 
+    """A lazy iterable of optional (source id, destination id) pairs."""
+
+    def __eq__(self, value):
+        """Return self==value."""
+
+    def __ge__(self, value):
+        """Return self>=value."""
+
+    def __gt__(self, value):
+        """Return self>value."""
+
+    def __iter__(self):
+        """Implement iter(self)."""
+
+    def __le__(self, value):
+        """Return self<=value."""
+
+    def __len__(self):
+        """Return len(self)."""
+
+    def __lt__(self, value):
+        """Return self<value."""
+
+    def __ne__(self, value):
+        """Return self!=value."""
+
+    def __repr__(self):
+        """Return repr(self)."""
+
+    def collect(self) -> list[Optional[Tuple[GID, GID]]]:
+        """
+        Materialise the iterable as a Python list.
+
+        Returns:
+            list[Optional[Tuple[GID, GID]]]: The values.
+        """
+
+class OptionOptionI64Iterable(object): 
+    """A lazy iterable of optional integers, as returned by the per-row min and max of a nested iterable."""
+
+    def __eq__(self, value):
+        """Return self==value."""
+
+    def __ge__(self, value):
+        """Return self>=value."""
+
+    def __gt__(self, value):
+        """Return self>value."""
+
+    def __iter__(self):
+        """Implement iter(self)."""
+
+    def __le__(self, value):
+        """Return self<=value."""
+
+    def __len__(self):
+        """Return len(self)."""
+
+    def __lt__(self, value):
+        """Return self<value."""
+
+    def __ne__(self, value):
+        """Return self!=value."""
+
+    def __repr__(self):
+        """Return repr(self)."""
+
+    def collect(self) -> list[Optional[int]]:
+        """
+        Materialise the iterable as a Python list.
+
+        Returns:
+            list[Optional[int]]: The values.
+        """
+
+    def max(self) -> Optional[int]:
+        """
+        Maximum value in the iterable, or `None` if empty.
+
+        Returns:
+            Optional[int]: The maximum value.
+        """
+
+    def min(self) -> Optional[int]:
+        """
+        Minimum value in the iterable, or `None` if empty.
+
+        Returns:
+            Optional[int]: The minimum value.
+        """
+
+class OptionOptionUsizeIterable(object): 
+    """A lazy iterable of optional non-negative integers, as returned by the per-row min and max of a nested iterable."""
+
+    def __eq__(self, value):
+        """Return self==value."""
+
+    def __ge__(self, value):
+        """Return self>=value."""
+
+    def __gt__(self, value):
+        """Return self>value."""
+
+    def __iter__(self):
+        """Implement iter(self)."""
+
+    def __le__(self, value):
+        """Return self<=value."""
+
+    def __len__(self):
+        """Return len(self)."""
+
+    def __lt__(self, value):
+        """Return self<value."""
+
+    def __ne__(self, value):
+        """Return self!=value."""
+
+    def __repr__(self):
+        """Return repr(self)."""
+
+    def collect(self) -> list[Optional[int]]:
+        """
+        Materialise the iterable as a Python list.
+
+        Returns:
+            list[Optional[int]]: The values.
+        """
+
+    def max(self) -> Optional[int]:
+        """
+        Maximum value in the iterable, or `None` if empty.
+
+        Returns:
+            Optional[int]: The maximum value.
+        """
+
+    def min(self) -> Optional[int]:
+        """
+        Minimum value in the iterable, or `None` if empty.
+
+        Returns:
+            Optional[int]: The minimum value.
+        """
+
+class OptionOptionEventTimeIterable(object): 
+    """A lazy iterable of optional event times, as returned by the per-row min and max of a nested iterable."""
+
+    def __eq__(self, value):
+        """Return self==value."""
+
+    def __ge__(self, value):
+        """Return self>=value."""
+
+    def __gt__(self, value):
+        """Return self>value."""
+
+    def __iter__(self):
+        """Implement iter(self)."""
+
+    def __le__(self, value):
+        """Return self<=value."""
+
+    def __len__(self):
+        """Return len(self)."""
+
+    def __lt__(self, value):
+        """Return self<value."""
+
+    def __ne__(self, value):
+        """Return self!=value."""
+
+    def __repr__(self):
+        """Return repr(self)."""
+
+    def collect(self) -> list[Optional[EventTime]]:
+        """
+        Materialise the iterable as a Python list.
+
+        Returns:
+            list[Optional[EventTime]]: The values.
+        """
+
+    def max(self) -> Optional[EventTime]:
+        """
+        Maximum value in the iterable, or `None` if empty.
+
+        Returns:
+            Optional[EventTime]: The maximum value.
+        """
+
+    def min(self) -> Optional[EventTime]:
+        """
+        Minimum value in the iterable, or `None` if empty.
+
+        Returns:
+            Optional[EventTime]: The minimum value.
         """

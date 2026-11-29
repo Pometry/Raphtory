@@ -29,59 +29,10 @@ import networkx as nx  # type: ignore
 import pyvis  # type: ignore
 from raphtory.iterables import *
 
-__all__ = [
-    "NodeGroups",
-    "DegreeView",
-    "NodeStateUsize",
-    "NodeStateOptionUsize",
-    "NodeStateU64",
-    "NodeStateOptionI64",
-    "NodeStateOptionEventTime",
-    "NodeStateOptionDateTime",
-    "IdView",
-    "NodeStateGID",
-    "EarliestTimeView",
-    "EarliestTimestampView",
-    "EarliestEventIdView",
-    "EarliestDateTimeView",
-    "LatestTimeView",
-    "LatestTimestampView",
-    "LatestEventIdView",
-    "LatestDateTimeView",
-    "NameView",
-    "NodeStateString",
-    "HistoryView",
-    "HistoryTimestampView",
-    "HistoryDateTimeView",
-    "HistoryEventIdView",
-    "IntervalsView",
-    "IntervalsFloatView",
-    "IntervalsIntegerView",
-    "EdgeHistoryCountView",
-    "UsizeIterable",
-    "NodeTypeView",
-    "NodeStateOptionStr",
-    "NodeStateListDateTime",
-    "NodeStateWeightedSP",
-    "NodeStateF64",
-    "NodeStateOptionF64",
-    "NodeStateNodes",
-    "NodeStateReachability",
-    "NodeStateListF64",
-    "NodeStateMotifs",
-    "NodeStateHits",
-    "NodeStateHistory",
-    "NodeStateHistoryTimestamp",
-    "NodeStateHistoryDateTime",
-    "NodeStateHistoryEventId",
-    "NodeStateIntervals",
-    "NodeStateSEIR",
-    "NodeLayout",
-    "NodeStateF64String",
-    "OutputNodeState",
-]
+__all__ = ['NodeGroups', 'DegreeView', 'NodeStateUsize', 'NodeStateOptionUsize', 'NodeStateU64', 'NodeStateOptionI64', 'NodeStateOptionEventTime', 'NodeStateOptionDateTime', 'IdView', 'NodeStateGID', 'EarliestTimeView', 'EarliestTimestampView', 'EarliestEventIdView', 'EarliestDateTimeView', 'LatestTimeView', 'LatestTimestampView', 'LatestEventIdView', 'LatestDateTimeView', 'NameView', 'NodeStateString', 'HistoryView', 'HistoryTimestampView', 'HistoryDateTimeView', 'HistoryEventIdView', 'IntervalsView', 'IntervalsFloatView', 'IntervalsIntegerView', 'EdgeHistoryCountView', 'UsizeIterable', 'NodeTypeView', 'NodeStateOptionStr', 'NodeStateListDateTime', 'NodeStateWeightedSP', 'NodeStateF64', 'NodeStateOptionF64', 'NodeStateNodes', 'NodeStateReachability', 'NodeStateListF64', 'NodeStateMotifs', 'NodeStateHits', 'NodeStateHistory', 'NodeStateHistoryTimestamp', 'NodeStateHistoryDateTime', 'NodeStateHistoryEventId', 'NodeStateIntervals', 'NodeStateSEIR', 'NodeLayout', 'NodeStateF64String', 'OutputNodeState']
+class NodeGroups(object): 
+    """Nodes grouped by their value in a node state. Each group is a (value, nodes) tuple."""
 
-class NodeGroups(object):
     def __bool__(self):
         """True if self else False"""
 
@@ -102,7 +53,7 @@ class NodeGroups(object):
             index (int): the group index
 
         Returns:
-            Tuple[Any, Nodes]: Nodes and corresponding value
+            Tuple[Any, Nodes]: The group's value and its nodes
         """
 
     def group_subgraph(self, index: int) -> Tuple[Any, GraphView]:
@@ -113,7 +64,7 @@ class NodeGroups(object):
             index (int): the group index
 
         Returns:
-            Tuple[Any, GraphView]: The group as a subgraph and corresponding value
+            Tuple[Any, GraphView]: The group's value and its subgraph
         """
 
     def iter_subgraphs(self) -> Iterator[Tuple[Any, GraphView]]:
@@ -124,8 +75,8 @@ class NodeGroups(object):
             Iterator[Tuple[Any, GraphView]]: Iterator over subgraphs with corresponding value
         """
 
-class DegreeView(object):
-    """A lazy view over node values"""
+class DegreeView(object): 
+    """A lazy view over the degree of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -157,12 +108,12 @@ class DegreeView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateUsize:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateUsize: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateUsize:
@@ -186,10 +137,10 @@ class DegreeView(object):
 
     def compute(self) -> NodeStateUsize:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateUsize: the computed `NodeState`
+             NodeStateUsize: the computed values
         """
 
     def get(self, node: NodeInput, default: Optional[int] = None) -> Optional[int]:
@@ -238,19 +189,18 @@ class DegreeView(object):
 
     def mean(self) -> float:
         """
-        mean of values over all nodes
+        Mean of values over all nodes
 
         Returns:
-            float: mean value
+            float: mean value, or NaN if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[int]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[int]:
+             Optional[int]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, int]]:
@@ -304,13 +254,12 @@ class DegreeView(object):
              NodeStateUsize: The sorted node state
         """
 
-    def sum(self) -> PropValue:
+    def sum(self) -> int:
         """
-        sum of values over all nodes
+        Sum of values over all nodes
 
         Returns:
-            PropValue:
-                int: the sum
+             int: the sum, or 0 if empty
         """
 
     def to_df(self) -> DataFrame:
@@ -343,7 +292,9 @@ class DegreeView(object):
              Iterator[int]: Iterator over values
         """
 
-class NodeStateUsize(object):
+class NodeStateUsize(object): 
+    """A computed state mapping each node to a `int` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -431,19 +382,18 @@ class NodeStateUsize(object):
 
     def mean(self) -> float:
         """
-        mean of values over all nodes
+        Mean of values over all nodes
 
         Returns:
-            float: mean value
+            float: mean value, or NaN if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[int]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[int]:
+             Optional[int]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, int]]:
@@ -497,13 +447,12 @@ class NodeStateUsize(object):
              NodeStateUsize: The sorted node state
         """
 
-    def sum(self) -> PropValue:
+    def sum(self) -> int:
         """
-        sum of values over all nodes
+        Sum of values over all nodes
 
         Returns:
-            PropValue:
-                int: the sum
+             int: the sum, or 0 if empty
         """
 
     def to_df(self) -> DataFrame:
@@ -536,7 +485,9 @@ class NodeStateUsize(object):
              Iterator[int]: Iterator over values
         """
 
-class NodeStateOptionUsize(object):
+class NodeStateOptionUsize(object): 
+    """A computed state mapping each node to a `Optional[int]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -578,9 +529,7 @@ class NodeStateOptionUsize(object):
              NodeStateOptionUsize: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[int]] = None
-    ) -> Optional[Optional[int]]:
+    def get(self, node: NodeInput, default: Optional[Optional[int]] = None) -> Optional[Optional[int]]:
         """
         Get value for node
 
@@ -624,13 +573,12 @@ class NodeStateOptionUsize(object):
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[int]]:
+             Optional[Optional[int]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
@@ -714,7 +662,9 @@ class NodeStateOptionUsize(object):
              Iterator[Optional[int]]: Iterator over values
         """
 
-class NodeStateU64(object):
+class NodeStateU64(object): 
+    """A computed state mapping each node to a `int` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -794,19 +744,18 @@ class NodeStateU64(object):
 
     def mean(self) -> float:
         """
-        mean of values over all nodes
+        Mean of values over all nodes
 
         Returns:
-            float: mean value
+            float: mean value, or NaN if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[int]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[int]:
+             Optional[int]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, int]]:
@@ -860,13 +809,12 @@ class NodeStateU64(object):
              NodeStateU64: The sorted node state
         """
 
-    def sum(self) -> PropValue:
+    def sum(self) -> int:
         """
-        sum of values over all nodes
+        Sum of values over all nodes
 
         Returns:
-            PropValue:
-                int: the sum
+             int: the sum, or 0 if empty
         """
 
     def to_df(self) -> DataFrame:
@@ -899,7 +847,9 @@ class NodeStateU64(object):
              Iterator[int]: Iterator over values
         """
 
-class NodeStateOptionI64(object):
+class NodeStateOptionI64(object): 
+    """A computed state mapping each node to a `Optional[int]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -941,9 +891,7 @@ class NodeStateOptionI64(object):
              NodeStateOptionI64: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[int]] = None
-    ) -> Optional[Optional[int]]:
+    def get(self, node: NodeInput, default: Optional[Optional[int]] = None) -> Optional[Optional[int]]:
         """
         Get value for node
 
@@ -987,13 +935,12 @@ class NodeStateOptionI64(object):
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[int]]:
+             Optional[Optional[int]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
@@ -1077,7 +1024,9 @@ class NodeStateOptionI64(object):
              Iterator[Optional[int]]: Iterator over values
         """
 
-class NodeStateOptionEventTime(object):
+class NodeStateOptionEventTime(object): 
+    """A computed state mapping each node to a `Optional[EventTime]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1119,9 +1068,7 @@ class NodeStateOptionEventTime(object):
              NodeStateOptionEventTime: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[EventTime]] = None
-    ) -> Optional[Optional[EventTime]]:
+    def get(self, node: NodeInput, default: Optional[Optional[EventTime]] = None) -> Optional[Optional[EventTime]]:
         """
         Get value for node
 
@@ -1165,13 +1112,12 @@ class NodeStateOptionEventTime(object):
              Optional[Tuple[Node, Optional[EventTime]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[EventTime]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[EventTime]]:
+             Optional[Optional[EventTime]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
@@ -1255,7 +1201,9 @@ class NodeStateOptionEventTime(object):
              Iterator[Optional[EventTime]]: Iterator over values
         """
 
-class NodeStateOptionDateTime(object):
+class NodeStateOptionDateTime(object): 
+    """A computed state mapping each node to a `Optional[datetime]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1297,9 +1245,7 @@ class NodeStateOptionDateTime(object):
              NodeStateOptionDateTime: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[datetime]] = None
-    ) -> Optional[Optional[datetime]]:
+    def get(self, node: NodeInput, default: Optional[Optional[datetime]] = None) -> Optional[Optional[datetime]]:
         """
         Get value for node
 
@@ -1343,13 +1289,12 @@ class NodeStateOptionDateTime(object):
              Optional[Tuple[Node, Optional[datetime]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[datetime]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[datetime]]:
+             Optional[Optional[datetime]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[datetime]]]:
@@ -1433,8 +1378,8 @@ class NodeStateOptionDateTime(object):
              Iterator[Optional[datetime]]: Iterator over values
         """
 
-class IdView(object):
-    """A lazy view over node values"""
+class IdView(object): 
+    """A lazy view over the id of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -1466,12 +1411,12 @@ class IdView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateGID:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateGID: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateGID:
@@ -1495,10 +1440,10 @@ class IdView(object):
 
     def compute(self) -> NodeStateGID:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateGID: the computed `NodeState`
+             NodeStateGID: the computed values
         """
 
     def get(self, node: NodeInput, default: Optional[GID] = None) -> Optional[GID]:
@@ -1537,13 +1482,12 @@ class IdView(object):
              Optional[Tuple[Node, GID]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[GID]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[GID]:
+             Optional[GID]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, GID]]:
@@ -1627,7 +1571,9 @@ class IdView(object):
              Iterator[GID]: Iterator over values
         """
 
-class NodeStateGID(object):
+class NodeStateGID(object): 
+    """A computed state mapping each node to a `GID` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -1705,13 +1651,12 @@ class NodeStateGID(object):
              Optional[Tuple[Node, GID]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[GID]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[GID]:
+             Optional[GID]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, GID]]:
@@ -1795,8 +1740,8 @@ class NodeStateGID(object):
              Iterator[GID]: Iterator over values
         """
 
-class EarliestTimeView(object):
-    """A lazy view over node values"""
+class EarliestTimeView(object): 
+    """A lazy view over the earliest time of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -1828,12 +1773,12 @@ class EarliestTimeView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionEventTime:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionEventTime: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateOptionEventTime:
@@ -1857,10 +1802,10 @@ class EarliestTimeView(object):
 
     def compute(self) -> NodeStateOptionEventTime:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionEventTime: the computed `NodeState`
+             NodeStateOptionEventTime: the computed values
         """
 
     @property
@@ -1881,9 +1826,7 @@ class EarliestTimeView(object):
             EarliestEventIdView: A lazy view over the event ids of the earliest times for each node.
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[EventTime]] = None
-    ) -> Optional[Optional[EventTime]]:
+    def get(self, node: NodeInput, default: Optional[Optional[EventTime]] = None) -> Optional[Optional[EventTime]]:
         """
         Get value for node
 
@@ -1927,13 +1870,12 @@ class EarliestTimeView(object):
              Optional[Tuple[Node, Optional[EventTime]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[EventTime]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[EventTime]]:
+             Optional[Optional[EventTime]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
@@ -2026,8 +1968,8 @@ class EarliestTimeView(object):
              Iterator[Optional[EventTime]]: Iterator over values
         """
 
-class EarliestTimestampView(object):
-    """A lazy view over node values"""
+class EarliestTimestampView(object): 
+    """A lazy view over the earliest time of each node as a timestamp in milliseconds."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -2059,12 +2001,12 @@ class EarliestTimestampView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionI64:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionI64: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateOptionI64:
@@ -2088,15 +2030,13 @@ class EarliestTimestampView(object):
 
     def compute(self) -> NodeStateOptionI64:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionI64: the computed `NodeState`
+             NodeStateOptionI64: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[int]] = None
-    ) -> Optional[Optional[int]]:
+    def get(self, node: NodeInput, default: Optional[Optional[int]] = None) -> Optional[Optional[int]]:
         """
         Get value for node
 
@@ -2140,13 +2080,12 @@ class EarliestTimestampView(object):
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[int]]:
+             Optional[Optional[int]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
@@ -2230,8 +2169,8 @@ class EarliestTimestampView(object):
              Iterator[Optional[int]]: Iterator over values
         """
 
-class EarliestEventIdView(object):
-    """A lazy view over node values"""
+class EarliestEventIdView(object): 
+    """A lazy view over the event id of the earliest time of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -2263,12 +2202,12 @@ class EarliestEventIdView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionUsize:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionUsize: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateOptionUsize:
@@ -2292,15 +2231,13 @@ class EarliestEventIdView(object):
 
     def compute(self) -> NodeStateOptionUsize:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionUsize: the computed `NodeState`
+             NodeStateOptionUsize: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[int]] = None
-    ) -> Optional[Optional[int]]:
+    def get(self, node: NodeInput, default: Optional[Optional[int]] = None) -> Optional[Optional[int]]:
         """
         Get value for node
 
@@ -2344,13 +2281,12 @@ class EarliestEventIdView(object):
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[int]]:
+             Optional[Optional[int]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
@@ -2434,8 +2370,8 @@ class EarliestEventIdView(object):
              Iterator[Optional[int]]: Iterator over values
         """
 
-class EarliestDateTimeView(object):
-    """A lazy view over EarliestDateTime values for each node."""
+class EarliestDateTimeView(object): 
+    """A lazy view over the earliest time of each node as a UTC datetime."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -2496,23 +2432,24 @@ class EarliestDateTimeView(object):
 
     def compute(self) -> NodeStateOptionDateTime:
         """
-        Compute all DateTime values and return the result as a NodeState. Fails if any DateTime error is encountered.
+        Compute all datetimes and return the result as a node state.
 
         Returns:
-            NodeStateOptionDateTime: the computed `NodeState`
+            NodeStateOptionDateTime: the computed values
+
+        Raises:
+            RuntimeError: If a time is outside the range `datetime` supports.
         """
 
     def compute_valid(self) -> NodeStateOptionDateTime:
         """
-        Compute all values and only return the valid results as a NodeState. DateTime errors are ignored.
+        Compute all datetimes and return the result as a node state, skipping nodes whose time is outside the range `datetime` supports.
 
         Returns:
-            NodeStateOptionDateTime: the computed `NodeState`
+            NodeStateOptionDateTime: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[datetime] = None
-    ) -> Optional[datetime]:
+    def get(self, node: NodeInput, default: Optional[datetime] = None) -> Optional[datetime]:
         """
         Get value for node
 
@@ -2625,15 +2562,18 @@ class EarliestDateTimeView(object):
 
     def sorted_by_id(self) -> NodeStateOptionDateTime:
         """
-        Sort results by node id. Fails if any DateTime error is encountered.
+        Sort results by node id.
 
         Returns:
             NodeStateOptionDateTime: The sorted node state
+
+        Raises:
+            RuntimeError: If a time is outside the range `datetime` supports.
         """
 
     def sorted_by_id_valid(self) -> NodeStateOptionDateTime:
         """
-        Sort only non-error DateTimes  by node id. DateTime errors are ignored.
+        Sort results by node id, skipping nodes whose time is outside the range `datetime` supports.
 
         Returns:
             NodeStateOptionDateTime: The sorted node state
@@ -2677,8 +2617,8 @@ class EarliestDateTimeView(object):
             Iterator[datetime]: Iterator over values
         """
 
-class LatestTimeView(object):
-    """A lazy view over node values"""
+class LatestTimeView(object): 
+    """A lazy view over the latest time of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -2710,15 +2650,15 @@ class LatestTimeView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionI64:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionI64: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
-    def bottom_k(self, k: int) -> NodeStateOptionI64:
+    def bottom_k(self, k: int) -> NodeStateOptionEventTime:
         """
         Compute the k smallest values
 
@@ -2726,23 +2666,23 @@ class LatestTimeView(object):
             k (int): The number of values to return
 
         Returns:
-             NodeStateOptionI64: The k smallest values as a node state
+             NodeStateOptionEventTime: The k smallest values as a node state
         """
 
-    def collect(self) -> list[Optional[int]]:
+    def collect(self) -> list[Optional[EventTime]]:
         """
         Compute all values and return the result as a list
 
         Returns:
-             list[Optional[int]]: all values as a list
+             list[Optional[EventTime]]: all values as a list
         """
 
-    def compute(self) -> NodeStateOptionI64:
+    def compute(self) -> NodeStateOptionEventTime:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionI64: the computed `NodeState`
+             NodeStateOptionEventTime: the computed values
         """
 
     @property
@@ -2763,18 +2703,16 @@ class LatestTimeView(object):
             LatestEventIdView: A lazy view over the event ids of the latest times for each node.
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[int]] = None
-    ) -> Optional[Optional[int]]:
+    def get(self, node: NodeInput, default: Optional[Optional[EventTime]] = None) -> Optional[Optional[EventTime]]:
         """
         Get value for node
 
         Arguments:
             node (NodeInput): the node
-            default (Optional[Optional[int]]): the default value. Defaults to None.
+            default (Optional[Optional[EventTime]]): the default value. Defaults to None.
 
         Returns:
-            Optional[Optional[int]]: the value for the node or the default value
+            Optional[Optional[EventTime]]: the value for the node or the default value
         """
 
     def groups(self) -> NodeGroups:
@@ -2785,61 +2723,60 @@ class LatestTimeView(object):
             NodeGroups: The grouped nodes
         """
 
-    def items(self) -> Iterator[Tuple[Node, Optional[int]]]:
+    def items(self) -> Iterator[Tuple[Node, Optional[EventTime]]]:
         """
         Iterate over items
 
         Returns:
-             Iterator[Tuple[Node, Optional[int]]]: Iterator over items
+             Iterator[Tuple[Node, Optional[EventTime]]]: Iterator over items
         """
 
-    def max(self) -> Optional[Optional[int]]:
+    def max(self) -> Optional[Optional[EventTime]]:
         """
         Return the maximum value
 
         Returns:
-             Optional[Optional[int]]: The maximum value or `None` if empty
+             Optional[Optional[EventTime]]: The maximum value or `None` if empty
         """
 
-    def max_item(self) -> Optional[Tuple[Node, Optional[int]]]:
+    def max_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
         Return largest value and corresponding node
 
         Returns:
-             Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
+             Optional[Tuple[Node, Optional[EventTime]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[EventTime]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[int]]:
+             Optional[Optional[EventTime]]: The median value or `None` if empty
         """
 
-    def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
+    def median_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
         Return median value and corresponding node
 
         Returns:
-             Optional[Tuple[Node, Optional[int]]]: The median value or `None` if empty
+             Optional[Tuple[Node, Optional[EventTime]]]: The median value or `None` if empty
         """
 
-    def min(self) -> Optional[Optional[int]]:
+    def min(self) -> Optional[Optional[EventTime]]:
         """
         Return the minimum value
 
         Returns:
-             Optional[Optional[int]]: The minimum value or `None` if empty
+             Optional[Optional[EventTime]]: The minimum value or `None` if empty
         """
 
-    def min_item(self) -> Optional[Tuple[Node, Optional[int]]]:
+    def min_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
         Return smallest value and corresponding node
 
         Returns:
-             Optional[Tuple[Node, Optional[int]]]: The Node and minimum value or `None` if empty
+             Optional[Tuple[Node, Optional[EventTime]]]: The Node and minimum value or `None` if empty
         """
 
     def nodes(self) -> Nodes:
@@ -2850,7 +2787,7 @@ class LatestTimeView(object):
             Nodes: The nodes
         """
 
-    def sorted(self, reverse: bool = False) -> NodeStateOptionI64:
+    def sorted(self, reverse: bool = False) -> NodeStateOptionEventTime:
         """
         Sort by value
 
@@ -2858,15 +2795,15 @@ class LatestTimeView(object):
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
 
         Returns:
-             NodeStateOptionI64: Sorted node state
+             NodeStateOptionEventTime: Sorted node state
         """
 
-    def sorted_by_id(self) -> NodeStateOptionI64:
+    def sorted_by_id(self) -> NodeStateOptionEventTime:
         """
         Sort results by node id
 
         Returns:
-             NodeStateOptionI64: The sorted node state
+             NodeStateOptionEventTime: The sorted node state
         """
 
     @property
@@ -2889,7 +2826,7 @@ class LatestTimeView(object):
             DataFrame: the pandas DataFrame
         """
 
-    def top_k(self, k: int) -> NodeStateOptionI64:
+    def top_k(self, k: int) -> NodeStateOptionEventTime:
         """
         Compute the k largest values
 
@@ -2897,19 +2834,19 @@ class LatestTimeView(object):
             k (int): The number of values to return
 
         Returns:
-             NodeStateOptionI64: The k largest values as a node state
+             NodeStateOptionEventTime: The k largest values as a node state
         """
 
-    def values(self) -> Iterator[Optional[int]]:
+    def values(self) -> Iterator[Optional[EventTime]]:
         """
         Iterate over values
 
         Returns:
-             Iterator[Optional[int]]: Iterator over values
+             Iterator[Optional[EventTime]]: Iterator over values
         """
 
-class LatestTimestampView(object):
-    """A lazy view over node values"""
+class LatestTimestampView(object): 
+    """A lazy view over the latest time of each node as a timestamp in milliseconds."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -2941,12 +2878,12 @@ class LatestTimestampView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionI64:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionI64: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateOptionI64:
@@ -2970,15 +2907,13 @@ class LatestTimestampView(object):
 
     def compute(self) -> NodeStateOptionI64:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionI64: the computed `NodeState`
+             NodeStateOptionI64: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[int]] = None
-    ) -> Optional[Optional[int]]:
+    def get(self, node: NodeInput, default: Optional[Optional[int]] = None) -> Optional[Optional[int]]:
         """
         Get value for node
 
@@ -3022,13 +2957,12 @@ class LatestTimestampView(object):
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[int]]:
+             Optional[Optional[int]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
@@ -3112,8 +3046,8 @@ class LatestTimestampView(object):
              Iterator[Optional[int]]: Iterator over values
         """
 
-class LatestEventIdView(object):
-    """A lazy view over node values"""
+class LatestEventIdView(object): 
+    """A lazy view over the event id of the latest time of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -3145,12 +3079,12 @@ class LatestEventIdView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionUsize:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionUsize: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateOptionUsize:
@@ -3174,15 +3108,13 @@ class LatestEventIdView(object):
 
     def compute(self) -> NodeStateOptionUsize:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionUsize: the computed `NodeState`
+             NodeStateOptionUsize: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[int]] = None
-    ) -> Optional[Optional[int]]:
+    def get(self, node: NodeInput, default: Optional[Optional[int]] = None) -> Optional[Optional[int]]:
         """
         Get value for node
 
@@ -3226,13 +3158,12 @@ class LatestEventIdView(object):
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[int]]:
+             Optional[Optional[int]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
@@ -3316,8 +3247,8 @@ class LatestEventIdView(object):
              Iterator[Optional[int]]: Iterator over values
         """
 
-class LatestDateTimeView(object):
-    """A lazy view over LatestDateTime values for each node."""
+class LatestDateTimeView(object): 
+    """A lazy view over the latest time of each node as a UTC datetime."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -3378,23 +3309,24 @@ class LatestDateTimeView(object):
 
     def compute(self) -> NodeStateOptionDateTime:
         """
-        Compute all DateTime values and return the result as a NodeState. Fails if any DateTime error is encountered.
+        Compute all datetimes and return the result as a node state.
 
         Returns:
-            NodeStateOptionDateTime: the computed `NodeState`
+            NodeStateOptionDateTime: the computed values
+
+        Raises:
+            RuntimeError: If a time is outside the range `datetime` supports.
         """
 
     def compute_valid(self) -> NodeStateOptionDateTime:
         """
-        Compute all DateTime values and only return the valid results as a NodeState. DateTime errors are ignored.
+        Compute all datetimes and return the result as a node state, skipping nodes whose time is outside the range `datetime` supports.
 
         Returns:
-            NodeStateOptionDateTime: the computed `NodeState`
+            NodeStateOptionDateTime: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[datetime] = None
-    ) -> Optional[datetime]:
+    def get(self, node: NodeInput, default: Optional[datetime] = None) -> Optional[datetime]:
         """
         Get value for node
 
@@ -3507,15 +3439,18 @@ class LatestDateTimeView(object):
 
     def sorted_by_id(self) -> NodeStateOptionDateTime:
         """
-        Sort results by node id. Fails if any DateTime error is encountered.
+        Sort results by node id.
 
         Returns:
             NodeStateOptionDateTime: The sorted node state
+
+        Raises:
+            RuntimeError: If a time is outside the range `datetime` supports.
         """
 
     def sorted_by_id_valid(self) -> NodeStateOptionDateTime:
         """
-        Sort only non-error DateTimes by node id. DateTime errors are ignored.
+        Sort results by node id, skipping nodes whose time is outside the range `datetime` supports.
 
         Returns:
             NodeStateOptionDateTime: The sorted node state
@@ -3559,8 +3494,8 @@ class LatestDateTimeView(object):
             Iterator[datetime]: Iterator over values
         """
 
-class NameView(object):
-    """A lazy view over node values"""
+class NameView(object): 
+    """A lazy view over the name of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -3592,12 +3527,12 @@ class NameView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateString:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateString: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateString:
@@ -3621,10 +3556,10 @@ class NameView(object):
 
     def compute(self) -> NodeStateString:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateString: the computed `NodeState`
+             NodeStateString: the computed values
         """
 
     def get(self, node: NodeInput, default: Optional[str] = None) -> Optional[str]:
@@ -3671,13 +3606,12 @@ class NameView(object):
              Optional[Tuple[Node, str]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[str]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[str]:
+             Optional[str]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, str]]:
@@ -3761,7 +3695,9 @@ class NameView(object):
              Iterator[str]: Iterator over values
         """
 
-class NodeStateString(object):
+class NodeStateString(object): 
+    """A computed state mapping each node to a `str` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -3847,13 +3783,12 @@ class NodeStateString(object):
              Optional[Tuple[Node, str]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[str]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[str]:
+             Optional[str]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, str]]:
@@ -3937,7 +3872,7 @@ class NodeStateString(object):
              Iterator[str]: Iterator over values
         """
 
-class HistoryView(object):
+class HistoryView(object): 
     """A lazy view over History objects for each node."""
 
     def __eq__(self, value):
@@ -3991,7 +3926,7 @@ class HistoryView(object):
         Compute all values and return the result as a node view
 
         Returns:
-            NodeStateHistory: the computed `NodeState`
+            NodeStateHistory: the computed values
         """
 
     @property
@@ -4028,9 +3963,7 @@ class HistoryView(object):
             History: a history object containing all time entries
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[History] = None
-    ) -> Optional[History]:
+    def get(self, node: NodeInput, default: Optional[History] = None) -> Optional[History]:
         """
         Get value for node
 
@@ -4110,8 +4043,8 @@ class HistoryView(object):
             Iterator[History]: Iterator over histories
         """
 
-class HistoryTimestampView(object):
-    """A lazy view over node values"""
+class HistoryTimestampView(object): 
+    """A lazy view over the history of each node as timestamps."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -4143,12 +4076,12 @@ class HistoryTimestampView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateHistoryTimestamp:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateHistoryTimestamp: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def collect(self) -> list[HistoryTimestamp]:
@@ -4161,15 +4094,13 @@ class HistoryTimestampView(object):
 
     def compute(self) -> NodeStateHistoryTimestamp:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateHistoryTimestamp: the computed `NodeState`
+             NodeStateHistoryTimestamp: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[HistoryTimestamp] = None
-    ) -> Optional[HistoryTimestamp]:
+    def get(self, node: NodeInput, default: Optional[HistoryTimestamp] = None) -> Optional[HistoryTimestamp]:
         """
         Get value for node
 
@@ -4224,8 +4155,8 @@ class HistoryTimestampView(object):
              Iterator[HistoryTimestamp]: Iterator over values
         """
 
-class HistoryDateTimeView(object):
-    """A lazy view over node values"""
+class HistoryDateTimeView(object): 
+    """A lazy view over the history of each node as datetimes."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -4257,12 +4188,12 @@ class HistoryDateTimeView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateHistoryDateTime:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateHistoryDateTime: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def collect(self) -> list[HistoryDateTime]:
@@ -4275,15 +4206,13 @@ class HistoryDateTimeView(object):
 
     def compute(self) -> NodeStateHistoryDateTime:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateHistoryDateTime: the computed `NodeState`
+             NodeStateHistoryDateTime: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[HistoryDateTime] = None
-    ) -> Optional[HistoryDateTime]:
+    def get(self, node: NodeInput, default: Optional[HistoryDateTime] = None) -> Optional[HistoryDateTime]:
         """
         Get value for node
 
@@ -4338,8 +4267,8 @@ class HistoryDateTimeView(object):
              Iterator[HistoryDateTime]: Iterator over values
         """
 
-class HistoryEventIdView(object):
-    """A lazy view over node values"""
+class HistoryEventIdView(object): 
+    """A lazy view over the history of each node as event ids."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -4371,12 +4300,12 @@ class HistoryEventIdView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateHistoryEventId:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateHistoryEventId: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def collect(self) -> list[HistoryEventId]:
@@ -4389,15 +4318,13 @@ class HistoryEventIdView(object):
 
     def compute(self) -> NodeStateHistoryEventId:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateHistoryEventId: the computed `NodeState`
+             NodeStateHistoryEventId: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[HistoryEventId] = None
-    ) -> Optional[HistoryEventId]:
+    def get(self, node: NodeInput, default: Optional[HistoryEventId] = None) -> Optional[HistoryEventId]:
         """
         Get value for node
 
@@ -4452,8 +4379,8 @@ class HistoryEventIdView(object):
              Iterator[HistoryEventId]: Iterator over values
         """
 
-class IntervalsView(object):
-    """A lazy view over node values"""
+class IntervalsView(object): 
+    """A lazy view over the intervals between consecutive history timestamps of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -4485,12 +4412,12 @@ class IntervalsView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateIntervals:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateIntervals: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def collect(self) -> list[Intervals]:
@@ -4503,15 +4430,13 @@ class IntervalsView(object):
 
     def compute(self) -> NodeStateIntervals:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateIntervals: the computed `NodeState`
+             NodeStateIntervals: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Intervals] = None
-    ) -> Optional[Intervals]:
+    def get(self, node: NodeInput, default: Optional[Intervals] = None) -> Optional[Intervals]:
         """
         Get value for node
 
@@ -4598,8 +4523,8 @@ class IntervalsView(object):
              Iterator[Intervals]: Iterator over values
         """
 
-class IntervalsFloatView(object):
-    """A lazy view over node values"""
+class IntervalsFloatView(object): 
+    """A lazy view over a float interval statistic (in milliseconds) of each node, such as the mean."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -4631,12 +4556,12 @@ class IntervalsFloatView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionF64:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionF64: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateOptionF64:
@@ -4660,15 +4585,13 @@ class IntervalsFloatView(object):
 
     def compute(self) -> NodeStateOptionF64:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionF64: the computed `NodeState`
+             NodeStateOptionF64: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[float]] = None
-    ) -> Optional[Optional[float]]:
+    def get(self, node: NodeInput, default: Optional[Optional[float]] = None) -> Optional[Optional[float]]:
         """
         Get value for node
 
@@ -4704,13 +4627,12 @@ class IntervalsFloatView(object):
              Optional[Tuple[Node, Optional[float]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[float]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[float]]:
+             Optional[Optional[float]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[float]]]:
@@ -4794,8 +4716,8 @@ class IntervalsFloatView(object):
              Iterator[Optional[float]]: Iterator over values
         """
 
-class IntervalsIntegerView(object):
-    """A lazy view over node values"""
+class IntervalsIntegerView(object): 
+    """A lazy view over an integer interval statistic (in milliseconds) of each node, such as the median, minimum or maximum."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -4827,12 +4749,12 @@ class IntervalsIntegerView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionI64:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionI64: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateOptionI64:
@@ -4856,15 +4778,13 @@ class IntervalsIntegerView(object):
 
     def compute(self) -> NodeStateOptionI64:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionI64: the computed `NodeState`
+             NodeStateOptionI64: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[int]] = None
-    ) -> Optional[Optional[int]]:
+    def get(self, node: NodeInput, default: Optional[Optional[int]] = None) -> Optional[Optional[int]]:
         """
         Get value for node
 
@@ -4900,13 +4820,12 @@ class IntervalsIntegerView(object):
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[int]]:
+             Optional[Optional[int]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
@@ -4990,8 +4909,8 @@ class IntervalsIntegerView(object):
              Iterator[Optional[int]]: Iterator over values
         """
 
-class EdgeHistoryCountView(object):
-    """A lazy view over node values"""
+class EdgeHistoryCountView(object): 
+    """A lazy view over the number of edge events of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -5023,15 +4942,15 @@ class EdgeHistoryCountView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> EdgeHistoryCountView:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             EdgeHistoryCountView: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
-    def bottom_k(self, k: int) -> EdgeHistoryCountView:
+    def bottom_k(self, k: int) -> NodeStateUsize:
         """
         Compute the k smallest values
 
@@ -5039,7 +4958,7 @@ class EdgeHistoryCountView(object):
             k (int): The number of values to return
 
         Returns:
-             EdgeHistoryCountView: The k smallest values as a node state
+             NodeStateUsize: The k smallest values as a node state
         """
 
     def collect(self) -> list[int]:
@@ -5050,12 +4969,12 @@ class EdgeHistoryCountView(object):
              list[int]: all values as a list
         """
 
-    def compute(self) -> EdgeHistoryCountView:
+    def compute(self) -> NodeStateUsize:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             EdgeHistoryCountView: the computed `NodeState`
+             NodeStateUsize: the computed values
         """
 
     def get(self, node: NodeInput, default: Optional[int] = None) -> Optional[int]:
@@ -5096,19 +5015,18 @@ class EdgeHistoryCountView(object):
 
     def mean(self) -> float:
         """
-        mean of values over all nodes
+        Mean of values over all nodes
 
         Returns:
-            float: mean value
+            float: mean value, or NaN if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[int]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[int]:
+             Optional[int]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, int]]:
@@ -5143,7 +5061,7 @@ class EdgeHistoryCountView(object):
             Nodes: The nodes
         """
 
-    def sorted(self, reverse: bool = False) -> EdgeHistoryCountView:
+    def sorted(self, reverse: bool = False) -> NodeStateUsize:
         """
         Sort by value
 
@@ -5151,24 +5069,23 @@ class EdgeHistoryCountView(object):
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
 
         Returns:
-             EdgeHistoryCountView: Sorted node state
+             NodeStateUsize: Sorted node state
         """
 
-    def sorted_by_id(self) -> EdgeHistoryCountView:
+    def sorted_by_id(self) -> NodeStateUsize:
         """
         Sort results by node id
 
         Returns:
-             EdgeHistoryCountView: The sorted node state
+             NodeStateUsize: The sorted node state
         """
 
-    def sum(self) -> PropValue:
+    def sum(self) -> int:
         """
-        sum of values over all nodes
+        Sum of values over all nodes
 
         Returns:
-            PropValue:
-                int: the sum
+             int: the sum, or 0 if empty
         """
 
     def to_df(self) -> DataFrame:
@@ -5182,7 +5099,7 @@ class EdgeHistoryCountView(object):
             DataFrame: the pandas DataFrame
         """
 
-    def top_k(self, k: int) -> EdgeHistoryCountView:
+    def top_k(self, k: int) -> NodeStateUsize:
         """
         Compute the k largest values
 
@@ -5190,7 +5107,7 @@ class EdgeHistoryCountView(object):
             k (int): The number of values to return
 
         Returns:
-             EdgeHistoryCountView: The k largest values as a node state
+             NodeStateUsize: The k largest values as a node state
         """
 
     def values(self) -> Iterator[int]:
@@ -5201,7 +5118,9 @@ class EdgeHistoryCountView(object):
              Iterator[int]: Iterator over values
         """
 
-class UsizeIterable(object):
+class UsizeIterable(object): 
+    """A lazy iterable of non-negative integers, such as counts and event ids."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -5229,20 +5148,20 @@ class UsizeIterable(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def collect(self) -> list:
+    def collect(self) -> list[int]:
         """
         Materialise the iterable as a Python list.
 
         Returns:
-            list:
+            list[int]: The values.
         """
 
-    def max(self) -> Any:
+    def max(self) -> Optional[int]:
         """
         Maximum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The maximum value.
         """
 
     def mean(self) -> float:
@@ -5250,27 +5169,27 @@ class UsizeIterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float:
+            float: The mean, or 0.0 if the iterable is empty.
         """
 
-    def min(self) -> Any:
+    def min(self) -> Optional[int]:
         """
         Minimum value in the iterable, or `None` if empty.
 
         Returns:
-            Any:
+            Optional[int]: The minimum value.
         """
 
-    def sum(self) -> Any:
+    def sum(self) -> int:
         """
         Sum of all values in the iterable.
 
         Returns:
-            Any:
+            int: The sum, or 0 if the iterable is empty.
         """
 
-class NodeTypeView(object):
-    """A lazy view over node values"""
+class NodeTypeView(object): 
+    """A lazy view over the node type of each node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -5302,12 +5221,12 @@ class NodeTypeView(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def arrow_compute(self) -> NodeStateOptionStr:
+    def arrow_compute(self) -> OutputNodeState:
         """
-        Compute all values and return the result as a OutputTypedNodeState
+        Compute all values and return the result as an arrow-backed node state
 
         Returns:
-             NodeStateOptionStr: the computed `OutputTypedNodeState`
+            OutputNodeState: the computed values
         """
 
     def bottom_k(self, k: int) -> NodeStateOptionStr:
@@ -5331,15 +5250,13 @@ class NodeTypeView(object):
 
     def compute(self) -> NodeStateOptionStr:
         """
-        Compute all values and return the result as a node view
+        Compute all values and return the result as a node state
 
         Returns:
-             NodeStateOptionStr: the computed `NodeState`
+             NodeStateOptionStr: the computed values
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[str]] = None
-    ) -> Optional[Optional[str]]:
+    def get(self, node: NodeInput, default: Optional[Optional[str]] = None) -> Optional[Optional[str]]:
         """
         Get value for node
 
@@ -5383,13 +5300,12 @@ class NodeTypeView(object):
              Optional[Tuple[Node, Optional[str]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[str]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[str]]:
+             Optional[Optional[str]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[str]]]:
@@ -5473,7 +5389,9 @@ class NodeTypeView(object):
              Iterator[Optional[str]]: Iterator over values
         """
 
-class NodeStateOptionStr(object):
+class NodeStateOptionStr(object): 
+    """A computed state mapping each node to a `Optional[str]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -5515,9 +5433,7 @@ class NodeStateOptionStr(object):
              NodeStateOptionStr: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[str]] = None
-    ) -> Optional[Optional[str]]:
+    def get(self, node: NodeInput, default: Optional[Optional[str]] = None) -> Optional[Optional[str]]:
         """
         Get value for node
 
@@ -5561,13 +5477,12 @@ class NodeStateOptionStr(object):
              Optional[Tuple[Node, Optional[str]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[str]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[str]]:
+             Optional[Optional[str]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[str]]]:
@@ -5651,7 +5566,9 @@ class NodeStateOptionStr(object):
              Iterator[Optional[str]]: Iterator over values
         """
 
-class NodeStateListDateTime(object):
+class NodeStateListDateTime(object): 
+    """A computed state mapping each node to a `list[datetime]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -5693,9 +5610,7 @@ class NodeStateListDateTime(object):
              NodeStateListDateTime: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[list[datetime]] = None
-    ) -> Optional[list[datetime]]:
+    def get(self, node: NodeInput, default: Optional[list[datetime]] = None) -> Optional[list[datetime]]:
         """
         Get value for node
 
@@ -5731,13 +5646,12 @@ class NodeStateListDateTime(object):
              Optional[Tuple[Node, list[datetime]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[list[datetime]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[list[datetime]]:
+             Optional[list[datetime]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, list[datetime]]]:
@@ -5821,7 +5735,9 @@ class NodeStateListDateTime(object):
              Iterator[list[datetime]]: Iterator over values
         """
 
-class NodeStateWeightedSP(object):
+class NodeStateWeightedSP(object): 
+    """A computed state mapping each node to a `Tuple[float, Nodes]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -5852,9 +5768,7 @@ class NodeStateWeightedSP(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[Tuple[float, Nodes]] = None
-    ) -> Optional[Tuple[float, Nodes]]:
+    def get(self, node: NodeInput, default: Optional[Tuple[float, Nodes]] = None) -> Optional[Tuple[float, Nodes]]:
         """
         Get value for node
 
@@ -5909,7 +5823,9 @@ class NodeStateWeightedSP(object):
              Iterator[Tuple[float, Nodes]]: Iterator over values
         """
 
-class NodeStateF64(object):
+class NodeStateF64(object): 
+    """A computed state mapping each node to a `float` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -5989,19 +5905,18 @@ class NodeStateF64(object):
 
     def mean(self) -> float:
         """
-        mean of values over all nodes
+        Mean of values over all nodes
 
         Returns:
-            float: mean value
+            float: mean value, or NaN if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[float]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[float]:
+             Optional[float]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, float]]:
@@ -6055,13 +5970,12 @@ class NodeStateF64(object):
              NodeStateF64: The sorted node state
         """
 
-    def sum(self) -> PropValue:
+    def sum(self) -> float:
         """
-        sum of values over all nodes
+        Sum of values over all nodes
 
         Returns:
-            PropValue:
-                float: the sum
+             float: the sum, or 0 if empty
         """
 
     def to_df(self) -> DataFrame:
@@ -6094,7 +6008,9 @@ class NodeStateF64(object):
              Iterator[float]: Iterator over values
         """
 
-class NodeStateOptionF64(object):
+class NodeStateOptionF64(object): 
+    """A computed state mapping each node to a `Optional[float]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -6136,9 +6052,7 @@ class NodeStateOptionF64(object):
              NodeStateOptionF64: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Optional[float]] = None
-    ) -> Optional[Optional[float]]:
+    def get(self, node: NodeInput, default: Optional[Optional[float]] = None) -> Optional[Optional[float]]:
         """
         Get value for node
 
@@ -6174,13 +6088,12 @@ class NodeStateOptionF64(object):
              Optional[Tuple[Node, Optional[float]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Optional[float]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Optional[float]]:
+             Optional[Optional[float]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Optional[float]]]:
@@ -6264,7 +6177,9 @@ class NodeStateOptionF64(object):
              Iterator[Optional[float]]: Iterator over values
         """
 
-class NodeStateNodes(object):
+class NodeStateNodes(object): 
+    """A computed state mapping each node to a `Nodes` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -6350,7 +6265,9 @@ class NodeStateNodes(object):
              Iterator[Nodes]: Iterator over values
         """
 
-class NodeStateReachability(object):
+class NodeStateReachability(object): 
+    """A computed state mapping each node to a `list[Tuple[int, str]]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -6381,9 +6298,7 @@ class NodeStateReachability(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[list[Tuple[int, str]]] = None
-    ) -> Optional[list[Tuple[int, str]]]:
+    def get(self, node: NodeInput, default: Optional[list[Tuple[int, str]]] = None) -> Optional[list[Tuple[int, str]]]:
         """
         Get value for node
 
@@ -6438,7 +6353,9 @@ class NodeStateReachability(object):
              Iterator[list[Tuple[int, str]]]: Iterator over values
         """
 
-class NodeStateListF64(object):
+class NodeStateListF64(object): 
+    """A computed state mapping each node to a `list[float]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -6469,9 +6386,7 @@ class NodeStateListF64(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[list[float]] = None
-    ) -> Optional[list[float]]:
+    def get(self, node: NodeInput, default: Optional[list[float]] = None) -> Optional[list[float]]:
         """
         Get value for node
 
@@ -6526,7 +6441,9 @@ class NodeStateListF64(object):
              Iterator[list[float]]: Iterator over values
         """
 
-class NodeStateMotifs(object):
+class NodeStateMotifs(object): 
+    """A computed state mapping each node to a `list[int]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -6568,9 +6485,7 @@ class NodeStateMotifs(object):
              NodeStateMotifs: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[list[int]] = None
-    ) -> Optional[list[int]]:
+    def get(self, node: NodeInput, default: Optional[list[int]] = None) -> Optional[list[int]]:
         """
         Get value for node
 
@@ -6606,13 +6521,12 @@ class NodeStateMotifs(object):
              Optional[Tuple[Node, list[int]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[list[int]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[list[int]]:
+             Optional[list[int]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, list[int]]]:
@@ -6696,7 +6610,9 @@ class NodeStateMotifs(object):
              Iterator[list[int]]: Iterator over values
         """
 
-class NodeStateHits(object):
+class NodeStateHits(object): 
+    """A computed state mapping each node to a `Tuple[float, float]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -6738,9 +6654,7 @@ class NodeStateHits(object):
              NodeStateHits: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Tuple[float, float]] = None
-    ) -> Optional[Tuple[float, float]]:
+    def get(self, node: NodeInput, default: Optional[Tuple[float, float]] = None) -> Optional[Tuple[float, float]]:
         """
         Get value for node
 
@@ -6776,13 +6690,12 @@ class NodeStateHits(object):
              Optional[Tuple[Node, Tuple[float, float]]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Tuple[float, float]]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Tuple[float, float]]:
+             Optional[Tuple[float, float]]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Tuple[float, float]]]:
@@ -6866,7 +6779,7 @@ class NodeStateHits(object):
              Iterator[Tuple[float, float]]: Iterator over values
         """
 
-class NodeStateHistory(object):
+class NodeStateHistory(object): 
     """A NodeState of History objects for each node."""
 
     def __eq__(self, value):
@@ -6941,9 +6854,7 @@ class NodeStateHistory(object):
             History: A history object containing all time entries.
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[History] = None
-    ) -> Optional[History]:
+    def get(self, node: NodeInput, default: Optional[History] = None) -> Optional[History]:
         """
         Get History object for the node.
 
@@ -7024,7 +6935,9 @@ class NodeStateHistory(object):
             Iterator[History]: Iterator over History objects.
         """
 
-class NodeStateHistoryTimestamp(object):
+class NodeStateHistoryTimestamp(object): 
+    """A computed state mapping each node to a `HistoryTimestamp` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7055,9 +6968,7 @@ class NodeStateHistoryTimestamp(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[HistoryTimestamp] = None
-    ) -> Optional[HistoryTimestamp]:
+    def get(self, node: NodeInput, default: Optional[HistoryTimestamp] = None) -> Optional[HistoryTimestamp]:
         """
         Get value for node
 
@@ -7112,7 +7023,9 @@ class NodeStateHistoryTimestamp(object):
              Iterator[HistoryTimestamp]: Iterator over values
         """
 
-class NodeStateHistoryDateTime(object):
+class NodeStateHistoryDateTime(object): 
+    """A computed state mapping each node to a `HistoryDateTime` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7143,9 +7056,7 @@ class NodeStateHistoryDateTime(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[HistoryDateTime] = None
-    ) -> Optional[HistoryDateTime]:
+    def get(self, node: NodeInput, default: Optional[HistoryDateTime] = None) -> Optional[HistoryDateTime]:
         """
         Get value for node
 
@@ -7200,7 +7111,9 @@ class NodeStateHistoryDateTime(object):
              Iterator[HistoryDateTime]: Iterator over values
         """
 
-class NodeStateHistoryEventId(object):
+class NodeStateHistoryEventId(object): 
+    """A computed state mapping each node to a `HistoryEventId` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7231,9 +7144,7 @@ class NodeStateHistoryEventId(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[HistoryEventId] = None
-    ) -> Optional[HistoryEventId]:
+    def get(self, node: NodeInput, default: Optional[HistoryEventId] = None) -> Optional[HistoryEventId]:
         """
         Get value for node
 
@@ -7288,7 +7199,9 @@ class NodeStateHistoryEventId(object):
              Iterator[HistoryEventId]: Iterator over values
         """
 
-class NodeStateIntervals(object):
+class NodeStateIntervals(object): 
+    """A computed state mapping each node to a `Intervals` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7319,9 +7232,7 @@ class NodeStateIntervals(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[Intervals] = None
-    ) -> Optional[Intervals]:
+    def get(self, node: NodeInput, default: Optional[Intervals] = None) -> Optional[Intervals]:
         """
         Get value for node
 
@@ -7416,7 +7327,9 @@ class NodeStateIntervals(object):
              Iterator[Intervals]: Iterator over values
         """
 
-class NodeStateSEIR(object):
+class NodeStateSEIR(object): 
+    """A computed state mapping each node to a `Infected` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7458,9 +7371,7 @@ class NodeStateSEIR(object):
              NodeStateSEIR: The k smallest values as a node state
         """
 
-    def get(
-        self, node: NodeInput, default: Optional[Infected] = None
-    ) -> Optional[Infected]:
+    def get(self, node: NodeInput, default: Optional[Infected] = None) -> Optional[Infected]:
         """
         Get value for node
 
@@ -7496,13 +7407,12 @@ class NodeStateSEIR(object):
              Optional[Tuple[Node, Infected]]: The Node and maximum value or `None` if empty
         """
 
-    def median(self) -> PropValue:
+    def median(self) -> Optional[Infected]:
         """
-        Return the median value
+        Return the median value (the upper of the two middle values for an even count)
 
         Returns:
-            PropValue:
-             Optional[Infected]:
+             Optional[Infected]: The median value or `None` if empty
         """
 
     def median_item(self) -> Optional[Tuple[Node, Infected]]:
@@ -7586,7 +7496,9 @@ class NodeStateSEIR(object):
              Iterator[Infected]: Iterator over values
         """
 
-class NodeLayout(object):
+class NodeLayout(object): 
+    """A computed state mapping each node to a `list[float]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7617,9 +7529,7 @@ class NodeLayout(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[list[float]] = None
-    ) -> Optional[list[float]]:
+    def get(self, node: NodeInput, default: Optional[list[float]] = None) -> Optional[list[float]]:
         """
         Get value for node
 
@@ -7674,7 +7584,9 @@ class NodeLayout(object):
              Iterator[list[float]]: Iterator over values
         """
 
-class NodeStateF64String(object):
+class NodeStateF64String(object): 
+    """A computed state mapping each node to a `Tuple[float, str]` value."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7705,9 +7617,7 @@ class NodeStateF64String(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def get(
-        self, node: NodeInput, default: Optional[Tuple[float, str]] = None
-    ) -> Optional[Tuple[float, str]]:
+    def get(self, node: NodeInput, default: Optional[Tuple[float, str]] = None) -> Optional[Tuple[float, str]]:
         """
         Get value for node
 
@@ -7762,7 +7672,9 @@ class NodeStateF64String(object):
              Iterator[Tuple[float, str]]: Iterator over values
         """
 
-class OutputNodeState(object):
+class OutputNodeState(object): 
+    """An arrow-backed node state mapping each node to a row of named columns, such as the result of an algorithm."""
+
     def __eq__(self, value):
         """Return self==value."""
 
@@ -7822,7 +7734,7 @@ class OutputNodeState(object):
         Group by value
 
         Arguments:
-            cols (list[str]): columns by which to group nodes
+            cols (list[str]): names of existing columns of this state by which to group nodes
 
         Returns:
             list[tuple[dict, Nodes]]: The grouped nodes
@@ -7836,13 +7748,7 @@ class OutputNodeState(object):
             Iterator[Tuple[Node, Dict]]: Iterator over items
         """
 
-    def merge(
-        self,
-        other: OutputNodeState,
-        index_merge_priority: str = "left",
-        default_column_merge_priority: str = "left",
-        column_merge_priority_map: Optional[dict] = None,
-    ) -> OutputNodeState:
+    def merge(self, other: OutputNodeState, index_merge_priority: str = "left", default_column_merge_priority: str = "left", column_merge_priority_map: Optional[dict] = None) -> OutputNodeState:
         """
         Merge with another OutputNodeState (produces new OutputNodeState)
 
@@ -7866,10 +7772,10 @@ class OutputNodeState(object):
 
     def sort_by(self, sort_params: Dict) -> OutputNodeState:
         """
-        Get value for node
+        Sort the nodes by one or more columns
 
         Arguments:
-            sort_params (Dict): Map of sort keys to sort option ('asc' or 'desc'). None defaults to 'asc'
+            sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "desc"}`. None defaults to 'asc'
 
         Returns:
             OutputNodeState: Sorted NodeState
@@ -7889,10 +7795,10 @@ class OutputNodeState(object):
 
     def top_k(self, sort_params: Dict, k: int) -> OutputNodeState:
         """
-        Get value for node
+        Sort the nodes by one or more columns and keep the first k
 
         Arguments:
-            sort_params (Dict): Map of sort keys to sort option ('asc' or 'desc'). None defaults to 'asc'
+            sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "desc"}`. None defaults to 'asc'
             k (int): Number of top entries to return.
 
         Returns:

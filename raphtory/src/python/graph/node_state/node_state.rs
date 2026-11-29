@@ -276,11 +276,10 @@ macro_rules! impl_node_state_ord_ops {
                 self.inner.max().map($to_owned)
             }
 
-            /// Return the median value
+            /// Return the median value (the upper of the two middle values for an even count)
             ///
             /// Returns:
-            ///     PropValue:
-            #[doc = concat!("     Optional[", $py_value, "]:")]
+            #[doc = concat!("     Optional[", $py_value, "]: The median value or `None` if empty")]
             fn median(&self) -> Option<<$inner_type as NodeStateOps<'_, 'static>>::OwnedValue> {
                 self.inner.median().map($to_owned)
             }
@@ -303,19 +302,18 @@ macro_rules! impl_node_state_num_ops {
     ($name:ident, $value:ty, $py_value:literal) => {
         #[pymethods]
         impl $name {
-            /// sum of values over all nodes
+            /// Sum of values over all nodes
             ///
             /// Returns:
-            ///     PropValue:
-            #[doc= concat!("        ", $py_value, ": the sum")]
+            #[doc = concat!("     ", $py_value, ": the sum, or 0 if empty")]
             fn sum(&self) -> $value {
                 self.inner.sum()
             }
 
-            /// mean of values over all nodes
+            /// Mean of values over all nodes
             ///
             /// Returns:
-            ///     float: mean value
+            ///     float: mean value, or NaN if empty
             fn mean(&self) -> f64 {
                 self.inner.mean()
             }
@@ -325,8 +323,8 @@ macro_rules! impl_node_state_num_ops {
 
 #[macro_export]
 macro_rules! impl_lazy_node_state {
-    ($name:ident<$op:ty>, $computed:literal, $py_value:literal) => {
-        /// A lazy view over node values
+    ($(#[$meta:meta])* $name:ident<$op:ty>, $computed:literal, $py_value:literal) => {
+        $(#[$meta])*
         #[pyclass(module = "raphtory.node_state", frozen)]
         pub struct $name {
             inner: LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter>,
@@ -342,18 +340,18 @@ macro_rules! impl_lazy_node_state {
 
         #[pymethods]
         impl $name {
-            /// Compute all values and return the result as a node view
+            /// Compute all values and return the result as a node state
             ///
             /// Returns:
-            #[doc = concat!("     ", $computed, ": the computed `NodeState`")]
+            #[doc = concat!("     ", $computed, ": the computed values")]
             fn compute(&self) -> NodeState<'static, <$op as NodeOp>::Output, DynamicGraph> {
                 self.inner.compute()
             }
 
-            /// Compute all values and return the result as a OutputTypedNodeState
+            /// Compute all values and return the result as an arrow-backed node state
             ///
             /// Returns:
-            #[doc = concat!("     ", $computed, ": the computed `OutputTypedNodeState`")]
+            ///     OutputNodeState: the computed values
             fn arrow_compute(&self) -> OutputTypedNodeState<'static, DynamicGraph> {
                 self.inner.arrow_compute().to_output_nodestate()
             }
@@ -412,6 +410,7 @@ macro_rules! impl_lazy_node_state {
 #[macro_export]
 macro_rules! impl_node_state {
     ($name:ident<$value:ty>, $computed:literal, $py_value:literal) => {
+        #[doc = concat!("A computed state mapping each node to a `", $py_value, "` value.")]
         #[pyclass(module = "raphtory.node_state", frozen)]
         pub struct $name {
             inner: NodeState<'static, $value, DynamicGraph>,
@@ -459,8 +458,8 @@ macro_rules! impl_node_state {
 
 #[macro_export]
 macro_rules! impl_lazy_node_state_ord {
-    ($name:ident<$value:ty>, $computed:literal, $py_value:literal) => {
-        impl_lazy_node_state!($name<$value>, $computed, $py_value);
+    ($(#[$meta:meta])* $name:ident<$value:ty>, $computed:literal, $py_value:literal) => {
+        impl_lazy_node_state!($(#[$meta])* $name<$value>, $computed, $py_value);
         impl_node_state_ord_ops!(
             $name,
             LazyNodeState<'static, $value, DynamicGraph, DynamicGraph, DynNodeFilter>, //<$value as NodeOp>::Output,
@@ -486,8 +485,8 @@ macro_rules! impl_node_state_ord {
 }
 
 macro_rules! impl_lazy_node_state_num {
-    ($name:ident<$value:ty>, $computed:literal, $py_value:literal) => {
-        impl_lazy_node_state_ord!($name<$value>, $computed, $py_value);
+    ($(#[$meta:meta])* $name:ident<$value:ty>, $computed:literal, $py_value:literal) => {
+        impl_lazy_node_state_ord!($(#[$meta])* $name<$value>, $computed, $py_value);
         impl_node_state_num_ops!($name, <$value as NodeOp>::Output, $py_value);
     };
 }
@@ -500,6 +499,7 @@ macro_rules! impl_node_state_num {
 }
 
 impl_lazy_node_state_num!(
+    /// A lazy view over the degree of each node.
     DegreeView<ops::Degree<DynamicGraph>>,
     "NodeStateUsize",
     "int"
@@ -508,7 +508,12 @@ impl_node_state_group_by_ops!(DegreeView, usize);
 impl_node_state_num!(NodeStateUsize<usize>, "NodeStateUsize", "int");
 impl_node_state_group_by_ops!(NodeStateUsize, usize);
 impl_node_state_num!(NodeStateU64<u64>, "NodeStateU64", "int");
-impl_lazy_node_state_ord!(IdView<ops::Id>, "NodeStateGID", "GID");
+impl_lazy_node_state_ord!(
+    /// A lazy view over the id of each node.
+    IdView<ops::Id>,
+    "NodeStateGID",
+    "GID"
+);
 impl_node_state_ord!(NodeStateGID<GID>, "NodeStateGID", "GID");
 
 impl_node_state_ord!(
@@ -531,7 +536,12 @@ impl_node_state_ord!(
 ); // usize gets converted to int in python
 impl_node_state_group_by_ops!(NodeStateOptionUsize, Option<usize>);
 
-impl_lazy_node_state_ord!(NameView<ops::Name>, "NodeStateString", "str");
+impl_lazy_node_state_ord!(
+    /// A lazy view over the name of each node.
+    NameView<ops::Name>,
+    "NodeStateString",
+    "str"
+);
 impl_node_state_group_by_ops!(NameView, String);
 impl_node_state_ord!(NodeStateString<String>, "NodeStateString", "str");
 impl_node_state_group_by_ops!(NodeStateString, String);
@@ -544,11 +554,13 @@ impl_node_state_ord!(
 impl_node_state_group_by_ops!(NodeStateOptionDateTime, Option<DateTime<Utc>>);
 
 impl_lazy_node_state_num!(
+    /// A lazy view over the number of edge events of each node.
     EdgeHistoryCountView<ops::EdgeHistoryCount<DynamicGraph>>,
-    "EdgeHistoryCountView",
+    "NodeStateUsize",
     "int"
 );
 impl_lazy_node_state_ord!(
+    /// A lazy view over the node type of each node.
     NodeTypeView<ops::Type>,
     "NodeStateOptionStr",
     "Optional[str]"
@@ -618,6 +630,6 @@ impl_node_state!(
 );
 impl_node_state!(
     NodeStateF64F64StringI64<(f64, f64, String, i64)>,
-    "NodeStateF64StringI64",
-    "Tuple[float, str, int]"
+    "NodeStateF64F64StringI64",
+    "Tuple[float, float, str, int]"
 );
