@@ -21,10 +21,6 @@ pub enum GraphType {
 }
 
 impl GraphType {
-    pub fn is_event_graph(&self) -> bool {
-        matches!(self, GraphType::EventGraph)
-    }
-
     pub fn is_persistent_graph(&self) -> bool {
         matches!(self, GraphType::PersistentGraph)
     }

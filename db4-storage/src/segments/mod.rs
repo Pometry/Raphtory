@@ -75,10 +75,6 @@ impl PageIndex {
             .enumerate()
             .filter_map(|(i, p)| p.is_filled().then_some(LocalPOS::from(i)))
     }
-
-    fn par_iter(&self) -> impl IndexedParallelIterator<Item = Option<usize>> {
-        self.0.par_iter().map(|i| i.index())
-    }
 }
 
 #[derive(Default)]
@@ -131,9 +127,6 @@ impl<T: Send + Sync> SparseVec<T> {
     /// Note that this returns items in insertion order!
     fn par_iter_filled(&self) -> impl IndexedParallelIterator<Item = (LocalPOS, &T)> {
         self.data.par_iter().map(|(i, x)| (*i, x))
-    }
-    fn par_iter_all(&self) -> impl IndexedParallelIterator<Item = Option<&T>> {
-        self.index.par_iter().map(|i| i.map(|i| &self.data[i].1))
     }
 }
 
@@ -238,10 +231,6 @@ impl<T: HasRow> SegmentContainer<T> {
 
     pub fn max_rows(&self) -> usize {
         self.data.max_local_pos().map(|pos| pos.0 + 1).unwrap_or(0) as usize
-    }
-
-    pub fn is_full(&self) -> bool {
-        self.data.num_filled() == self.max_page_len() as usize
     }
 
     pub fn t_len(&self) -> usize {
@@ -353,17 +342,6 @@ impl<T: HasRow> SegmentContainer<T> {
                     v.map(|v| (v, self.properties().get_entry(v.row()))),
                 )
             })
-    }
-
-    pub fn all_entries_par(
-        &self,
-    ) -> impl ParallelIterator<Item = (LocalPOS, Option<(&T, PropEntry<'_>)>)> + '_ {
-        self.data.par_iter_all().enumerate().map(|(i, v)| {
-            (
-                LocalPOS::from(i),
-                v.map(|entry| (entry, self.properties().get_entry(entry.row()))),
-            )
-        })
     }
 
     pub fn earliest(&self) -> Option<EventTime> {

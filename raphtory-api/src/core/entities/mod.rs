@@ -46,16 +46,6 @@ impl VID {
     }
 
     #[inline]
-    /// either return `self` if it is initialised, otherwise run the `init` closure
-    pub fn or_init(self, init: impl FnOnce() -> VID) -> Self {
-        if self.is_initialised() {
-            self
-        } else {
-            init()
-        }
-    }
-
-    #[inline]
     /// either return `Some(self)` if it is initialised, otherwise, run the `init` closure
     pub fn or_maybe_init(self, init: impl FnOnce() -> Option<VID>) -> Option<Self> {
         if self.is_initialised() {
@@ -651,10 +641,6 @@ impl LayerIds {
 
     pub fn is_none(&self) -> bool {
         matches!(self, LayerIds::None)
-    }
-
-    pub fn is_single(&self) -> bool {
-        matches!(self, LayerIds::One(_))
     }
 
     pub fn is_all(&self) -> bool {

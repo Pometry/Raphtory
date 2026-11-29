@@ -5,7 +5,6 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, TimeUnit};
 use chrono::DateTime;
-use itertools::Itertools;
 use serde::{ser::SerializeMap, Serialize};
 
 use crate::core::entities::properties::prop::{Prop, PropArray, PropRef};
@@ -214,14 +213,6 @@ impl<'a> ArrowRow<'a> {
             .columns()
             .iter()
             .any(|col| !col.data_type().is_null() && col.is_valid(self.index))
-    }
-
-    pub fn first_valid(&self) -> Option<usize> {
-        self.array
-            .columns()
-            .iter()
-            .find_position(|col| !col.data_type().is_null() && col.is_valid(self.index))
-            .map(|(pos, _)| pos)
     }
 }
 

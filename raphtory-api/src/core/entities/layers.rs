@@ -212,16 +212,6 @@ impl Multiple {
     }
 
     #[inline]
-    pub fn get_id_by_index(&self, index: usize) -> Option<LayerId> {
-        self.0.get(index).copied()
-    }
-
-    #[inline]
-    pub fn get_index_by_id(&self, id: LayerId) -> Option<usize> {
-        self.0.binary_search(&id).ok()
-    }
-
-    #[inline]
     pub fn par_iter(&self) -> impl rayon::iter::ParallelIterator<Item = LayerId> {
         let bit_vec = self.0.clone();
         (0..bit_vec.len()).into_par_iter().map(move |i| bit_vec[i])

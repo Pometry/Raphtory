@@ -70,17 +70,6 @@ impl<Index> MaybeNew<Index> {
     }
 
     #[inline]
-    pub fn try_map<R, E>(
-        self,
-        map_fn: impl FnOnce(Index) -> Result<R, E>,
-    ) -> Result<MaybeNew<R>, E> {
-        match self {
-            MaybeNew::New(inner) => Ok(MaybeNew::New(map_fn(inner)?)),
-            MaybeNew::Existing(inner) => Ok(MaybeNew::Existing(map_fn(inner)?)),
-        }
-    }
-
-    #[inline]
     pub fn as_ref(&self) -> MaybeNew<&Index> {
         match self {
             MaybeNew::New(inner) => MaybeNew::New(inner),
@@ -93,14 +82,6 @@ impl<Index> MaybeNew<Index> {
         match self {
             MaybeNew::New(inner) => MaybeNew::New(inner),
             MaybeNew::Existing(inner) => MaybeNew::Existing(inner),
-        }
-    }
-
-    #[inline]
-    pub fn if_new<R>(self, map_fn: impl FnOnce(Index) -> R) -> Option<R> {
-        match self {
-            MaybeNew::New(inner) => Some(map_fn(inner)),
-            MaybeNew::Existing(_) => None,
         }
     }
 

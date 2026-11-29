@@ -77,10 +77,6 @@ impl MemGraphPropSegment {
         &self.layers
     }
 
-    pub fn layers_mut(&mut self) -> &mut Vec<SegmentContainer<UnitEntry>> {
-        &mut self.layers
-    }
-
     pub fn is_empty(&self) -> bool {
         self.layers.iter().all(|layer| layer.est_size() == 0)
     }

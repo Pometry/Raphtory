@@ -2,15 +2,14 @@ use crate::{
     core::{
         entities::{
             properties::prop::{
-                check_for_unification, unify_types, Prop, PropError, PropType, PropTypeError,
+                check_for_unification, unify_types, PropError, PropType, PropTypeError,
             },
             LayerId, LayerIds,
         },
         storage::{
             arc_str::ArcStr,
             dict_mapper::{
-                DictMapper, LockedDictMapper, MaybeNew, PublicKeys, StagedDictMapper,
-                WriteLockedDictMapper,
+                DictMapper, LockedDictMapper, MaybeNew, StagedDictMapper, WriteLockedDictMapper,
             },
         },
     },
@@ -28,9 +27,6 @@ use std::{
         Arc,
     },
 };
-
-/// A property as `(name, id, value)`, tagged with whether its id was newly created.
-pub type PropWithStatus<PN> = MaybeNew<(PN, usize, Prop)>;
 
 // Internal const props for node id and type.
 pub const NODE_ID_PROP_KEY: &str = "_raphtory_node_id";
@@ -183,11 +179,6 @@ impl Meta {
     }
 
     #[inline]
-    pub fn get_default_node_type_id(&self) -> usize {
-        DEFAULT_NODE_TYPE_ID
-    }
-
-    #[inline]
     pub fn get_or_create_node_type_id(&self, node_type: &str) -> MaybeNew<usize> {
         self.node_type_mapper.get_or_create_id(node_type)
     }
@@ -231,14 +222,6 @@ impl Meta {
                 }
             })
             .collect()
-    }
-
-    pub fn get_all_property_names(&self, is_static: bool) -> PublicKeys<ArcStr> {
-        if is_static {
-            self.metadata_mapper.keys()
-        } else {
-            self.temporal_prop_mapper.keys()
-        }
     }
 
     pub fn get_prop_name(&self, prop_id: usize, is_static: bool) -> ArcStr {
@@ -341,22 +324,6 @@ impl PropMapper {
             layer_id,
             prop_id,
         )
-    }
-
-    /// Which prop ids are present in at least one layer, indexed by prop id.
-    ///
-    /// `false` is authoritative in the same way [`Self::layer_has`] is: the property has no values anywhere.
-    /// These "ghost" entries can exist on materialized graphs where the PropMapper was `deep_clone`d
-    pub fn props_in_any_layer(&self) -> Vec<bool> {
-        let presence = self.layer_prop_presence.read_recursive();
-        let width = presence.iter().map(|row| row.len()).max().unwrap_or(0);
-        let mut any = vec![false; width];
-        for row in presence.iter() {
-            for (prop_id, present) in row.iter().enumerate() {
-                any[prop_id] |= present;
-            }
-        }
-        any
     }
 
     /// Mark `prop_ids` as present in `layer_id`.
