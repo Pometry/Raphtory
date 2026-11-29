@@ -34,11 +34,7 @@ import networkx as nx  # type: ignore
 import pyvis  # type: ignore
 from raphtory.iterables import *
 
-__all__ = [
-    "lotr_graph",
-    "lotr_graph_with_props",
-    "karate_club_graph",
-]
+__all__ = ["lotr_graph", "lotr_graph_with_props", "karate_club_graph"]
 
 def lotr_graph() -> Graph:
     """
