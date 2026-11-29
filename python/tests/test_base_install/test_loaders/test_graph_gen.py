@@ -4,4 +4,3 @@ def test_karate_club():
     g = karate_club_graph()
     assert g.count_nodes() == 34
     assert g.count_edges() == 155
-
