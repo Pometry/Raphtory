@@ -35,7 +35,13 @@ def test_lorenz_runs_from_the_origin_to_one(observations, y):
 
 @pytest.mark.parametrize(
     "num, text",
-    [(0, "0.0"), (999, "999.0"), (24134, "24.1K"), (-1500, "-1.5K"), (3_200_000, "3.2M")],
+    [
+        (0, "0.0"),
+        (999, "999.0"),
+        (24134, "24.1K"),
+        (-1500, "-1.5K"),
+        (3_200_000, "3.2M"),
+    ],
 )
 def test_human_format(num, text):
     assert plottingutils.human_format(num) == text
@@ -43,7 +49,16 @@ def test_human_format(num, text):
 
 @pytest.mark.parametrize(
     "number, text",
-    [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (13, "13th"), (21, "21st"), (112, "112th")],
+    [
+        (1, "1st"),
+        (2, "2nd"),
+        (3, "3rd"),
+        (4, "4th"),
+        (11, "11th"),
+        (13, "13th"),
+        (21, "21st"),
+        (112, "112th"),
+    ],
 )
 def test_ordinal_number(number, text):
     assert plottingutils.ordinal_number(number) == text
@@ -76,7 +91,9 @@ def test_global_motif_heatplot_matches_expected_layout():
     try:
         assert ax.collections[0].get_array().reshape(6, 6).tolist() == expected
         labels = [t.get_text() for t in ax.texts]
-        assert labels == [plottingutils.human_format(v) for row in expected for v in row]
+        assert labels == [
+            plottingutils.human_format(v) for row in expected for v in row
+        ]
         assert labels[:3] == ["8.0K", "9.0K", "32.0K"] and labels[-1] == "0.0"
         assert labels[24] == "55.0K"
         icons = [a for a in ax.artists if isinstance(a, AnnotationBbox)]
