@@ -27,7 +27,4 @@ name = "lotr"
 name = "hulongbay"
 
 [[bin]]
-name = "crypto"
-
-[[bin]]
 name = "pokec"
