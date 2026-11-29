@@ -155,7 +155,7 @@ def to_motif_matrix(motifs, data_type=int):
 
 def human_format(num):
     """
-    Converts a number over 1000 to a string with 1 d.p and the corresponding letter. e.g. with input 24134, 24.1k as a string would be returned. This is used in the motif plots to make annotated heatmap cells more concise.
+    Converts a number over 1000 to a string with 1 d.p and the corresponding letter. e.g. with input 24134, 24.1K as a string would be returned. This is used in the motif plots to make annotated heatmap cells more concise.
 
     Args:
         num(int): number to be abbreviated
