@@ -42,6 +42,8 @@ use poem::{
 use raphtory::db::api::storage::storage::Args;
 use serde_json::json;
 use std::{
+    any::{Any, TypeId},
+    collections::HashMap,
     error::Error,
     fs::{create_dir_all, File, TryLockError},
     future::Future,
@@ -51,7 +53,7 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
     task::{Context, Poll},
     time::Duration,
@@ -151,6 +153,7 @@ pub struct GraphServer {
     data: Data,
     config: AppConfig,
     schema_data: Vec<SchemaDataInjector>,
+    schema_data_by_type: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     key_resolver: Option<Arc<dyn KeyResolver>>,
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
 }
@@ -181,6 +184,7 @@ impl GraphServer {
             data,
             config,
             schema_data: Vec::new(),
+            schema_data_by_type: HashMap::new(),
             key_resolver: None,
             schema_plugins: Vec::new(),
         };
@@ -246,17 +250,19 @@ impl GraphServer {
     }
 
     /// Inject arbitrary typed data into the GQL schema (accessible via `ctx.data::<T>()`).
-    pub fn with_schema_data<T: std::any::Any + Send + Sync + 'static>(mut self, data: T) -> Self {
-        let data = Arc::new(Mutex::new(Some(data)));
-        self.schema_data.push(Arc::new(move |sb| {
-            let data = data
-                .lock()
-                .unwrap()
-                .take()
-                .expect("schema data injector called more than once");
-            sb.data(data)
-        }));
+    pub fn with_schema_data<T: Any + Send + Sync + Clone>(mut self, data: T) -> Self {
+        self.schema_data_by_type
+            .insert(TypeId::of::<T>(), Box::new(data.clone()));
+        self.schema_data
+            .push(Arc::new(move |sb| sb.data(data.clone())));
         self
+    }
+
+    /// Returns the data of type `T` injected with `with_schema_data`.
+    pub fn schema_data<T: Any>(&self) -> Option<&T> {
+        self.schema_data_by_type
+            .get(&TypeId::of::<T>())?
+            .downcast_ref()
     }
 
     /// Inject resolver plugins into hte GQL schema
@@ -494,7 +500,8 @@ impl GraphServer {
                     config.public_dir.clone(),
                     config.schema.disable_ui,
                     graphql.clone(),
-                ),
+                )
+                .with_base_path(config.base_path.clone()),
             )
             .at("/health", get(health))
             .at("/version", get(version))
@@ -695,6 +702,133 @@ mod server_tests {
         running.stop().await
     }
 
+    /// A reverse proxy that serves the server on `upstream_port` under `prefix` and nothing else.
+    /// It strips the prefix before it forwards a request, as such proxies commonly do.
+    async fn start_prefix_proxy(
+        prefix: &'static str,
+        upstream_port: u16,
+    ) -> (u16, tokio::task::JoinHandle<()>) {
+        use poem::{
+            endpoint::make,
+            http::StatusCode,
+            listener::{Acceptor, Listener, TcpListener},
+            Request, Response, Route, Server,
+        };
+
+        let forward = make(move |mut req: Request| async move {
+            let path = req.uri().path_and_query().map_or("/", |path| path.as_str());
+            let url = format!("http://localhost:{upstream_port}{path}");
+            let method = reqwest::Method::from_bytes(req.method().as_str().as_bytes()).unwrap();
+            let body = req.take_body().into_bytes().await.unwrap();
+            let upstream = reqwest::Client::new()
+                .request(method, url)
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap();
+            let content_type = upstream.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .to_owned();
+            Response::builder()
+                .status(status)
+                .content_type(content_type)
+                .body(upstream.bytes().await.unwrap())
+        });
+
+        let acceptor = TcpListener::bind("127.0.0.1:0")
+            .into_acceptor()
+            .await
+            .unwrap();
+        let port = acceptor.local_addr()[0].as_socket_addr().unwrap().port();
+        // `nest` strips the prefix; any path outside it is a 404
+        let app = Route::new().nest(prefix, forward);
+        let proxy = tokio::spawn(async move {
+            Server::new_with_acceptor(acceptor).run(app).await.unwrap();
+        });
+        (port, proxy)
+    }
+
+    #[tokio::test]
+    async fn test_graph_is_reachable_behind_a_path_prefix_proxy() {
+        use raphtory::prelude::*;
+
+        // Long, and with segments named like the UI's own routes (`graph`, `search`).
+        const PREFIX: &str = "/proxy/org-1234567890/graph/search/app_01-ab/8080";
+
+        let work_dir = tempdir().unwrap();
+        let graph = Graph::new();
+        graph.add_edge(1, "a", "b", NO_PROPS, None).unwrap();
+        std::fs::create_dir(work_dir.path().join("folder")).unwrap();
+        graph
+            .encode(work_dir.path().join("folder").join("graph"))
+            .unwrap();
+
+        let app_config = AppConfigBuilder::new()
+            .with_base_path(Some(PREFIX.to_owned()))
+            .build();
+        let server = GraphServer::new(
+            work_dir.path().to_path_buf(),
+            Some(app_config),
+            Args::default(),
+        )
+        .await
+        .unwrap();
+        let running = server.start_with_port(0).await.unwrap();
+        let (proxy_port, proxy) = start_prefix_proxy(PREFIX, running.port()).await;
+        let site = format!("http://localhost:{proxy_port}");
+        let client = reqwest::Client::new();
+
+        // Every page the UI can be loaded at tells it the prefix it is served under.
+        let tag = format!(r#"<meta name="raphtory-base-path" content="{PREFIX}" />"#);
+        for page in [
+            "/",
+            "/search",
+            "/graph/folder/graph",
+            "/saved-graphs/folder",
+        ] {
+            let resp = reqwest::get(format!("{site}{PREFIX}{page}")).await.unwrap();
+            assert_eq!(resp.status(), 200, "GET {page}");
+            let html = resp.text().await.unwrap();
+            assert_eq!(html.matches(&tag).count(), 1, "GET {page}");
+        }
+
+        // The graph comes back from the address the UI builds out of that prefix.
+        let query = r#"{"query":"{ graph(path: \"folder/graph\") { nodes { list { name } } } }"}"#;
+        let resp = client
+            .post(format!("{site}{PREFIX}/graphql"))
+            .header("content-type", "application/json")
+            .body(query)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        let data: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(
+            data["data"]["graph"]["nodes"]["list"],
+            serde_json::json!([{ "name": "a" }, { "name": "b" }]),
+            "{data}"
+        );
+
+        // Outside the prefix there is no server: the address the UI used before this setting.
+        let get = reqwest::get(format!("{site}/graph/folder/graph"))
+            .await
+            .unwrap();
+        assert_eq!(get.status(), 404);
+        let post = client
+            .post(format!("{site}/graphql"))
+            .body(query)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(post.status(), 404);
+
+        proxy.abort();
+        running.stop().await
+    }
+
     // It reads /health, which fails while another test jams the process-global pools.
     #[allow(clippy::await_holding_lock)]
     #[tokio::test]
@@ -737,6 +871,18 @@ mod server_tests {
         assert_eq!(api.status(), 200);
 
         running.stop().await
+    }
+
+    #[tokio::test]
+    async fn test_schema_data_is_returned_by_type() {
+        let work_dir = tempdir().unwrap();
+        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
+            .await
+            .unwrap()
+            .with_schema_data(7usize);
+
+        assert_eq!(server.schema_data::<usize>(), Some(&7));
+        assert_eq!(server.schema_data::<String>(), None);
     }
 
     #[tokio::test]
