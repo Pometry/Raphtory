@@ -22,13 +22,20 @@ jobs:
 
       - name: Scan published images
         run: |
+          # one row per image, taken from the "Target" line of the quickview; full output stays in the log
+          printf '%-16s %5s %5s %5s %5s\n' image crit high med low > report.txt
           for tag in latest latest-python nightly nightly-python; do
-            docker scout quickview "pometry/raphtory:$tag" | sed "/^What's next/,\$d"
-          done | tee report.txt
+            docker scout quickview "pometry/raphtory:$tag" | tee /dev/stderr |
+              awk -F'│' -v tag="$tag" '
+                /^ *Target/ { gsub(/[A-Z?]/, "", $3); split($3, n, " "); row = sprintf("%-16s %5s %5s %5s %5s", tag, n[1], n[2], n[3], n[4]) }
+                END { print (row ? row : tag "  scan failed") }' >> report.txt
+          done
+          cat report.txt
 
       - name: Post to Slack
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          jq -Rs '{text: ("*Docker Scout daily report*\n```" + . + "```")}' report.txt |
+          jq -Rs --arg url "$RUN_URL" '{text: ("*Docker Scout daily report* (pometry/raphtory)\n```" + . + "```\n<" + $url + "|Full report>")}' report.txt |
             curl -fsS -H 'content-type: application/json' -d @- "$SLACK_WEBHOOK_URL"
