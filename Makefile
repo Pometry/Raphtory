@@ -54,7 +54,7 @@ rust-build-docs:
 	cargo doc --no-deps -p raphtory -q
 
 run-graphql:
-	cargo run --release -p raphtory-graphql
+	cargo run --release -p raphtory-server -- server
 
 # Testing
 
