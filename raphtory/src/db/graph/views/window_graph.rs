@@ -83,7 +83,7 @@ use raphtory_storage::{
         nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
     },
 };
-use roaring::RoaringBitmap;
+use roaring::{RoaringBitmap, RoaringTreemap};
 use std::{
     fmt::{Debug, Formatter},
     iter,
@@ -107,19 +107,20 @@ pub struct WindowedGraph<G> {
 /// Exact nodes and edges of a window over some layers of an otherwise unfiltered graph.
 #[derive(Debug)]
 pub struct WindowMasks {
+    /// Per segment, for checking one id at a time.
     nodes: SegmentBitmaps,
     edges: SegmentBitmaps,
-    // shortcut: 8 bytes per listed node, give `Index` a bitmap variant for billions of nodes
-    node_list: OnceLock<Index<VID>>,
+    /// `nodes` as one bitmap, for listing; built by the first listing and shared by it.
+    node_list: OnceLock<Arc<RoaringTreemap>>,
 }
 
 impl WindowMasks {
     pub(crate) fn node_list(&self) -> NodeList {
-        let elems = self
+        let keys = self
             .node_list
-            .get_or_init(|| Index::from_sorted(self.nodes.iter().map(VID).collect(), true));
+            .get_or_init(|| Arc::new(self.nodes.to_treemap()));
         NodeList::List {
-            elems: elems.clone(),
+            elems: Index::from_bitmap(keys.clone(), true),
         }
     }
 
