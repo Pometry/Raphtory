@@ -449,6 +449,21 @@ def test_degree_filter_with_invalid_expressions():
             graph.filter(make_filter()).nodes.id
 
 
+def test_a_presence_test_on_an_id_or_a_name_is_refused():
+    graph = degree_graph_with_add_node_and_add_edge(Graph())
+    refused = [
+        lambda: filter.Node.id().is_none(),
+        lambda: filter.Node.name().is_some(),
+        lambda: filter.Edge.src().name().is_none(),
+        lambda: filter.Edge.dst().id().is_some(),
+    ]
+    for make_filter in refused:
+        with pytest.raises(Exception, match="always has a value"):
+            graph.filter(make_filter())
+    graph.filter(filter.Node.node_type().is_none())
+    graph.filter(filter.Edge.src().node_type().is_none())
+
+
 @pytest.mark.parametrize("value_a", ["a", "foo"])
 def test_degree_filter_with_invalid_string_values(value_a):
     graph = degree_graph_with_add_node_and_add_edge(Graph())
