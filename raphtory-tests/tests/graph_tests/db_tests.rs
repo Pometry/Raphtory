@@ -28,7 +28,7 @@ use raphtory::{
     prelude::*,
 };
 use raphtory_api::core::{
-    entities::{properties::prop::prop_hashable::HashableProp, LayerId, GID, VID},
+    entities::{properties::prop::prop_hashable::HashableProp, LayerId, LayerIds, GID, VID},
     storage::{
         arc_str::{ArcStr, OptionAsStr},
         timeindex::{AsTime, EventTime},
@@ -52,6 +52,7 @@ use std::{
     ops::{Deref, Range},
     sync::Arc,
 };
+use storage::api::nodes::NodeRefOps;
 use tempfile::TempDir;
 use tracing::{error, info};
 

@@ -24,6 +24,7 @@ use raphtory_core::{
     storage::timeindex::AsTime,
 };
 use std::ops::DerefMut;
+use raphtory_api::core::storage::timeindex::EventTime;
 
 #[derive(Debug)]
 pub struct NodeWriter<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> {
@@ -165,6 +166,16 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         self.graph_stats.update_time(t.t());
 
         let (is_new_node, add) = self.writer.add_props(t, pos, layer_id, props);
+        self.writer.increment_est_size(add);
+
+        if is_new_node && !self.segment.has_node(pos, layer_id) {
+            self.graph_stats.increment(layer_id);
+        }
+    }
+
+    pub fn delete(&mut self, t: EventTime, pos: LocalPOS, layer_id: LayerId) {
+        self.graph_stats.update_time(t.t());
+        let (is_new_node, add) = self.writer.delete(t, pos, layer_id);
         self.writer.increment_est_size(add);
 
         if is_new_node && !self.segment.has_node(pos, layer_id) {
