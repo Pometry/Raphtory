@@ -2,7 +2,7 @@ use raphtory::{
     db::{
         api::view::{
             filter_ops::{Filter, Select},
-            StaticGraphViewOps,
+            DynamicGraph, IntoDynamic, StaticGraphViewOps,
         },
         graph::{
             edges::{EdgeItem, Edges},
@@ -11,9 +11,10 @@ use raphtory::{
                 filter::model::{
                     edge_filter::EdgeFilter,
                     exploded_edge_filter::ExplodedEdgeFilter,
+                    expr::{EdgeLeaf, Expr, NodeLeaf},
                     graph_filter::GraphFilter,
                     node_filter::{NodeFilter, NodeFilterFactory},
-                    EdgeViewFilterOps, PropertyExprFactory, ViewWrapOps,
+                    ComposableFilter, EdgeViewFilterOps, PropertyExprFactory, ViewWrapOps,
                 },
             },
         },
@@ -179,26 +180,60 @@ fn a_view_on_a_collection_is_its_exists_test() {
     assert_eq!(exploded(&exists), exploded(&view));
 }
 
-/// `exists()` asks about the views written before it, so with no view it is
-/// refused as an empty view is: on nodes, edges and exploded edges.
+/// `exists()` asks about the views written before it; with none, it asks
+/// about the graph the filter is applied to, so on a collection of that graph
+/// it keeps every item and its negation keeps none: on nodes, edges and
+/// exploded edges.
 #[test]
-fn exists_without_a_view_is_refused() {
+fn exists_without_a_view_is_existence_in_the_graph_it_is_applied_to() {
     let g = graph();
-    let errors = [
-        g.nodes().select(NodeFilter.exists()).err(),
-        g.edges().select(EdgeFilter.exists()).err(),
-        g.edges()
-            .explode()
-            .select(ExplodedEdgeFilter.exists())
-            .err(),
-    ];
-    for (entity, error) in ["node", "edge", "exploded edge"].into_iter().zip(errors) {
-        let error = error.map(|e| e.to_string());
-        assert!(
-            error.as_deref().is_some_and(|e| e.contains("view")),
-            "{entity}: {error:?}"
-        );
-    }
+    let windowed = g.window(0, 5);
+    let mut names: Vec<String> = windowed
+        .nodes()
+        .select(NodeFilter.exists())
+        .unwrap()
+        .name()
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a", "b", "c"]);
+    assert_eq!(
+        windowed
+            .nodes()
+            .select(NodeFilter.exists().not())
+            .unwrap()
+            .len(),
+        0
+    );
+    let edges = windowed.edges();
+    let exists = windowed.edges().select(EdgeFilter.exists()).unwrap();
+    assert_eq!(exploded(&exists), exploded(&edges));
+    let exists = windowed
+        .edges()
+        .explode()
+        .select(ExplodedEdgeFilter.exists())
+        .unwrap();
+    assert_eq!(exploded(&exists), exploded(&edges));
+    assert_eq!(
+        windowed
+            .edges()
+            .select(EdgeFilter.exists().not())
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+/// A window on a node collection keeps every node, so `exists()` with no
+/// view is what drops the nodes with nothing in the window: a→b @7 is the only
+/// event in [5, 10), so c goes.
+#[test]
+fn exists_without_a_view_on_a_windowed_node_collection_is_existence_in_the_window() {
+    let g = graph();
+    let nodes = g.nodes().window(5, 10);
+    assert_eq!(nodes.len(), 3);
+    let mut names: Vec<String> = nodes.select(NodeFilter.exists()).unwrap().name().collect();
+    names.sort();
+    assert_eq!(names, ["a", "b"]);
 }
 
 fn check_scoped_exploded_activity<G: StaticGraphViewOps + AdditionOps>(g: G) {
@@ -306,4 +341,80 @@ fn exploded_is_valid_in_a_window_is_judged_per_exploded_edge() {
     assert_eq!(exploded(&filtered.edges()), ab7);
     let selected = g.edges().explode().select(filter).unwrap();
     assert_eq!(exploded(&selected), ab7);
+}
+
+/// Every node term reads the same on an edge's endpoint as on the node: an
+/// edge passes `src().term` when its source passes `term`, and `dst()` when
+/// its destination does, inside the same views, on both graph kinds.
+#[test]
+fn an_endpoint_takes_every_node_term() {
+    let cases: Vec<(&str, Expr<NodeLeaf>, Expr<EdgeLeaf>, Expr<EdgeLeaf>)> = vec![
+        (
+            "degree",
+            NodeFilter.degree().gt(1usize),
+            EdgeFilter::src().degree().gt(1usize),
+            EdgeFilter::dst().degree().gt(1usize),
+        ),
+        (
+            "in_degree",
+            NodeFilter.in_degree().ge(1usize),
+            EdgeFilter::src().in_degree().ge(1usize),
+            EdgeFilter::dst().in_degree().ge(1usize),
+        ),
+        (
+            "out_degree",
+            NodeFilter.out_degree().ge(1usize),
+            EdgeFilter::src().out_degree().ge(1usize),
+            EdgeFilter::dst().out_degree().ge(1usize),
+        ),
+        (
+            "is_active",
+            NodeFilter.window(5, 10).is_active(),
+            EdgeFilter.window(5, 10).src().is_active(),
+            EdgeFilter.window(5, 10).dst().is_active(),
+        ),
+        (
+            "exists",
+            NodeFilter.window(0, 2).exists(),
+            EdgeFilter.window(0, 2).src().exists(),
+            EdgeFilter.window(0, 2).dst().exists(),
+        ),
+    ];
+    for (kind, g) in [
+        ("event", graph().into_dynamic()),
+        ("persistent", graph().persistent_graph().into_dynamic()),
+    ] {
+        for (term, node, src, dst) in &cases {
+            let passing: Vec<String> = g.nodes().select(node.clone()).unwrap().name().collect();
+            let ends = |selected: Edges<'_, DynamicGraph>| -> Vec<(String, String)> {
+                let mut ends: Vec<_> = selected
+                    .iter()
+                    .map(|e| (e.src().name(), e.dst().name()))
+                    .collect();
+                ends.sort();
+                ends
+            };
+            let every = ends(g.edges());
+            let by_src: Vec<_> = every
+                .iter()
+                .filter(|(s, _)| passing.contains(s))
+                .cloned()
+                .collect();
+            let by_dst: Vec<_> = every
+                .iter()
+                .filter(|(_, d)| passing.contains(d))
+                .cloned()
+                .collect();
+            assert_eq!(
+                ends(g.edges().select(src.clone()).unwrap()),
+                by_src,
+                "{kind} src {term}"
+            );
+            assert_eq!(
+                ends(g.edges().select(dst.clone()).unwrap()),
+                by_dst,
+                "{kind} dst {term}"
+            );
+        }
+    }
 }

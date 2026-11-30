@@ -2202,7 +2202,7 @@ mod test_node_filter {
     fn test_filter_nodes_for_node_type_ne() {
         let filter = NodeFilter.node_type().ne("fire_nation");
         // node 4 has no node_type; None cannot satisfy a value comparison.
-        let expected_results = vec!["2", "4"];
+        let expected_results = vec!["2"];
         assert_filter_nodes_results(
             init_nodes_graph,
             IdentityGraphTransformer,
@@ -2241,7 +2241,7 @@ mod test_node_filter {
     fn test_filter_nodes_for_node_type_not_in() {
         let filter = NodeFilter.node_type().is_not_in(vec!["fire_nation"]);
         // node 4 has no node_type; None cannot satisfy a value comparison.
-        let expected_results = vec!["2", "4"];
+        let expected_results = vec!["2"];
         assert_filter_nodes_results(
             init_nodes_graph,
             IdentityGraphTransformer,
@@ -2314,7 +2314,7 @@ mod test_node_filter {
     fn test_filter_nodes_for_node_type_contains_not() {
         let filter = NodeFilter.node_type().not_contains("fire");
         // node 4 has no node_type; None cannot satisfy a value comparison.
-        let expected_results = vec!["2", "4"];
+        let expected_results = vec!["2"];
         assert_filter_nodes_results(
             init_nodes_graph,
             IdentityGraphTransformer,
@@ -2360,7 +2360,8 @@ mod test_node_filter {
     #[test]
     fn test_filter_nodes_for_not_node_type() {
         let filter = NodeFilter.node_type().is_not_in(vec!["fire_nation"]).not();
-        let expected_results = vec!["1", "3"];
+        // node 4 has no node_type, so `is_not_in` does not match it and its negation does.
+        let expected_results = vec!["1", "3", "4"];
         assert_filter_nodes_results(
             init_nodes_graph,
             IdentityGraphTransformer,
@@ -8179,8 +8180,8 @@ mod test_edge_filter {
         init_edges_graph_with_str_ids_del, init_nodes_graph, IdentityGraphTransformer,
     };
     use raphtory::db::graph::views::filter::model::{
-        edge_filter::EdgeFilter, ComposableFilter, EdgeViewFilterOps, EntityAggOps,
-        EntityExprFilterOps, ViewWrapOps,
+        edge_filter::EdgeFilter, node_filter::NodeFilterFactory, ComposableFilter,
+        EdgeViewFilterOps, EntityAggOps, EntityExprFilterOps, ViewWrapOps,
     };
     use raphtory_tests::assertions::{
         assert_filter_edges_results, assert_select_edges_results, TestGraphVariants, TestVariants,
@@ -10484,7 +10485,8 @@ mod test_edge_property_filter {
 mod composite_edge_filter_tests {
     use raphtory::{
         db::graph::views::filter::model::{
-            edge_filter::EdgeFilter, ComposableFilter, PropertyExprFactory,
+            edge_filter::EdgeFilter, node_filter::NodeFilterFactory, ComposableFilter,
+            PropertyExprFactory,
         },
         prelude::EntityExprFilterOps,
     };

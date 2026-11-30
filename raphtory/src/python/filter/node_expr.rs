@@ -674,7 +674,7 @@ impl PyNodeFilter {
     }
 
     /// Selects the node type field for filtering. A node created without a
-    /// type is matched as the type `_default`.
+    /// type has none: `is_none()` matches it, and a value comparison does not.
     ///
     /// Returns:
     ///     filter.Expr:
@@ -1025,7 +1025,7 @@ impl PyNode {
     }
 
     /// Selects the node type field for filtering. A node created without a
-    /// type is matched as the type `_default`.
+    /// type has none: `is_none()` matches it, and a value comparison does not.
     ///
     /// Returns:
     ///     filter.Expr:
@@ -1347,7 +1347,7 @@ impl PyNode {
         PyNodeFilter::root().is_active()
     }
 
-    /// Matches nodes that exist in the views written before it.
+    /// Matches nodes that exist in the graph the filter is applied to.
     ///
     /// Returns:
     ///     filter.Expr:
