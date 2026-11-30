@@ -395,15 +395,6 @@ impl<'a, T: InternalHistoryOps + 'a> CompositeHistory<'a, T> {
     }
 }
 
-/// Create a CompositeHistory object composed of multiple History objects
-pub fn compose_multiple_histories<'a, T: InternalHistoryOps + 'a>(
-    objects: impl IntoIterator<Item = History<'a, T>>,
-) -> History<'a, CompositeHistory<'a, T>> {
-    History::new(CompositeHistory::new(
-        objects.into_iter().map(|h| h.0).collect(),
-    ))
-}
-
 /// Create a CompositeHistory object composed of multiple items implementing `InternalHistoryOps`
 pub fn compose_history_from_items<'a, T: InternalHistoryOps + 'a>(
     objects: impl IntoIterator<Item = T>,

@@ -86,10 +86,6 @@ impl GraphStats {
         counter.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    pub fn get_counter(&self, layer_id: LayerId) -> &AtomicUsize {
-        self.get_or_create_layer(layer_id)
-    }
-
     fn get_or_create_layer(&self, layer_id: LayerId) -> &AtomicUsize {
         let layer_id = layer_id.0;
         if let Some(counter) = self.layers.get(layer_id) {

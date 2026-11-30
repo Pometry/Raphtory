@@ -548,16 +548,6 @@ impl ValidWriteableGraphFolder {
         })
     }
 
-    pub fn read_graph(&self, args: Args) -> Result<MaterializedGraph, PathValidationError> {
-        self.with_internal_errors(|| {
-            if self.graph_folder().read_graph_meta()?.meta.is_diskgraph {
-                MaterializedGraph::load_with_config(self.graph_folder(), args)
-            } else {
-                MaterializedGraph::decode_with_config(self.graph_folder(), args)
-            }
-        })
-    }
-
     pub fn write_graph_bytes<R: Read + Seek + Send + 'static>(
         &self,
         bytes: R,
@@ -826,11 +816,6 @@ impl ValidGraphPaths for ValidGraphFolder {
 impl ValidGraphFolder {
     pub fn graph_folder(&self) -> &GraphFolder {
         &self.global_path
-    }
-
-    /// This returns the PathBuf used to build multiple GraphError types
-    pub fn to_error_path(&self) -> PathBuf {
-        self.local_path.to_owned().into()
     }
 
     pub(crate) fn as_existing(&self) -> Result<ExistingGraphFolder, PathValidationError> {

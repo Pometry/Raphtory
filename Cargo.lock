@@ -7432,7 +7432,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
- "tracing",
  "tracing-subscriber",
  "twox-hash",
  "walkdir",

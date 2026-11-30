@@ -15,11 +15,3 @@ pub fn register_schema_plugin(plugin: impl RegisterPlugin) {
         .expect("Plugin registration lock poisoned")
         .push(Box::new(plugin))
 }
-
-/// Clear all global schema plugins
-pub fn clear_schema_plugins() {
-    PLUGINS
-        .lock()
-        .expect("Plugin registration lock poisoned")
-        .clear();
-}

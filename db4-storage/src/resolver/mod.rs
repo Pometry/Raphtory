@@ -11,12 +11,6 @@ pub enum MaybeInit<I> {
     Init(I),
 }
 
-impl<I> MaybeInit<I> {
-    pub fn needs_init(&self) -> bool {
-        matches!(self, MaybeInit::Init(_))
-    }
-}
-
 impl<I> PartialEq for MaybeInit<I> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {

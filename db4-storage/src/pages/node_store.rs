@@ -181,11 +181,6 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         self.stats.get(LayerId(0))
     }
 
-    // FIXME: this should be called by the high level APIs on layer filter
-    pub fn layer_num_nodes(&self, layer_id: usize) -> usize {
-        self.stats.get(LayerId(layer_id))
-    }
-
     pub fn stats(&self) -> &Arc<GraphStats> {
         &self.stats
     }

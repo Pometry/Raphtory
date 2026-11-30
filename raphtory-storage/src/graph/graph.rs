@@ -131,24 +131,10 @@ impl GraphStorage {
         }
     }
 
-    pub fn num_node_segments(&self) -> usize {
-        match self {
-            GraphStorage::Locked(storage) => storage.graph.storage().nodes().num_segments(),
-            GraphStorage::Unlocked(storage) => storage.storage().nodes().num_segments(),
-        }
-    }
-
     pub fn node_type_index(&self) -> &Arc<NTI> {
         match self {
             GraphStorage::Locked(storage) => storage.graph.storage().nodes().node_type_index(),
             GraphStorage::Unlocked(storage) => storage.storage().nodes().node_type_index(),
-        }
-    }
-
-    pub fn num_edge_segments(&self) -> usize {
-        match self {
-            GraphStorage::Locked(storage) => storage.graph.storage().edges().num_segments(),
-            GraphStorage::Unlocked(storage) => storage.storage().edges().num_segments(),
         }
     }
 
@@ -389,10 +375,6 @@ impl GraphStorage {
         }
     }
 
-    pub fn unfiltered_layer_ids(&self) -> impl Iterator<Item = LayerId> {
-        (1..=self.unfiltered_num_layers()).map(LayerId)
-    }
-
     pub fn node_meta(&self) -> &Meta {
         match self {
             GraphStorage::Locked(storage) => storage.graph.node_meta(),
@@ -467,10 +449,6 @@ impl GraphStorage {
             GraphStorage::Locked(storage) => storage.graph.extension(),
             GraphStorage::Unlocked(storage) => storage.extension(),
         }
-    }
-
-    pub fn total_allocated_memory(&self) -> usize {
-        self.extension().estimated_size()
     }
 
     pub fn node_segment_counts(&self) -> SegmentCounts<VID> {

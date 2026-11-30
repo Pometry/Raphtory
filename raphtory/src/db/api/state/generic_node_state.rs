@@ -794,12 +794,6 @@ impl<
             .collect()
     }
 
-    pub fn to_transformed_hashmap(&self) -> HashMap<String, T> {
-        self.iter()
-            .map(|(node, value)| (node.name(), self.convert(value.clone())))
-            .collect()
-    }
-
     pub fn to_output_nodestate(self) -> OutputTypedNodeState<'graph, G> {
         TypedNodeState::new_mapped(self.state, GenericNodeState::get_nodes)
     }
@@ -807,15 +801,6 @@ impl<
     pub fn values_to_rows(&self) -> Vec<V> {
         let rows: Vec<V> = from_record_batch(&self.state.values).unwrap();
         rows
-    }
-
-    pub fn values_from_rows(&mut self, rows: Vec<V>) {
-        // let fields = Vec::<FieldRef>::from_type::<V>(TracingOptions::default()).unwrap();
-        let fields =
-            Vec::<FieldRef>::from_type::<V>(TracingOptions::default()).unwrap_or_else(|_| {
-                Vec::<FieldRef>::from_samples(&rows, TracingOptions::default()).unwrap()
-            });
-        self.state.values = to_record_batch(&fields, &rows).unwrap();
     }
 
     pub fn convert(&self, value: V) -> T {

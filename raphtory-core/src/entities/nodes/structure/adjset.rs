@@ -188,58 +188,6 @@ impl<K: Ord + Copy + Hash + Send + Sync, V: Into<usize> + Copy + Send + Sync> Ad
             }
         }
     }
-    pub fn get_page_vec(&self, last: Option<K>, page_size: usize) -> Vec<(K, V)> {
-        match self {
-            AdjSet::Empty => vec![],
-            AdjSet::One(v, i) => {
-                if let Some(l) = last {
-                    if l < *v {
-                        vec![(*v, *i)]
-                    } else {
-                        vec![]
-                    }
-                } else {
-                    vec![(*v, *i)]
-                }
-            }
-            AdjSet::Small { vs, edges } => {
-                if let Some(l) = last {
-                    let i = match vs.binary_search(&l) {
-                        Ok(i) => i + 1,
-                        Err(i) => i,
-                    };
-
-                    if i >= vs.len() {
-                        return vec![];
-                    }
-
-                    vs[i..]
-                        .iter()
-                        .zip(edges[i..].iter())
-                        .take(page_size)
-                        .map(|(a, b)| (*a, *b))
-                        .collect()
-                } else {
-                    vs.iter()
-                        .zip(edges.iter())
-                        .take(page_size)
-                        .map(|(a, b)| (*a, *b))
-                        .collect()
-                }
-            }
-            AdjSet::Large { vs } => {
-                if let Some(l) = last {
-                    vs.range(l..)
-                        .skip(1)
-                        .take(page_size)
-                        .map(|(a, b)| (*a, *b))
-                        .collect()
-                } else {
-                    vs.iter().take(page_size).map(|(a, b)| (*a, *b)).collect()
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

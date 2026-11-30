@@ -216,20 +216,6 @@ impl<'graph, 'a: 'graph, G: GraphViewOps<'graph>, S, CS: ComputeState + 'a>
             .read_with_pid(self.eval_graph.ss + 1, self.state_pos, agg_r)
             .unwrap_or(ACC::finish(&ACC::zero()))
     }
-
-    pub fn read_global_state_prev<A, IN, OUT, ACC: Accumulator<A, IN, OUT>>(
-        &self,
-        agg_r: &AccId<A, IN, OUT, ACC>,
-    ) -> OUT
-    where
-        A: StateType,
-        OUT: std::fmt::Debug,
-    {
-        self.node_state()
-            .global()
-            .read_global(self.eval_graph.ss + 1, agg_r)
-            .unwrap_or(ACC::finish(&ACC::zero()))
-    }
 }
 
 pub struct EvalPathFromNode<'graph, 'a: 'graph, G: GraphViewOps<'graph>, CS: ComputeState, S> {

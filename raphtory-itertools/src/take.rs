@@ -24,21 +24,6 @@ impl<I: Iterator> TakeExt for I {
     }
 }
 
-impl<I: Iterator> ReTake<I> {
-    /// Take the first n elements of the iterator by updating the current take
-    pub fn take_inplace(&mut self, n: usize) {
-        self.n = self.n.min(n);
-    }
-
-    /// Advance the iterator by n elements
-    pub fn advance_by(&mut self, n: usize) {
-        if let Some(to_skip) = n.min(self.n).checked_sub(1) {
-            self.iter.nth(to_skip);
-        }
-        self.n = self.n.saturating_sub(n);
-    }
-}
-
 impl<I> Iterator for ReTake<I>
 where
     I: Iterator,
