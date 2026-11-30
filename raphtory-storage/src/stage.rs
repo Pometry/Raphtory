@@ -117,7 +117,7 @@ impl<G: Stageable> Stage<G> {
 
 impl GraphStorage {
     pub(crate) fn stage<G: Stageable>(self: &Self, src: &G) -> Result<Stage<G>, StageError> {
-        let (src_graph, guard) = match self {
+        let (src_graph, guard, bulk_load) = match self {
             GraphStorage::Unlocked(graph) => {
                 let guard = graph.try_stage_guard().ok_or(StageError::InProgress)?;
 
@@ -136,12 +136,10 @@ impl GraphStorage {
                 control_file.set_checkpoint(checkpoint_lsn);
                 control_file.save()?;
 
-                // TODO: Between dropping the write locks and acquiring the read locks,
-                // another write could mutate the graph. Implement and use atomic lock
-                // downgrading to prevent this.
-                drop(write_locked_graph);
+                // Writers stay out until the fork has been copied.
+                let bulk_load = write_locked_graph.into_bulk_load_guard();
 
-                (ReadLockedGraph::new(graph.clone()), guard)
+                (ReadLockedGraph::new(graph.clone()), guard, Some(bulk_load))
             }
             GraphStorage::Locked(locked_graph) => {
                 let guard = locked_graph
@@ -154,7 +152,7 @@ impl GraphStorage {
                     return Err(StageError::DirtyGraph);
                 }
 
-                (locked_graph.clone(), guard)
+                (locked_graph.clone(), guard, None)
             }
         };
 
@@ -172,6 +170,7 @@ impl GraphStorage {
 
         // Copy existing flushed data to the staged graph to create a fork.
         src_graph.graph().copy_to(&staged_graph_path)?;
+        drop(bulk_load);
 
         // Load a fresh extension so that the staged graph has its own WAL, control file, etc.
         let config = Config::load_from_dir(&staged_graph_path)?;
