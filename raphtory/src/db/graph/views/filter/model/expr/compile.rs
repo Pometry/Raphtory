@@ -1615,7 +1615,7 @@ impl CreateFilter for FilterExpr {
             let mut node_filters = Vec::new();
             let mut edge_filters = Vec::new();
             for expr in exprs {
-                if expr.tests_edges() {
+                if expr.has_view() || expr.tests_edges() {
                     edge_filters.push(expr.edge_value(graph.clone())?);
                 } else {
                     node_filters.push(expr.node_value(graph.clone())?);
