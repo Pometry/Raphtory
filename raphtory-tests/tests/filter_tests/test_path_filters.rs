@@ -106,3 +106,24 @@ fn test_view_with_and() {
     dbg!(&ids);
     assert!(ids.is_empty());
 }
+
+#[test]
+fn test_type_filter() {
+    let g = test_graph();
+    let n = g.node(0).unwrap();
+    let ids: Vec<_> = n
+        .out_neighbours()
+        .select(GraphFilter.subgraph_node_types(["0"]))
+        .unwrap()
+        .id()
+        .collect();
+    assert!(ids.is_empty());
+
+    let ids: Vec<_> = n
+        .out_neighbours()
+        .select(GraphFilter.subgraph_node_types(["1"]))
+        .unwrap()
+        .id()
+        .collect();
+    assert_eq!(ids, [1]);
+}
