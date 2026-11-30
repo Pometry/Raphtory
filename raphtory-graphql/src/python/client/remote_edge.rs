@@ -8,7 +8,8 @@ use crate::{
         remote_node::PyRemoteNode,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyResult};
+use indexmap::IndexMap;
+use pyo3::{pyclass, pymethods, PyResult};
 use raphtory::python::{filter::filter_expr::PyFilterExpr, utils::execute_async_task};
 use raphtory_api::{
     core::{
@@ -17,7 +18,7 @@ use raphtory_api::{
     },
     python::timeindex::{EventTimeComponent, PyOptionalEventTime},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// A remote edge reference
 ///
@@ -51,11 +52,10 @@ impl PyRemoteEdge {
     ///     RemoteEdge: a new filtered edge view.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented remotely.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteEdge> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteEdge::new(self.edge.filter(tree)?))
     }
 
@@ -77,7 +77,7 @@ impl PyRemoteEdge {
     fn add_updates(
         &self,
         t: EventTimeComponent,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         layer: Option<&str>,
         event_id: Option<usize>,
     ) -> Result<(), ClientError> {
@@ -142,7 +142,7 @@ impl PyRemoteEdge {
     #[pyo3(signature = (metadata, layer=None))]
     fn add_metadata(
         &self,
-        metadata: HashMap<String, Prop>,
+        metadata: IndexMap<String, Prop>,
         layer: Option<&str>,
     ) -> Result<(), ClientError> {
         let edge = Arc::clone(&self.edge);
@@ -167,7 +167,7 @@ impl PyRemoteEdge {
     #[pyo3(signature = (metadata, layer=None))]
     pub fn update_metadata(
         &self,
-        metadata: HashMap<String, Prop>,
+        metadata: IndexMap<String, Prop>,
         layer: Option<&str>,
     ) -> Result<(), ClientError> {
         let edge = Arc::clone(&self.edge);

@@ -1,12 +1,15 @@
 use crate::{LocalPOS, error::StorageError, segments::edge::segment::MemEdgeSegment, wal::LSN};
-use parking_lot::{RwLockReadGuard, RwLockWriteGuard, lock_api::ArcRwLockReadGuard};
-use raphtory_api::core::entities::{
-    LayerId,
-    edges::edge_ref::Dir,
-    properties::{
-        meta::Meta,
-        prop::{AsPropRef, Prop},
-        tprop::TPropOps,
+use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
+use raphtory_api::{
+    ArcRwLockReadGuard, ArcRwLockWriteGuard,
+    core::entities::{
+        LayerId,
+        edges::edge_ref::Dir,
+        properties::{
+            meta::Meta,
+            prop::{Prop, PropRef},
+            tprop::TPropOps,
+        },
     },
 };
 use raphtory_core::{
@@ -15,12 +18,14 @@ use raphtory_core::{
 };
 use rayon::iter::ParallelIterator;
 use std::{
+    fmt::Debug,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicU32},
+    time::Duration,
 };
 
-pub trait EdgeSegmentOps: Send + Sync + std::fmt::Debug + 'static {
+pub trait EdgeSegmentOps: Send + Sync + Debug + 'static {
     type Extension;
 
     type Entry<'a>: EdgeEntryOps<'a>
@@ -28,8 +33,6 @@ pub trait EdgeSegmentOps: Send + Sync + std::fmt::Debug + 'static {
         Self: 'a;
 
     type ArcLockedSegment: LockedESegment;
-
-    fn extension(&self) -> &Self::Extension;
 
     fn latest(&self) -> Option<EventTime>;
     fn earliest(&self) -> Option<EventTime>;
@@ -41,7 +44,7 @@ pub trait EdgeSegmentOps: Send + Sync + std::fmt::Debug + 'static {
     fn layer_count(&self, layer_id: LayerId) -> u32;
 
     fn load(
-        page_id: usize,
+        segment_id: usize,
         max_page_len: u32,
         meta: Arc<Meta>,
         path: impl AsRef<Path>,
@@ -50,7 +53,8 @@ pub trait EdgeSegmentOps: Send + Sync + std::fmt::Debug + 'static {
     where
         Self: Sized;
 
-    fn new(page_id: usize, meta: Arc<Meta>, path: Option<PathBuf>, ext: Self::Extension) -> Self;
+    fn new(segment_id: usize, meta: Arc<Meta>, path: Option<PathBuf>, ext: Self::Extension)
+    -> Self;
 
     fn segment_id(&self) -> usize;
 
@@ -66,11 +70,18 @@ pub trait EdgeSegmentOps: Send + Sync + std::fmt::Debug + 'static {
 
     fn head(&self) -> RwLockReadGuard<'_, MemEdgeSegment>;
 
-    fn head_arc(&self) -> ArcRwLockReadGuard<parking_lot::RawRwLock, MemEdgeSegment>;
+    fn head_arc(&self) -> ArcRwLockReadGuard<MemEdgeSegment>;
 
     fn head_mut(&self) -> RwLockWriteGuard<'_, MemEdgeSegment>;
 
+    fn head_mut_arc(&self) -> ArcRwLockWriteGuard<MemEdgeSegment>;
+
     fn try_head_mut(&self) -> Option<RwLockWriteGuard<'_, MemEdgeSegment>>;
+
+    fn try_head_mut_arc_for(
+        &self,
+        timeout: Duration,
+    ) -> Option<ArcRwLockWriteGuard<MemEdgeSegment>>;
 
     fn set_dirty(&self, dirty: bool);
 
@@ -79,7 +90,7 @@ pub trait EdgeSegmentOps: Send + Sync + std::fmt::Debug + 'static {
     /// notify that an edge was added (might need to write to disk)
     fn notify_write(
         &self,
-        head_lock: impl DerefMut<Target = MemEdgeSegment>,
+        head: impl DerefMut<Target = MemEdgeSegment>,
     ) -> Result<(), StorageError>;
 
     fn increment_num_edges(&self) -> u32 {
@@ -91,7 +102,7 @@ pub trait EdgeSegmentOps: Send + Sync + std::fmt::Debug + 'static {
         &self,
         edge_pos: LocalPOS,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemEdgeSegment>,
+        head: impl Deref<Target = MemEdgeSegment>,
     ) -> bool;
 
     fn immut_has_edge(&self, edge_pos: LocalPOS, layer_id: LayerId) -> bool;
@@ -100,35 +111,38 @@ pub trait EdgeSegmentOps: Send + Sync + std::fmt::Debug + 'static {
         &self,
         edge_pos: LocalPOS,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemEdgeSegment>,
+        head: impl Deref<Target = MemEdgeSegment>,
     ) -> Option<(VID, VID)>;
 
     fn entry<'a>(&'a self, edge_pos: LocalPOS, edge_ref: Option<EdgeRef>) -> Self::Entry<'a>;
 
-    fn layer_entry<'a>(
-        &'a self,
-        edge_pos: LocalPOS,
-        layer_id: LayerId,
-        locked_head: Option<RwLockReadGuard<'a, MemEdgeSegment>>,
-    ) -> Option<Self::Entry<'a>>;
+    fn layer_entry<'a>(&'a self, edge_pos: LocalPOS, layer_id: LayerId) -> Option<Self::Entry<'a>>;
 
     fn locked(self: &Arc<Self>) -> Self::ArcLockedSegment;
 
-    fn vacuum(
-        &self,
-        locked_head: impl DerefMut<Target = MemEdgeSegment>,
-    ) -> Result<(), StorageError>;
+    fn vacuum(&self, head: impl DerefMut<Target = MemEdgeSegment>) -> Result<(), StorageError>;
 
     /// Returns the latest lsn for the immutable part of this segment.
     fn immut_lsn(&self) -> LSN;
 
-    fn flush(&self) -> Result<(), StorageError>;
+    fn flush(&self) -> Result<(), StorageError> {
+        let head = self.head_mut();
+        self.flush_with_head(head)
+    }
 
-    fn check_metadata_immut<PR: AsPropRef>(
+    fn flush_with_head(
+        &self,
+        head: impl DerefMut<Target = MemEdgeSegment>,
+    ) -> Result<(), StorageError>;
+
+    fn copy_to(&self, dst: &Path) -> Result<(), StorageError>;
+
+    fn check_metadata_immut(
         &self,
         edge_pos: LocalPOS,
         layer_id: LayerId,
-        props: &[(usize, PR)],
+        prop_id: usize,
+        prop: PropRef,
     ) -> Result<(), StorageError>;
 }
 

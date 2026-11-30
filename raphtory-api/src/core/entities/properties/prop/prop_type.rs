@@ -1,11 +1,13 @@
+use crate::core::entities::properties::prop::Prop;
 use arrow_schema::{ArrowError, DataType};
+use bigdecimal::BigDecimal;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    cell::LazyCell,
     collections::HashMap,
     fmt::{self, Display, Formatter},
     str::FromStr,
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 #[derive(thiserror::Error, Debug, PartialEq)]
@@ -140,7 +142,7 @@ impl Display for PropType {
     }
 }
 
-const CONTAINER_SIZE: LazyCell<usize> = LazyCell::new(|| {
+static CONTAINER_SIZE: LazyLock<usize> = LazyLock::new(|| {
     std::env::var("RAPHTORY_PROP_CONTAINER_SIZE")
         .ok()
         .map(|size| {
@@ -160,9 +162,77 @@ impl PropType {
         }
     }
 
+    pub fn inner_and_depth(&self) -> (&PropType, usize) {
+        let mut depth = 0;
+        let mut inner = self;
+        while let Some(next) = inner.inner() {
+            inner = next;
+            depth += 1;
+        }
+        (inner, depth)
+    }
+
     pub fn map(fields: impl IntoIterator<Item = (impl Into<String>, PropType)>) -> Self {
         let map: HashMap<_, _> = fields.into_iter().map(|(k, v)| (k.into(), v)).collect();
         PropType::Map(Arc::from(map))
+    }
+
+    /// Minimum possible value for a numeric property
+    pub fn min_value(&self) -> Option<Prop> {
+        match self {
+            PropType::U8 => Some(Prop::U8(u8::MIN)),
+            PropType::U16 => Some(Prop::U16(u16::MIN)),
+            PropType::I32 => Some(Prop::I32(i32::MIN)),
+            PropType::I64 => Some(Prop::I64(i64::MIN)),
+            PropType::U32 => Some(Prop::U32(u32::MIN)),
+            PropType::U64 => Some(Prop::U64(u64::MIN)),
+            PropType::F32 => Some(Prop::F32(f32::NEG_INFINITY)),
+            PropType::F64 => Some(Prop::F64(f64::NEG_INFINITY)),
+            PropType::NDTime => Some(Prop::NDTime(NaiveDateTime::MIN)),
+            PropType::DTime => Some(Prop::DTime(DateTime::<Utc>::MIN_UTC)),
+            PropType::Decimal { scale } => Some(Prop::Decimal(BigDecimal::from_bigint(
+                i128::MIN.into(),
+                *scale,
+            ))),
+            _ => None,
+        }
+    }
+
+    /// Maximum possible value for a numeric property
+    pub fn max_value(&self) -> Option<Prop> {
+        match self {
+            PropType::U8 => Some(Prop::U8(u8::MAX)),
+            PropType::U16 => Some(Prop::U16(u16::MAX)),
+            PropType::I32 => Some(Prop::I32(i32::MAX)),
+            PropType::I64 => Some(Prop::I64(i64::MAX)),
+            PropType::U32 => Some(Prop::U32(u32::MAX)),
+            PropType::U64 => Some(Prop::U64(u64::MAX)),
+            PropType::F32 => Some(Prop::F32(f32::INFINITY)),
+            PropType::F64 => Some(Prop::F64(f64::INFINITY)),
+            PropType::NDTime => Some(Prop::NDTime(NaiveDateTime::MAX)),
+            PropType::DTime => Some(Prop::DTime(DateTime::<Utc>::MAX_UTC)),
+            PropType::Decimal { scale } => Some(Prop::Decimal(BigDecimal::from_bigint(
+                i128::MAX.into(),
+                *scale,
+            ))),
+            _ => None,
+        }
+    }
+
+    /// Remove `List` from self until it has the same level of nested lists as `other`.
+    /// Returns `None` if `other` is more deeply nested than `self`.
+    pub fn at_same_list_depth(&self, other: &PropType) -> Option<&PropType> {
+        let (_, this_depth) = self.inner_and_depth();
+        let (_, other_depth) = other.inner_and_depth();
+        if this_depth >= other_depth {
+            let mut inner = self;
+            for _ in 0..(this_depth - other_depth) {
+                inner = inner.inner()?;
+            }
+            Some(inner)
+        } else {
+            None
+        }
     }
 
     pub fn is_numeric(&self) -> bool {
@@ -180,6 +250,18 @@ impl PropType {
         )
     }
 
+    pub fn is_int(&self) -> bool {
+        matches!(
+            self,
+            PropType::U8
+                | PropType::U16
+                | PropType::U32
+                | PropType::U64
+                | PropType::I32
+                | PropType::I64
+        )
+    }
+
     pub fn is_str(&self) -> bool {
         matches!(self, PropType::Str)
     }
@@ -192,16 +274,47 @@ impl PropType {
         matches!(self, PropType::DTime | PropType::NDTime)
     }
 
+    /// An unresolved type: nothing is known about the values yet, so every
+    /// capability check below passes and the real check happens once the
+    /// type is resolved.
+    pub fn is_unknown(&self) -> bool {
+        matches!(self, PropType::Empty)
+    }
+
     pub fn has_add(&self) -> bool {
-        self.is_numeric() || self.is_str()
+        self.is_unknown() || self.is_numeric() || self.is_str()
     }
 
     pub fn has_divide(&self) -> bool {
-        self.is_numeric()
+        self.is_unknown() || self.is_numeric()
     }
 
+    /// Whether values of this type have an ordering (`<`, `<=`, `>`, `>=`).
     pub fn has_cmp(&self) -> bool {
-        self.is_bool() || self.is_numeric() || self.is_str() || self.is_date()
+        self.is_unknown() || self.is_bool() || self.is_numeric() || self.is_str() || self.is_date()
+    }
+
+    /// Whether a value of this type can ever equal a value of `other`.
+    ///
+    /// Numbers compare by value whatever their width, so every numeric type is
+    /// comparable with every other. Lists are comparable when their elements
+    /// are, and maps when every key they share is: a key only one side has
+    /// does not get in the way, since a declared map type is the union of the
+    /// shapes its values take. Anything else must be the same type. An
+    /// unresolved side is comparable with everything.
+    pub fn is_comparable_with(&self, other: &PropType) -> bool {
+        match (self, other) {
+            (PropType::Empty, _) | (_, PropType::Empty) => true,
+            (l, r) if l.is_numeric() && r.is_numeric() => true,
+            (PropType::List(l), PropType::List(r)) => l.is_comparable_with(r),
+            (PropType::Map(l), PropType::Map(r)) => {
+                let (fewer, more) = if l.len() <= r.len() { (l, r) } else { (r, l) };
+                fewer
+                    .iter()
+                    .all(|(k, t)| more.get(k).is_none_or(|o| t.is_comparable_with(o)))
+            }
+            (l, r) => l == r,
+        }
     }
 
     pub fn homogeneous_map_value_type(&self) -> Option<PropType> {
@@ -469,11 +582,11 @@ pub fn unify_types(
     }
 }
 
-// fast check before we actually unify, 99% of the time this will be enough
-// there are 3 outcomes,
-// types are identical so no unification needed, None
-// types can be unified Some(true)
-// and types cannot be unified Some(false)
+/// fast check before we actually unify, 99% of the time this will be enough
+/// there are 3 outcomes,
+/// types are identical so no unification needed, None
+/// types can be unified Some(true)
+/// and types cannot be unified Some(false)
 pub fn check_for_unification(l: &PropType, r: &PropType) -> Option<bool> {
     match (l, r) {
         (PropType::Empty, _) => Some(true),
@@ -547,6 +660,85 @@ mod test {
         assert_eq!(rendered, "Map{ alpha: Str, mid: Bool, zeta: I64 }");
         for _ in 0..20 {
             assert_eq!(map_type.to_string(), rendered);
+        }
+    }
+
+    #[test]
+    fn unknown_type_has_every_capability() {
+        assert!(PropType::Empty.has_cmp());
+        assert!(PropType::Empty.has_add());
+        assert!(PropType::Empty.has_divide());
+    }
+
+    #[test]
+    fn ordering_exists_for_scalars_only() {
+        for pt in [PropType::U8, PropType::F32, PropType::Decimal { scale: 2 }] {
+            assert!(pt.has_cmp(), "{pt}");
+        }
+        for pt in [
+            PropType::Str,
+            PropType::Bool,
+            PropType::DTime,
+            PropType::NDTime,
+        ] {
+            assert!(pt.has_cmp(), "{pt}");
+        }
+        for pt in [
+            PropType::List(Box::new(PropType::I64)),
+            PropType::map([("a", PropType::I64)]),
+        ] {
+            assert!(!pt.has_cmp(), "{pt}");
+        }
+    }
+
+    #[test]
+    fn comparable_types() {
+        let list = |inner| PropType::List(Box::new(inner));
+        let comparable = [
+            (PropType::U8, PropType::F64),
+            (PropType::I64, PropType::Decimal { scale: 3 }),
+            (PropType::Str, PropType::Str),
+            (PropType::Bool, PropType::Bool),
+            (PropType::Empty, PropType::Str),
+            (list(PropType::I64), list(PropType::F32)),
+            (list(PropType::Empty), list(PropType::Str)),
+            (
+                PropType::map([("a", PropType::I64)]),
+                PropType::map([("b", PropType::Str)]),
+            ),
+            (
+                PropType::map([("a", PropType::I64), ("b", PropType::Str)]),
+                PropType::map([("a", PropType::F64)]),
+            ),
+            (
+                PropType::map([("a", list(PropType::Empty))]),
+                PropType::map([("a", list(PropType::Str))]),
+            ),
+        ];
+        for (l, r) in comparable {
+            assert!(l.is_comparable_with(&r), "{l} vs {r}");
+            assert!(r.is_comparable_with(&l), "{r} vs {l}");
+        }
+        let incomparable = [
+            (PropType::U64, PropType::Str),
+            (PropType::Bool, PropType::I64),
+            (PropType::Str, PropType::DTime),
+            (PropType::DTime, PropType::NDTime),
+            (PropType::I64, list(PropType::I64)),
+            (list(PropType::I64), list(PropType::Str)),
+            (PropType::map([("a", PropType::I64)]), PropType::Str),
+            (
+                PropType::map([("a", PropType::I64)]),
+                PropType::map([("a", PropType::Str)]),
+            ),
+            (
+                PropType::map([("a", PropType::I64), ("b", list(PropType::I64))]),
+                PropType::map([("b", list(PropType::Str))]),
+            ),
+        ];
+        for (l, r) in incomparable {
+            assert!(!l.is_comparable_with(&r), "{l} vs {r}");
+            assert!(!r.is_comparable_with(&l), "{r} vs {l}");
         }
     }
 

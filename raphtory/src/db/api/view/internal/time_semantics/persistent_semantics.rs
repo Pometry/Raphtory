@@ -1,34 +1,33 @@
 use crate::{
     db::api::view::internal::{
         filtered_edge::{FilteredEdgeTimeIndex, InvertedFilteredEdgeTimeIndex},
+        filtered_node::NodeEdgeHistory,
         time_semantics::{
-            event_semantics::EventSemantics, filtered_edge::FilteredEdgeStorageOps,
-            filtered_node::FilteredNodeStorageOps, time_semantics_ops::NodeTimeSemanticsOps,
+            event_semantics::EventSemantics,
+            filtered_edge::FilteredEdgeStorageOps,
+            filtered_node::FilteredNodeStorageOps,
+            time_semantics_ops::{NodeTimeSemanticsOps, NodeTimeSemanticsWindowOps},
         },
-        EdgeTimeSemanticsOps, FilterOps, GraphView, InnerFilterOps,
+        EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, FilterOps, GraphView, InnerFilterOps,
     },
     prelude::GraphViewOps,
 };
+use ahash::AHashSet;
 use either::Either;
 use itertools::Itertools;
 use raphtory_api::core::{
     entities::{
-        properties::{meta::STATIC_GRAPH_LAYER_ID, prop::Prop, tprop::TPropOps},
+        properties::{prop::Prop, tprop::TPropOps},
         LayerId, LayerIds, ELID,
     },
     storage::timeindex::{AsTime, EventTime, MergedTimeIndex, TimeIndexOps},
-    Direction,
 };
-use raphtory_storage::{
-    core_ops::CoreGraphOps,
-    graph::{edges::edge_storage_ops::EdgeStorageOps, nodes::node_ref::NodeStorageRef},
+use raphtory_storage::graph::{
+    edges::edge_storage_ops::EdgeStorageOps,
+    nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
 };
-use std::{iter, ops::Range, sync::Arc};
-use storage::{
-    api::nodes::{NodeEntryOps, NodeRefOps},
-    generic_time_ops::LayerIter::WithStatic,
-    EdgeAdditions, EdgeDeletions, EdgeEntryRef,
-};
+use std::{iter, ops::Range};
+use storage::{EdgeAdditions, EdgeDeletions, EdgeEntryRef};
 
 fn alive_before<
     'a,
@@ -86,7 +85,25 @@ fn persisted_event<
     last_before(additions, deletions, t)
 }
 
-fn edge_alive_at_end<'graph, G: GraphView + 'graph>(
+/// The exploded edge at `t` holds in `w` if it starts in `w` or is the one `w` carries in at its
+/// start, the same instances a windowed explode lists.
+fn exploded_holds_in_window<'graph, G: GraphViewOps<'graph>>(
+    e: EdgeEntryRef<'graph>,
+    view: G,
+    t: EventTime,
+    layer: LayerId,
+    w: Range<EventTime>,
+) -> bool {
+    w.contains(&t)
+        || (w.start < w.end
+            && persisted_event(
+                e.filtered_additions(layer, &view),
+                e.filtered_deletions(layer, &view),
+                w.start,
+            ) == Some(t))
+}
+
+fn edge_alive_at_end<'graph, G: GraphViewOps<'graph>>(
     e: EdgeEntryRef<'graph>,
     t: EventTime,
     view: G,
@@ -119,7 +136,7 @@ fn edge_deleted_at<'graph, G: GraphView + 'graph>(
     }
     active && deleted
 }
-fn edge_alive_at_start<'graph, G: GraphView + 'graph>(
+fn edge_alive_at_start<'graph, G: GraphViewOps<'graph>>(
     e: EdgeEntryRef<'graph>,
     t: EventTime,
     view: G,
@@ -135,148 +152,25 @@ fn edge_alive_at_start<'graph, G: GraphView + 'graph>(
         })
 }
 
-/// finds the last global deletion at or before the start of the window
-fn node_global_search_start(node: NodeStorageRef, start: EventTime) -> EventTime {
-    node.node_deletions(STATIC_GRAPH_LAYER_ID)
-        .range(EventTime::MIN..start.next_t())
-        .last()
-        .unwrap_or(EventTime::MIN)
-}
-
-/// finds the last deletion after global_search_start at or before the start of the window
-fn node_layer_search_start(
-    node: NodeStorageRef,
-    layer: LayerId,
-    start: EventTime,
-    global_search_start: EventTime,
-) -> EventTime {
-    node.node_deletions(layer)
-        .range(global_search_start..start.next_t())
-        .last()
-        .unwrap_or(global_search_start)
-}
-
-/// Important semantic decision: A node is not alive at the start of a window if the last event at
-/// `start.t()` was a deletion!
-///
-/// Only events after `global_search_start` are considered
-fn node_alive_at_window_start<G: GraphView>(
-    node: NodeStorageRef,
-    view: G,
-    start: EventTime,
-    global_search_start: EventTime,
-) -> bool {
-    if global_search_start < start {
-        // check if node is alive at start due to node additions
-        if !node
-            .node_additions(STATIC_GRAPH_LAYER_ID)
-            .range(global_search_start..start.next())
-            .is_empty()
-        {
-            return true;
-        }
-        for (_, additions, deletions) in node.node_updates_iter(view.layer_ids()) {
-            let search_start = deletions
-                .range(global_search_start..start.next_t())
-                .last()
-                .unwrap_or(global_search_start);
-            if !additions.range(search_start..start.next_t()).is_empty() {
-                return true;
-            }
-        }
-
-        // check if node is alive at start via edges
-        if node_has_valid_edges_before(
-            node,
-            &view,
-            view.layer_ids(),
-            start.next_t(),
-            global_search_start,
-        ) {
-            return true;
-        }
-    }
-    false
-}
-
-fn node_has_valid_edges_before<G: GraphView>(
-    node: NodeStorageRef,
-    view: G,
-    layers: &LayerIds,
+fn node_has_valid_edges<'graph, G: GraphView>(
+    history: NodeEdgeHistory<'graph, G>,
     t: EventTime,
-    search_start: EventTime,
 ) -> bool {
-    let gs = view.core_graph();
-
-    node.edges_iter(layers, Direction::BOTH).any(|edge_ref| {
-        let edge = gs.core_edge(Either::Right(edge_ref));
-        let edge = edge.as_ref();
-        if view.internal_edge_filtered() && !view.internal_filter_edge(edge, layers) {
-            // edge is not part of the view
-            return false;
-        }
-        let neighbour = gs.core_node(edge_ref.remote());
-        if view.internal_nodes_filtered()
-            && !view.edge_filter_includes_node_filter()
-            && !view.internal_filter_node(neighbour.as_ref(), layers)
-        {
-            return false;
-        }
-        let search_start_global = neighbour
-            .as_ref()
-            .node_deletions(STATIC_GRAPH_LAYER_ID)
-            .range(search_start..t)
-            .last()
-            .unwrap_or(search_start)
-            .next();
-        let any_edge = edge
-            .updates_iter(view.layer_ids())
-            .any(|(layer, additions, deletions)| {
-                if !view.internal_filter_edge_layer(edge, layer) {
-                    // edge doesn't exist in this layer
-                    return false;
-                }
-                let search_start = search_start_global.max(
-                    neighbour
-                        .as_ref()
-                        .node_deletions(layer)
-                        .range(search_start_global..t)
-                        .last()
-                        .max(
-                            node.node_deletions(layer)
-                                .range(search_start_global..t)
-                                .last(),
-                        )
-                        .map_or(EventTime::MIN, |t| t.next()),
-                );
-                let Some(last_edge_addition) = additions.range(search_start..t).last() else {
-                    // no addition since the last deletion via nodes
-                    return false;
-                };
-
-                let last_edge_deletion = deletions.range(EventTime::MIN..t.next()).last();
-                if Some(last_edge_addition) < last_edge_deletion {
-                    // edge is currently deleted
-                    return false;
-                }
-
-                // filtered addition is equivalent to a deletion
-                if view.internal_exploded_edge_filtered()
-                    && !(view.edge_filter_includes_exploded_edge_filter()
-                        || view.edge_layer_filter_includes_exploded_edge_filter())
-                {
-                    if !view.internal_filter_exploded_edge(
-                        edge_ref.pid().with_layer(layer),
-                        last_edge_addition,
-                        layers,
-                    ) {
-                        return false;
-                    }
-                }
-                true
-            });
-        any_edge
-    })
+    let mut deleted = AHashSet::new();
+    history
+        .range(EventTime::MIN..t.next())
+        .history_rev()
+        .any(|(_, e)| {
+            // scan backwards in time over filtered history and keep track of deletions
+            let eid = e.eid();
+            let layer = e.layer();
+            if e.is_deletion() {
+                deleted.insert((eid, layer));
+                false
+            } else {
+                !deleted.contains(&(eid, layer))
+            }
+        })
 }
 
 fn merged_deletions<'a, G: GraphView + 'a>(
@@ -351,7 +245,7 @@ fn interior_window<'a>(
 pub struct PersistentSemantics;
 
 impl NodeTimeSemanticsOps for PersistentSemantics {
-    fn node_earliest_time<'graph, G: GraphView + 'graph>(
+    fn node_earliest_time<'graph, G: GraphViewOps<'graph>>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -359,7 +253,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         node.history(&view, view.layer_ids()).first()
     }
 
-    fn node_latest_time<'graph, G: GraphView + 'graph>(
+    fn node_latest_time<'graph, G: GraphViewOps<'graph>>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -367,41 +261,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         node.history(&view, view.layer_ids()).last()
     }
 
-    fn node_earliest_time_window<'graph, G: GraphView + 'graph>(
-        &self,
-        node: NodeStorageRef<'graph>,
-        view: G,
-        w: Range<EventTime>,
-    ) -> Option<EventTime> {
-        let global_search_start = node_global_search_start(node, w.start);
-        if node_alive_at_window_start(node, &view, w.start, global_search_start) {
-            return Some(w.start);
-        }
-
-        // if node is not alive at start, find earliest event of any kind in the window
-        // (note that a neighbour deletion can never be the earliest event as that would mean the
-        // node had a live edge at the start of the window which would be handled above)
-        node.history(&view, view.layer_ids())
-            .range(w.start.next_t()..w.end)
-            .first()
-    }
-
-    fn node_latest_time_window<'graph, G: GraphView + 'graph>(
-        &self,
-        node: NodeStorageRef<'graph>,
-        view: G,
-        w: Range<EventTime>,
-    ) -> Option<EventTime> {
-        let global_search_start = node_global_search_start(node, w.start);
-        let effective_window = w.start.max(global_search_start)..w.end;
-
-        let history = node.history(&view, view.layer_ids());
-        history.range(effective_window).last().or_else(|| {
-            node_alive_at_window_start(node, &view, w.start, global_search_start).then_some(w.start)
-        })
-    }
-
-    fn node_history<'graph, G: GraphView + 'graph>(
+    fn node_history<'graph, G: GraphViewOps<'graph>>(
         self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -410,7 +270,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         node.history(view, layer_ids).iter()
     }
 
-    fn node_history_rev<'graph, G: GraphView + 'graph>(
+    fn node_history_rev<'graph, G: GraphViewOps<'graph>>(
         self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -419,7 +279,146 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         node.history(view, layer_ids).iter_rev()
     }
 
-    fn node_history_window<'graph, G: GraphView + 'graph>(
+    fn node_edge_history_count<'graph, G: GraphView + 'graph>(
+        self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+    ) -> usize {
+        EventSemantics.node_edge_history_count(node, view)
+    }
+
+    fn node_edge_history<'graph, G: GraphView + 'graph>(
+        self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+    ) -> impl Iterator<Item = (EventTime, ELID)> + Send + Sync + 'graph {
+        EventSemantics.node_edge_history(node, view, layer_ids)
+    }
+
+    fn node_edge_history_rev<'graph, G: GraphView + 'graph>(
+        self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+    ) -> impl Iterator<Item = (EventTime, ELID)> + Send + Sync + 'graph {
+        EventSemantics.node_edge_history_rev(node, view, layer_ids)
+    }
+
+    fn node_updates<'graph>(
+        self,
+        node: NodeStorageRef<'graph>,
+        layer_ids: &'graph LayerIds,
+        prop_ids: &'graph [usize],
+    ) -> impl Iterator<Item = (EventTime, LayerId, Vec<(usize, Prop)>)> + Send + Sync + 'graph {
+        node.layer_ids_iter_with_static(layer_ids)
+            .flat_map(move |layer_id| {
+                node.temp_prop_rows(prop_ids, layer_id)
+                    .map(move |(t, row)| (t, layer_id, row))
+            })
+    }
+
+    fn node_valid<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+    ) -> bool {
+        !node.history(&view, view.layer_ids()).is_empty()
+    }
+
+    fn node_tprop_iter<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+        prop_id: usize,
+    ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
+        node.filtered_tprops(view, prop_id)
+            .map(|p| p.iter())
+            .kmerge_by(|(a, _), (b, _)| a <= b)
+    }
+
+    fn node_tprop_iter_rev<'graph, G: GraphView + 'graph>(
+        &self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+        prop_id: usize,
+    ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
+        node.filtered_tprops(view, prop_id)
+            .map(|p| p.iter_rev())
+            .kmerge_by(|(a, _), (b, _)| a >= b)
+    }
+
+    fn node_tprop_last<'graph, G: GraphView + 'graph>(
+        &self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+        prop_id: usize,
+    ) -> Option<(EventTime, Prop)> {
+        node.filtered_tprops(view, prop_id)
+            .filter_map(|prop| prop.last())
+            .max_by_key(|(t, _)| *t)
+    }
+
+    fn node_tprop_last_at<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+        prop_id: usize,
+        t: EventTime,
+    ) -> Option<(EventTime, Prop)> {
+        node.filtered_tprops(view, prop_id)
+            .filter_map(|prop| prop.last_before(t.next()))
+            .max_by_key(|(t, _)| *t)
+    }
+}
+
+impl NodeTimeSemanticsWindowOps for PersistentSemantics {
+    fn node_earliest_time_window<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+        w: Range<EventTime>,
+    ) -> Option<EventTime> {
+        let history = node.history(&view, view.layer_ids());
+        let prop_earliest = history.prop_history().range(EventTime::MIN..w.end).first();
+
+        if let Some(prop_earliest) = prop_earliest {
+            if prop_earliest <= w.start {
+                return Some(w.start);
+            }
+        }
+
+        if node_has_valid_edges(history.edge_history(), EventTime::end(w.start.t())) {
+            return Some(w.start);
+        }
+
+        let edge_earliest = history
+            .edge_history()
+            .range(EventTime::start(w.start.t().saturating_add(1))..w.end)
+            .first();
+        prop_earliest.into_iter().chain(edge_earliest).min()
+    }
+
+    fn node_latest_time_window<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        node: NodeStorageRef<'graph>,
+        view: G,
+        w: Range<EventTime>,
+    ) -> Option<EventTime> {
+        let history = node.history(&view, view.layer_ids());
+        history
+            .range(EventTime::start(w.start.t().saturating_add(1))..w.end)
+            .last()
+            .or_else(|| {
+                (history
+                    .prop_history()
+                    .active(EventTime::MIN..EventTime::start(w.start.t().saturating_add(1)))
+                    || node_has_valid_edges(history.edge_history(), EventTime::end(w.start.t())))
+                .then_some(w.start)
+            })
+    }
+
+    fn node_history_window<'graph, G: GraphViewOps<'graph>>(
         self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -429,7 +428,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         node.history(view, layer_ids).range(w).iter()
     }
 
-    fn node_history_window_rev<'graph, G: GraphView + 'graph>(
+    fn node_history_window_rev<'graph, G: GraphViewOps<'graph>>(
         self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -439,30 +438,13 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         node.history(view, layer_ids).range(w).iter_rev()
     }
 
-    fn node_edge_history_count<'graph, G: GraphView + 'graph>(
-        self,
-        node: NodeStorageRef<'graph>,
-        view: G,
-    ) -> usize {
-        node.edge_history(&view, view.layer_ids()).len()
-    }
-
     fn node_edge_history_count_window<'graph, G: GraphView + 'graph>(
         self,
         node: NodeStorageRef<'graph>,
         view: G,
         w: Range<EventTime>,
     ) -> usize {
-        node.edge_history(&view, view.layer_ids()).range(w).len()
-    }
-
-    fn node_edge_history<'graph, G: GraphView + 'graph>(
-        self,
-        node: NodeStorageRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-    ) -> impl Iterator<Item = (EventTime, ELID)> + Send + Sync + 'graph {
-        node.edge_history(view, layer_ids).history()
+        EventSemantics.node_edge_history_count_window(node, view, w)
     }
 
     fn node_edge_history_window<'graph, G: GraphView + 'graph>(
@@ -472,16 +454,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         layer_ids: &'graph LayerIds,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, ELID)> + Send + Sync + 'graph {
-        node.edge_history(view, layer_ids).range(w).history()
-    }
-
-    fn node_edge_history_rev<'graph, G: GraphView + 'graph>(
-        self,
-        node: NodeStorageRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-    ) -> impl Iterator<Item = (EventTime, ELID)> + Send + Sync + 'graph {
-        node.edge_history(view, layer_ids).history_rev()
+        EventSemantics.node_edge_history_window(node, view, layer_ids, w)
     }
 
     fn node_edge_history_rev_window<'graph, G: GraphView + 'graph>(
@@ -491,51 +464,44 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         layer_ids: &'graph LayerIds,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, ELID)> + Send + Sync + 'graph {
-        node.edge_history(view, layer_ids).range(w).history_rev()
+        EventSemantics.node_edge_history_rev_window(node, view, layer_ids, w)
     }
 
-    fn node_updates<'graph, G: GraphView + 'graph>(
+    fn node_updates_window<'graph>(
         self,
         node: NodeStorageRef<'graph>,
-        _view: G,
-        layer_ids: &'graph LayerIds,
-        prop_ids: Arc<[usize]>,
-    ) -> impl Iterator<Item = (EventTime, LayerId, Vec<(usize, Prop)>)> + Send + Sync + 'graph {
-        node.t_prop_rows(None, prop_ids, layer_ids)
-    }
-
-    fn node_updates_window<'graph, G: GraphView + 'graph>(
-        self,
-        node: NodeStorageRef<'graph>,
-        _view: G,
-        layer_ids: &'graph LayerIds,
         w: Range<EventTime>,
-        prop_ids: Arc<[usize]>,
+        layer_ids: &'graph LayerIds,
+        prop_ids: &'graph [usize],
     ) -> impl Iterator<Item = (EventTime, LayerId, Vec<(usize, Prop)>)> + Send + Sync + 'graph {
-        let global_search_start = node_global_search_start(node, w.start);
-
-        let layers_iter = node.layer_ids_iter(WithStatic(layer_ids));
+        let layers_iter = node.layer_ids_iter_with_static(layer_ids);
         layers_iter.flat_map(move |layer_id| {
-            let search_start =
-                node_layer_search_start(node, layer_id, w.start, global_search_start);
-            let rows_inside = node.t_prop_rows(Some(w.clone()), prop_ids.clone(), layer_id);
-            let needs_first_row = if search_start >= w.start {
-                false
-            } else {
-                node.node_additions(layer_id).active(search_start..w.start)
-            };
-
+            let rows_inside = node
+                .temp_prop_rows_range(Some(w.clone()), &prop_ids, layer_id)
+                .map(move |(t, row)| (t, layer_id, row));
+            let needs_first_row = node
+                .node_prop_additions(layer_id)
+                .active(EventTime::MIN..w.start);
             let first_row = if needs_first_row {
                 let mut first_row = Vec::new();
                 for prop_id in prop_ids.iter() {
-                    let prop = node.t_prop(layer_id, *prop_id);
+                    let prop = node.temporal_prop_layer(layer_id, *prop_id);
                     if !prop.active(w.start..w.start.next_t()) {
                         if let Some((_t, v)) = prop.last_before(w.start) {
                             first_row.push((*prop_id, v));
                         }
                     }
                 }
-                Some((w.start, layer_id, first_row))
+                if first_row.is_empty()
+                    && node
+                        .node_prop_additions(layer_id)
+                        .active(w.start..w.start.next_t())
+                {
+                    // No persisted property values and the node already has an update at start, do not duplicate
+                    None
+                } else {
+                    Some((w.start, layer_id, first_row))
+                }
             } else {
                 None
             };
@@ -544,15 +510,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         })
     }
 
-    fn node_valid<'graph, G: GraphView + 'graph>(
-        &self,
-        node: NodeStorageRef<'graph>,
-        view: G,
-    ) -> bool {
-        !node.history(&view, view.layer_ids()).is_empty()
-    }
-
-    fn node_valid_window<'graph, G: GraphView + 'graph>(
+    fn node_valid_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -563,81 +521,63 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
             return false;
         }
         let history = node.history(&view, view.layer_ids());
-        let search_start = node_global_search_start(node, w.start);
-        history.prop_history().active(search_start..w.end)
-            || history.edge_history().active(w.start.next_t()..w.end)
-            || node_has_valid_edges_before(
-                node,
-                &view,
-                view.layer_ids(),
-                w.start.next_t(),
-                search_start,
-            )
+        history.prop_history().active(EventTime::MIN..w.end)
+            || history
+                .edge_history()
+                .active(EventTime::start(w.start.t().saturating_add(1))..w.end)
+            || node_has_valid_edges(history.edge_history(), EventTime::end(w.start.t()))
     }
 
-    fn node_tprop_iter<'graph, G: GraphView + 'graph>(
-        &self,
+    fn node_tprop_iter_window<'graph, G: GraphViewOps<'graph>>(
+        self,
         node: NodeStorageRef<'graph>,
-        _view: G,
-        layer_ids: &'graph LayerIds,
-        prop_id: usize,
-    ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
-        node.t_prop(WithStatic(layer_ids), prop_id).iter()
-    }
-
-    fn node_tprop_iter_rev<'graph, G: GraphView + 'graph>(
-        &self,
-        node: NodeStorageRef<'graph>,
-        _view: G,
-        layer_ids: &'graph LayerIds,
-        prop_id: usize,
-    ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
-        node.t_prop(WithStatic(layer_ids), prop_id).iter_rev()
-    }
-
-    fn node_tprop_iter_window<'graph, G: GraphView + 'graph>(
-        &self,
-        node: NodeStorageRef<'graph>,
-        _view: G,
-        layer_ids: &'graph LayerIds,
+        view: G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
-        let prop = node.t_prop(WithStatic(layer_ids), prop_id);
-        let first = if prop.active(w.start..w.start.next_t()) {
-            None
-        } else {
-            prop.last_before(w.start).map(|(_, v)| (w.start, v))
-        };
-        let window_iter = prop.iter_window(w);
+        let tprops: Vec<_> = node.filtered_tprops(view, prop_id).collect();
+        let first = tprops
+            .iter()
+            .copied()
+            .filter_map(|prop| {
+                if prop.active(w.start..EventTime::start(w.start.t().saturating_add(1))) {
+                    None
+                } else {
+                    prop.last_before(w.start).map(|(t, v)| (t.max(w.start), v))
+                }
+            })
+            .max_by_key(|(t, _)| *t);
+        let window_iter = tprops
+            .into_iter()
+            .map(move |prop| prop.iter_window(w.clone()))
+            .kmerge_by(|(a, _), (b, _)| a <= b);
         first.into_iter().chain(window_iter)
     }
 
     fn node_tprop_iter_window_rev<'graph, G: GraphView + 'graph>(
-        &self,
-        node: NodeStorageRef<'graph>,
-        _view: G,
-        layer_ids: &'graph LayerIds,
-        prop_id: usize,
-        w: Range<EventTime>,
-    ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
-        let prop = node.t_prop(WithStatic(layer_ids), prop_id);
-        let first = if prop.active(w.start..w.start.next_t()) {
-            None
-        } else {
-            prop.last_before(w.start).map(|(_, v)| (w.start, v))
-        };
-        let window_iter_rev = prop.iter_window_rev(w);
-        window_iter_rev.chain(first)
-    }
-
-    fn node_tprop_last<'graph, G: GraphView + 'graph>(
-        &self,
+        self,
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<(EventTime, Prop)> {
-        node.t_prop(WithStatic(view.layer_ids()), prop_id).last()
+        w: Range<EventTime>,
+    ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
+        let tprops: Vec<_> = node.filtered_tprops(view, prop_id).collect();
+        let first = tprops
+            .iter()
+            .copied()
+            .filter_map(|prop| {
+                if prop.active(w.start..EventTime::start(w.start.t().saturating_add(1))) {
+                    None
+                } else {
+                    prop.last_before(w.start).map(|(t, v)| (t.max(w.start), v))
+                }
+            })
+            .max_by_key(|(t, _)| *t);
+        let window_iter_rev = tprops
+            .into_iter()
+            .map(move |prop| prop.iter_window_rev(w.clone()))
+            .kmerge_by(|(a, _), (b, _)| a >= b);
+        window_iter_rev.chain(first)
     }
 
     fn node_tprop_last_window<'graph, G: GraphView + 'graph>(
@@ -647,35 +587,12 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)> {
-        let inner_start = w.start.next_t();
-        let global_search_start = node
-            .node_deletions(STATIC_GRAPH_LAYER_ID)
-            .range(EventTime::MIN..inner_start)
-            .last()
-            .unwrap_or(EventTime::MIN);
-        node.t_prop_iter_layers(WithStatic(view.layer_ids()), prop_id)
-            .filter_map(|(layer, prop)| {
-                let start = node
-                    .node_deletions(layer)
-                    .range(global_search_start..inner_start)
-                    .last()
-                    .unwrap_or(global_search_start);
-                prop.last_window(start..w.end)
-            })
+        node.filtered_tprops(view, prop_id)
+            .filter_map(|prop| prop.last_before(w.end))
             .max_by_key(|(t, _)| *t)
     }
 
-    fn node_tprop_last_at<'graph, G: GraphView + 'graph>(
-        &self,
-        node: NodeStorageRef<'graph>,
-        view: G,
-        prop_id: usize,
-        t: EventTime,
-    ) -> Option<(EventTime, Prop)> {
-        self.node_tprop_last_window(node, view, prop_id, EventTime::MIN..t.next())
-    }
-
-    fn node_tprop_last_at_window<'graph, G: GraphView + 'graph>(
+    fn node_tprop_last_at_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -684,8 +601,9 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)> {
         if w.contains(&t) {
-            self.node_tprop_last_at(node, view, prop_id, t)
-                .map(|(t, v)| (t.max(w.start), v))
+            node.filtered_tprops(view, prop_id)
+                .filter_map(|prop| prop.last_before(t.next()).map(|(t, v)| (t.max(w.start), v)))
+                .max_by_key(|(t, _)| *t)
         } else {
             None
         }
@@ -742,6 +660,319 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         true
     }
 
+    fn include_exploded_edge<G: GraphView>(&self, elid: ELID, t: EventTime, view: G) -> bool {
+        view.filter_exploded_edge_inner(elid, t)
+    }
+
+    fn edge_history<'graph, G: GraphViewOps<'graph>>(
+        self,
+        edge: EdgeEntryRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
+        EventSemantics.edge_history(edge, view, layer_ids)
+    }
+
+    fn edge_history_rev<'graph, G: GraphViewOps<'graph>>(
+        self,
+        edge: EdgeEntryRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
+        EventSemantics.edge_history_rev(edge, view, layer_ids)
+    }
+
+    fn edge_exploded_count<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        edge: EdgeEntryRef,
+        view: G,
+    ) -> usize {
+        EventSemantics.edge_exploded_count(edge, view)
+    }
+
+    fn edge_exploded<'graph, G: GraphViewOps<'graph>>(
+        self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
+        EventSemantics.edge_exploded(e, view, layer_ids)
+    }
+
+    fn edge_layers<'graph, G: GraphViewOps<'graph>>(
+        self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+    ) -> impl Iterator<Item = LayerId> + Send + Sync + 'graph {
+        e.filtered_layer_ids_iter(view, layer_ids)
+    }
+
+    fn edge_earliest_time<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef,
+        view: G,
+    ) -> Option<EventTime> {
+        e.filtered_additions_iter(&view, view.layer_ids())
+            .flat_map(|(_, additions)| additions.unfiltered().first())
+            .chain(
+                e.filtered_deletions_iter(&view, view.layer_ids())
+                    .flat_map(|(_, deletions)| deletions.first()),
+            )
+            .min()
+    }
+
+    fn edge_exploded_earliest_time<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef,
+        view: G,
+        t: EventTime,
+        layer: LayerId,
+    ) -> Option<EventTime> {
+        EventSemantics.edge_exploded_earliest_time(e, view, t, layer)
+    }
+
+    fn edge_latest_time<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef,
+        view: G,
+    ) -> Option<EventTime> {
+        e.filtered_additions_iter(&view, view.layer_ids())
+            .flat_map(|(_, additions)| additions.unfiltered().last())
+            .chain(
+                e.filtered_deletions_iter(&view, view.layer_ids())
+                    .flat_map(|(_, deletions)| deletions.last()),
+            )
+            .max()
+    }
+
+    fn edge_exploded_latest_time<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef,
+        view: G,
+        t: EventTime,
+        layer: LayerId,
+    ) -> Option<EventTime> {
+        let deletions = e.filtered_deletions(layer, &view);
+        let additions = e.additions(layer); // unfiltered as filtered additions act like deletions
+        deletions
+            .range(t.next()..EventTime::MAX)
+            .first()
+            .into_iter()
+            .chain(additions.range(t.next()..EventTime::MAX).first())
+            .min()
+            .or_else(|| view.latest_time_global().map(EventTime::end))
+    }
+
+    fn edge_deletion_history<'graph, G: GraphViewOps<'graph>>(
+        self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
+        e.filtered_updates_iter(view, layer_ids)
+            .map(|(layer, additions, deletions)| {
+                deletions
+                    .merge(additions.invert())
+                    .iter()
+                    .map(move |t| (t, layer))
+            })
+            .kmerge()
+    }
+
+    fn edge_deletion_history_rev<'graph, G: GraphViewOps<'graph>>(
+        self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
+        e.filtered_updates_iter(view, layer_ids)
+            .map(|(layer, additions, deletions)| {
+                deletions
+                    .merge(additions.invert())
+                    .iter_rev()
+                    .map(move |t| (t, layer))
+            })
+            .kmerge_by(|(t1, _), (t2, _)| t1 >= t2)
+    }
+
+    fn edge_is_valid<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+    ) -> bool {
+        edge_alive_at_end(e, EventTime::MAX, view)
+    }
+
+    /// # Semantics
+    ///
+    /// - An edge is deleted if it is deleted in all layers
+    /// - An edge that has no visible deletion event is not deleted (if it has no visible event at
+    ///   all, it is neither deleted nor valid)
+    fn edge_is_deleted<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+    ) -> bool {
+        edge_deleted_at(e, EventTime::MAX, view)
+    }
+
+    fn edge_is_active<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+    ) -> bool {
+        e.additions_iter(view.layer_ids())
+            .any(|(_, additions)| !additions.is_empty())
+            || e.filtered_deletions_iter(&view, view.layer_ids())
+                .any(|(_, deletions)| !deletions.is_empty())
+    }
+
+    fn edge_is_active_exploded<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        t: EventTime,
+        layer: LayerId,
+    ) -> bool {
+        EventSemantics.edge_is_active_exploded(e, view, t, layer)
+    }
+
+    /// An exploded edge is valid if it is the last exploded view and the edge is not deleted (i.e., there are no additions or deletions for the edge after t in the layer)
+    fn edge_is_valid_exploded<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        t: EventTime,
+        layer: LayerId,
+    ) -> bool {
+        !e.filtered_deletions(layer, &view)
+            .active(t.next()..EventTime::MAX)
+            && !e
+                .additions(layer) // unfiltered as filtered additions act as deletions
+                .active(t.next()..EventTime::MAX)
+    }
+
+    fn edge_exploded_deletion<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        t: EventTime,
+        layer: LayerId,
+    ) -> Option<EventTime> {
+        let deletions = merged_deletions(e, &view, layer);
+        let next_deletion = deletions.range(t.next()..EventTime::MAX).first()?;
+        if let Some(next_addition) = e
+            .filtered_additions(layer, &view)
+            .range(t.next()..EventTime::MAX)
+            .first()
+        {
+            if next_deletion <= next_addition {
+                Some(next_deletion)
+            } else {
+                None
+            }
+        } else {
+            Some(next_deletion)
+        }
+    }
+
+    fn temporal_edge_prop_exploded<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        prop_id: usize,
+        t: EventTime,
+        layer_id: LayerId,
+    ) -> Option<Prop> {
+        let search_start = merged_deletions(e, &view, layer_id)
+            .range(EventTime::MIN..t)
+            .last()
+            .unwrap_or(EventTime::MIN);
+        e.filtered_temporal_prop_layer(layer_id, prop_id, &view)
+            .iter_inner_rev(Some(search_start..t.next()))
+            .next()
+            .map(|(_, v)| v)
+    }
+
+    fn temporal_edge_prop_exploded_last_at<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        edge_time: EventTime,
+        layer_id: LayerId,
+        prop_id: usize,
+        at: EventTime,
+    ) -> Option<Prop> {
+        if at < edge_time {
+            return None;
+        }
+        let deletion = merged_deletions(e, &view, layer_id)
+            .range(edge_time.next()..EventTime::MAX)
+            .first()
+            .unwrap_or(EventTime::MAX);
+        if at < deletion {
+            self.temporal_edge_prop_exploded(e, view, prop_id, at, layer_id)
+        } else {
+            None
+        }
+    }
+
+    fn temporal_edge_prop_last_at<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        prop_id: usize,
+        t: EventTime,
+    ) -> Option<Prop> {
+        EventSemantics.temporal_edge_prop_last_at(e, view, prop_id, t) // TODO: double check this
+    }
+
+    fn temporal_edge_prop_last<'graph, G: GraphView + 'graph>(
+        &self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        prop_id: usize,
+    ) -> Option<Prop> {
+        EventSemantics.temporal_edge_prop_last(e, view, prop_id)
+    }
+
+    fn temporal_edge_prop_hist<'graph, G: GraphViewOps<'graph>>(
+        self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+        prop_id: usize,
+    ) -> impl Iterator<Item = (EventTime, LayerId, Prop)> + Send + Sync + 'graph {
+        EventSemantics.temporal_edge_prop_hist(e, view, layer_ids, prop_id)
+    }
+
+    fn temporal_edge_prop_hist_rev<'graph, G: GraphViewOps<'graph>>(
+        self,
+        e: EdgeEntryRef<'graph>,
+        view: G,
+        layer_ids: &'graph LayerIds,
+        prop_id: usize,
+    ) -> impl Iterator<Item = (EventTime, LayerId, Prop)> + Send + Sync + 'graph {
+        EventSemantics.temporal_edge_prop_hist_rev(e, view, layer_ids, prop_id)
+    }
+
+    fn edge_metadata<'graph, G: GraphViewOps<'graph>>(
+        &self,
+        e: EdgeEntryRef,
+        view: G,
+        prop_id: usize,
+    ) -> Option<Prop> {
+        let layer_filter = |layer| {
+            view.internal_filter_edge_layer(e, layer)
+                && (!e.additions(layer).is_empty()
+                    || !e.filtered_deletions(layer, &view).is_empty())
+        };
+        e.filtered_edge_metadata(&view, prop_id, layer_filter)
+    }
+}
+
+impl EdgeTimeSemanticsWindowOps for PersistentSemantics {
     fn include_edge_window<G: GraphView>(
         &self,
         edge: EdgeEntryRef,
@@ -760,10 +991,6 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         additions.unfiltered().active(exclusive_start..w.end)
             || deletions.active(exclusive_start..w.end)
             || alive_before(additions, deletions, exclusive_start)
-    }
-
-    fn include_exploded_edge<G: GraphView>(&self, elid: ELID, t: EventTime, view: G) -> bool {
-        view.filter_exploded_edge_inner(elid, t)
     }
 
     fn include_exploded_edge_window<G: GraphView>(
@@ -798,25 +1025,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         }
     }
 
-    fn edge_history<'graph, G: GraphView + 'graph>(
-        self,
-        edge: EdgeEntryRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
-        EventSemantics.edge_history(edge, view, layer_ids)
-    }
-
-    fn edge_history_rev<'graph, G: GraphView + 'graph>(
-        self,
-        edge: EdgeEntryRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
-        EventSemantics.edge_history_rev(edge, view, layer_ids)
-    }
-
-    fn edge_history_window<'graph, G: GraphView + 'graph>(
+    fn edge_history_window<'graph, G: GraphViewOps<'graph>>(
         self,
         edge: EdgeEntryRef<'graph>,
         view: G,
@@ -831,7 +1040,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             .kmerge()
     }
 
-    fn edge_history_window_rev<'graph, G: GraphView + 'graph>(
+    fn edge_history_window_rev<'graph, G: GraphViewOps<'graph>>(
         self,
         edge: EdgeEntryRef<'graph>,
         view: G,
@@ -846,15 +1055,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             .kmerge_by(|a, b| a >= b)
     }
 
-    fn edge_exploded_count<'graph, G: GraphView + 'graph>(
-        &self,
-        edge: EdgeEntryRef,
-        view: G,
-    ) -> usize {
-        EventSemantics.edge_exploded_count(edge, view)
-    }
-
-    fn edge_exploded_count_window<'graph, G: GraphView + 'graph>(
+    fn edge_exploded_count_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         edge: EdgeEntryRef,
         view: G,
@@ -872,25 +1073,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             .sum()
     }
 
-    fn edge_exploded<'graph, G: GraphView + 'graph>(
-        self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
-        EventSemantics.edge_exploded(e, view, layer_ids)
-    }
-
-    fn edge_layers<'graph, G: GraphView + 'graph>(
-        self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-    ) -> impl Iterator<Item = LayerId> + Send + Sync + 'graph {
-        e.filtered_layer_ids_iter(view, layer_ids)
-    }
-
-    fn edge_window_exploded<'graph, G: GraphView + 'graph>(
+    fn edge_window_exploded<'graph, G: GraphViewOps<'graph>>(
         self,
         edge: EdgeEntryRef<'graph>,
         view: G,
@@ -915,7 +1098,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         }
     }
 
-    fn edge_window_layers<'graph, G: GraphView + 'graph>(
+    fn edge_window_layers<'graph, G: GraphViewOps<'graph>>(
         self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -936,21 +1119,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             })
     }
 
-    fn edge_earliest_time<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef,
-        view: G,
-    ) -> Option<EventTime> {
-        e.filtered_additions_iter(&view, view.layer_ids())
-            .flat_map(|(_, additions)| additions.unfiltered().first())
-            .chain(
-                e.filtered_deletions_iter(&view, view.layer_ids())
-                    .flat_map(|(_, deletions)| deletions.first()),
-            )
-            .min()
-    }
-
-    fn edge_earliest_time_window<'graph, G: GraphView + 'graph>(
+    fn edge_earliest_time_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef,
         view: G,
@@ -974,17 +1143,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         }
     }
 
-    fn edge_exploded_earliest_time<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef,
-        view: G,
-        t: EventTime,
-        layer: LayerId,
-    ) -> Option<EventTime> {
-        EventSemantics.edge_exploded_earliest_time(e, view, t, layer)
-    }
-
-    fn edge_exploded_earliest_time_window<'graph, G: GraphView + 'graph>(
+    fn edge_exploded_earliest_time_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef,
         view: G,
@@ -1015,21 +1174,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         }
     }
 
-    fn edge_latest_time<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef,
-        view: G,
-    ) -> Option<EventTime> {
-        e.filtered_additions_iter(&view, view.layer_ids())
-            .flat_map(|(_, additions)| additions.unfiltered().last())
-            .chain(
-                e.filtered_deletions_iter(&view, view.layer_ids())
-                    .flat_map(|(_, deletions)| deletions.last()),
-            )
-            .max()
-    }
-
-    fn edge_latest_time_window<'graph, G: GraphView + 'graph>(
+    fn edge_latest_time_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef,
         view: G,
@@ -1052,25 +1197,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         }
     }
 
-    fn edge_exploded_latest_time<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef,
-        view: G,
-        t: EventTime,
-        layer: LayerId,
-    ) -> Option<EventTime> {
-        let deletions = e.filtered_deletions(layer, &view);
-        let additions = e.additions(layer); // unfiltered as filtered additions act like deletions
-        deletions
-            .range(t.next()..EventTime::MAX)
-            .first()
-            .into_iter()
-            .chain(additions.range(t.next()..EventTime::MAX).first())
-            .min()
-            .or_else(|| view.latest_time_global().map(EventTime::end))
-    }
-
-    fn edge_exploded_latest_time_window<'graph, G: GraphView + 'graph>(
+    fn edge_exploded_latest_time_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef,
         view: G,
@@ -1102,39 +1229,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         }
     }
 
-    fn edge_deletion_history<'graph, G: GraphView + 'graph>(
-        self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
-        e.filtered_updates_iter(view, layer_ids)
-            .map(|(layer, additions, deletions)| {
-                deletions
-                    .merge(additions.invert())
-                    .iter()
-                    .map(move |t| (t, layer))
-            })
-            .kmerge()
-    }
-
-    fn edge_deletion_history_rev<'graph, G: GraphView + 'graph>(
-        self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-    ) -> impl Iterator<Item = (EventTime, LayerId)> + Send + Sync + 'graph {
-        e.filtered_updates_iter(view, layer_ids)
-            .map(|(layer, additions, deletions)| {
-                deletions
-                    .merge(additions.invert())
-                    .iter_rev()
-                    .map(move |t| (t, layer))
-            })
-            .kmerge_by(|(t1, _), (t2, _)| t1 >= t2)
-    }
-
-    fn edge_deletion_history_window<'graph, G: GraphView + 'graph>(
+    fn edge_deletion_history_window<'graph, G: GraphViewOps<'graph>>(
         self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1154,7 +1249,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             .kmerge()
     }
 
-    fn edge_deletion_history_window_rev<'graph, G: GraphView + 'graph>(
+    fn edge_deletion_history_window_rev<'graph, G: GraphViewOps<'graph>>(
         self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1174,15 +1269,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             .kmerge_by(|(t1, _), (t2, _)| t1 >= t2)
     }
 
-    fn edge_is_valid<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-    ) -> bool {
-        edge_alive_at_end(e, EventTime::MAX, view)
-    }
-
-    fn edge_is_valid_window<'graph, G: GraphView + 'graph>(
+    fn edge_is_valid_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1196,20 +1283,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
     /// - An edge is deleted if it is deleted in all layers
     /// - An edge that has no visible deletion event is not deleted (if it has no visible event at
     ///   all, it is neither deleted nor valid)
-    fn edge_is_deleted<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-    ) -> bool {
-        edge_deleted_at(e, EventTime::MAX, view)
-    }
-
-    /// # Semantics
-    ///
-    /// - An edge is deleted if it is deleted in all layers
-    /// - An edge that has no visible deletion event is not deleted (if it has no visible event at
-    ///   all, it is neither deleted nor valid)
-    fn edge_is_deleted_window<'graph, G: GraphView + 'graph>(
+    fn edge_is_deleted_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1218,18 +1292,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         edge_deleted_at(e, w.end, view)
     }
 
-    fn edge_is_active<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-    ) -> bool {
-        e.additions_iter(view.layer_ids())
-            .any(|(_, additions)| !additions.is_empty())
-            || e.filtered_deletions_iter(&view, view.layer_ids())
-                .any(|(_, deletions)| !deletions.is_empty())
-    }
-
-    fn edge_is_active_window<'graph, G: GraphView + 'graph>(
+    fn edge_is_active_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1245,17 +1308,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             })
     }
 
-    fn edge_is_active_exploded<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        t: EventTime,
-        layer: LayerId,
-    ) -> bool {
-        EventSemantics.edge_is_active_exploded(e, view, t, layer)
-    }
-
-    fn edge_is_active_exploded_window<'graph, G: GraphView + 'graph>(
+    fn edge_is_active_exploded_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1266,25 +1319,10 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         EventSemantics.edge_is_active_exploded_window(e, view, t, layer, w)
     }
 
-    /// An exploded edge is valid if it is the last exploded view and the edge is not deleted (i.e., there are no additions or deletions for the edge after t in the layer)
-    fn edge_is_valid_exploded<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        t: EventTime,
-        layer: LayerId,
-    ) -> bool {
-        !e.filtered_deletions(layer, &view)
-            .active(t.next()..EventTime::MAX)
-            && !e
-                .additions(layer) // unfiltered as filtered additions act as deletions
-                .active(t.next()..EventTime::MAX)
-    }
-
     /// An exploded edge is valid in a window if it is the last exploded
     /// view in the window and is not deleted before the end of the window
     /// (i.e., there are no additions or deletions for the edge after t in the layer in the window)
-    fn edge_is_valid_exploded_window<'graph, G: GraphView + 'graph>(
+    fn edge_is_valid_exploded_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1292,37 +1330,14 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         layer: LayerId,
         w: Range<EventTime>,
     ) -> bool {
-        !e.filtered_deletions(layer, &view).active(t.next()..w.end)
+        t < w.end
+            && !e.filtered_deletions(layer, &view).active(t.next()..w.end)
             && !e
                 .additions(layer) // unfiltered as filtered additions act as deletions
                 .active(t.next()..w.end)
     }
 
-    fn edge_exploded_deletion<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        t: EventTime,
-        layer: LayerId,
-    ) -> Option<EventTime> {
-        let deletions = merged_deletions(e, &view, layer);
-        let next_deletion = deletions.range(t.next()..EventTime::MAX).first()?;
-        if let Some(next_addition) = e
-            .filtered_additions(layer, &view)
-            .range(t.next()..EventTime::MAX)
-            .first()
-        {
-            if next_deletion <= next_addition {
-                Some(next_deletion)
-            } else {
-                None
-            }
-        } else {
-            Some(next_deletion)
-        }
-    }
-
-    fn edge_exploded_deletion_window<'graph, G: GraphView + 'graph>(
+    fn edge_exploded_deletion_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1332,6 +1347,10 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
     ) -> Option<EventTime> {
         let deletions = merged_deletions(e, &view, layer);
         let next_deletion = deletions.range(t.next()..w.end).first()?;
+        // Deleted before the window opens: the window never sees the edge end.
+        if next_deletion < w.start {
+            return None;
+        }
         if let Some(next_addition) = e
             .filtered_additions(layer, &view)
             .range(t.next()..w.end)
@@ -1347,48 +1366,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         }
     }
 
-    fn temporal_edge_prop_exploded<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        prop_id: usize,
-        t: EventTime,
-        layer_id: LayerId,
-    ) -> Option<Prop> {
-        let search_start = merged_deletions(e, &view, layer_id)
-            .range(EventTime::MIN..t)
-            .last()
-            .unwrap_or(EventTime::MIN);
-        e.filtered_temporal_prop_layer(layer_id, prop_id, &view)
-            .iter_inner_rev(Some(search_start..t.next()))
-            .next()
-            .map(|(_, v)| v)
-    }
-
-    fn temporal_edge_prop_exploded_last_at<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        edge_time: EventTime,
-        layer_id: LayerId,
-        prop_id: usize,
-        at: EventTime,
-    ) -> Option<Prop> {
-        if at < edge_time {
-            return None;
-        }
-        let deletion = merged_deletions(e, &view, layer_id)
-            .range(edge_time.next()..EventTime::MAX)
-            .first()
-            .unwrap_or(EventTime::MAX);
-        if at < deletion {
-            self.temporal_edge_prop_exploded(e, view, prop_id, at, layer_id)
-        } else {
-            None
-        }
-    }
-
-    fn temporal_edge_prop_exploded_last_at_window<'graph, G: GraphView + 'graph>(
+    fn temporal_edge_prop_exploded_last_at_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -1398,30 +1376,27 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         at: EventTime,
         w: Range<EventTime>,
     ) -> Option<Prop> {
-        if w.contains(&edge_time) {
+        if exploded_holds_in_window(e, &view, edge_time, layer_id, w) {
             self.temporal_edge_prop_exploded_last_at(e, view, edge_time, layer_id, prop_id, at)
         } else {
             None
         }
     }
 
-    fn temporal_edge_prop_last_at<'graph, G: GraphView + 'graph>(
+    fn temporal_edge_prop_exploded_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
         t: EventTime,
+        layer_id: LayerId,
+        w: Range<EventTime>,
     ) -> Option<Prop> {
-        EventSemantics.temporal_edge_prop_last_at(e, view, prop_id, t) // TODO: double check this
-    }
-
-    fn temporal_edge_prop_last<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        prop_id: usize,
-    ) -> Option<Prop> {
-        EventSemantics.temporal_edge_prop_last(e, view, prop_id)
+        if exploded_holds_in_window(e, &view, t, layer_id, w) {
+            self.temporal_edge_prop_exploded(e, view, prop_id, t, layer_id)
+        } else {
+            None
+        }
     }
 
     fn temporal_edge_prop_last_window<'graph, G: GraphView + 'graph>(
@@ -1447,7 +1422,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             .map(|(_, v)| v)
     }
 
-    fn temporal_edge_prop_last_at_window<'graph, G: GraphView + 'graph>(
+    fn temporal_edge_prop_last_at_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef,
         view: G,
@@ -1473,26 +1448,6 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         } else {
             None
         }
-    }
-
-    fn temporal_edge_prop_hist<'graph, G: GraphView + 'graph>(
-        self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-        prop_id: usize,
-    ) -> impl Iterator<Item = (EventTime, LayerId, Prop)> + Send + Sync + 'graph {
-        EventSemantics.temporal_edge_prop_hist(e, view, layer_ids, prop_id)
-    }
-
-    fn temporal_edge_prop_hist_rev<'graph, G: GraphView + 'graph>(
-        self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        layer_ids: &'graph LayerIds,
-        prop_id: usize,
-    ) -> impl Iterator<Item = (EventTime, LayerId, Prop)> + Send + Sync + 'graph {
-        EventSemantics.temporal_edge_prop_hist_rev(e, view, layer_ids, prop_id)
     }
 
     fn temporal_edge_prop_hist_window<'graph, G: GraphView + 'graph>(
@@ -1544,21 +1499,7 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
             .kmerge_by(|(t1, _, _), (t2, _, _)| t1 >= t2)
     }
 
-    fn edge_metadata<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef,
-        view: G,
-        prop_id: usize,
-    ) -> Option<Prop> {
-        let layer_filter = |layer| {
-            view.internal_filter_edge_layer(e, layer)
-                && (!e.additions(layer).is_empty()
-                    || !e.filtered_deletions(layer, &view).is_empty())
-        };
-        e.filtered_edge_metadata(&view, prop_id, layer_filter)
-    }
-
-    fn edge_metadata_window<'graph, G: GraphView + 'graph>(
+    fn edge_metadata_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         e: EdgeEntryRef,
         view: G,

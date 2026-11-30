@@ -35,6 +35,7 @@ use crate::{
     },
     serialise::StableEncode,
 };
+use indexmap::IndexMap;
 use pyo3::{exceptions::PyValueError, prelude::*, pybacked::PyBackedStr, Borrowed};
 use raphtory_api::{
     core::{
@@ -179,11 +180,12 @@ impl PyPersistentGraph {
     /// Build secondary indexes over node property values to speed up
     /// property filters (equality, comparisons and string matching).
     ///
-    /// The index describes the graph as of this call: values written
-    /// afterwards are not searchable through it until the next build, so call
-    /// this again after loading more data. Filters over properties the index
-    /// does not cover fall back to a scan and stay correct either way; an
-    /// index only changes how fast they run.
+    /// The index describes the graph as of this call. Values written
+    /// afterwards are still found, served by a scan beside the index, so
+    /// answers stay correct and only the speed-up is lost for them until the
+    /// next build; call this again after loading more data. Filters over
+    /// properties the index does not cover fall back to a scan in the same
+    /// way; an index only changes how fast they run.
     ///
     /// Arguments:
     ///     props (list[str], optional): the property names to index, replacing
@@ -252,6 +254,14 @@ impl PyPersistentGraph {
         self.graph.core_graph().indexed_gid()
     }
 
+    /// Whether the index is built and up-to-date
+    ///
+    /// Returns:
+    ///     bool: True when the index is up-to-date
+    pub fn index_serves(&self) -> bool {
+        self.graph.core_graph().index_serves()
+    }
+
     /// Return a read-only handle to this graph.
     ///
     /// Mutations on the returned graph (``add_node``, ``add_edge``,
@@ -307,7 +317,7 @@ impl PyPersistentGraph {
         &self,
         timestamp: EventTimeComponent,
         id: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         node_type: Option<&str>,
         event_id: Option<usize>,
         layer: Option<&str>,
@@ -350,7 +360,7 @@ impl PyPersistentGraph {
         &self,
         timestamp: EventTimeComponent,
         id: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         node_type: Option<&str>,
         event_id: Option<usize>,
         layer: Option<&str>,
@@ -389,7 +399,7 @@ impl PyPersistentGraph {
     pub fn add_properties(
         &self,
         timestamp: EventTimeComponent,
-        properties: HashMap<String, Prop>,
+        properties: IndexMap<String, Prop>,
         event_id: Option<usize>,
     ) -> Result<(), GraphError> {
         match event_id {
@@ -408,7 +418,7 @@ impl PyPersistentGraph {
     ///
     /// Raises:
     ///     GraphError: If the operation fails.
-    pub fn add_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), GraphError> {
+    pub fn add_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), GraphError> {
         self.graph.add_metadata(metadata)
     }
 
@@ -422,7 +432,7 @@ impl PyPersistentGraph {
     ///
     /// Raises:
     ///     GraphError: If the operation fails.
-    pub fn update_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), GraphError> {
+    pub fn update_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), GraphError> {
         self.graph.update_metadata(metadata)
     }
 
@@ -447,7 +457,7 @@ impl PyPersistentGraph {
         timestamp: EventTimeComponent,
         src: GID,
         dst: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         layer: Option<&str>,
         event_id: Option<usize>,
     ) -> Result<EdgeView<PersistentGraph>, GraphError> {
@@ -766,6 +776,7 @@ impl PyPersistentGraph {
     #[pyo3(
         signature = (data, time, id, node_type = None, node_type_col = None, properties = None, metadata= None, shared_metadata = None, schema = None, csv_options = None, event_id = None, layer = None, layer_col = None)
     )]
+    #[allow(clippy::too_many_arguments)]
     fn load_nodes(
         &self,
         data: &Bound<PyAny>,
@@ -892,6 +903,7 @@ impl PyPersistentGraph {
     #[pyo3(
         signature = (data, time, src, dst, properties = None, metadata = None, shared_metadata = None, layer = None, layer_col = None, schema = None, csv_options = None, event_id = None)
     )]
+    #[allow(clippy::too_many_arguments)]
     fn load_edges(
         &self,
         data: &Bound<PyAny>,
@@ -1005,6 +1017,7 @@ impl PyPersistentGraph {
     /// Raises:
     ///     GraphError: If the operation fails.
     #[pyo3(signature = (data, time, src, dst, layer = None, layer_col = None, schema = None, csv_options = None, event_id = None))]
+    #[allow(clippy::too_many_arguments)]
     fn load_edge_deletions(
         &self,
         data: &Bound<PyAny>,
@@ -1105,6 +1118,7 @@ impl PyPersistentGraph {
     #[pyo3(
         signature = (data, id, node_type = None, node_type_col = None, metadata = None, shared_metadata = None, schema = None, csv_options = None)
     )]
+    #[allow(clippy::too_many_arguments)]
     fn load_node_metadata(
         &self,
         data: &Bound<PyAny>,
@@ -1209,6 +1223,7 @@ impl PyPersistentGraph {
     #[pyo3(
         signature = (data, src, dst, metadata = None, shared_metadata = None, layer = None, layer_col = None, schema = None, csv_options = None)
     )]
+    #[allow(clippy::too_many_arguments)]
     fn load_edge_metadata(
         &self,
         data: &Bound<PyAny>,

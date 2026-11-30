@@ -7,7 +7,7 @@ use crate::{
         remote_path_from_graph::PyRemotePathFromGraph,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyRef, PyRefMut, PyResult};
+use pyo3::{pyclass, pymethods, PyRef, PyRefMut, PyResult};
 use raphtory::python::{filter::filter_expr::PyFilterExpr, utils::execute_async_task};
 use raphtory_api::{
     core::{entities::GID, storage::timeindex::EventTime, utils::time::InputTime},
@@ -47,8 +47,9 @@ impl PyRemoteNestedEdges {
 
 #[pymethods]
 impl PyRemoteNestedEdges {
-    /// Filter this collection by an edge filter. **Propagates** to downstream
-    /// traversals from the matching edges. Lazy — no RPC.
+    /// Filter this collection by an edge filter. Every edge stays; the filter
+    /// scopes what is reached through them and carries through later
+    /// traversals. Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): an edge filter expression from `raphtory.filter`.
@@ -57,12 +58,10 @@ impl PyRemoteNestedEdges {
     ///     RemoteNestedEdges: a new collection with the filter applied.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `EdgeFilter`.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteNestedEdges> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteNestedEdges::new(self.edges.filter(tree)?))
     }
 
@@ -78,11 +77,10 @@ impl PyRemoteNestedEdges {
     ///     RemoteNestedEdges: a new collection narrowed to matching edges.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be sent over the wire.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     fn __getitem__(&self, filter: PyFilterExpr) -> PyResult<PyRemoteNestedEdges> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteNestedEdges::new(self.edges.select(tree)?))
     }
 

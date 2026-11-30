@@ -5,7 +5,7 @@ use crate::{
     core::entities::nodes::node_ref::{AsNodeRef, NodeRef},
     db::{
         api::{
-            properties::{Metadata, Properties},
+            properties::{internal::NodePropertySchemaOps, Metadata, Properties},
             state::{
                 ops,
                 ops::{
@@ -45,6 +45,7 @@ use crate::{
     },
     *,
 };
+use indexmap::IndexMap;
 use pyo3::{
     exceptions::PyTypeError, prelude::*, pybacked::PyBackedStr, pyclass, pymethods, types::PyDict,
     Borrowed, IntoPyObjectExt, Py, PyAny, PyResult, Python,
@@ -378,7 +379,7 @@ impl PyMutableNode {
     pub fn add_updates(
         &self,
         t: EventTimeComponent,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         event_id: Option<usize>,
         layer: Option<&str>,
     ) -> Result<(), GraphError> {
@@ -402,7 +403,7 @@ impl PyMutableNode {
     ///
     /// Returns:
     ///     None:
-    pub fn add_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), GraphError> {
+    pub fn add_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), GraphError> {
         self.node.add_metadata(metadata)
     }
 
@@ -415,7 +416,7 @@ impl PyMutableNode {
     ///
     /// Returns:
     ///     None:
-    pub fn update_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), GraphError> {
+    pub fn update_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), GraphError> {
         self.node.update_metadata(metadata)
     }
 
@@ -748,8 +749,14 @@ impl PyNodes {
         convert_datetime: bool,
     ) -> PyResult<Py<PyAny>> {
         let mut column_names = vec![String::from("name"), String::from("type")];
-        let meta = self.nodes.graph().node_meta();
-        let is_prop_both_temp_and_const = get_column_names_from_props(&mut column_names, meta);
+        // the ids the view shows, so a key it hides gets no column
+        let graph = self.nodes.graph();
+        let is_prop_both_temp_and_const = get_column_names_from_props(
+            &mut column_names,
+            graph.node_meta(),
+            graph.node_visible_temporal_prop_ids(),
+            graph.node_visible_metadata_ids(),
+        );
 
         let node_tuples: Vec<_> = self
             .nodes

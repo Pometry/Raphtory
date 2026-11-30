@@ -1,10 +1,15 @@
 use chrono::DateTime;
 use raphtory::{
+    errors::GraphError,
     io::csv_loader::CsvLoader,
     prelude::{AdditionOps, Graph, NO_PROPS},
 };
 use raphtory_api::core::storage::arc_str::ArcStr;
-use std::{fs, path::PathBuf, time::Instant};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use csv::Writer;
 use fake::{
@@ -15,7 +20,7 @@ use fake::{
     },
     Fake,
 };
-use rand::{rng, seq::IndexedRandom, Rng};
+use rand::{rng, seq::IndexedRandom, Rng, RngExt};
 use raphtory::prelude::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{collections::HashMap, error::Error, fmt::Debug};
@@ -211,13 +216,13 @@ pub fn generate_data_write_to_csv(
     Ok(())
 }
 
-fn load_nodes<T, F>(graph: &Graph, path: &PathBuf, load_fn: F)
+fn load_nodes<T, F>(graph: &Graph, path: &Path, load_fn: F)
 where
     T: DeserializeOwned + Debug + Send + Sync,
-    F: Fn(T, &Graph) + Send + Sync,
+    F: Fn(T, &Graph) -> Result<(), GraphError> + Send + Sync,
 {
     let now = Instant::now();
-    CsvLoader::new(path.clone())
+    CsvLoader::new(path.to_path_buf())
         .set_header(true)
         .set_delimiter(",")
         .load_into_graph(graph, load_fn)
@@ -232,13 +237,13 @@ where
     );
 }
 
-fn load_edges<T, F>(graph: &Graph, path: &PathBuf, load_fn: F)
+fn load_edges<T, F>(graph: &Graph, path: &Path, load_fn: F)
 where
     T: DeserializeOwned + Debug + Send + Sync,
-    F: Fn(T, &Graph) + Send + Sync,
+    F: Fn(T, &Graph) -> Result<(), GraphError> + Send + Sync,
 {
     let now = Instant::now();
-    CsvLoader::new(path.clone())
+    CsvLoader::new(path.to_path_buf())
         .set_header(true)
         .set_delimiter(",")
         .load_into_graph(graph, load_fn)
@@ -279,15 +284,14 @@ pub fn load_graph_save(data_dir: &str, output_dir: &str) -> Result<Graph, Box<dy
             NO_PROPS,
             Some("person"),
             None,
-        )
-        .expect("Failed to add node")
+        )?
         .add_metadata([
             ("first_name", Prop::Str(ArcStr::from(person.first_name))),
             ("last_name", Prop::Str(ArcStr::from(person.last_name))),
             ("gender", Prop::Str(ArcStr::from(person.gender))),
             ("birthday", Prop::I64(person.birthday)),
-        ])
-        .expect("Failed to add node static property");
+        ])?;
+        Ok(())
     });
 
     load_nodes(&g, &csv_paths["forums"], |forum: Forum, g| {
@@ -297,10 +301,9 @@ pub fn load_graph_save(data_dir: &str, output_dir: &str) -> Result<Graph, Box<dy
             NO_PROPS,
             Some("forum"),
             None,
-        )
-        .expect("Failed to add node")
-        .add_metadata([("title", Prop::Str(ArcStr::from(forum.title)))])
-        .expect("Failed to add node static property");
+        )?
+        .add_metadata([("title", Prop::Str(ArcStr::from(forum.title)))])?;
+        Ok(())
     });
 
     load_nodes(&g, &csv_paths["posts"], |post: Post, g| {
@@ -315,10 +318,9 @@ pub fn load_graph_save(data_dir: &str, output_dir: &str) -> Result<Graph, Box<dy
             ],
             Some("post"),
             None,
-        )
-        .expect("Failed to add node")
-        .add_metadata([("creator_id", Prop::Str(ArcStr::from(post.creator_id)))])
-        .expect("Failed to add node static property");
+        )?
+        .add_metadata([("creator_id", Prop::Str(ArcStr::from(post.creator_id)))])?;
+        Ok(())
     });
 
     load_nodes(&g, &csv_paths["comments"], |comment: Comment, g| {
@@ -336,10 +338,9 @@ pub fn load_graph_save(data_dir: &str, output_dir: &str) -> Result<Graph, Box<dy
             ],
             Some("comment"),
             None,
-        )
-        .expect("Failed to add node")
-        .add_metadata([("creator_id", Prop::Str(ArcStr::from(comment.creator_id)))])
-        .expect("Failed to add node static property");
+        )?
+        .add_metadata([("creator_id", Prop::Str(ArcStr::from(comment.creator_id)))])?;
+        Ok(())
     });
 
     // Load edges
@@ -353,8 +354,8 @@ pub fn load_graph_save(data_dir: &str, output_dir: &str) -> Result<Graph, Box<dy
                 ("is_moderator", Prop::Bool(rel.is_moderator)),
             ],
             None,
-        )
-        .expect("Failed to add edge");
+        )?;
+        Ok(())
     });
 
     load_edges(&g, &csv_paths["post_forum"], |rel: PostForum, g| {
@@ -368,8 +369,8 @@ pub fn load_graph_save(data_dir: &str, output_dir: &str) -> Result<Graph, Box<dy
                 ("comments_count", Prop::U64(rel.comments_count)),
             ],
             None,
-        )
-        .expect("Failed to add edge");
+        )?;
+        Ok(())
     });
 
     load_edges(&g, &csv_paths["comment_post"], |rel: CommentPost, g| {
@@ -383,8 +384,8 @@ pub fn load_graph_save(data_dir: &str, output_dir: &str) -> Result<Graph, Box<dy
                 ("reply_count", Prop::U64(rel.reply_count)),
             ],
             None,
-        )
-        .expect("Failed to add edge");
+        )?;
+        Ok(())
     });
 
     g.encode(output_dir).expect("Failed to save graph");

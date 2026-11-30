@@ -11,16 +11,18 @@ use crate::{
     utils::Iter4,
     wal::LSN,
 };
-use parking_lot::lock_api::ArcRwLockReadGuard;
-use raphtory_api::core::{
-    entities::{
-        LayerId, VID,
-        properties::{
-            meta::{Meta, STATIC_GRAPH_LAYER_ID},
-            prop::AsPropRef,
+use raphtory_api::{
+    ArcRwLockReadGuard, ArcRwLockWriteGuard,
+    core::{
+        entities::{
+            LayerId, VID,
+            properties::{
+                meta::{Meta, STATIC_GRAPH_LAYER_ID},
+                prop::{AsPropRef, PropRef},
+            },
         },
+        storage::dict_mapper::MaybeNew,
     },
-    storage::dict_mapper::MaybeNew,
 };
 use raphtory_api_macros::box_on_debug_lifetime;
 use raphtory_core::{
@@ -30,7 +32,7 @@ use raphtory_core::{
 use rayon::prelude::*;
 use std::{
     ops::{Deref, DerefMut},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU32, AtomicUsize, Ordering},
@@ -89,6 +91,10 @@ impl MemEdgeSegment {
         }
     }
 
+    pub fn segment_id(&self) -> usize {
+        self.layers[0].segment_id()
+    }
+
     pub fn increment_global_memory(&self, increment: usize) {
         self.global_memory_tracker
             .fetch_add(increment, Ordering::Relaxed);
@@ -100,24 +106,6 @@ impl MemEdgeSegment {
 
     pub fn edge_meta(&self) -> &Arc<Meta> {
         self.layers[0].meta()
-    }
-
-    pub fn swap_out_layers(&mut self) -> Vec<SegmentContainer<EdgeEntry>> {
-        let layers = self
-            .as_mut()
-            .iter_mut()
-            .map(|head_guard| {
-                let mut old_head = SegmentContainer::new(
-                    head_guard.segment_id(),
-                    head_guard.max_page_len(),
-                    head_guard.meta().clone(),
-                );
-                std::mem::swap(&mut *head_guard, &mut old_head);
-                old_head
-            })
-            .collect::<Vec<_>>();
-        self.est_size = 0; // Reset estimated size after swapping out layers
-        layers
     }
 
     pub fn get_or_create_layer(&mut self, layer_id: LayerId) -> &mut SegmentContainer<EdgeEntry> {
@@ -299,14 +287,15 @@ impl MemEdgeSegment {
         row.map(|row| row.row)
     }
 
-    pub fn check_metadata<P: AsPropRef>(
+    pub fn check_metadata(
         &self,
         edge_pos: LocalPOS,
         layer_id: LayerId,
-        props: &[(usize, P)],
+        prop_id: usize,
+        prop: PropRef,
     ) -> Result<(), StorageError> {
         if let Some(layer) = self.layers.get(layer_id.0) {
-            layer.check_metadata(edge_pos, props)?;
+            layer.check_metadata(edge_pos, prop_id, prop)?;
         }
 
         Ok(())
@@ -333,10 +322,10 @@ impl MemEdgeSegment {
         self.est_size += layer_est_size.saturating_sub(est_size);
     }
 
-    pub fn has_edge(&self, edge_pos: LocalPOS, layer_id: LayerId) -> bool {
+    pub fn has_edge(&self, pos: LocalPOS, layer_id: LayerId) -> bool {
         self.layers
             .get(layer_id.0)
-            .is_some_and(|layer| layer.has_item(edge_pos))
+            .is_some_and(|layer| layer.has_item(pos))
     }
 
     pub fn latest(&self) -> Option<EventTime> {
@@ -373,12 +362,12 @@ pub struct EdgeSegmentView<EXT> {
     segment: Arc<parking_lot::RwLock<MemEdgeSegment>>,
     segment_id: usize,
     num_edges: AtomicU32,
-    ext: EXT,
+    _ext: EXT,
 }
 
 #[derive(Debug)]
 pub struct ArcLockedSegmentView {
-    inner: ArcRwLockReadGuard<parking_lot::RawRwLock, MemEdgeSegment>,
+    inner: ArcRwLockReadGuard<MemEdgeSegment>,
     num_edges: u32,
 }
 
@@ -459,10 +448,6 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
 
     type ArcLockedSegment = ArcLockedSegmentView;
 
-    fn extension(&self) -> &Self::Extension {
-        &self.ext
-    }
-
     fn latest(&self) -> Option<EventTime> {
         self.head().latest()
     }
@@ -486,7 +471,7 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
     }
 
     fn load(
-        _page_id: usize,
+        _segment_id: usize,
         _max_page_len: u32,
         _meta: Arc<Meta>,
         _path: impl AsRef<std::path::Path>,
@@ -500,20 +485,25 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
         ))
     }
 
-    fn new(page_id: usize, meta: Arc<Meta>, _path: Option<PathBuf>, ext: Self::Extension) -> Self {
+    fn new(
+        segment_id: usize,
+        meta: Arc<Meta>,
+        _path: Option<PathBuf>,
+        ext: Self::Extension,
+    ) -> Self {
         let max_page_len = ext.config().max_edge_page_len();
 
         Self {
             segment: parking_lot::RwLock::new(MemEdgeSegment::new(
-                page_id,
+                segment_id,
                 max_page_len,
                 meta,
                 ext.memory_tracker().clone(),
             ))
             .into(),
-            segment_id: page_id,
+            segment_id,
             num_edges: AtomicU32::new(0),
-            ext,
+            _ext: ext,
         }
     }
 
@@ -533,7 +523,7 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
         self.segment.read_recursive()
     }
 
-    fn head_arc(&self) -> ArcRwLockReadGuard<parking_lot::RawRwLock, MemEdgeSegment> {
+    fn head_arc(&self) -> ArcRwLockReadGuard<MemEdgeSegment> {
         self.segment.read_arc_recursive()
     }
 
@@ -541,8 +531,19 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
         self.segment.write()
     }
 
+    fn head_mut_arc(&self) -> ArcRwLockWriteGuard<MemEdgeSegment> {
+        self.segment.write_arc()
+    }
+
     fn try_head_mut(&self) -> Option<parking_lot::RwLockWriteGuard<'_, MemEdgeSegment>> {
         self.segment.try_write()
+    }
+
+    fn try_head_mut_arc_for(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Option<ArcRwLockWriteGuard<MemEdgeSegment>> {
+        self.segment.try_write_arc_for(timeout)
     }
 
     fn set_dirty(&self, _dirty: bool) {}
@@ -553,7 +554,7 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
 
     fn notify_write(
         &self,
-        _head_lock: impl DerefMut<Target = MemEdgeSegment>,
+        _head: impl DerefMut<Target = MemEdgeSegment>,
     ) -> Result<(), StorageError> {
         Ok(())
     }
@@ -566,9 +567,9 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
         &self,
         edge_pos: LocalPOS,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemEdgeSegment>,
+        head: impl Deref<Target = MemEdgeSegment>,
     ) -> bool {
-        locked_head.has_edge(edge_pos, layer_id)
+        head.has_edge(edge_pos, layer_id)
     }
 
     fn immut_has_edge(&self, _edge_pos: LocalPOS, _layer_id: LayerId) -> bool {
@@ -579,27 +580,22 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
         &self,
         edge_pos: LocalPOS,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemEdgeSegment>,
+        head: impl Deref<Target = MemEdgeSegment>,
     ) -> Option<(VID, VID)> {
-        locked_head.get_edge(edge_pos, layer_id)
+        head.get_edge(edge_pos, layer_id)
     }
 
     fn entry<'a>(&'a self, edge_pos: LocalPOS, edge_ref: Option<EdgeRef>) -> Self::Entry<'a> {
         MemEdgeEntry::new(edge_pos, self.head(), edge_ref)
     }
 
-    fn layer_entry<'a>(
-        &'a self,
-        edge_pos: LocalPOS,
-        layer_id: LayerId,
-        locked_head: Option<parking_lot::RwLockReadGuard<'a, MemEdgeSegment>>,
-    ) -> Option<Self::Entry<'a>> {
-        locked_head.and_then(|locked_head| {
-            let layer = locked_head.as_ref().get(layer_id.0)?;
-            layer
-                .has_item(edge_pos)
-                .then(|| MemEdgeEntry::new(edge_pos, locked_head, None))
-        })
+    fn layer_entry<'a>(&'a self, edge_pos: LocalPOS, layer_id: LayerId) -> Option<Self::Entry<'a>> {
+        let head = self.head();
+        let layer = head.as_ref().get(layer_id.0)?;
+
+        layer
+            .has_item(edge_pos)
+            .then(|| MemEdgeEntry::new(edge_pos, head, None))
     }
 
     fn locked(self: &Arc<Self>) -> Self::ArcLockedSegment {
@@ -609,10 +605,7 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
         }
     }
 
-    fn vacuum(
-        &self,
-        _locked_head: impl DerefMut<Target = MemEdgeSegment>,
-    ) -> Result<(), StorageError> {
+    fn vacuum(&self, _head: impl DerefMut<Target = MemEdgeSegment>) -> Result<(), StorageError> {
         Ok(())
     }
 
@@ -620,15 +613,23 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
         0
     }
 
-    fn flush(&self) -> Result<(), StorageError> {
+    fn flush_with_head(
+        &self,
+        _head: impl DerefMut<Target = MemEdgeSegment>,
+    ) -> Result<(), StorageError> {
         Ok(())
     }
 
-    fn check_metadata_immut<PR: AsPropRef>(
+    fn copy_to(&self, _dst: &Path) -> Result<(), StorageError> {
+        Ok(())
+    }
+
+    fn check_metadata_immut(
         &self,
         _edge_pos: LocalPOS,
         _layer_id: LayerId,
-        _props: &[(usize, PR)],
+        _prop_id: usize,
+        _prop: PropRef,
     ) -> Result<(), StorageError> {
         Ok(())
     }

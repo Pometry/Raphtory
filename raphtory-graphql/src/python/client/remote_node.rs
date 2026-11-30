@@ -9,7 +9,8 @@ use crate::{
         remote_path_from_node::PyRemotePathFromNode,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyResult};
+use indexmap::IndexMap;
+use pyo3::{pyclass, pymethods, PyResult};
 use raphtory::python::{filter::filter_expr::PyFilterExpr, utils::execute_async_task};
 use raphtory_api::{
     core::{
@@ -18,7 +19,7 @@ use raphtory_api::{
     },
     python::timeindex::{EventTimeComponent, PyOptionalEventTime},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 #[derive(Clone)]
 #[pyclass(name = "RemoteNode", module = "raphtory.graphql", from_py_object)]
@@ -55,12 +56,10 @@ impl PyRemoteNode {
     ///     RemoteNode: a new filtered node view.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `NodeFilter` (e.g. references edge fields).
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteNode> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteNode::new(self.node.filter(tree)?))
     }
 
@@ -100,7 +99,7 @@ impl PyRemoteNode {
     pub fn add_updates(
         &self,
         t: EventTimeComponent,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         event_id: Option<usize>,
         layer: Option<String>,
     ) -> Result<(), ClientError> {
@@ -128,7 +127,7 @@ impl PyRemoteNode {
     ///
     /// Returns:
     ///   None:
-    pub fn add_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), ClientError> {
+    pub fn add_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), ClientError> {
         let node = Arc::clone(&self.node);
 
         let task = move || async move { node.add_metadata(metadata).await };
@@ -145,7 +144,7 @@ impl PyRemoteNode {
     ///
     /// Returns:
     ///   None:
-    pub fn update_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), ClientError> {
+    pub fn update_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), ClientError> {
         let node = Arc::clone(&self.node);
 
         let task = move || async move { node.update_metadata(metadata).await };

@@ -4,14 +4,12 @@ use raphtory::{
         api::view::Filter,
         graph::{
             assertions::assert_graph_equal,
-            views::filter::model::{
-                property_filter::ops::PropertyFilterOps, PropertyFilterFactory,
-            },
+            views::filter::model::{EntityExprFilterOps, PropertyExprFactory},
         },
     },
     prelude::*,
 };
-use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
+use raphtory_storage::mutation::addition_ops::{GraphMutationOps, InternalAdditionOps};
 use raphtory_tests::utils::{build_graph, build_graph_strat, make_node_types, GraphFixture};
 use serde_json::json;
 use std::ops::Range;
@@ -113,7 +111,7 @@ fn node_removed_via_edge_removal() {
     g.add_edge(0, 0, 1, NO_PROPS, None).unwrap();
     g.node(1).unwrap().set_node_type("test").unwrap();
     let expected = Graph::new();
-    expected.resolve_layer(None).unwrap();
+    expected.mutable().unwrap().resolve_layer(None);
     assert_graph_equal(&g.subgraph_node_types(["test"]), &expected);
 }
 
@@ -124,7 +122,7 @@ fn node_removed_via_edge_removal_window() {
     g.node(0).unwrap().set_node_type("two").unwrap();
     let gw = g.window(0, 1);
     let expected = Graph::new();
-    expected.resolve_layer(None).unwrap();
+    expected.mutable().unwrap().resolve_layer(None);
     let sg = gw.subgraph_node_types(["_default"]);
     assert!(!sg.has_node(0));
     assert!(!sg.has_node(1));
@@ -211,7 +209,6 @@ mod test_filters_node_type_filtered_subgraph {
     }
 
     mod test_nodes_filters_node_type_filtered_subgraph {
-        use raphtory::db::graph::views::filter::model::property_filter::ops::PropertyFilterOps;
 
         use crate::filter_tests::{init_graph, Edges, Nodes};
 
@@ -219,7 +216,8 @@ mod test_filters_node_type_filtered_subgraph {
             NodeTypeGraphTransformer, WindowedNodeTypeGraphTransformer,
         };
         use raphtory::{
-            db::graph::views::filter::model::PropertyFilterFactory, prelude::NodeFilter,
+            db::graph::views::filter::model::PropertyExprFactory,
+            prelude::{EntityExprFilterOps, NodeFilter},
         };
         use raphtory_tests::assertions::{
             assert_filter_nodes_results,
@@ -303,10 +301,7 @@ mod test_filters_node_type_filtered_subgraph {
 
     mod test_edges_filters_node_type_filtered_subgraph {
         use raphtory::{
-            db::{
-                api::view::StaticGraphViewOps,
-                graph::views::filter::model::property_filter::ops::PropertyFilterOps,
-            },
+            db::api::view::StaticGraphViewOps,
             prelude::{AdditionOps, NO_PROPS},
         };
         use raphtory_api::core::entities::properties::prop::Prop;
@@ -420,7 +415,8 @@ mod test_filters_node_type_filtered_subgraph {
             NodeTypeGraphTransformer, WindowedNodeTypeGraphTransformer,
         };
         use raphtory::{
-            db::graph::views::filter::model::PropertyFilterFactory, prelude::EdgeFilter,
+            db::graph::views::filter::model::PropertyExprFactory,
+            prelude::{EdgeFilter, EntityExprFilterOps},
         };
 
         use raphtory_tests::assertions::{assert_filter_edges_results, TestVariants};

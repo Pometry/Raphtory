@@ -9,15 +9,16 @@ use crate::{
     wal::LSN,
 };
 use itertools::Itertools;
-use parking_lot::{RwLockReadGuard, RwLockWriteGuard, lock_api::ArcRwLockReadGuard};
+use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use raphtory_api::{
+    ArcRwLockReadGuard, ArcRwLockWriteGuard,
     core::{
         Direction,
         entities::{
             LayerId,
             properties::{
                 meta::{Meta, NODE_ID_PROP_ID, NODE_TYPE_PROP_ID, STATIC_GRAPH_LAYER_ID},
-                prop::{AsPropRef, Prop, PropUnwrap, prop_hashable::HashableProp},
+                prop::{Prop, PropUnwrap, prop_hashable::HashableProp},
                 tprop::TPropOps,
             },
         },
@@ -42,7 +43,9 @@ use std::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
+    time::Duration,
 };
+use raphtory_api::core::entities::properties::prop::PropRef;
 
 /// A property predicate a storage backend may resolve to candidate rows via a
 /// secondary index. String operators use the semantics of the corresponding
@@ -58,6 +61,7 @@ pub enum PropPredicate<'a> {
     StartsWith(&'a str),
     EndsWith(&'a str),
     Contains(&'a str),
+    ContainsCaseInsensitive(&'a str),
 }
 
 /// Which value(s) of a property a [`PropPredicate`] is asked about. A
@@ -178,8 +182,6 @@ pub struct GlobalPropCandidates {
     pub exact: bool,
 }
 
-pub type NodeTypeIndexOf<NS> = <<NS as NodeSegmentOps>::Extension as PersistenceStrategy>::NTI;
-
 pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
     type Extension;
 
@@ -196,7 +198,7 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
     fn t_len(&self) -> usize;
 
     fn load(
-        page_id: usize,
+        segment_id: usize,
         node_meta: Arc<Meta>,
         edge_meta: Arc<Meta>,
         path: impl AsRef<Path>,
@@ -206,7 +208,7 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
         Self: Sized;
 
     fn new(
-        page_id: usize,
+        segment_id: usize,
         node_meta: Arc<Meta>,
         edge_meta: Arc<Meta>,
         path: Option<PathBuf>,
@@ -215,7 +217,11 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
 
     fn segment_id(&self) -> usize;
 
-    fn head_arc(&self) -> ArcRwLockReadGuard<parking_lot::RawRwLock, MemNodeSegment>;
+    fn head_arc(&self) -> ArcRwLockReadGuard<MemNodeSegment>;
+
+    fn head_mut_arc(&self) -> ArcRwLockWriteGuard<MemNodeSegment>;
+
+    fn try_head_mut_arc(&self) -> Option<ArcRwLockWriteGuard<MemNodeSegment>>;
 
     fn head(&self) -> RwLockReadGuard<'_, MemNodeSegment>;
 
@@ -223,9 +229,11 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
 
     fn try_head_mut(&self) -> Option<RwLockWriteGuard<'_, MemNodeSegment>>;
 
+    fn try_head_mut_for(&self, timeout: Duration) -> Option<RwLockWriteGuard<'_, MemNodeSegment>>;
+
     fn notify_write(
         &self,
-        head_lock: impl DerefMut<Target = MemNodeSegment>,
+        head: impl DerefMut<Target = MemNodeSegment>,
     ) -> Result<(), StorageError>;
 
     fn set_dirty(&self, dirty: bool);
@@ -237,7 +245,7 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
         pos: LocalPOS,
         dst: impl Into<VID>,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemNodeSegment>,
+        head: impl Deref<Target = MemNodeSegment>,
     ) -> Option<EID>;
 
     fn get_inb_edge(
@@ -245,21 +253,28 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
         pos: LocalPOS,
         src: impl Into<VID>,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemNodeSegment>,
+        head: impl Deref<Target = MemNodeSegment>,
     ) -> Option<EID>;
 
     fn entry(&self, pos: impl Into<LocalPOS>) -> Self::Entry<'_>;
 
     fn locked(&self) -> Self::ArcLockedSegment;
 
-    fn flush(&self) -> Result<(), StorageError>;
+    fn flush(&self) -> Result<(), StorageError> {
+        let head = self.head_mut();
+        self.flush_with_head(head)
+    }
+
+    fn flush_with_head(
+        &self,
+        head: impl DerefMut<Target = MemNodeSegment>,
+    ) -> Result<(), StorageError>;
 
     fn is_dirty(&self) -> bool;
 
-    fn vacuum(
-        &self,
-        locked_head: impl DerefMut<Target = MemNodeSegment>,
-    ) -> Result<(), StorageError>;
+    fn copy_to(&self, dst: &Path) -> Result<(), StorageError>;
+
+    fn vacuum(&self, head: impl DerefMut<Target = MemNodeSegment>) -> Result<(), StorageError>;
 
     /// Returns the latest lsn for the immutable part of this segment.
     fn immut_lsn(&self) -> LSN;
@@ -280,11 +295,12 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
 
     fn get_metadata_immut(&self, pos: LocalPOS, layer_id: LayerId, prop_id: usize) -> Option<Prop>;
 
-    fn check_metadata_immut<P: AsPropRef>(
+    fn check_metadata_immut(
         &self,
         pos: LocalPOS,
         layer_id: LayerId,
-        props: &[(usize, P)],
+        prop_id: usize,
+        prop_ref: PropRef,
     ) -> Result<(), StorageError>;
 }
 
@@ -452,61 +468,9 @@ pub trait NodeRefOps<'a>: Copy + Clone + Send + Sync + 'a {
     fn t_prop_rows<L: Into<LayerIter<'a>>>(
         self,
         w: Option<Range<EventTime>>,
-        prop_ids: Arc<[usize]>,
-        layers: L,
-    ) -> impl Iterator<Item = (EventTime, LayerId, Vec<(usize, Prop)>)> + 'a {
-        self.layer_ids_iter(layers).flat_map(move |layer_id| {
-            let w = w.clone();
-            let prop_ids = Arc::clone(&prop_ids);
-            let additions = self.node_additions(layer_id);
-            let additions = w
-                .clone()
-                .map(|w| Iter2::I1(additions.range(w).iter()))
-                .unwrap_or_else(|| Iter2::I2(additions.iter()));
-
-            let mut time_ordered_iter = prop_ids
-                .iter()
-                .copied()
-                .map(move |prop_id| {
-                    self.t_prop(layer_id, prop_id)
-                        .iter_inner(w.clone())
-                        .map(move |(t, prop)| (t, (prop_id, prop)))
-                })
-                .kmerge_by(|(t1, (p_id1, _)), (t2, (p_id2, _))| (t1, p_id1) < (t2, p_id2))
-                .merge_join_by(additions, |(t1, _), t2| t1 <= t2)
-                .map(move |result| match result {
-                    either::Either::Left((l, (prop_id, prop))) => (l, Some((prop_id, prop))),
-                    either::Either::Right(r) => (r, None),
-                });
-
-            let mut done = false;
-            if let Some((mut current_time, maybe_prop)) = time_ordered_iter.next() {
-                let mut current_row = Vec::from_iter(maybe_prop);
-                Iter2::I2(std::iter::from_fn(move || {
-                    if done {
-                        return None;
-                    }
-                    for (t, maybe_prop) in time_ordered_iter.by_ref() {
-                        if t == current_time {
-                            current_row.extend(maybe_prop);
-                        } else {
-                            let mut row = std::mem::take(&mut current_row);
-                            row.sort_unstable_by_key(|(a, _)| *a);
-                            let out = Some((current_time, layer_id, row));
-                            current_row.extend(maybe_prop);
-                            current_time = t;
-                            return out;
-                        }
-                    }
-                    done = true;
-                    let row = std::mem::take(&mut current_row);
-                    Some((current_time, layer_id, row))
-                }))
-            } else {
-                Iter2::I1(std::iter::empty())
-            }
-        })
-    }
+        prop_ids: &'a [usize],
+        layer_id: LayerId,
+    ) -> impl Iterator<Item = (EventTime, Vec<(usize, Prop)>)> + 'a;
 
     fn out_nbrs(self, layer_id: LayerId) -> impl Iterator<Item = VID> + 'a
     where
@@ -602,18 +566,25 @@ pub trait NodeRefOps<'a>: Copy + Clone + Send + Sync + 'a {
 
     fn has_layer(self, layer_id: LayerId) -> bool;
 
+    fn has_layer_inner(self, layer_id: LayerId) -> bool;
+
     fn layer_ids_iter<L: Into<LayerIter<'a>>>(
         self,
         layer_ids: L,
     ) -> impl Iterator<Item = LayerId> + Send + Sync + 'a {
         layer_ids
             .into()
-            .into_iter(self.num_layers())
-            .filter(move |layer| self.has_layer(*layer))
+            .into_iter(self.internal_num_layers())
+            .filter(move |layer| self.has_layer_inner(*layer))
     }
 
-    fn has_layer_additions<L: Into<LayerIter<'a>>>(self, layer_ids: L) -> bool {
-        let layers = layer_ids.into();
-        !self.node_additions(layers).is_empty() || !self.edge_additions(layers).is_empty()
+    fn layer_ids_iter_with_static<L: Into<LayerIter<'a>>>(
+        self,
+        layer_ids: L,
+    ) -> impl Iterator<Item = LayerId> + Send + Sync + 'a {
+        layer_ids
+            .into()
+            .into_iter_with_static(self.internal_num_layers())
+            .filter(move |layer| self.has_layer_inner(*layer))
     }
 }

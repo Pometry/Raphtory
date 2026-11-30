@@ -7,7 +7,7 @@ use crate::{
         remote_path_from_node::PyRemotePathFromNode,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyRef, PyRefMut, PyResult};
+use pyo3::{pyclass, pymethods, PyRef, PyRefMut, PyResult};
 use raphtory::python::{
     filter::filter_expr::PyFilterExpr, graph::sorting::PyEdgeSortBy, utils::execute_async_task,
 };
@@ -72,10 +72,10 @@ impl PyRemoteEdges {
         PyRemoteEdges::new(self.edges.sorted(inner))
     }
 
-    /// Filter this collection by a filter expression. **The filter
-    /// propagates**: it applies to the current collection's membership *and*
-    /// to downstream traversals from the matching edges. For a
-    /// narrow-here-only variant, use `.select(...)`. Lazy — no RPC.
+    /// Filter this collection by a filter expression. Every edge stays in the
+    /// collection; the filter scopes what is reached through them and carries
+    /// through later traversals. To keep only the matching edges, use
+    /// `.select(...)`. Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): a filter expression from `raphtory.filter`.
@@ -84,12 +84,10 @@ impl PyRemoteEdges {
     ///     RemoteEdges: a new collection with the filter applied.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `EdgeFilter` (e.g. references node-only fields).
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteEdges> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteEdges::new(self.edges.filter(tree)?))
     }
 
@@ -105,11 +103,10 @@ impl PyRemoteEdges {
     ///     RemoteEdges: a new collection narrowed to matching edges.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be sent over the wire.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     fn __getitem__(&self, filter: PyFilterExpr) -> PyResult<PyRemoteEdges> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteEdges::new(self.edges.select(tree)?))
     }
 

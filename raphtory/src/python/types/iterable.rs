@@ -2,7 +2,12 @@ use crate::{
     db::api::view::BoxedIter,
     python::types::repr::{iterator_repr, Repr},
 };
-use pyo3::{prelude::*, types::PyAnyMethods, Borrowed};
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyAnyMethods, PyString},
+    Borrowed,
+};
 use std::{
     marker::PhantomData,
     ops::{Deref, DerefMut},
@@ -10,9 +15,12 @@ use std::{
     vec::IntoIter,
 };
 
+/// Shared constructor for a fresh iterator, called each time the Python side iterates.
+pub type IterBuilder<I> = Arc<dyn Fn() -> BoxedIter<I> + Send + Sync + 'static>;
+
 pub struct Iterable<I: Send + Sync, PyI: for<'py> IntoPyObject<'py> + From<I> + Repr> {
     pub name: &'static str,
-    pub builder: Arc<dyn Fn() -> BoxedIter<I> + Send + Sync + 'static>,
+    pub builder: IterBuilder<I>,
     pytype: PhantomData<PyI>,
 }
 
@@ -68,7 +76,7 @@ impl<I: Send + Sync + 'static, PyI: for<'py> IntoPyObject<'py> + From<I> + Repr>
 
 pub struct NestedIterable<I: Send + Sync, PyI: for<'py> IntoPyObject<'py> + From<I> + Repr> {
     pub name: &'static str,
-    pub builder: Arc<dyn Fn() -> BoxedIter<BoxedIter<I>> + Send + Sync + 'static>,
+    pub builder: IterBuilder<BoxedIter<I>>,
     pytype: PhantomData<PyI>,
 }
 
@@ -160,6 +168,10 @@ where
     type Error = PyErr;
 
     fn extract(obj: Borrowed<'_, 'py, PyAny>) -> Result<Self, Self::Error> {
+        // A str is iterable, so it would otherwise be split into its characters.
+        if obj.is_instance_of::<PyString>() {
+            return Err(PyTypeError::new_err("Can't extract `str` to `Vec`"));
+        }
         let mut v = FromIterable(Vec::new());
         for item in obj.try_iter()? {
             v.0.push(item?.extract::<T>().map_err(Into::into)?);

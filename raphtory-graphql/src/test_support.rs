@@ -11,7 +11,7 @@ use crate::{
 use async_graphql::dynamic::Schema;
 use dynamic_graphql::Request;
 use raphtory::db::api::{storage::storage::Args, view::MaterializedGraph};
-use raphtory_api::core::storage::graph_folder::{DIRTY_PATH, ROOT_META_PATH};
+use raphtory_api::core::storage::graph_folder::{DIRTY_PATH, ROOT_RAPH_PATH};
 use std::{path::Path, sync::Arc};
 
 pub(crate) struct TestSetup {
@@ -26,7 +26,8 @@ pub(crate) async fn setup_with_graphs(
     let data = Data::new(work_dir, &AppConfig::default(), Args::default());
     for (path, graph) in graphs {
         let folder = data
-            .work_dir_write()
+            .work_dir()
+            .write()
             .await
             .validate_path_for_insert(path, false)
             .unwrap();
@@ -44,7 +45,8 @@ pub(crate) async fn setup_with_policy(
     let mut data = Data::new(work_dir, &AppConfig::default(), Args::default());
     for (path, graph) in graphs {
         let folder = data
-            .work_dir_write()
+            .work_dir()
+            .write()
             .await
             .validate_path_for_insert(path, false)
             .unwrap();
@@ -55,12 +57,12 @@ pub(crate) async fn setup_with_policy(
     TestSetup { data, schema }
 }
 
-pub(crate) async fn run_mutation(schema: &Schema, query: &str) -> async_graphql::Response {
+pub(crate) async fn run_query(schema: &Schema, query: &str) -> async_graphql::Response {
     let req = Request::new(query).data(Access::Rw);
     schema.execute(req).await
 }
 
-pub(crate) async fn run_mutation_as_user(schema: &Schema, query: &str) -> async_graphql::Response {
+pub(crate) async fn run_query_as_user(schema: &Schema, query: &str) -> async_graphql::Response {
     // No `Access::Rw` injected, so the policy decides allow/deny. `FakePolicy` resolves
     // permissions by path alone, so no identity needs to travel in the request.
     let req = Request::new(query);
@@ -68,14 +70,14 @@ pub(crate) async fn run_mutation_as_user(schema: &Schema, query: &str) -> async_
 }
 
 /// Assert that `path` is an existing directory that is NOT a graph folder
-/// (no `ROOT_META_PATH`) and contains no leftover `DIRTY_PATH` marker.
+/// (no `ROOT_RAPH_PATH`) and contains no leftover `DIRTY_PATH` marker.
 pub(crate) fn assert_is_namespace_dir(path: &Path) {
     assert!(path.is_dir(), "expected directory at {:?}", path);
     assert!(
-        !path.join(ROOT_META_PATH).exists(),
+        !path.join(ROOT_RAPH_PATH).exists(),
         "{:?} contains a graph metadata file ({}); expected a plain namespace directory",
         path,
-        ROOT_META_PATH,
+        ROOT_RAPH_PATH,
     );
     assert!(
         !path.join(DIRTY_PATH).exists(),

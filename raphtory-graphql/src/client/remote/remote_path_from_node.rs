@@ -13,7 +13,7 @@ use crate::{
         },
         ClientError,
     },
-    model::graph::filtering::GqlFilter,
+    model::graph::filter_expr_input::GqlFilter,
 };
 use raphtory::errors::GraphError;
 use raphtory_api::core::{entities::GID, storage::timeindex::EventTime};
@@ -86,8 +86,9 @@ impl RemotePathFromNode {
         }
     }
 
-    /// Filter this collection by a node filter. **Propagates** to downstream
-    /// traversals from the matching nodes. Mirrors the local
+    /// Filter this collection by a node filter. Every node stays; the filter
+    /// scopes what is reached through them and carries through later
+    /// traversals. Mirrors the local
     /// `PathFromNode.filter(FilterExpr)`. Recorded in `ctx` so members
     /// materialized via `.collect()` replay it per handle. Lazy — no RPC.
     pub fn filter(

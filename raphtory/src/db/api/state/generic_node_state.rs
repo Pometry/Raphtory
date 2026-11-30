@@ -1,5 +1,8 @@
 use crate::{
-    core::entities::{nodes::node_ref::AsNodeRef, VID},
+    core::entities::{
+        nodes::node_ref::{AsNodeRef, NodeRef},
+        VID,
+    },
     db::{
         api::{
             state::{
@@ -129,6 +132,15 @@ where
         .collect()
 }
 
+// Maps the name of each node-containing column to its output type and, if known, the graph its nodes belong to.
+pub type NodeCols<'graph> = HashMap<
+    String,
+    (
+        NodeStateOutputType,
+        Option<Arc<dyn BoxableGraphView + 'graph>>,
+    ),
+>;
+
 // Then, using node_cols, the values which are actually nodes get converted into the correct NodeStateOutput variant.
 pub type TransformedPropMap<'graph, G> = IndexMap<String, NodeStateOutput<'graph, G>>;
 
@@ -208,13 +220,7 @@ pub struct GenericNodeState<'graph, G> {
     pub(crate) keys: Index<VID>,
     // Data structure mapping which columns are node-containing and, if so, which graph they belong to
     // note: maybe change that Option<G> to a Option<Box<dyn GraphViewOps>> or something
-    pub node_cols: HashMap<
-        String,
-        (
-            NodeStateOutputType,
-            Option<Arc<dyn BoxableGraphView + 'graph>>,
-        ),
-    >,
+    pub node_cols: NodeCols<'graph>,
     _marker: PhantomData<&'graph ()>,
 }
 
@@ -315,15 +321,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         base_graph: G,
         values: RecordBatch,
         keys: Index<VID>,
-        node_cols: Option<
-            HashMap<
-                String,
-                (
-                    NodeStateOutputType,
-                    Option<Arc<dyn BoxableGraphView + 'graph>>,
-                ),
-            >,
-        >,
+        node_cols: Option<NodeCols<'graph>>,
     ) -> Self {
         Self {
             base_graph,
@@ -513,7 +511,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         let mut batch: Option<RecordBatch> = None;
         let mut schema = self.values.schema();
 
-        if id_column.is_some() {
+        if let Some(id_column) = id_column {
             let ids: Vec<String> = self
                 .nodes()
                 .id()
@@ -526,11 +524,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
             for field in &self.values.schema().fields().clone() {
                 builder.push(field.clone())
             }
-            builder.push(Arc::new(Field::new(
-                id_column.unwrap(),
-                DataType::LargeUtf8,
-                false,
-            )));
+            builder.push(Arc::new(Field::new(id_column, DataType::LargeUtf8, false)));
             schema = Arc::new(Schema::new(builder.finish().fields));
 
             let mut columns = self.values.columns().to_vec();
@@ -552,7 +546,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
 
     // Auxiliary function to merge columns of merging GenericNodeStates
     fn merge_columns(
-        col_name: &String,
+        col_name: &str,
         tgt_idx_set: &Index<VID>, // index set of the merged GenricNodeState
         tgt_idx_set_len: usize,
         lh: &Index<VID>,
@@ -565,11 +559,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         let iter = tgt_idx_set.iter();
         let mut idx_builder = UInt64Builder::with_capacity(tgt_idx_set_len);
         let left_col = lh_batch.column_by_name(col_name);
-        let left_len = if left_col.is_some() {
-            left_col.unwrap().len()
-        } else {
-            0
-        };
+        let left_len = left_col.map_or(0, |col| col.len());
         let right_col = rh_batch.column_by_name(col_name);
         let cat = match (left_col, right_col) {
             (Some(l), Some(r)) => &concat(&[l.as_ref(), r.as_ref()]).unwrap(),
@@ -834,9 +824,14 @@ impl<
 
     #[cfg(feature = "datafusion")]
     pub fn get_groups(&self, cols: Vec<String>) -> Result<Vec<(T, Nodes<'graph, G>)>, GraphError> {
+        if cols.is_empty() {
+            return Err(GraphError::InvalidValue {
+                reason: "groups() needs at least one column".to_string(),
+            });
+        }
         let num_rows = self.state.values().num_rows();
         if num_rows == 0 {
-            return Ok(vec![].into());
+            return Ok(vec![]);
         }
 
         let schema = self.state.values().schema_ref();
@@ -922,7 +917,6 @@ where
 }
 
 impl<
-        'a,
         'graph,
         V: NodeStateValue + 'graph,
         T: Clone + Sync + Send + 'graph,
@@ -931,9 +925,12 @@ impl<
 {
     fn eq(&self, other: &TypedNodeState<'graph, V, G, T>) -> bool {
         self.len() == other.len()
-            && self
-                .par_iter()
-                .all(|(node, value)| other.get_by_node(node).map(|v| v == value).unwrap_or(false))
+            && self.par_iter().all(|(node, value)| {
+                other
+                    .get_by_node(node.id())
+                    .map(|v| v == value)
+                    .unwrap_or(false)
+            })
     }
 }
 
@@ -1183,15 +1180,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         graph: G,
         values: Vec<V>,
         index: Index<VID>,
-        node_cols: Option<
-            HashMap<
-                String,
-                (
-                    NodeStateOutputType,
-                    Option<Arc<dyn BoxableGraphView + 'graph>>,
-                ),
-            >,
-        >,
+        node_cols: Option<NodeCols<'graph>>,
     ) -> Self {
         Self::new_from_eval_with_index_mapped(graph, values, index, |v| v, node_cols)
     }
@@ -1201,15 +1190,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         values: Vec<R>,
         index: Index<VID>,
         map: impl Fn(R) -> V,
-        node_cols: Option<
-            HashMap<
-                String,
-                (
-                    NodeStateOutputType,
-                    Option<Arc<dyn BoxableGraphView + 'graph>>,
-                ),
-            >,
-        >,
+        node_cols: Option<NodeCols<'graph>>,
     ) -> Self {
         let values: Vec<V> = values.into_iter().map(map).collect();
         //let fields = Vec::<Field>::from_type::<V>(TracingOptions::default()).unwrap();
@@ -1246,15 +1227,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     pub fn new_from_eval<V: NodeStateValue>(
         graph: G,
         values: Vec<V>,
-        node_cols: Option<
-            HashMap<
-                String,
-                (
-                    NodeStateOutputType,
-                    Option<Arc<dyn BoxableGraphView + 'graph>>,
-                ),
-            >,
-        >,
+        node_cols: Option<NodeCols<'graph>>,
     ) -> Self {
         Self::new_from_eval_mapped(graph, values, |v| v, node_cols)
     }
@@ -1269,15 +1242,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         graph: G,
         values: Vec<R>,
         map: impl Fn(R) -> V,
-        node_cols: Option<
-            HashMap<
-                String,
-                (
-                    NodeStateOutputType,
-                    Option<Arc<dyn BoxableGraphView + 'graph>>,
-                ),
-            >,
-        >,
+        node_cols: Option<NodeCols<'graph>>,
     ) -> Self {
         let index = Index::for_graph(graph.clone());
         Self::new_from_eval_with_index_mapped(graph.clone(), values, index, map, node_cols)
@@ -1288,15 +1253,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     pub fn new_from_values(
         graph: G,
         values: impl Into<RecordBatch>,
-        node_cols: Option<
-            HashMap<
-                String,
-                (
-                    NodeStateOutputType,
-                    Option<Arc<dyn BoxableGraphView + 'graph>>,
-                ),
-            >,
-        >,
+        node_cols: Option<NodeCols<'graph>>,
     ) -> Self {
         let index = Index::for_graph(&graph);
         Self::new(
@@ -1308,60 +1265,52 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     }
 
     /// create a new NodeState from a HashMap of values
+    ///
+    /// Errors with `NodeMissingError` if a key is not a node of `graph`.
     pub fn new_from_map<R: NodeStateValue, V: NodeStateValue>(
         graph: G,
         values: impl IntoIterator<Item = (VID, R)>,
         map: impl Fn(R) -> V,
-        node_cols: Option<
-            HashMap<
-                String,
-                (
-                    NodeStateOutputType,
-                    Option<Arc<dyn BoxableGraphView + 'graph>>,
-                ),
-            >,
-        >,
-    ) -> Self {
+        node_cols: Option<NodeCols<'graph>>,
+    ) -> Result<Self, GraphError> {
         let fields = Vec::<FieldRef>::from_type::<V>(TracingOptions::default()).unwrap();
         Self::new_from_map_with_schema(graph, values, map, node_cols, fields)
     }
 
     /// create a new NodeState from a HashMap of values
+    ///
+    /// Errors with `NodeMissingError` if a key is not a node of `graph`.
     pub fn new_from_map_with_schema<R: NodeStateValue, V: NodeStateValue>(
         graph: G,
         values: impl IntoIterator<Item = (VID, R)>,
         map: impl Fn(R) -> V,
-        node_cols: Option<
-            HashMap<
-                String,
-                (
-                    NodeStateOutputType,
-                    Option<Arc<dyn BoxableGraphView + 'graph>>,
-                ),
-            >,
-        >,
+        node_cols: Option<NodeCols<'graph>>,
         fields: Vec<FieldRef>,
-    ) -> Self {
-        let (index, values): (IndexSet<VID, ahash::RandomState>, Vec<_>) = values
-            .into_iter()
-            .filter_map(|(node, value)| {
-                if graph.has_node(node) {
-                    Some((node, map(value)))
-                } else {
-                    None
-                }
-            })
-            .unzip();
+    ) -> Result<Self, GraphError> {
+        let mut index = IndexSet::<VID, ahash::RandomState>::default();
+        let mut mapped = Vec::new();
+        for (node, value) in values {
+            if !graph.has_node(node) {
+                return Err(GraphError::node_missing(&graph, NodeRef::Internal(node)));
+            }
+            index.insert(node);
+            mapped.push(map(value));
+        }
 
-        let values = to_record_batch(&fields, &values).unwrap();
-        Self::new(graph.clone(), values, Index::new(index), node_cols)
+        let values = to_record_batch(&fields, &mapped).unwrap();
+        Ok(Self::new(
+            graph.clone(),
+            values,
+            Index::new(index),
+            node_cols,
+        ))
     }
 
     #[cfg(feature = "datafusion")]
     fn get_sort_exprs(
         sort_params: IndexMap<String, Option<String>>,
         schema: &Schema,
-    ) -> Vec<PhysicalSortExpr> {
+    ) -> Result<Vec<PhysicalSortExpr>, GraphError> {
         let sort_exprs: Result<Vec<PhysicalSortExpr>, ArrowError> = sort_params
             .into_iter()
             .map(|(name, sort_opt)| {
@@ -1382,7 +1331,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
                 })
             })
             .collect();
-        sort_exprs.unwrap()
+        Ok(sort_exprs?)
     }
 
     // NOTE(wyatt): maybe just steal this
@@ -1397,7 +1346,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         }
 
         let sort_exprs: Vec<PhysicalSortExpr> =
-            Self::get_sort_exprs(sort_params, &self.values().schema());
+            Self::get_sort_exprs(sort_params, &self.values().schema())?;
 
         // Build SortField configuration for arrow-row
         let sort_fields: Vec<SortField> = sort_exprs
@@ -1444,9 +1393,9 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
             .map_err(|e| GraphError::IOErrorMsg(e.to_string()))?;
 
         // Convert to rows
-        let rows = converter.convert_columns(&sort_columns).map_err(|e| {
-            GraphError::IOErrorMsg(format!("Failed to convert to rows: {}", e).into())
-        })?;
+        let rows = converter
+            .convert_columns(&sort_columns)
+            .map_err(|e| GraphError::IOErrorMsg(format!("Failed to convert to rows: {}", e)))?;
 
         // Create indices and sort by row comparison and use this to reorder keys
         let mut indices: Vec<u32> = (0..self.values.num_rows() as u32).collect();
@@ -1493,7 +1442,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         }
 
         let sort_exprs: Vec<PhysicalSortExpr> =
-            Self::get_sort_exprs(sort_params, &self.values().schema());
+            Self::get_sort_exprs(sort_params, &self.values().schema())?;
 
         // Build a RowConverter that encodes the sort key (handles asc/desc/nulls).
         let sort_fields: Vec<SortField> = sort_exprs

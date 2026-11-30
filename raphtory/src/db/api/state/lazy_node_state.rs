@@ -5,9 +5,8 @@ use crate::{
         api::{
             state::{
                 ops::{
-                    ArrowMap, ArrowNodeOp, Const, DynNodeFilter, EarliestTime, FilterOps,
-                    HistoryOp, IntoArrowNodeOp, IntoDynNodeOp, LatestTime, Map, NodeFilterOp,
-                    NodeOp,
+                    ArrowMapped, ArrowNodeOp, Const, DynNodeFilter, EarliestTime, FilterOps,
+                    HistoryOp, IntoArrowNodeOp, IntoDynNodeOp, LatestTime, NodeFilterOp, NodeOp,
                 },
                 GenericNodeState, Index, NodeState, NodeStateOps,
             },
@@ -37,6 +36,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use storage::api::node_type_index::NodeTypeIndexOps;
+
+/// A [`LazyNodeState`] whose op maps the output of `Op` to `V`, exposed as the arrow struct `A`.
+pub type MappedLazyNodeState<'graph, Op, V, A, G, GH, F> =
+    LazyNodeState<'graph, ArrowMapped<Op, V, A>, G, GH, F>;
 
 #[derive(Clone)]
 pub struct LazyNodeState<'graph, Op, G, GH = G, F = Const<bool>> {
@@ -84,8 +87,7 @@ where
 }
 
 impl<
-        'a,
-        'graph: 'a,
+        'graph,
         O: NodeOp + 'graph,
         G: GraphViewOps<'graph>,
         GH: GraphViewOps<'graph>,
@@ -98,7 +100,7 @@ where
         self.len() == other.len()
             && self.par_iter().all(|(node, value)| {
                 other
-                    .get_by_node(node)
+                    .get_by_node(node.id())
                     .map(|v| v.to_owned_value() == value)
                     .unwrap_or(false)
             })
@@ -106,8 +108,7 @@ where
 }
 
 impl<
-        'a,
-        'graph: 'a,
+        'graph,
         O: NodeOp + 'graph,
         G: GraphViewOps<'graph>,
         GH: GraphViewOps<'graph>,
@@ -120,7 +121,7 @@ where
         self.len() == other.len()
             && self.par_iter().all(|(node, value)| {
                 other
-                    .get_by_node(node)
+                    .get_by_node(node.id())
                     .map(|v| *v == value)
                     .unwrap_or(false)
             })
@@ -128,8 +129,7 @@ where
 }
 
 impl<
-        'a,
-        'graph: 'a,
+        'graph,
         O: NodeOp + 'graph,
         G: GraphViewOps<'graph>,
         GH: GraphViewOps<'graph>,
@@ -142,7 +142,7 @@ where
         self.len() == other.len()
             && self.par_iter().all(|(node, value)| {
                 other
-                    .get_by_node(node)
+                    .get_by_node(node.id())
                     .map(|v| v == *value)
                     .unwrap_or(false)
             })
@@ -274,23 +274,15 @@ impl<
     where
         O: NodeOp<Output = Result<T, E>>,
     {
-        if self.nodes.is_filtered() {
-            let (_, values): (IndexSet<_, ahash::RandomState>, Vec<T>) = self
-                .par_iter()
-                .filter_map(|(node, value)| value.ok().map(|value| (node.node, value)))
-                .unzip();
-            NodeState::new(
-                self.nodes.base_graph.clone(),
-                values.into(),
-                Index::for_graph(self.nodes.graph.clone()),
-            )
-        } else {
-            let values: Vec<T> = self
-                .par_iter_values()
-                .filter_map(|value| value.ok())
-                .collect();
-            NodeState::new_from_eval(self.nodes.base_graph.clone(), values)
-        }
+        let (keys, values): (IndexSet<_, ahash::RandomState>, Vec<T>) = self
+            .par_iter()
+            .filter_map(|(node, value)| value.ok().map(|value| (node.node, value)))
+            .unzip();
+        NodeState::new(
+            self.nodes.base_graph.clone(),
+            values.into(),
+            Index::new(keys),
+        )
     }
 
     // TODO(wyatt): if value is node(s), construct node_cols accordingly
@@ -405,12 +397,15 @@ impl From<Option<i64>> for TimeStampStruct {
     }
 }
 
+/// An optional time entry converted to a UTC datetime, which can fail if the time is out of range.
+pub type OptionDateTimeResult = Result<Option<DateTime<Utc>>, TimeError>;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct DateTimeStruct {
     pub datetime: Option<DateTime<Utc>>,
 }
-impl From<Result<Option<DateTime<Utc>>, TimeError>> for DateTimeStruct {
-    fn from(datetime: Result<Option<DateTime<Utc>>, TimeError>) -> Self {
+impl From<OptionDateTimeResult> for DateTimeStruct {
+    fn from(datetime: OptionDateTimeResult) -> Self {
         DateTimeStruct {
             datetime: datetime.ok().flatten(),
         }
@@ -455,9 +450,11 @@ impl<
 
     pub fn intervals(
         &self,
-    ) -> LazyNodeState<
+    ) -> MappedLazyNodeState<
         'graph,
-        ArrowMap<Map<HistoryOp<'graph, GH>, Intervals<NodeView<'graph, GH>>>, IntervalsStruct>,
+        HistoryOp<'graph, GH>,
+        Intervals<NodeView<'graph, GH>>,
+        IntervalsStruct,
         G,
         GH,
         F,
@@ -468,12 +465,11 @@ impl<
 
     pub fn t(
         &self,
-    ) -> LazyNodeState<
+    ) -> MappedLazyNodeState<
         'graph,
-        ArrowMap<
-            Map<HistoryOp<'graph, GH>, HistoryTimestamp<NodeView<'graph, GH>>>,
-            TimeStampsStruct,
-        >,
+        HistoryOp<'graph, GH>,
+        HistoryTimestamp<NodeView<'graph, GH>>,
+        TimeStampsStruct,
         G,
         GH,
         F,
@@ -484,12 +480,11 @@ impl<
 
     pub fn dt(
         &self,
-    ) -> LazyNodeState<
+    ) -> MappedLazyNodeState<
         'graph,
-        ArrowMap<
-            Map<HistoryOp<'graph, GH>, HistoryDateTime<NodeView<'graph, GH>>>,
-            DateTimesStruct,
-        >,
+        HistoryOp<'graph, GH>,
+        HistoryDateTime<NodeView<'graph, GH>>,
+        DateTimesStruct,
         G,
         GH,
         F,
@@ -500,9 +495,11 @@ impl<
 
     pub fn event_id(
         &self,
-    ) -> LazyNodeState<
+    ) -> MappedLazyNodeState<
         'graph,
-        ArrowMap<Map<HistoryOp<'graph, GH>, HistoryEventId<NodeView<'_, GH>>>, EventIdsStruct>,
+        HistoryOp<'graph, GH>,
+        HistoryEventId<NodeView<'_, GH>>,
+        EventIdsStruct,
         G,
         GH,
         F,
@@ -525,26 +522,15 @@ impl<
 {
     pub fn t(
         &self,
-    ) -> LazyNodeState<
-        'graph,
-        ArrowMap<Map<EarliestTime<GH>, Option<i64>>, TimeStampStruct>,
-        G,
-        GH,
-        F,
-    > {
+    ) -> MappedLazyNodeState<'graph, EarliestTime<GH>, Option<i64>, TimeStampStruct, G, GH, F> {
         let op = self.op.clone().map(|t_opt| t_opt.map(|t| t.t()));
         LazyNodeState::new(op.into_arrow_node_op(), self.nodes())
     }
 
     pub fn dt(
         &self,
-    ) -> LazyNodeState<
-        'graph,
-        ArrowMap<Map<EarliestTime<GH>, Result<Option<DateTime<Utc>>, TimeError>>, DateTimeStruct>,
-        G,
-        GH,
-        F,
-    > {
+    ) -> MappedLazyNodeState<'graph, EarliestTime<GH>, OptionDateTimeResult, DateTimeStruct, G, GH, F>
+    {
         let op = self
             .op
             .clone()
@@ -554,13 +540,7 @@ impl<
 
     pub fn event_id(
         &self,
-    ) -> LazyNodeState<
-        'graph,
-        ArrowMap<Map<EarliestTime<GH>, Option<usize>>, EventIdStruct>,
-        G,
-        GH,
-        F,
-    > {
+    ) -> MappedLazyNodeState<'graph, EarliestTime<GH>, Option<usize>, EventIdStruct, G, GH, F> {
         let op = self.op.clone().map(|t_opt| t_opt.map(|t| t.i()));
         LazyNodeState::new(op.into_arrow_node_op(), self.nodes())
     }
@@ -575,21 +555,15 @@ impl<
 {
     pub fn t(
         &self,
-    ) -> LazyNodeState<'graph, ArrowMap<Map<LatestTime<GH>, Option<i64>>, TimeStampStruct>, G, GH, F>
-    {
+    ) -> MappedLazyNodeState<'graph, LatestTime<GH>, Option<i64>, TimeStampStruct, G, GH, F> {
         let op = self.op.clone().map(|t_opt| t_opt.map(|t| t.t()));
         LazyNodeState::new(op.into_arrow_node_op(), self.nodes())
     }
 
     pub fn dt(
         &self,
-    ) -> LazyNodeState<
-        'graph,
-        ArrowMap<Map<LatestTime<GH>, Result<Option<DateTime<Utc>>, TimeError>>, DateTimeStruct>,
-        G,
-        GH,
-        F,
-    > {
+    ) -> MappedLazyNodeState<'graph, LatestTime<GH>, OptionDateTimeResult, DateTimeStruct, G, GH, F>
+    {
         let op = self
             .op
             .clone()
@@ -599,8 +573,7 @@ impl<
 
     pub fn event_id(
         &self,
-    ) -> LazyNodeState<'graph, ArrowMap<Map<LatestTime<GH>, Option<usize>>, EventIdStruct>, G, GH, F>
-    {
+    ) -> MappedLazyNodeState<'graph, LatestTime<GH>, Option<usize>, EventIdStruct, G, GH, F> {
         let op = self.op.clone().map(|t_opt| t_opt.map(|t| t.i()));
         LazyNodeState::new(op.into_arrow_node_op(), self.nodes())
     }

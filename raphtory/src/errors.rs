@@ -1,6 +1,8 @@
 use crate::{
-    algorithms::dynamics::temporal::epidemics::SeedError, core::storage::lazy_vec::IllegalSet,
-    db::graph::views::filter::model::filter_operator::FilterOperator, prelude::GraphViewOps,
+    algorithms::dynamics::temporal::epidemics::SeedError,
+    core::{entities::nodes::node_ref::NodeRef, storage::lazy_vec::IllegalSet},
+    db::graph::views::filter::model::filter_operator::FilterOperator,
+    prelude::GraphViewOps,
 };
 use arrow::{datatypes::DataType, error::ArrowError};
 use itertools::Itertools;
@@ -19,7 +21,7 @@ use raphtory_core::entities::{
     graph::tgraph::InvalidLayer,
     properties::props::{MetadataError, TPropError},
 };
-use raphtory_storage::mutation::MutationError;
+use raphtory_storage::{core_ops::CoreGraphOps, mutation::MutationError, stage::StageError};
 use std::{
     fmt::Debug,
     io,
@@ -36,6 +38,7 @@ use pyo3::PyErr;
 #[cfg(feature = "io")]
 use zip::result::ZipError;
 
+use raphtory_storage::graph::graph::Immutable;
 #[cfg(feature = "io")]
 use tempfile::PersistError;
 
@@ -147,6 +150,9 @@ pub enum GraphError {
     MutationError(#[from] MutationError),
 
     #[error(transparent)]
+    StageError(#[from] StageError),
+
+    #[error(transparent)]
     PropError(#[from] PropError),
 
     #[error(transparent)]
@@ -206,6 +212,9 @@ pub enum GraphError {
     #[error("Nodes already exist with IDs: {0:?}")]
     NodesExistError(Vec<GID>),
 
+    #[error("Cannot import node {0:?}: it has no updates and does not exist in the target graph")]
+    ImportNodeWithoutUpdates(GID),
+
     #[error("Edge already exists for nodes {0:?} {1:?}")]
     EdgeExistsError(GID, GID),
 
@@ -233,7 +242,6 @@ pub enum GraphError {
     #[error("Metadata {0} does not exist")]
     MetadataMissingError(String),
 
-    // wasm
     #[error(transparent)]
     InvalidLayer(#[from] InvalidLayer),
 
@@ -315,9 +323,6 @@ pub enum GraphError {
     #[error("System time error: {0}")]
     SystemTimeError(#[from] SystemTimeError),
 
-    #[error("Property filtering not implemented on PersistentGraph yet")]
-    PropertyFilteringNotImplemented,
-
     #[error("Expected a {0} for {1} operator")]
     ExpectedValueForOperator(String, String),
 
@@ -327,8 +332,11 @@ pub enum GraphError {
     #[error("Not supported")]
     NotSupported,
 
-    #[error("Node filter expected")]
+    #[error("Expression is not a node filter")]
     NotNodeFilter,
+
+    #[error("Expression is not an edge filter")]
+    NotEdgeFilter,
 
     #[error("Operator {0} requires a property value, but none was provided.")]
     InvalidFilterExpectSingleGotNone(FilterOperator),
@@ -352,16 +360,10 @@ pub enum GraphError {
     InvalidContains(FilterOperator),
 
     #[error("Invalid filter: {0}")]
-    InvalidGqlFilter(String),
-
-    #[error("Invalid filter: {0}")]
     InvalidFilter(String),
 
     #[error("Property {0} not found in temporal or metadata")]
     PropertyNotFound(String),
-
-    #[error("More than one view set within a ViewCollection object - due to limitations in graphql we cannot tell which order to execute these in. Please add these views as individual objects in the order you want them to execute.")]
-    TooManyViewsSet,
 
     #[error("Invalid Value conversion")]
     InvalidValueConversion,
@@ -371,15 +373,6 @@ pub enum GraphError {
 
     #[error("Value cannot be empty.")]
     EmptyValue,
-
-    #[error("Filter must contain at least one filter condition.")]
-    ParsingError,
-
-    #[error("Node filter is not supported for edge filtering")]
-    NodeFilterIsNotEdgeFilter,
-
-    #[error("Only property filters are supported for exploded edge filtering")]
-    NotExplodedEdgeFilter,
 
     #[error("Your window and step must be of the same type: duration (string) or epoch (int)")]
     MismatchedIntervalTypes,
@@ -398,6 +391,12 @@ pub enum GraphError {
 
     #[error(transparent)]
     GraphFolder(#[from] GraphFolderError),
+}
+
+impl From<Immutable> for GraphError {
+    fn from(value: Immutable) -> Self {
+        Self::MutationError(value.into())
+    }
 }
 
 impl From<MetadataError> for GraphError {
@@ -419,9 +418,23 @@ impl From<InvalidNodeId> for GraphError {
 }
 
 impl GraphError {
+    /// A filter the engine can give no meaning to.
+    pub fn invalid_filter(msg: impl Into<String>) -> Self {
+        GraphError::InvalidFilter(msg.into())
+    }
+
     pub fn no_default_layer<'graph>(graph: impl GraphViewOps<'graph>) -> Self {
         let valid_layers = graph.unique_layers().join(", ");
         GraphError::NoDefaultLayer { valid_layers }
+    }
+
+    /// The error for a node reference that does not resolve in `graph`.
+    pub fn node_missing(graph: &impl CoreGraphOps, node: NodeRef) -> Self {
+        let gid = match node {
+            NodeRef::Internal(vid) => graph.node_id(vid),
+            NodeRef::External(gid) => gid.to_owned(),
+        };
+        GraphError::NodeMissingError(gid)
     }
 }
 

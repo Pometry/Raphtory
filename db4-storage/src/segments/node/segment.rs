@@ -2,8 +2,9 @@ use crate::{
     LocalPOS,
     api::nodes::{LockedNSSegment, NodeSegmentOps},
     error::StorageError,
-    loop_lock_write,
+    loop_lock_write, loop_lock_write_arc,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
+    properties::PropEntry,
     segments::{
         HasRow, SegmentContainer,
         node::entry::{MemNodeEntry, MemNodeRef},
@@ -11,14 +12,17 @@ use crate::{
     wal::LSN,
 };
 use either::Either;
-use parking_lot::{RwLock, lock_api::ArcRwLockReadGuard};
-use raphtory_api::core::{
-    Direction,
-    entities::{
-        EID, LayerId, VID,
-        properties::{
-            meta::Meta,
-            prop::{AsPropRef, Prop},
+use parking_lot::RwLock;
+use raphtory_api::{
+    ArcRwLockReadGuard, ArcRwLockWriteGuard,
+    core::{
+        Direction,
+        entities::{
+            EID, LayerId, VID,
+            properties::{
+                meta::Meta,
+                prop::{AsPropRef, Prop, PropRef},
+            },
         },
     },
 };
@@ -28,7 +32,7 @@ use raphtory_core::{
 };
 use std::{
     ops::{Deref, DerefMut},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU32, AtomicUsize, Ordering},
@@ -114,23 +118,6 @@ impl MemNodeSegment {
 
     pub(crate) fn increment_est_size(&mut self, increment: usize) {
         self.est_size += increment;
-    }
-
-    pub fn swap_out_layers(&mut self) -> Vec<SegmentContainer<AdjEntry>> {
-        self.layers
-            .iter_mut()
-            .map(|head_guard| {
-                let mut old_head = SegmentContainer::new(
-                    head_guard.segment_id(),
-                    head_guard.max_page_len(),
-                    head_guard.meta().clone(),
-                );
-
-                std::mem::swap(&mut *head_guard, &mut old_head);
-
-                old_head
-            })
-            .collect::<Vec<_>>()
     }
 
     pub fn get_or_create_layer(&mut self, layer_id: LayerId) -> &mut SegmentContainer<AdjEntry> {
@@ -378,14 +365,15 @@ impl MemNodeSegment {
         (is_new, layer_est_size - est_size)
     }
 
-    pub fn check_metadata<P: AsPropRef>(
+    pub fn check_metadata(
         &self,
         node_pos: LocalPOS,
         layer_id: LayerId,
-        props: &[(usize, P)],
+        prop_id: usize,
+        prop: PropRef,
     ) -> Result<(), StorageError> {
         if let Some(layer) = self.layers.get(layer_id.0) {
-            layer.check_metadata(node_pos, props)?;
+            layer.check_metadata(node_pos, prop_id, prop)?;
         }
         Ok(())
     }
@@ -420,6 +408,11 @@ impl MemNodeSegment {
         segment_container.c_prop(node_pos, prop_id)
     }
 
+    pub fn prop_entry(&self, node_pos: LocalPOS, layer_id: LayerId) -> Option<PropEntry<'_>> {
+        let layer = self.get_layer(layer_id)?;
+        layer.prop_entry(node_pos)
+    }
+
     pub fn latest(&self) -> Option<EventTime> {
         Iterator::max(self.layers.iter().filter_map(|seg| seg.latest()))
     }
@@ -451,15 +444,12 @@ pub struct NodeSegmentView<EXT> {
 
 #[derive(Debug)]
 pub struct ArcLockedSegmentView {
-    inner: ArcRwLockReadGuard<parking_lot::RawRwLock, MemNodeSegment>,
+    inner: ArcRwLockReadGuard<MemNodeSegment>,
     num_nodes: u32,
 }
 
 impl ArcLockedSegmentView {
-    pub fn new(
-        inner: ArcRwLockReadGuard<parking_lot::RawRwLock, MemNodeSegment>,
-        num_nodes: u32,
-    ) -> Self {
+    pub fn new(inner: ArcRwLockReadGuard<MemNodeSegment>, num_nodes: u32) -> Self {
         Self { inner, num_nodes }
     }
 }
@@ -544,8 +534,17 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
     }
 
     #[inline(always)]
-    fn head_arc(&self) -> ArcRwLockReadGuard<parking_lot::RawRwLock, MemNodeSegment> {
+    fn head_arc(&self) -> ArcRwLockReadGuard<MemNodeSegment> {
         self.inner.read_arc_recursive()
+    }
+
+    #[inline(always)]
+    fn head_mut_arc(&self) -> ArcRwLockWriteGuard<MemNodeSegment> {
+        loop_lock_write_arc(&self.inner)
+    }
+
+    fn try_head_mut_arc(&self) -> Option<ArcRwLockWriteGuard<MemNodeSegment>> {
+        self.inner.try_write_arc()
     }
 
     #[inline(always)]
@@ -563,9 +562,16 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         self.inner.try_write()
     }
 
+    fn try_head_mut_for(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Option<parking_lot::RwLockWriteGuard<'_, MemNodeSegment>> {
+        self.inner.try_write_for(timeout)
+    }
+
     fn notify_write(
         &self,
-        _head_lock: impl DerefMut<Target = MemNodeSegment>,
+        _head: impl DerefMut<Target = MemNodeSegment>,
     ) -> Result<(), StorageError> {
         Ok(())
     }
@@ -581,9 +587,9 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         pos: LocalPOS,
         dst: impl Into<VID>,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemNodeSegment>,
+        head: impl Deref<Target = MemNodeSegment>,
     ) -> Option<EID> {
-        MemNodeSegment::get_out_edge(&locked_head, pos, dst.into(), layer_id) // rust-analyzer
+        head.get_out_edge(pos, dst.into(), layer_id)
     }
 
     fn get_inb_edge(
@@ -591,9 +597,9 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         pos: LocalPOS,
         src: impl Into<VID>,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemNodeSegment>,
+        head: impl Deref<Target = MemNodeSegment>,
     ) -> Option<EID> {
-        MemNodeSegment::get_inb_edge(&locked_head, pos, src.into(), layer_id) // rust-analyzer
+        head.get_inb_edge(pos, src.into(), layer_id)
     }
 
     fn entry<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::Entry<'a> {
@@ -605,14 +611,18 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         ArcLockedSegmentView::new(self.inner.read_arc(), self.num_nodes())
     }
 
-    fn flush(&self) -> Result<(), StorageError> {
+    fn flush_with_head(
+        &self,
+        _head: impl DerefMut<Target = MemNodeSegment>,
+    ) -> Result<(), StorageError> {
         Ok(())
     }
 
-    fn vacuum(
-        &self,
-        _locked_head: impl DerefMut<Target = MemNodeSegment>,
-    ) -> Result<(), StorageError> {
+    fn copy_to(&self, _dst: &Path) -> Result<(), StorageError> {
+        Ok(())
+    }
+
+    fn vacuum(&self, _head: impl DerefMut<Target = MemNodeSegment>) -> Result<(), StorageError> {
         Ok(())
     }
 
@@ -643,11 +653,12 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         None
     }
 
-    fn check_metadata_immut<PR: AsPropRef>(
+    fn check_metadata_immut(
         &self,
         _pos: LocalPOS,
         _layer_id: LayerId,
-        _props: &[(usize, PR)],
+        _prop_id: usize,
+        _prop_ref: PropRef,
     ) -> Result<(), StorageError> {
         Ok(())
     }

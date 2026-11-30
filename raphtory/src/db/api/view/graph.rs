@@ -57,10 +57,10 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::{any::Any, path::Path, sync::Arc};
 use storage::{
-    api::{node_type_index::NodeTypeIndexOps, nodes::NodeRefOps},
-    persist::strategy::PersistenceStrategy,
+    api::node_type_index::NodeTypeIndexOps, persist::strategy::PersistenceStrategy, Config,
     Extension,
 };
+use storage::api::nodes::NodeRefOps;
 
 /// This trait GraphViewOps defines operations for accessing
 /// information about a graph. The trait has associated types
@@ -352,13 +352,44 @@ pub fn materialize_impl(
     // Preserve property mappers from the source graph so that
     // windowed views expose the same prop mappings even for keys with no
     // values inside the window.
-    node_meta.set_metadata_mapper(graph.node_meta().metadata_mapper().deep_clone());
-    node_meta.set_temporal_prop_mapper(graph.node_meta().temporal_prop_mapper().deep_clone());
-    edge_meta.set_metadata_mapper(graph.edge_meta().metadata_mapper().deep_clone());
-    edge_meta.set_temporal_prop_mapper(graph.edge_meta().temporal_prop_mapper().deep_clone());
-    graph_props_meta.set_metadata_mapper(graph.graph_props_meta().metadata_mapper().deep_clone());
-    graph_props_meta
-        .set_temporal_prop_mapper(graph.graph_props_meta().temporal_prop_mapper().deep_clone());
+    // `deep_clone` doesn't copy the per-layer property presence bitset because filters can hide properties/layers.
+    // Only the keys the view shows: a key it hides must not reach the new graph's schema.
+    node_meta.set_metadata_mapper(
+        graph
+            .node_meta()
+            .metadata_mapper()
+            .deep_clone_ids(graph.node_visible_metadata_ids()),
+    );
+    node_meta.set_temporal_prop_mapper(
+        graph
+            .node_meta()
+            .temporal_prop_mapper()
+            .deep_clone_ids(graph.node_visible_temporal_prop_ids()),
+    );
+    edge_meta.set_metadata_mapper(
+        graph
+            .edge_meta()
+            .metadata_mapper()
+            .deep_clone_ids(graph.edge_visible_metadata_ids()),
+    );
+    edge_meta.set_temporal_prop_mapper(
+        graph
+            .edge_meta()
+            .temporal_prop_mapper()
+            .deep_clone_ids(graph.edge_visible_temporal_prop_ids()),
+    );
+    graph_props_meta.set_metadata_mapper(
+        graph
+            .graph_props_meta()
+            .metadata_mapper()
+            .deep_clone_ids(graph.metadata_ids()),
+    );
+    graph_props_meta.set_temporal_prop_mapper(
+        graph
+            .graph_props_meta()
+            .temporal_prop_mapper()
+            .deep_clone_ids(graph.temporal_prop_ids()),
+    );
 
     let base_layer_meta = graph.edge_meta().layer_meta();
     let layer_meta = edge_meta.layer_meta();
@@ -384,13 +415,8 @@ pub fn materialize_impl(
     node_meta.set_layer_mapper(layer_meta.deep_clone());
 
     let ext = Extension::new(path, config)?;
-    let temporal_graph = TemporalGraph::new_with_meta(
-        path.map(|p| p.into()),
-        node_meta,
-        edge_meta,
-        graph_props_meta,
-        ext,
-    )?;
+    let temporal_graph =
+        TemporalGraph::new_with_meta(path, node_meta, edge_meta, graph_props_meta, ext)?;
 
     if let Some(earliest) = graph.earliest_time() {
         temporal_graph.update_time(earliest);
@@ -410,7 +436,6 @@ pub fn materialize_impl(
     let stream_capacity = 10;
     let (tx, rx) = crossbeam_channel::bounded::<RecordBatchMessage>(stream_capacity);
 
-    // let mut scope_result = Ok(());
     // Use std::thread::scope rather than rayon::scope so the producer runs on its own OS thread.
     // With rayon::scope on a single-thread pool, the main thread blocking on rx.recv() would starve the spawned producer.
     std::thread::scope(|scope| {
@@ -495,22 +520,24 @@ pub fn materialize_impl(
 
                     // don't pass node layer ids because the graph may be filtered/windowed,
                     // and any missing layer would introduce gaps in the layer mappers
-                    load_nodes_from_df(
-                        df_view,
-                        TIME_COL,
-                        Some(SECONDARY_INDEX_COL),
-                        NODE_GID_COL,
-                        &node_t_props_refs,
-                        &[],
-                        None,
-                        None,
-                        Some(TYPE_COL),
-                        &materialized,
-                        true,
-                        None,
-                        Some(LAYER_COL),
-                        None,
-                    )
+                    LOAD_POOL.install(|| {
+                        load_nodes_from_df(
+                            df_view,
+                            TIME_COL,
+                            Some(SECONDARY_INDEX_COL),
+                            NODE_GID_COL,
+                            &node_t_props_refs,
+                            &[],
+                            None,
+                            None,
+                            Some(TYPE_COL),
+                            &materialized,
+                            true,
+                            None,
+                            Some(LAYER_COL),
+                            None,
+                        )
+                    })
                 }
                 RecordBatchKind::EdgesT => {
                     let edge_t_props = df_columns_except(
@@ -690,9 +717,11 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
             let meta = GraphFolderMetadata {
                 path: path.relative_graph_path()?,
                 meta: build_graph_metadata(&graph),
+                src_version: None,
+                src_event_id: None,
             };
 
-            path.write_metadata(meta)?;
+            path.write_graph_meta(meta)?;
             Ok(graph)
         } else {
             Err(GraphError::DiskGraphNotEnabled)

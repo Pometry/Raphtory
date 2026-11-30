@@ -17,7 +17,8 @@ use crate::{
         PyEdgeAddition, PyNodeAddition,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyResult};
+use indexmap::IndexMap;
+use pyo3::{pyclass, pymethods, PyResult};
 use raphtory::python::{filter::filter_expr::PyFilterExpr, utils::execute_async_task};
 use raphtory_api::{
     core::{
@@ -26,7 +27,7 @@ use raphtory_api::{
     },
     python::timeindex::{EventTimeComponent, PyOptionalEventTime},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 #[derive(Clone)]
 #[pyclass(name = "RemoteGraph", module = "raphtory.graphql", from_py_object)]
@@ -68,12 +69,10 @@ impl PyRemoteGraph {
     ///     RemoteGraph: a new filtered graph view.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `NodeFilter` or `EdgeFilter`.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteGraph> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteGraph {
             graph: Arc::new(self.graph.filter(tree)?),
         })
@@ -752,7 +751,7 @@ impl PyRemoteGraph {
         &self,
         timestamp: EventTimeComponent,
         id: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         node_type: Option<&str>,
         event_id: Option<usize>,
         layer: Option<&str>,
@@ -794,7 +793,7 @@ impl PyRemoteGraph {
         &self,
         timestamp: EventTimeComponent,
         id: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         node_type: Option<&str>,
         event_id: Option<usize>,
         layer: Option<&str>,
@@ -833,7 +832,7 @@ impl PyRemoteGraph {
     pub fn add_properties(
         &self,
         timestamp: EventTimeComponent,
-        properties: HashMap<String, Prop>,
+        properties: IndexMap<String, Prop>,
         event_id: Option<usize>,
     ) -> Result<(), ClientError> {
         let graph = Arc::clone(&self.graph);
@@ -851,7 +850,7 @@ impl PyRemoteGraph {
     ///
     /// Returns:
     ///     None:
-    pub fn add_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), ClientError> {
+    pub fn add_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), ClientError> {
         let graph = Arc::clone(&self.graph);
         execute_async_task(move || async move { graph.add_metadata(metadata).await })
     }
@@ -863,7 +862,7 @@ impl PyRemoteGraph {
     ///
     /// Returns:
     ///     None:
-    pub fn update_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), ClientError> {
+    pub fn update_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), ClientError> {
         let graph = Arc::clone(&self.graph);
         execute_async_task(move || async move { graph.update_metadata(metadata).await })
     }
@@ -887,7 +886,7 @@ impl PyRemoteGraph {
         timestamp: EventTimeComponent,
         src: GID,
         dst: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         layer: Option<&str>,
         event_id: Option<usize>,
     ) -> Result<PyRemoteEdge, ClientError> {

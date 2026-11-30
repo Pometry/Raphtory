@@ -24,7 +24,7 @@ use raphtory_api::core::{
 };
 use raphtory_storage::{
     core_ops::CoreGraphOps,
-    mutation::addition_ops::{InternalAdditionOps, SessionAdditionOps},
+    mutation::addition_ops::{GraphMutationOps, InternalAdditionOps},
 };
 use rayon::iter::ParallelIterator;
 use serde::{
@@ -41,10 +41,14 @@ use std::{
     sync::Arc,
 };
 
+/// Count of each temporal property value per timestamp, keyed by property name.
+type TPropCounts = HashMap<ArcStr, Vec<(i64, HashMap<Prop, usize>)>>;
+
 pub fn test_graph(graph: &Graph, test: impl FnOnce(&Graph)) {
     test(graph)
 }
 
+#[allow(clippy::result_large_err)] // `coalesce` hands both runs back in its `Err` by design
 pub fn assert_valid_graph(fixture: &GraphFixture, graph: &Graph) {
     // helpers for extracting data from fixtures
     let get_fixture_metadata_map = |c_props: &Vec<(String, Prop)>| -> HashMap<ArcStr, Prop> {
@@ -55,74 +59,80 @@ pub fn assert_valid_graph(fixture: &GraphFixture, graph: &Graph) {
     };
 
     // compare histories as multiset as order for values with the same timestamp is ambiguous!
-    let get_fixture_t_prop_counts =
-        |t_props: &Vec<(i64, Vec<(String, Prop)>)>| -> HashMap<ArcStr, Vec<(i64, HashMap<Prop, usize>)>> {
-            let mut grouped: HashMap<ArcStr, HashMap<i64, HashMap<Prop, usize>>> = HashMap::new();
-            for (t, props) in t_props {
-                for (k, v) in props {
-                    grouped.entry(ArcStr::from(k.as_str()))
-                        .or_default().entry(*t).or_default().entry(v.clone()).and_modify(|v| *v += 1).or_insert(1);
-                }
+    let get_fixture_t_prop_counts = |t_props: &Vec<(i64, Vec<(String, Prop)>)>| -> TPropCounts {
+        let mut grouped: HashMap<ArcStr, HashMap<i64, HashMap<Prop, usize>>> = HashMap::new();
+        for (t, props) in t_props {
+            for (k, v) in props {
+                grouped
+                    .entry(ArcStr::from(k.as_str()))
+                    .or_default()
+                    .entry(*t)
+                    .or_default()
+                    .entry(v.clone())
+                    .and_modify(|v| *v += 1)
+                    .or_insert(1);
             }
-            grouped.into_iter().map(|(key, value)| (key, value.into_iter().sorted_by_key(|(t, _)| *t).collect())).collect()
-        };
+        }
+        grouped
+            .into_iter()
+            .map(|(key, value)| (key, value.into_iter().sorted_by_key(|(t, _)| *t).collect()))
+            .collect()
+    };
 
-    let get_node_t_prop_map =
-        |node: &NodeView<&Graph>| -> HashMap<ArcStr, Vec<(i64, HashMap<Prop, usize>)>> {
-            let out: HashMap<ArcStr, Vec<(i64, HashMap<Prop, usize>)>> = node
-                .properties()
-                .temporal()
-                .iter()
-                .filter(|(_, props)| !props.is_empty())
-                .map(|(key, values)| {
-                    let runs = values
-                        .iter()
-                        .map(|(t, v)| (t, HashMap::from([(v, 1usize)])))
-                        .coalesce(|(lt, mut lv), (rt, rv)| {
-                            if lt.t() == rt.t() {
-                                for (v, count) in rv {
-                                    lv.entry(v).and_modify(|c| *c += count).or_insert(count);
-                                }
-                                Ok((lt, lv))
-                            } else {
-                                Err(((lt, lv), (rt, rv)))
+    let get_node_t_prop_map = |node: &NodeView<&Graph>| -> TPropCounts {
+        let out: TPropCounts = node
+            .properties()
+            .temporal()
+            .iter()
+            .filter(|(_, props)| !props.is_empty())
+            .map(|(key, values)| {
+                let runs = values
+                    .iter()
+                    .map(|(t, v)| (t, HashMap::from([(v, 1usize)])))
+                    .coalesce(|(lt, mut lv), (rt, rv)| {
+                        if lt.t() == rt.t() {
+                            for (v, count) in rv {
+                                lv.entry(v).and_modify(|c| *c += count).or_insert(count);
                             }
-                        })
-                        .map(|(t, v)| (t.t(), v))
-                        .collect();
-                    (key, runs)
-                })
-                .collect();
-            out
-        };
-    let get_edge_t_prop_counts =
-        |edge: &EdgeView<&Graph>| -> HashMap<ArcStr, Vec<(i64, HashMap<Prop, usize>)>> {
-            let out: HashMap<ArcStr, Vec<(i64, HashMap<Prop, usize>)>> = edge
-                .properties()
-                .temporal()
-                .iter()
-                .filter(|(_, props)| !props.is_empty())
-                .map(|(key, values)| {
-                    let runs = values
-                        .iter()
-                        .map(|(t, v)| (t, HashMap::from([(v, 1usize)])))
-                        .coalesce(|(lt, mut lv), (rt, rv)| {
-                            if lt.t() == rt.t() {
-                                for (v, count) in rv {
-                                    lv.entry(v).and_modify(|c| *c += count).or_insert(count);
-                                }
-                                Ok((lt, lv))
-                            } else {
-                                Err(((lt, lv), (rt, rv)))
+                            Ok((lt, lv))
+                        } else {
+                            Err(((lt, lv), (rt, rv)))
+                        }
+                    })
+                    .map(|(t, v)| (t.t(), v))
+                    .collect();
+                (key, runs)
+            })
+            .collect();
+        out
+    };
+    let get_edge_t_prop_counts = |edge: &EdgeView<&Graph>| -> TPropCounts {
+        let out: TPropCounts = edge
+            .properties()
+            .temporal()
+            .iter()
+            .filter(|(_, props)| !props.is_empty())
+            .map(|(key, values)| {
+                let runs = values
+                    .iter()
+                    .map(|(t, v)| (t, HashMap::from([(v, 1usize)])))
+                    .coalesce(|(lt, mut lv), (rt, rv)| {
+                        if lt.t() == rt.t() {
+                            for (v, count) in rv {
+                                lv.entry(v).and_modify(|c| *c += count).or_insert(count);
                             }
-                        })
-                        .map(|(t, v)| (t.t(), v))
-                        .collect();
-                    (key, runs)
-                })
-                .collect();
-            out
-        };
+                            Ok((lt, lv))
+                        } else {
+                            Err(((lt, lv), (rt, rv)))
+                        }
+                    })
+                    .map(|(t, v)| (t.t(), v))
+                    .collect();
+                (key, runs)
+            })
+            .collect();
+        out
+    };
 
     // collect expected sets from fixture
     let mut expected_node_histories: HashMap<u64, Vec<i64>> = fixture
@@ -571,6 +581,20 @@ pub fn prop_type(nested_prop_size: usize) -> impl Strategy<Value = PropType> {
             .prop_map(|p_type| PropType::List(Box::new(p_type)));
         prop_oneof![inner, list, dict]
     })
+}
+
+pub fn numeric_prop_type() -> impl Strategy<Value = PropType> {
+    proptest::sample::select(&[
+        PropType::U8,
+        PropType::U16,
+        PropType::U32,
+        PropType::I32,
+        PropType::U64,
+        PropType::I64,
+        PropType::F32,
+        PropType::F64,
+        PropType::Decimal { scale: 7 },
+    ])
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -1147,6 +1171,7 @@ pub fn apply_graph_fixture<
 
 pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Storage> {
     let g = Arc::new(Storage::new_with_config(Args::default()).unwrap());
+    let mutable = g.mutable().unwrap();
     let mut counter = 0usize;
     let actual_layer_set: HashSet<_> = graph_fix
         .edges()
@@ -1168,24 +1193,23 @@ pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Stora
     // make sure the graph has the layers in the right order
     for layer in layers {
         if actual_layer_set.contains(layer) {
-            g.resolve_layer(Some(layer)).unwrap();
+            mutable.resolve_layer(Some(layer));
         }
     }
 
     let layers = g.edge_meta().layer_meta();
 
-    let session = g.write_session().unwrap();
     for ((src, dst, layer), updates) in graph_fix.edges() {
         // properties always exist in the graph
         for (_, props) in updates.props.t_props.iter() {
             for (key, value) in props {
-                session
+                mutable
                     .resolve_edge_property(key, value.dtype(), false)
                     .unwrap();
             }
         }
         for (key, value) in updates.props.c_props.iter() {
-            session
+            mutable
                 .resolve_edge_property(key, value.dtype(), true)
                 .unwrap();
         }
@@ -1219,13 +1243,13 @@ pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Stora
         // list for a prop with no values rather than the prop key being absent on one side.
         for (_, props) in updates.props.t_props.iter() {
             for (key, value) in props {
-                session
+                mutable
                     .resolve_node_property(key, value.dtype(), false)
                     .unwrap();
             }
         }
         for (key, value) in updates.props.c_props.iter() {
-            session
+            mutable
                 .resolve_node_property(key, value.dtype(), true)
                 .unwrap();
         }

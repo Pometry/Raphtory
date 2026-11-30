@@ -1,25 +1,22 @@
 use crate::{
     model::graph::{
         collection::{check_list_allowed, check_page_limit},
-        filtering::{GqlFilter, GqlNodeFilter, PathFromNodeViewCollection},
+        filter_expr_input::GqlFilter,
         history::GqlHistory,
         nested_edges::GqlNestedEdges,
         path_from_node::GqlPathFromNode,
         timeindex::{GqlEventTime, GqlTimeInput},
     },
     rayon::blocking_compute,
+    GQLError,
 };
 use async_graphql::{Context, Error, Value as GqlValue};
 use dynamic_graphql::{ResolvedObject, ResolvedObjectFields, Scalar, ScalarValue};
 use raphtory::{
     db::{
         api::view::{filter_ops::Select, DynamicGraph, Filter},
-        graph::{
-            path::PathFromGraph,
-            views::filter::model::{CompositeNodeFilter, DynFilter},
-        },
+        graph::path::PathFromGraph,
     },
-    errors::GraphError,
     prelude::*,
 };
 use raphtory_api::core::utils::time::IntoTime;
@@ -115,39 +112,38 @@ impl GqlPathFromGraph {
     ////////////////////////
 
     /// Returns a view of PathFromGraph containing the specified layers, errors if any of the layers do not exist.
-
     pub async fn layers(
         &self,
         #[graphql(desc = "Layer names to include.")] names: Vec<String>,
-    ) -> Self {
+    ) -> Result<Self, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.update(self_clone.nn.valid_layers(names))).await
+        Ok(blocking_compute(move || self_clone.update(self_clone.nn.valid_layers(names))).await?)
     }
 
     /// Return a view of PathFromGraph restricted to the default layer.
-    pub async fn default_layer(&self) -> Self {
+    pub async fn default_layer(&self) -> Result<Self, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.update(self_clone.nn.default_layer())).await
+        Ok(blocking_compute(move || self_clone.update(self_clone.nn.default_layer())).await?)
     }
 
     /// Return a view of PathFromGraph containing all layers except the specified excluded layers, errors if any of the layers do not exist.
-
     pub async fn exclude_layers(
         &self,
         #[graphql(desc = "Layer names to exclude.")] names: Vec<String>,
-    ) -> Self {
+    ) -> Result<Self, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.update(self_clone.nn.exclude_valid_layers(names))).await
+        Ok(
+            blocking_compute(move || self_clone.update(self_clone.nn.exclude_valid_layers(names)))
+                .await?,
+        )
     }
 
     /// Return a view of PathFromGraph containing the specified layer, errors if the layer does not exist.
-
     pub async fn layer(&self, #[graphql(desc = "Layer name to include.")] name: String) -> Self {
         self.update(self.nn.valid_layers(name))
     }
 
     /// Return a view of PathFromGraph containing all layers except the specified excluded layer, errors if the layer does not exist.
-
     pub async fn exclude_layer(
         &self,
         #[graphql(desc = "Layer name to exclude.")] name: String,
@@ -156,7 +152,6 @@ impl GqlPathFromGraph {
     }
 
     /// Create a view of the PathFromGraph including all events between a specified start (inclusive) and end (exclusive).
-
     pub async fn window(
         &self,
         #[graphql(desc = "Inclusive lower bound.")] start: GqlTimeInput,
@@ -166,7 +161,6 @@ impl GqlPathFromGraph {
     }
 
     /// Create a view of the PathFromGraph including all events at time.
-
     pub async fn at(
         &self,
         #[graphql(desc = "Instant to pin the view to.")] time: GqlTimeInput,
@@ -175,13 +169,12 @@ impl GqlPathFromGraph {
     }
 
     /// Create a view of the PathFromGraph including all events that are valid at the latest time.
-    pub async fn snapshot_latest(&self) -> Self {
+    pub async fn snapshot_latest(&self) -> Result<Self, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.update(self_clone.nn.snapshot_latest())).await
+        Ok(blocking_compute(move || self_clone.update(self_clone.nn.snapshot_latest())).await?)
     }
 
     /// Create a view of the PathFromGraph including all events that are valid at the specified time.
-
     pub async fn snapshot_at(
         &self,
         #[graphql(desc = "Instant at which entities must be valid.")] time: GqlTimeInput,
@@ -190,13 +183,12 @@ impl GqlPathFromGraph {
     }
 
     /// Create a view of the PathFromGraph including all events at the latest time.
-    pub async fn latest(&self) -> Self {
+    pub async fn latest(&self) -> Result<Self, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.update(self_clone.nn.latest())).await
+        Ok(blocking_compute(move || self_clone.update(self_clone.nn.latest())).await?)
     }
 
     /// Create a view of the PathFromGraph including all events before the specified end (exclusive).
-
     pub async fn before(
         &self,
         #[graphql(desc = "Exclusive upper bound.")] time: GqlTimeInput,
@@ -205,7 +197,6 @@ impl GqlPathFromGraph {
     }
 
     /// Create a view of the PathFromGraph including all events after the specified start (exclusive).
-
     pub async fn after(
         &self,
         #[graphql(desc = "Exclusive lower bound.")] time: GqlTimeInput,
@@ -214,7 +205,6 @@ impl GqlPathFromGraph {
     }
 
     /// Set the start of the window to the larger of the specified start and self.start().
-
     pub async fn shrink_start(
         &self,
         #[graphql(desc = "Proposed new start (TimeInput); ignored if it would widen the window.")]
@@ -224,7 +214,6 @@ impl GqlPathFromGraph {
     }
 
     /// Set the end of the window to the smaller of the specified end and self.end().
-
     pub async fn shrink_end(
         &self,
         #[graphql(desc = "Proposed new end (TimeInput); ignored if it would widen the window.")]
@@ -234,13 +223,15 @@ impl GqlPathFromGraph {
     }
 
     /// Narrow this path to neighbours whose node type is in the given set.
-
     pub async fn type_filter(
         &self,
         #[graphql(desc = "Node types to keep.")] node_types: Vec<String>,
-    ) -> Self {
+    ) -> Result<Self, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.update(self_clone.nn.type_filter(&node_types))).await
+        Ok(
+            blocking_compute(move || self_clone.update(self_clone.nn.type_filter(&node_types)))
+                .await?,
+        )
     }
 
     ////////////////////////
@@ -258,21 +249,21 @@ impl GqlPathFromGraph {
     }
 
     /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
-    pub async fn window_size(&self) -> Option<i64> {
+    pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.nn.window_size().map(|s| s as i64)).await
+        Ok(blocking_compute(move || self_clone.nn.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> bool {
+    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.nn.has_layer(name)).await
+        Ok(blocking_compute(move || self_clone.nn.has_layer(name)).await?)
     }
 
     /// Returns a single history object combining the time entries of all nodes in this view.
-    pub async fn combined_history(&self) -> GqlHistory {
+    pub async fn combined_history(&self) -> Result<GqlHistory, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.nn.combined_history().into()).await
+        Ok(blocking_compute(move || self_clone.nn.combined_history().into()).await?)
     }
 
     /////////////////
@@ -280,14 +271,13 @@ impl GqlPathFromGraph {
     /////////////////
 
     /// Number of source paths in this collection (one per source node).
-
     /// The property keys this collection reports: the first non-empty source's first member's registry
     /// view — the graph's registered property keys for the entity kind — or an
     /// empty list when there are no members. Mirrors the local collection
     /// `properties.keys()`.
-    pub async fn property_keys(&self) -> Vec<String> {
+    pub async fn property_keys(&self) -> Result<Vec<String>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             self_clone
                 .nn
                 .properties()
@@ -296,15 +286,15 @@ impl GqlPathFromGraph {
                 .map(|p| p.keys().map(|k| k.to_string()).collect())
                 .unwrap_or_default()
         })
-        .await
+        .await?)
     }
 
     /// The metadata keys this collection reports: the first non-empty source's first member's registry
     /// view, or an empty list when there are no members. Mirrors the local
     /// collection `metadata.keys()`.
-    pub async fn metadata_keys(&self) -> Vec<String> {
+    pub async fn metadata_keys(&self) -> Result<Vec<String>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             self_clone
                 .nn
                 .metadata()
@@ -313,12 +303,12 @@ impl GqlPathFromGraph {
                 .map(|p| p.keys().map(|k| k.to_string()).collect())
                 .unwrap_or_default()
         })
-        .await
+        .await?)
     }
 
-    pub async fn count(&self) -> usize {
+    pub async fn count(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.nn.len()).await
+        Ok(blocking_compute(move || self_clone.nn.len()).await?)
     }
 
     /// Fetch one page of source paths up to a specified limit, optionally offset by a specified amount.
@@ -326,7 +316,6 @@ impl GqlPathFromGraph {
     ///
     /// For example, if page(5, 2, 1) is called, a page with 5 source paths, offset by 11 (2 pages of 5 + 1),
     /// will be returned. Each entry is the per-source list of neighbour nodes.
-
     pub async fn page(
         &self,
         ctx: &Context<'_>,
@@ -350,7 +339,7 @@ impl GqlPathFromGraph {
                 .take(limit)
                 .collect()
         })
-        .await)
+        .await?)
     }
 
     /// Materialise every source path — one `PathFromNode` per source node,
@@ -361,7 +350,7 @@ impl GqlPathFromGraph {
     pub async fn list(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<GqlPathFromNode>> {
         check_list_allowed(ctx)?;
         let self_clone = self.clone();
-        Ok(blocking_compute(move || self_clone.per_source()).await)
+        Ok(blocking_compute(move || self_clone.per_source()).await?)
     }
 
     /// Columnar `ids`: every source node's neighbour ids as `[[String]]`,
@@ -380,7 +369,7 @@ impl GqlPathFromGraph {
                     .collect(),
             )
         })
-        .await)
+        .await?)
     }
 
     /// Columnar `sourceIds`: the id of the source node each path hangs off, in
@@ -393,7 +382,7 @@ impl GqlPathFromGraph {
         let self_clone = self.clone();
         Ok(
             blocking_compute(move || self_clone.nn.iter().map(|(src, _)| src.name()).collect())
-                .await,
+                .await?,
         )
     }
 
@@ -411,7 +400,7 @@ impl GqlPathFromGraph {
                     .collect(),
             )
         })
-        .await)
+        .await?)
     }
 
     /// Columnar `inDegree`. Fast-path for `list { inDegree }`.
@@ -427,7 +416,7 @@ impl GqlPathFromGraph {
                     .collect(),
             )
         })
-        .await)
+        .await?)
     }
 
     /// Columnar `outDegree`. Fast-path for `list { outDegree }`.
@@ -443,56 +432,7 @@ impl GqlPathFromGraph {
                     .collect(),
             )
         })
-        .await)
-    }
-
-    /// Takes a specified selection of views and applies them in given order.
-
-    pub async fn apply_views(
-        &self,
-        #[graphql(
-            desc = "Ordered list of view operations; each entry is a one-of variant (`window`, `layer`, `filter`, ...) applied to the running result."
-        )]
-        views: Vec<PathFromNodeViewCollection>,
-    ) -> Result<GqlPathFromGraph, GraphError> {
-        let mut return_view: GqlPathFromGraph = self.clone();
-        for view in views {
-            return_view = match view {
-                PathFromNodeViewCollection::Layers(layers) => return_view.layers(layers).await,
-                PathFromNodeViewCollection::ExcludeLayers(layers) => {
-                    return_view.exclude_layers(layers).await
-                }
-                PathFromNodeViewCollection::ExcludeLayer(layer) => {
-                    return_view.exclude_layer(layer).await
-                }
-                PathFromNodeViewCollection::Window(window) => {
-                    return_view.window(window.start, window.end).await
-                }
-                PathFromNodeViewCollection::ShrinkStart(time) => {
-                    return_view.shrink_start(time).await
-                }
-                PathFromNodeViewCollection::ShrinkEnd(time) => return_view.shrink_end(time).await,
-                PathFromNodeViewCollection::At(time) => return_view.at(time).await,
-                PathFromNodeViewCollection::SnapshotLatest(apply) => {
-                    if apply {
-                        return_view.snapshot_latest().await
-                    } else {
-                        return_view
-                    }
-                }
-                PathFromNodeViewCollection::SnapshotAt(time) => return_view.snapshot_at(time).await,
-                PathFromNodeViewCollection::Latest(apply) => {
-                    if apply {
-                        return_view.latest().await
-                    } else {
-                        return_view
-                    }
-                }
-                PathFromNodeViewCollection::Before(time) => return_view.before(time).await,
-                PathFromNodeViewCollection::After(time) => return_view.after(time).await,
-            }
-        }
-        Ok(return_view)
+        .await?)
     }
 
     /// Narrow the neighbour set to nodes matching `expr`. The filter sticks to
@@ -500,41 +440,38 @@ impl GqlPathFromGraph {
     /// properties) continues to see the filtered scope.
     ///
     /// Contrast with `select`, which applies here and is not carried through.
-
     pub async fn filter(
         &self,
         #[graphql(
             desc = "Filter expression: node/edge predicates, graph views, or and/or/not combinations (and = intersection)."
         )]
         expr: GqlFilter,
-    ) -> Result<Self, GraphError> {
+    ) -> Result<Self, GQLError> {
         let self_clone = self.clone();
         blocking_compute(move || {
-            let filter: DynFilter = expr.try_into()?;
-            let filtered = self_clone.nn.filter(filter)?;
+            let filtered = self_clone.nn.filter(expr)?;
             Ok(self_clone.update(filtered.into_dyn()))
         })
-        .await
+        .await?
     }
 
     /// Narrow the neighbour set to nodes matching `expr`, but only at this hop
     /// — further traversals out of these nodes see the unfiltered graph again.
     ///
     /// Contrast with `filter`, which persists the scope through subsequent ops.
-
     pub async fn select(
         &self,
         #[graphql(
             desc = "Filter expression: node predicates, graph views, or and/or/not combinations (and = intersection). Expressions that test edges are rejected."
         )]
         expr: GqlFilter,
-    ) -> Result<Self, GraphError> {
+    ) -> Result<Self, GQLError> {
         let self_clone = self.clone();
         blocking_compute(move || {
             let filtered = self_clone.nn.select(expr)?;
             Ok(self_clone.update(filtered.into_dyn()))
         })
-        .await
+        .await?
     }
 
     /////////////////////
@@ -543,11 +480,16 @@ impl GqlPathFromGraph {
 
     /// Returns the neighbouring nodes reachable one further hop from each source
     /// path (both directions), as a nested `PathFromGraph`.
-    pub async fn neighbours(&self, select: Option<GqlNodeFilter>) -> Result<Self, GraphError> {
+    pub async fn neighbours(
+        &self,
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<Self, GQLError> {
         let base = self.nn.neighbours();
         if let Some(expr) = select {
-            let nf: CompositeNodeFilter = expr.try_into()?;
-            let narrowed = blocking_compute(move || base.select(nf)).await?;
+            let narrowed = blocking_compute(move || base.select(expr)).await??;
             return Ok(GqlPathFromGraph::new(narrowed));
         }
         Ok(GqlPathFromGraph::new(base))
@@ -555,11 +497,16 @@ impl GqlPathFromGraph {
 
     /// Returns the in-neighbours reachable one further hop from each source
     /// path, as a nested `PathFromGraph`.
-    pub async fn in_neighbours(&self, select: Option<GqlNodeFilter>) -> Result<Self, GraphError> {
+    pub async fn in_neighbours(
+        &self,
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<Self, GQLError> {
         let base = self.nn.in_neighbours();
         if let Some(expr) = select {
-            let nf: CompositeNodeFilter = expr.try_into()?;
-            let narrowed = blocking_compute(move || base.select(nf)).await?;
+            let narrowed = blocking_compute(move || base.select(expr)).await??;
             return Ok(GqlPathFromGraph::new(narrowed));
         }
         Ok(GqlPathFromGraph::new(base))
@@ -567,11 +514,16 @@ impl GqlPathFromGraph {
 
     /// Returns the out-neighbours reachable one further hop from each source
     /// path, as a nested `PathFromGraph`.
-    pub async fn out_neighbours(&self, select: Option<GqlNodeFilter>) -> Result<Self, GraphError> {
+    pub async fn out_neighbours(
+        &self,
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<Self, GQLError> {
         let base = self.nn.out_neighbours();
         if let Some(expr) = select {
-            let nf: CompositeNodeFilter = expr.try_into()?;
-            let narrowed = blocking_compute(move || base.select(nf)).await?;
+            let narrowed = blocking_compute(move || base.select(expr)).await??;
             return Ok(GqlPathFromGraph::new(narrowed));
         }
         Ok(GqlPathFromGraph::new(base))

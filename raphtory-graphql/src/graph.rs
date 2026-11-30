@@ -26,13 +26,14 @@ use raphtory_storage::{
     mutation::InheritMutationOps,
 };
 use std::{
-    future::poll_fn,
+    any::{Any, TypeId},
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
-    task::Poll,
 };
+use tokio::sync::Notify;
 use tracing::debug;
 
 #[cfg(feature = "vectors")]
@@ -53,6 +54,19 @@ pub type GraphVectors = ();
 #[derive(Clone)]
 pub struct GraphWithVectors {
     inner: Arc<GraphWithVectorsInner>,
+    // Must stay after `inner`: fields drop in order, so `into_inner` is woken only once this
+    // handle no longer holds the graph.
+    released: Released,
+}
+
+/// Wakes [`GraphWithVectors::into_inner`] when a handle to the graph is dropped.
+#[derive(Clone, Default)]
+struct Released(Arc<Notify>);
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        self.0.notify_waiters();
+    }
 }
 
 pub struct GraphWithVectorsInner {
@@ -61,6 +75,26 @@ pub struct GraphWithVectorsInner {
     pub folder: UnlockedGraphFolder,
     pub is_dirty: AtomicBool,
     pub is_flushing: AtomicBool,
+    pub plugin_data: PluginData,
+}
+
+/// Values server plugins keep for one served graph, one per type, dropped when the server drops
+/// the graph.
+#[derive(Clone, Default)]
+pub struct PluginData(Arc<Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>);
+
+impl PluginData {
+    /// The value of type `T`, made by `init` on first use.
+    pub fn get_or_init<T: Any + Send + Sync>(&self, init: impl FnOnce() -> T) -> Arc<T> {
+        let mut values = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let value = values
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::new(init()));
+        value.clone().downcast().expect("keyed by its type")
+    }
 }
 
 impl GraphWithVectors {
@@ -75,31 +109,35 @@ impl GraphWithVectors {
             folder: folder.unlock(),
             is_dirty: AtomicBool::new(false),
             is_flushing: AtomicBool::new(false),
+            plugin_data: PluginData::default(),
         });
-        Self { inner }
+        Self {
+            inner,
+            released: Released::default(),
+        }
     }
 
-    /// Calls `Arc::into_inner` on the underlying Arc until we hold the only reference and returns it
-    pub async fn into_inner(self) -> GraphWithVectorsInner {
-        let mut inner = Some(self.inner);
-        let future = poll_fn(move |_ctx| {
-            match inner.take() {
-                None => {
-                    unreachable!("poll called after ready returned")
-                }
-                Some(inner_arc) => {
-                    match Arc::try_unwrap(inner_arc) {
-                        Ok(inner) => Poll::Ready(inner),
-                        Err(inner_arc) => {
-                            inner = Some(inner_arc); // put back
-                            Poll::Pending
-                        }
-                    }
-                }
-            }
-        });
-        future.await
+    pub fn plugin_data(&self) -> &PluginData {
+        &self.inner.plugin_data
     }
+
+    /// Waits until every other handle to the graph is dropped, then returns the graph.
+    pub async fn into_inner(self) -> GraphWithVectorsInner {
+        let Self {
+            mut inner,
+            released,
+        } = self;
+        loop {
+            // Created before the check, so a handle dropped right after it still wakes us.
+            let handle_dropped = released.0.notified();
+            match Arc::try_unwrap(inner) {
+                Ok(inner) => return inner,
+                Err(shared) => inner = shared,
+            }
+            handle_dropped.await;
+        }
+    }
+
     /// Swap in a read-only handle for the graph. No-op with a warning if the inner
     /// state is unexpectedly shared (only call right after construction).
     pub(crate) fn into_read_only(self) -> Self {
@@ -108,11 +146,15 @@ impl GraphWithVectors {
                 inner.graph = inner.graph.read_only();
                 Self {
                     inner: Arc::new(inner),
+                    released: self.released,
                 }
             }
             Err(inner) => {
                 tracing::warn!("graph handle shared during load; serving it without read-only");
-                Self { inner }
+                Self {
+                    inner,
+                    released: self.released,
+                }
             }
         }
     }
@@ -209,7 +251,7 @@ impl GraphWithVectors {
     ) -> Result<Self, GraphError> {
         let folder_clone = folder.clone();
         let graph_folder = folder.graph_folder();
-        let graph = if graph_folder.read_metadata()?.is_diskgraph {
+        let graph = if graph_folder.read_graph_meta()?.meta.is_diskgraph {
             blocking_load(move || {
                 MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
             })
@@ -287,5 +329,20 @@ impl UpdateEmbeddings for EdgeView<GraphWithVectors> {
         self.graph
             .update_edge_embeddings(vec![(self.src().node, self.dst().node)])
             .await
+    }
+}
+
+#[cfg(test)]
+mod plugin_data_tests {
+    use super::PluginData;
+    use std::sync::Arc;
+
+    #[test]
+    fn plugin_data_keeps_one_value_per_type() {
+        let data = PluginData::default();
+        let first = data.get_or_init(|| 1u32);
+        assert!(Arc::ptr_eq(&first, &data.get_or_init(|| 2u32)));
+        assert_eq!(*data.clone().get_or_init(|| 3u32), 1);
+        assert_eq!(*data.get_or_init(|| "other type"), "other type");
     }
 }

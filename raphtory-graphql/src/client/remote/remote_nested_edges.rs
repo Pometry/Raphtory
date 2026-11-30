@@ -13,7 +13,7 @@ use crate::{
         },
         ClientError,
     },
-    model::graph::filtering::GqlFilter,
+    model::graph::filter_expr_input::GqlFilter,
 };
 use raphtory::errors::GraphError;
 use raphtory_api::core::{entities::GID, storage::timeindex::EventTime};
@@ -68,8 +68,9 @@ impl RemoteNestedEdges {
         }
     }
 
-    /// Filter this collection by an edge filter. **Propagates** to downstream
-    /// traversals from the matching edges. Recorded in `ctx` so members
+    /// Filter this collection by an edge filter. Every edge stays; the filter
+    /// scopes what is reached through them and carries through later
+    /// traversals. Recorded in `ctx` so members
     /// materialized via `.collect()` replay it per handle. Lazy — no RPC.
     pub fn filter(
         &self,
@@ -184,6 +185,7 @@ impl RemoteNestedEdges {
     /// total edge count. Named `len` for that reason, matching the local
     /// `NestedEdges`, whose `len()` is the same outer count.
     /// Fires one RPC.
+    #[allow(clippy::len_without_is_empty)]
     pub async fn len(&self) -> Result<i64, ClientError> {
         let op = Op::Read(ReadExpr::Count {
             input: self.expr.clone(),

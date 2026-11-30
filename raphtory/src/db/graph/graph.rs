@@ -29,8 +29,11 @@ use crate::{
 };
 use raphtory_api::inherit::Base;
 use raphtory_storage::{
-    core_ops::InheritCoreGraphOps, graph::graph::GraphStorage, layer_ops::InheritLayerOps,
+    core_ops::{CoreGraphOps, InheritCoreGraphOps},
+    graph::graph::GraphStorage,
+    layer_ops::InheritLayerOps,
     mutation::InheritMutationOps,
+    stage::Stage,
 };
 use rayon::prelude::*;
 use std::{
@@ -53,6 +56,14 @@ pub struct Graph {
     pub(crate) inner: Arc<Storage>,
 }
 
+impl From<Storage> for Graph {
+    fn from(inner: Storage) -> Self {
+        Self {
+            inner: Arc::new(inner),
+        }
+    }
+}
+
 impl From<Arc<Storage>> for Graph {
     fn from(inner: Arc<Storage>) -> Self {
         Self { inner }
@@ -62,7 +73,7 @@ impl From<Arc<Storage>> for Graph {
 impl From<GraphStorage> for Graph {
     fn from(inner: GraphStorage) -> Self {
         Self {
-            inner: Arc::new(Storage::from_inner(inner)),
+            inner: Arc::new(Storage::from(inner)),
         }
     }
 }
@@ -120,6 +131,7 @@ impl Graph {
     /// use raphtory::prelude::Graph;
     /// let g = Graph::new();
     /// ```
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         // TODO: This should return a Result.
         Self::new_with_config(Args::default()).unwrap()
@@ -176,12 +188,15 @@ impl Graph {
             inner: Arc::new(Storage::new_at_path_with_config(graph_path, args)?),
         };
 
-        let meta = GraphFolderMetadata {
+        let graph_meta = GraphFolderMetadata {
             path: path.relative_graph_path()?,
             meta: build_graph_metadata(&graph),
+            src_version: None,
+            src_event_id: None,
         };
 
-        path.write_metadata(meta)?;
+        path.write_graph_meta(graph_meta)?;
+
         Ok(graph)
     }
 
@@ -246,10 +261,6 @@ impl Graph {
         })
     }
 
-    pub(crate) fn from_storage(inner: Arc<Storage>) -> Self {
-        Self { inner }
-    }
-
     /// Return a read-only handle to this graph. Mutations on the returned
     /// graph fail with `Immutable::ReadLockedImmutable`. The underlying
     /// `TemporalGraph` is shared — this is not a snapshot.
@@ -264,18 +275,40 @@ impl Graph {
         }
     }
 
-    pub(crate) fn from_internal_graph(graph_storage: GraphStorage) -> Self {
-        let inner = Arc::new(Storage::from_inner(graph_storage));
-        Self { inner }
-    }
-
     pub fn event_graph(&self) -> Graph {
         self.clone()
     }
 
     /// Get persistent graph
     pub fn persistent_graph(&self) -> PersistentGraph {
-        PersistentGraph::from_storage(self.inner.clone())
+        PersistentGraph::from(self.inner.clone())
+    }
+}
+
+/// Stage and version methods.
+impl Graph {
+    pub fn stage(&self) -> Result<Stage<Self>, GraphError> {
+        Stage::new(self).map_err(GraphError::from)
+    }
+
+    pub fn version(&self) -> Result<u32, GraphError> {
+        Ok(self.core_graph().version()?)
+    }
+
+    pub fn src_version(&self) -> Result<Option<u32>, GraphError> {
+        Ok(self.core_graph().src_version()?)
+    }
+
+    pub fn active_version(&self) -> Result<u32, GraphError> {
+        Ok(self.core_graph().active_version()?)
+    }
+
+    pub fn all_versions(&self) -> Result<Vec<u32>, GraphError> {
+        Ok(self.core_graph().all_versions()?)
+    }
+
+    pub fn set_active_version(&self, version: u32) -> Result<(), GraphError> {
+        Ok(self.core_graph().set_active_version(version)?)
     }
 }
 

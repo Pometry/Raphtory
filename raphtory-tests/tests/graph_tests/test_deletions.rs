@@ -15,12 +15,14 @@ use raphtory_api::core::{
     entities::GID,
     storage::timeindex::{AsTime, EventTime},
 };
-use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
+use raphtory_storage::mutation::addition_ops::{GraphMutationOps, InternalAdditionOps};
 use raphtory_tests::{
     test_storage,
-    utils::{build_graph, build_graph_strat},
+    utils::{build_graph, build_graph_strat, GraphFixture},
 };
 use rayon::ThreadPoolBuilder;
+use serde::Deserialize;
+use serde_json::json;
 use std::ops::Range;
 
 #[test]
@@ -238,7 +240,7 @@ fn test_multilayer_window() {
 
     let expected = PersistentGraph::new();
     expected.add_edge(1, 0, 0, NO_PROPS, None).unwrap();
-    expected.resolve_layer(Some("a")).unwrap(); // empty layer exists
+    expected.mutable().unwrap().resolve_layer(Some("a")); // empty layer exists
 
     println!("expected: {:?}", expected);
     assert_persistent_materialize_graph_equal(&gw, &expected);
@@ -292,6 +294,24 @@ fn materialize_window_layers_proptest() {
 }
 
 #[test]
+fn materialize_window_failure_regression() {
+    let graph_f = GraphFixture::deserialize(json!({"nodes":{"9":{"props":{"t_props":[[0,[]]],"c_props":[]},"node_type":null,"node_layer":"b"}},"edges":[[[9,0,"a"],{"props":{"t_props":[[0,[]]],"c_props":[]},"deletions":[]}]]})).unwrap();
+    let w = -1..1;
+    let l = ["a"];
+    let num_threads = 1;
+    let pool = ThreadPoolBuilder::new()
+        .num_threads(num_threads)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let g = PersistentGraph::from(build_graph(&graph_f));
+        let glw = g.valid_layers(l.clone()).window(w.start, w.end);
+        let gmlw = glw.materialize().unwrap();
+        assert_persistent_materialize_graph_equal(&glw, &gmlw);
+    })
+}
+
+#[test]
 fn materialize_window_preserves_named_node_layer_props() {
     let g = PersistentGraph::new();
     g.add_node(1, 1, [("p", 1)], None, Some("b")).unwrap();
@@ -340,7 +360,7 @@ fn test_addition_deletion_multilayer_window() {
     g.delete_edge(0, 0, 0, None).unwrap();
     let gw = g.window(0, 0).valid_layers("a");
     let expected_gw = PersistentGraph::new();
-    expected_gw.resolve_layer(Some("a")).unwrap();
+    expected_gw.mutable().unwrap().resolve_layer(Some("a"));
     assert_graph_equal(&gw, &expected_gw);
     let gwm = gw.materialize().unwrap();
     assert_graph_equal(&gw, &gwm);

@@ -21,7 +21,7 @@ use crate::{
 };
 use arrow::{array::AsArray, datatypes::UInt64Type};
 use bytemuck::checked::cast_slice_mut;
-use db4_graph::WriteLockedGraph;
+use db4_graph::{TemporalGraph, WriteLockedGraph};
 use itertools::{izip, Itertools};
 use raphtory_api::{
     atomic_extra::{atomic_usize_from_mut_slice, atomic_vid_from_mut_slice},
@@ -31,9 +31,10 @@ use raphtory_api::{
     },
 };
 use raphtory_core::entities::{GidRef, VID};
-use raphtory_storage::mutation::addition_ops::SessionAdditionOps;
+use raphtory_storage::mutation::addition_ops::{GraphMutationOps, InternalAdditionOps};
 use rayon::prelude::*;
 use std::{
+    cell::LazyCell,
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -44,8 +45,8 @@ use storage::{
     api::{edges::EdgeSegmentOps, nodes::NodeSegmentOps},
     pages::{
         locked::{
-            edges::{LockedEdgePage, WriteLockedEdgePages},
-            nodes::LockedNodePage,
+            edges::{LockedEdgeSegment, WriteLockedEdgeSegments},
+            nodes::{MemNodeSegmentGuards, WriteLockedNodeSegment},
         },
         resolve_pos,
     },
@@ -117,27 +118,19 @@ pub fn load_edges_from_df_prefetch<
         num_rows,
     } = df_view;
 
-    LOAD_POOL.install(|| {
-        rayon::scope(|s| {
-            let (tx, rx) = mpsc::sync_channel(2);
+    let mut result: Result<(), GraphError> = Ok(());
+    LOAD_POOL.in_place_scope(|s| {
+        let (sender, rx) = mpsc::sync_channel(2);
 
-            s.spawn(move |_| {
-                let sender = tx;
-                for chunk in chunks {
-                    if let Err(e) = sender.send(chunk) {
-                        error!("Error sending chunk to loader: {}", e);
-                        break;
-                    }
-                }
-            });
+        let df_view_prefetch = DFView {
+            names,
+            chunks: rx,
+            num_rows,
+        };
+        let result = &mut result;
 
-            let df_view_prefetch = DFView {
-                names,
-                chunks: rx,
-                num_rows,
-            };
-
-            load_edges_from_df(
+        s.spawn(move |_| {
+            *result = load_edges_from_df(
                 df_view_prefetch,
                 column_names,
                 resolve_nodes,
@@ -147,14 +140,24 @@ pub fn load_edges_from_df_prefetch<
                 layer,
                 graph,
                 delete,
-            )?;
-            Ok::<(), GraphError>(())
-        })?;
+            );
+        });
 
-        Ok(())
-    })
+        for chunk in chunks {
+            let is_err = chunk.is_err();
+            if let Err(e) = sender.send(chunk) {
+                error!("Error sending chunk to loader: {}", e);
+                break;
+            }
+            if is_err {
+                break;
+            }
+        }
+    });
+    result
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps>(
     df_view: DFView<impl IntoIterator<Item = Result<DFChunk, GraphError>>>,
     column_names: ColumnNames,
@@ -170,6 +173,7 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
         return Ok(());
     }
 
+    let graph = graph.mutable()?;
     let ColumnNames {
         time,
         secondary_index,
@@ -199,12 +203,13 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
         .transpose()?;
     let layer_index = layer_col.map(|name| df_view.get_index(name)).transpose()?;
 
-    let session = graph.write_session().map_err(into_graph_err)?;
     let shared_metadata = process_shared_properties(shared_metadata, |key, dtype| {
-        session
+        graph
             .resolve_edge_property(key, dtype, true)
             .map_err(into_graph_err)
     })?;
+    // resolved outside the chunk's columns, so marked separately below
+    let shared_metadata_ids: Vec<usize> = shared_metadata.iter().map(|(id, _)| *id).collect();
 
     assert!(
         resolve_nodes ^ edge_index.is_some(),
@@ -226,17 +231,28 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
     let mut layer_eids_exist: Vec<AtomicBool> = vec![]; // exists or needs to be created
     let mut node_resolve_cache: Option<NodeResolveCache<VID>> = None;
 
+    // held for the whole load
+    let mut write_locked_graph = graph.write_lock()?;
+    let mut prop_presence = graph
+        .edge_meta()
+        .temporal_prop_mapper()
+        .write_locked_layer_presence();
+    let mut meta_presence = graph
+        .edge_meta()
+        .metadata_mapper()
+        .write_locked_layer_presence();
+
     for chunk in df_view.chunks {
         let df = chunk?;
         let prop_cols =
             combine_properties_arrow(properties, &properties_indices, &df, |key, dtype| {
-                session
+                graph
                     .resolve_edge_property(key, dtype, false)
                     .map_err(into_graph_err)
             })?;
         let metadata_cols =
             combine_properties_arrow(metadata, &metadata_indices, &df, |key, dtype| {
-                session
+                graph
                     .resolve_edge_property(key, dtype, true)
                     .map_err(into_graph_err)
             })?;
@@ -256,9 +272,20 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                     .map(|array| array.values().as_ref())
             })
             .transpose()?;
-        let layer_col_resolved = layer.resolve_layer(layer_id_values, graph, false)?;
+        let (layer_col_resolved, distinct) = layer.resolve_layer(layer_id_values, graph, false)?;
 
-        let (src_vids, dst_vids, gid_str_cache) = if resolve_nodes {
+        // mark this chunk's per-layer property presence once
+        mark_chunk_prop_presence(
+            &mut prop_presence,
+            &mut meta_presence,
+            Some(&layer_col_resolved),
+            &distinct,
+            &prop_cols,
+            &metadata_cols,
+            &shared_metadata_ids,
+        );
+
+        let (src_vids, dst_vids, gid_str_cache, new_segment_guards) = if resolve_nodes {
             let cache = node_resolve_cache
                 .get_or_insert_with(|| NodeResolveCache::new(df.len(), src_col.dtype()));
             resolve_node_vids_with_cache(
@@ -288,9 +315,10 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
 
         // Load the secondary index column if it exists, otherwise generate from start_id.
         let secondary_index_col =
-            extract_secondary_index_col::<G>(secondary_index_index, &session, &df)?;
+            extract_secondary_index_col::<G>(secondary_index_index, graph, &df)?;
 
-        let mut write_locked_graph = graph.write_lock().map_err(into_graph_err)?;
+        // node resolution may have created new node segments
+        write_locked_graph.extend_nodes(new_segment_guards);
         let max_node_segment_len = write_locked_graph
             .graph()
             .storage()
@@ -314,30 +342,30 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
 
         let arc_edges = write_locked_graph.graph().storage().edges().clone();
 
-        let next_edge_id = |row: usize| {
-            let (page, pos) = arc_edges.reserve_free_pos(row);
-            pos.as_eid(page, arc_edges.max_page_len())
-        };
-
         let max_edge_page_len = arc_edges.max_page_len();
+
+        let eids = edge_index.and_then(|edge_id_col| {
+            let eids = df.chunk[edge_id_col]
+                .as_primitive_opt::<UInt64Type>()?
+                .values()
+                .as_ref();
+            if let Some(max) = eids.par_iter().max() {
+                // allocate required segments up front
+                write_locked_graph.resize_segments_to_eid(EID(*max as usize));
+            }
+
+            Some(eids)
+        });
+
         let WriteLockedGraph {
             nodes, ref edges, ..
         } = &mut write_locked_graph;
 
-        let eids = edge_index.and_then(|edge_id_col| {
-            Some(
-                df.chunk[edge_id_col]
-                    .as_primitive_opt::<UInt64Type>()?
-                    .values()
-                    .as_ref(),
-            )
-        });
-
         // Generate all edge_ids + add outbound edges
-        nodes
+        let new_edge_segments: Vec<_> = nodes
             .par_iter_mut()
             .enumerate()
-            .for_each(|(segment_id, locked_page)| {
+            .map(|(segment_id, locked_page)| {
                 let src_rows = &src_rows_by_segment[segment_id];
                 let dst_rows = &dst_rows_by_segment[segment_id];
                 if src_rows.is_empty() && (!resolve_nodes || dst_rows.is_empty()) {
@@ -345,7 +373,7 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                     if locked_page.segment().is_dirty() {
                         let _writer = locked_page.writer();
                     }
-                    return;
+                    return vec![];
                 }
 
                 // resolve_nodes=false
@@ -356,7 +384,7 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                 }
 
                 if src_rows.is_empty() {
-                    return;
+                    return vec![];
                 }
 
                 let zip = izip!(
@@ -371,6 +399,14 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                 );
 
                 if resolve_nodes {
+                    let mut new_edge_segments = vec![];
+                    let next_edge_id = |_| {
+                        let (page, pos, guard) = arc_edges.reserve_free_pos();
+                        if let Some(guard) = guard {
+                            new_edge_segments.push(guard);
+                        }
+                        pos.as_eid(page, arc_edges.max_page_len())
+                    };
                     add_and_resolve_outbound_edges(
                         &eids_exist,
                         &layer_eids_exist,
@@ -381,7 +417,10 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                         locked_page,
                         delete,
                     );
-                } else if let Some(edge_ids) = eids {
+                    new_edge_segments
+                } else {
+                    let edge_ids =
+                        eids.expect("edge ids column required if resolving nodes is skipped");
                     add_and_resolve_outbound_edges(
                         &eids_exist,
                         &layer_eids_exist,
@@ -396,8 +435,11 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                         locked_page,
                         delete,
                     );
+                    vec![]
                 }
-            });
+            })
+            .flatten()
+            .collect();
 
         write_locked_graph
             .nodes
@@ -430,8 +472,8 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                 update_inbound_edges(shard, zip, delete);
             });
 
-        drop(write_locked_graph);
-        let mut write_locked_graph = graph.write_lock().map_err(into_graph_err)?;
+        // the node pass may have created new edge segments
+        write_locked_graph.extend_edges(new_edge_segments);
         let edge_rows_by_segment = group_rows_by_eid_segment(
             &eid_col_resolved,
             max_edge_page_len,
@@ -446,7 +488,7 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                 let rows = &edge_rows_by_segment[segment_id];
                 if rows.is_empty() {
                     // we still need the writer in case we need to flush
-                    if shard.page().is_dirty() {
+                    if shard.segment().is_dirty() {
                         let _writer = shard.writer();
                     }
                     return;
@@ -481,15 +523,23 @@ pub fn load_edges_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn resolve_node_vids_with_cache<'a, G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps>(
-    graph: &G,
+fn resolve_node_vids_with_cache<'a>(
+    graph: &TemporalGraph,
     node_cache: &mut NodeResolveCache<VID>,
     src_col_resolved: &'a mut Vec<VID>,
     dst_col_resolved: &'a mut Vec<VID>,
     src_col: &'a NodeCol,
     dst_col: &'a NodeCol,
     len: usize,
-) -> Result<(&'a [VID], &'a [VID], Vec<(GidRef<'a>, VID)>), GraphError> {
+) -> Result<
+    (
+        &'a [VID],
+        &'a [VID],
+        Vec<(GidRef<'a>, VID)>,
+        MemNodeSegmentGuards,
+    ),
+    GraphError,
+> {
     src_col_resolved.resize_with(len, Default::default);
     dst_col_resolved.resize_with(len, Default::default);
 
@@ -499,31 +549,55 @@ fn resolve_node_vids_with_cache<'a, G: StaticGraphViewOps + PropertyAdditionOps 
     let resolve_gid = |gid: GidRef<'_>| unsafe {
         graph
             .bulk_load_resolve_node(gid)
-            .map(|vid| vid.inner())
+            .map(|(vid, new_seg_guards)| (vid.inner(), new_seg_guards))
             .map_err(into_graph_err)
     };
 
-    node_cache.par_iter_mut().try_for_each(|mut shard| {
-        let iter = izip!(
-            src_col.iter(),
-            dst_col.iter(),
-            atomic_src_col.iter(),
-            atomic_dst_col.iter()
-        );
+    let new_segment_guards = node_cache
+        .par_iter_mut()
+        .map(|mut shard| {
+            let mut new_segment_guards = vec![];
 
-        for (src, dst, src_vid, dst_vid) in iter {
-            if shard.is_in_shard(src) {
-                let vid = shard.resolve_with(src, || resolve_gid(src))?.inner();
-                src_vid.store(vid.0, Ordering::Relaxed);
-            }
+            let iter = izip!(
+                src_col.iter(),
+                dst_col.iter(),
+                atomic_src_col.iter(),
+                atomic_dst_col.iter()
+            );
 
-            if shard.is_in_shard(dst) {
-                let vid = shard.resolve_with(dst, || resolve_gid(dst))?.inner();
-                dst_vid.store(vid.0, Ordering::Relaxed);
+            for (src, dst, src_vid, dst_vid) in iter {
+                if shard.is_in_shard(src) {
+                    let vid = shard
+                        .resolve_with(src, || match resolve_gid(src) {
+                            Ok((vid, guards)) => {
+                                new_segment_guards.extend(guards);
+                                Ok(vid)
+                            }
+                            Err(e) => Err(e),
+                        })?
+                        .inner();
+                    src_vid.store(vid.0, Ordering::Relaxed);
+                }
+
+                if shard.is_in_shard(dst) {
+                    let vid = shard
+                        .resolve_with(dst, || match resolve_gid(dst) {
+                            Ok((vid, guards)) => {
+                                new_segment_guards.extend(guards);
+                                Ok(vid)
+                            }
+                            Err(e) => Err(e),
+                        })?
+                        .inner();
+                    dst_vid.store(vid.0, Ordering::Relaxed);
+                }
             }
-        }
-        Ok::<_, GraphError>(())
-    })?;
+            Ok::<_, GraphError>(new_segment_guards)
+        })
+        .collect::<Result<Vec<MemNodeSegmentGuards>, GraphError>>()?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
 
     let node_ids = src_col
         .iter()
@@ -542,17 +616,13 @@ fn resolve_node_vids_with_cache<'a, G: StaticGraphViewOps + PropertyAdditionOps 
         src_col_resolved.as_slice(),
         dst_col_resolved.as_slice(),
         node_ids,
+        new_segment_guards,
     ))
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub fn get_or_resolve_node_vids<
-    'a: 'c,
-    'b: 'c,
-    'c,
-    G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps,
->(
-    graph: &G,
+pub fn get_or_resolve_node_vids<'a: 'c, 'b: 'c, 'c>(
+    graph: &TemporalGraph,
     src_index: usize,
     dst_index: usize,
     src_col_resolved: &'a mut Vec<VID>,
@@ -561,24 +631,33 @@ pub fn get_or_resolve_node_vids<
     df: &'b DFChunk,
     src_col: &'a NodeCol,
     dst_col: &'a NodeCol,
-) -> Result<(&'c [VID], &'c [VID], Vec<(GidRef<'a>, VID)>), GraphError> {
-    let (src_vids, dst_vids, gid_str_cache) = if resolve_nodes {
+) -> Result<
+    (
+        &'c [VID],
+        &'c [VID],
+        Vec<(GidRef<'a>, VID)>,
+        MemNodeSegmentGuards,
+    ),
+    GraphError,
+> {
+    if resolve_nodes {
         src_col_resolved.resize_with(df.len(), Default::default);
         dst_col_resolved.resize_with(df.len(), Default::default);
 
         let atomic_src_col = atomic_vid_from_mut_slice(src_col_resolved);
         let atomic_dst_col = atomic_vid_from_mut_slice(dst_col_resolved);
 
-        let gid_str_cache = resolve_nodes_with_cache::<G>(
+        let (gid_str_cache, new_seg_guards) = resolve_nodes_with_cache(
             graph,
             [src_col, dst_col].as_ref(),
             [atomic_src_col, atomic_dst_col].as_ref(),
         )?;
-        (
+        Ok((
             src_col_resolved.as_slice(),
             dst_col_resolved.as_slice(),
             gid_str_cache.into_iter().collect(),
-        )
+            new_seg_guards,
+        ))
     } else {
         let srcs = df.chunk[src_index]
             .as_primitive_opt::<UInt64Type>()
@@ -590,29 +669,31 @@ pub fn get_or_resolve_node_vids<
             .ok_or_else(|| LoadError::InvalidNodeIdType(df.chunk[dst_index].data_type().clone()))?
             .values()
             .as_ref();
-        (
+        Ok((
             bytemuck::cast_slice(srcs),
             bytemuck::cast_slice(dsts),
             vec![],
-        )
-    };
-    Ok((src_vids, dst_vids, gid_str_cache))
+            vec![],
+        ))
+    }
 }
 
 fn update_edge_properties<ES: EdgeSegmentOps<Extension = Extension>>(
     shared_metadata: &[(usize, Prop)],
     prop_cols: &PropCols,
     metadata_cols: &PropCols,
-    shard: &mut LockedEdgePage<'_, ES>,
+    shard: &mut LockedEdgeSegment<'_, ES>,
     zip: impl Iterator<Item = (usize, VID, VID, i64, usize, EID, usize, bool)>,
     delete: bool,
 ) {
     let mut t_props = vec![];
     let mut c_props = vec![];
-    let mut writer = shard.bulk_writer();
+
+    let segment_resolver = shard.resolver();
+    let mut writer = LazyCell::new(|| shard.bulk_writer());
 
     for (row, src, dst, time, secondary_index, eid, layer, exists) in zip {
-        if let Some(eid_pos) = writer.resolve_pos(eid) {
+        if let Some(eid_pos) = segment_resolver(eid) {
             let t = EventTime(time, secondary_index);
 
             t_props.clear();
@@ -645,11 +726,12 @@ fn update_edge_properties<ES: EdgeSegmentOps<Extension = Extension>>(
 }
 
 fn update_inbound_edges<NS: NodeSegmentOps<Extension = Extension>>(
-    shard: &mut LockedNodePage<'_, NS>,
+    shard: &mut WriteLockedNodeSegment<'_, NS>,
     zip: impl Iterator<Item = (usize, VID, VID, EID, i64, usize, usize, bool, bool)>,
     delete: bool,
 ) {
-    let mut writer = shard.bulk_writer();
+    let resolver = shard.resolver();
+    let mut writer = LazyCell::new(|| shard.bulk_writer());
     for (
         _row,
         src,
@@ -662,7 +744,7 @@ fn update_inbound_edges<NS: NodeSegmentOps<Extension = Extension>>(
         edge_exists_in_static_graph,
     ) in zip
     {
-        if let Some(dst_pos) = writer.resolve_pos(dst) {
+        if let Some(dst_pos) = resolver(dst) {
             let t = EventTime(time, secondary_index);
 
             if !edge_exists_in_static_graph {
@@ -700,14 +782,15 @@ fn add_and_resolve_outbound_edges<
     layer_eids_exist: &[AtomicBool],
     eid_col_shared: &&mut [AtomicUsize],
     zip: impl Iterator<Item = (usize, VID, VID, i64, usize, usize)>,
-    next_edge_id: impl Fn(usize) -> EID,
-    edges: &WriteLockedEdgePages<'_, ES>,
-    locked_page: &mut LockedNodePage<'_, NS>,
+    mut next_edge_id: impl FnMut(usize) -> EID,
+    edges: &WriteLockedEdgeSegments<'_, ES>,
+    locked_page: &mut WriteLockedNodeSegment<'_, NS>,
     delete: bool,
 ) {
-    let mut writer = locked_page.bulk_writer();
+    let resolver = locked_page.resolver();
+    let mut writer = LazyCell::new(|| locked_page.bulk_writer());
     for (row, src, dst, time, secondary_index, layer) in zip {
-        if let Some(src_pos) = writer.resolve_pos(src) {
+        if let Some(src_pos) = resolver(src) {
             let t = EventTime(time, secondary_index);
 
             // find the original EID in the static graph if it exists
@@ -767,11 +850,12 @@ fn group_rows_by_eid_segment(
 
 pub fn store_node_ids<NS: NodeSegmentOps<Extension = Extension>>(
     gid_str_cache: &[(GidRef<'_>, VID)],
-    locked_page: &mut LockedNodePage<'_, NS>,
+    locked_page: &mut WriteLockedNodeSegment<'_, NS>,
 ) {
-    let mut writer = locked_page.bulk_writer();
+    let resolver = locked_page.resolver();
+    let mut writer = LazyCell::new(|| locked_page.bulk_writer());
     for (src_gid, vid) in gid_str_cache.iter() {
-        if let Some(src_pos) = writer.resolve_pos(*vid) {
+        if let Some(src_pos) = resolver(*vid) {
             writer.store_node_id(src_pos, (*src_gid).into());
         }
     }

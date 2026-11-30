@@ -157,7 +157,7 @@ where
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(PartialEq, Eq, Clone, Debug)]
 pub enum LayerIds {
     None,
     All,
@@ -181,7 +181,7 @@ pub enum LayerVariants<None, All, One, Multiple> {
     Multiple(Multiple),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(PartialEq, Eq, Clone, Debug, Default)]
 pub struct Multiple(pub Arc<[LayerId]>);
 
 impl<'a> IntoIterator for &'a Multiple {
@@ -200,6 +200,7 @@ impl Multiple {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn into_iter(self) -> impl Iterator<Item = LayerId> {
         let ids = self.0.clone();
         (0..ids.len()).map(move |i| ids[i])

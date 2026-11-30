@@ -1,5 +1,5 @@
 use crate::{
-    core::entities::nodes::node_ref::{AsNodeRef, NodeRef},
+    core::entities::nodes::node_ref::AsNodeRef,
     db::{
         api::{
             state::{GenericNodeState, Index, TypedNodeState},
@@ -10,7 +10,7 @@ use crate::{
     errors::GraphError,
     prelude::*,
 };
-use rand::Rng;
+use rand::RngExt;
 use raphtory_api::core::{entities::VID, utils::hashing::calculate_hash, Direction};
 use raphtory_storage::core_ops::CoreGraphOps;
 use rayon::prelude::*;
@@ -97,13 +97,7 @@ impl<V: AsNodeRef> IntoInitState for HashMap<V, usize> {
                 Some(n) => {
                     resolved.insert(n.node, label);
                 }
-                None => {
-                    let gid = match node_ref {
-                        NodeRef::Internal(vid) => graph.node_id(vid),
-                        NodeRef::External(gid) => gid.to_owned(),
-                    };
-                    return Err(GraphError::NodeMissingError(gid));
-                }
+                None => return Err(GraphError::node_missing(graph, node_ref)),
             }
         }
         Ok(Some(resolved))

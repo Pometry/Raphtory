@@ -20,7 +20,9 @@ use raphtory_api::{
     GraphType,
 };
 use raphtory_core::utils::iter::GenLockedIter;
-use raphtory_storage::{graph::graph::GraphStorage, mutation::InheritMutationOps};
+use raphtory_storage::{
+    core_ops::CoreGraphOps, graph::graph::GraphStorage, mutation::InheritMutationOps, stage::Stage,
+};
 use std::{
     fmt::{Display, Formatter},
     ops::Range,
@@ -44,8 +46,6 @@ use {
 /// The deletion only has an effect on the exploded edge view that are returned. An edge is included in a windowed view of the graph if
 /// it is considered active at any point in the window. Note that this means that if the last event at the start of the window (by event id) is a deletion,
 /// the edge is not considered active at the start of the window, even if there are simultaneous addition events.
-///
-///
 #[derive(Clone, Debug)]
 pub struct PersistentGraph(pub(crate) Arc<Storage>);
 
@@ -53,7 +53,7 @@ impl Static for PersistentGraph {}
 
 impl From<GraphStorage> for PersistentGraph {
     fn from(value: GraphStorage) -> Self {
-        Self(Arc::new(Storage::from_inner(value)))
+        Self(Arc::new(Storage::from(value)))
     }
 }
 
@@ -98,6 +98,7 @@ fn persisted_prop_value_at<'a>(
 }
 
 impl PersistentGraph {
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         // TODO: This should return a Result.
         Self::new_with_config(Args::default()).unwrap()
@@ -163,12 +164,15 @@ impl PersistentGraph {
             graph_path, args,
         )?));
 
-        let meta = Metadata {
+        let graph_meta = Metadata {
             path: path.relative_graph_path()?,
             meta: build_graph_metadata(&graph),
+            src_version: None,
+            src_event_id: None,
         };
 
-        path.write_metadata(meta)?;
+        path.write_graph_meta(graph_meta)?;
+
         Ok(graph)
     }
 
@@ -225,14 +229,6 @@ impl PersistentGraph {
         )?)))
     }
 
-    pub fn from_storage(storage: Arc<Storage>) -> Self {
-        Self(storage)
-    }
-
-    pub fn from_internal_graph(internal_graph: GraphStorage) -> Self {
-        Self(Arc::new(Storage::from_inner(internal_graph)))
-    }
-
     /// Return a read-only handle to this graph. Mutations on the returned
     /// graph fail with `Immutable::ReadLockedImmutable`. The underlying
     /// `TemporalGraph` is shared — this is not a snapshot.
@@ -246,11 +242,38 @@ impl PersistentGraph {
     }
 
     pub fn event_graph(&self) -> Graph {
-        Graph::from_storage(self.0.clone())
+        Graph::from(self.0.clone())
     }
 
     pub fn persistent_graph(&self) -> PersistentGraph {
         self.clone()
+    }
+}
+
+/// Stage and version methods.
+impl PersistentGraph {
+    pub fn stage(&self) -> Result<Stage<Self>, GraphError> {
+        Stage::new(self).map_err(GraphError::from)
+    }
+
+    pub fn version(&self) -> Result<u32, GraphError> {
+        Ok(self.core_graph().version()?)
+    }
+
+    pub fn src_version(&self) -> Result<Option<u32>, GraphError> {
+        Ok(self.core_graph().src_version()?)
+    }
+
+    pub fn active_version(&self) -> Result<u32, GraphError> {
+        Ok(self.core_graph().active_version()?)
+    }
+
+    pub fn all_versions(&self) -> Result<Vec<u32>, GraphError> {
+        Ok(self.core_graph().all_versions()?)
+    }
+
+    pub fn set_active_version(&self, version: u32) -> Result<(), GraphError> {
+        Ok(self.core_graph().set_active_version(version)?)
     }
 }
 
@@ -303,6 +326,7 @@ impl GraphTimeSemanticsOps for PersistentGraph {
     fn edge_time_semantics(&self) -> TimeSemantics {
         TimeSemantics::persistent()
     }
+
     #[inline]
     fn window_filtered(&self) -> bool {
         false
@@ -314,6 +338,10 @@ impl GraphTimeSemanticsOps for PersistentGraph {
 
     fn view_end(&self) -> Option<EventTime> {
         self.0.view_end()
+    }
+
+    fn view_ranges(&self) -> TimeRanges {
+        TimeRanges::all()
     }
 
     fn earliest_time_global(&self) -> Option<i64> {

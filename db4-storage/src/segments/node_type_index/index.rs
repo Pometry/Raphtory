@@ -1,10 +1,7 @@
 use dashmap::mapref::{multiple::RefMulti, one::Ref};
 use itertools::Itertools;
 use ouroboros::self_referencing;
-use raphtory_api::{
-    core::storage::{ArcRwLockReadGuard, FxDashMap},
-    iter::IntoDynBoxed,
-};
+use raphtory_api::{ArcRwLockReadGuard, core::storage::FxDashMap, iter::IntoDynBoxed};
 use raphtory_core::{entities::VID, utils::iter::GenLockedIter};
 use std::{
     collections::BTreeSet,
@@ -94,14 +91,14 @@ impl MemNodeTypeIndex {
 
     /// Drains `self` into a new instance, leaving this one empty.
     pub fn take(&mut self) -> Self {
-        std::mem::replace(self, Self::new())
+        std::mem::take(self)
     }
 
     /// Returns `(type_id, vids)` in ascending `type_id` order with ascending `VID`s per type.
     // TODO: We are exposing dashmap here, return a better type for this.
     pub fn sorted_entries(&self) -> Vec<RefMulti<'_, usize, BTreeSet<VID>>> {
         let mut entries: Vec<_> = self.map.iter().collect();
-        entries.sort_unstable_by_key(|entry| entry.key().clone());
+        entries.sort_unstable_by_key(|entry| *entry.key());
 
         entries
     }
@@ -168,6 +165,7 @@ impl FrozenNodeTypeEntry {
         Self::new(frozen, |frozen| frozen.type_sets(type_ids))
     }
 
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.borrow_sets().iter().map(|set| set.len()).sum()
     }

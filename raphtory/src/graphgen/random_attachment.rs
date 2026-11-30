@@ -21,7 +21,7 @@ use crate::{
     },
     prelude::{NodeStateOps, NO_PROPS},
 };
-use rand::{prelude::IndexedRandom, rngs::StdRng, SeedableRng};
+use rand::{make_rng, prelude::IndexedRandom, rngs::StdRng, SeedableRng};
 use raphtory_api::core::storage::timeindex::AsTime;
 use tracing::error;
 
@@ -58,14 +58,14 @@ pub fn random_attachment(
     if let Some(seed_value) = seed {
         rng = StdRng::from_seed(seed_value);
     } else {
-        rng = StdRng::from_os_rng();
+        rng = make_rng();
     }
     let mut latest_time = graph.latest_time().map_or(0, |t| t.t());
     let mut ids = graph.nodes().id().iter_values().collect::<Vec<_>>();
-    let mut max_id = next_id(graph, ids.iter().max().cloned());
+    let mut max_id = next_id(graph, ids.iter().max().cloned(), &mut rng);
 
     while ids.len() < edges_per_step {
-        max_id = next_id(graph, Some(max_id));
+        max_id = next_id(graph, Some(max_id), &mut rng);
         latest_time += 1;
         graph
             .add_node(latest_time, &max_id, NO_PROPS, None, None)
@@ -75,8 +75,8 @@ pub fn random_attachment(
     }
 
     for _ in 0..nodes_to_add {
-        let edges = ids.choose_multiple(&mut rng, edges_per_step);
-        max_id = next_id(graph, Some(max_id));
+        let edges = ids.sample(&mut rng, edges_per_step);
+        max_id = next_id(graph, Some(max_id), &mut rng);
         latest_time += 1;
         edges.for_each(|neighbour| {
             graph

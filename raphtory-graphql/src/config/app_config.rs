@@ -34,6 +34,8 @@ pub struct AppConfig {
     pub schema: SchemaConfig,
     pub parquet: ParquetConfig,
     pub public_dir: Option<PathBuf>,
+    /// The path prefix the server is reached under behind a reverse proxy, e.g. `/proxy/1736`.
+    pub base_path: Option<String>,
     // extensions are top-level and not prefixed with extensions, skip it
     #[serde(flatten)]
     #[field_name(skip)]
@@ -129,10 +131,13 @@ impl AppConfigBuilder {
         if let Some(auth_public_key) = server_args.auth_public_key.clone() {
             builder
                 .with_auth_public_key(Some(auth_public_key))
-                .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+                .map_err(io::Error::other)?;
         }
         if let Some(public_dir) = server_args.public_dir.clone() {
             builder.with_public_dir(Some(public_dir));
+        }
+        if let Some(base_path) = server_args.base_path.clone() {
+            builder.with_base_path(Some(base_path));
         }
         if let Some(require_auth_for_reads) = server_args.require_auth_for_reads {
             builder.with_require_auth_for_reads(require_auth_for_reads);
@@ -155,6 +160,34 @@ impl AppConfigBuilder {
         if let Some(max_page_size) = server_args.max_page_size {
             builder.with_max_page_size(Some(max_page_size));
         }
+        #[cfg(feature = "rdf")]
+        if let Some(max_sparql_query_length) = server_args.max_sparql_query_length {
+            builder.with_max_sparql_query_length(Some(max_sparql_query_length));
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(max_sparql_triple_patterns) = server_args.max_sparql_triple_patterns {
+            builder.with_max_sparql_triple_patterns(Some(max_sparql_triple_patterns));
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(max_sparql_result_bytes) = server_args.max_sparql_result_bytes {
+            builder.with_max_sparql_result_bytes(Some(max_sparql_result_bytes));
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(max_sparql_query_ms) = server_args.max_sparql_query_ms {
+            builder.with_max_sparql_query_ms(Some(max_sparql_query_ms));
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(max_shacl_shapes_length) = server_args.max_shacl_shapes_length {
+            builder.with_max_shacl_shapes_length(Some(max_shacl_shapes_length));
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(max_shacl_results) = server_args.max_shacl_results {
+            builder.with_max_shacl_results(Some(max_shacl_results));
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(max_shacl_validation_ms) = server_args.max_shacl_validation_ms {
+            builder.with_max_shacl_validation_ms(Some(max_shacl_validation_ms));
+        }
         if let Some(max_query_depth) = server_args.max_query_depth {
             builder.with_max_query_depth(Some(max_query_depth));
         }
@@ -169,6 +202,18 @@ impl AppConfigBuilder {
         }
         if let Some(disable_introspection) = server_args.disable_introspection {
             builder.with_disable_introspection(disable_introspection);
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(disable_rdf) = server_args.disable_rdf {
+            builder.with_disable_rdf(disable_rdf);
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(disable_sparql_endpoint) = server_args.disable_sparql_endpoint {
+            builder.with_disable_sparql_endpoint(disable_sparql_endpoint);
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(disable_shacl) = server_args.disable_shacl {
+            builder.with_disable_shacl(disable_shacl);
         }
         Ok(builder)
     }
@@ -376,8 +421,75 @@ impl AppConfigBuilder {
                                         .map_err(|e| invalid_value([path, sub_path], e))?,
                                 );
                             }
+                            ConcurrencyConfigFieldName::CachingThreads => {
+                                self.with_caching_threads(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            ConcurrencyConfigFieldName::MaxConcurrentCompute => {
+                                self.with_max_concurrent_compute(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            ConcurrencyConfigFieldName::ComputeStackSize => {
+                                self.with_compute_stack_size(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
                             ConcurrencyConfigFieldName::MaxPageSize => {
                                 self.with_max_page_size(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            ConcurrencyConfigFieldName::MaxSparqlQueryLength => {
+                                self.with_max_sparql_query_length(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            ConcurrencyConfigFieldName::MaxSparqlTriplePatterns => {
+                                self.with_max_sparql_triple_patterns(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            ConcurrencyConfigFieldName::MaxSparqlResultBytes => {
+                                self.with_max_sparql_result_bytes(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            ConcurrencyConfigFieldName::MaxSparqlQueryMs => {
+                                self.with_max_sparql_query_ms(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            ConcurrencyConfigFieldName::MaxShaclShapesLength => {
+                                self.with_max_shacl_shapes_length(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            ConcurrencyConfigFieldName::MaxShaclResults => {
+                                self.with_max_shacl_results(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            ConcurrencyConfigFieldName::MaxShaclValidationMs => {
+                                self.with_max_shacl_validation_ms(
                                     Deserialize::deserialize(value)
                                         .map_err(|e| invalid_value([path, sub_path], e))?,
                                 );
@@ -429,6 +541,27 @@ impl AppConfigBuilder {
                                         .map_err(|e| invalid_value([path, sub_path], e))?,
                                 );
                             }
+                            #[cfg(feature = "rdf")]
+                            SchemaConfigFieldName::DisableRdf => {
+                                self.with_disable_rdf(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            SchemaConfigFieldName::DisableSparqlEndpoint => {
+                                self.with_disable_sparql_endpoint(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            #[cfg(feature = "rdf")]
+                            SchemaConfigFieldName::DisableShacl => {
+                                self.with_disable_shacl(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
                         }
                     }
                 }
@@ -451,6 +584,11 @@ impl AppConfigBuilder {
                 }
                 AppConfigFieldName::PublicDir => {
                     self.with_public_dir(
+                        Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
+                    );
+                }
+                AppConfigFieldName::BasePath => {
+                    self.with_base_path(
                         Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
                     );
                 }
@@ -592,8 +730,83 @@ impl AppConfigBuilder {
         self
     }
 
+    #[cfg(feature = "rdf")]
+    pub fn with_max_sparql_query_length(
+        &mut self,
+        max_sparql_query_length: Option<usize>,
+    ) -> &mut Self {
+        self.config.concurrency.max_sparql_query_length = max_sparql_query_length;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_max_sparql_triple_patterns(
+        &mut self,
+        max_sparql_triple_patterns: Option<usize>,
+    ) -> &mut Self {
+        self.config.concurrency.max_sparql_triple_patterns = max_sparql_triple_patterns;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_max_sparql_result_bytes(
+        &mut self,
+        max_sparql_result_bytes: Option<usize>,
+    ) -> &mut Self {
+        self.config.concurrency.max_sparql_result_bytes = max_sparql_result_bytes;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_max_sparql_query_ms(&mut self, max_sparql_query_ms: Option<u64>) -> &mut Self {
+        self.config.concurrency.max_sparql_query_ms = max_sparql_query_ms;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_max_shacl_shapes_length(
+        &mut self,
+        max_shacl_shapes_length: Option<usize>,
+    ) -> &mut Self {
+        self.config.concurrency.max_shacl_shapes_length = max_shacl_shapes_length;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_max_shacl_results(&mut self, max_shacl_results: Option<usize>) -> &mut Self {
+        self.config.concurrency.max_shacl_results = max_shacl_results;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_max_shacl_validation_ms(
+        &mut self,
+        max_shacl_validation_ms: Option<u64>,
+    ) -> &mut Self {
+        self.config.concurrency.max_shacl_validation_ms = max_shacl_validation_ms;
+        self
+    }
+
     pub fn with_max_concurrent_loads(&mut self, max_concurrent_loads: Option<usize>) -> &mut Self {
         self.config.concurrency.max_concurrent_loads = max_concurrent_loads;
+        self
+    }
+
+    pub fn with_caching_threads(&mut self, caching_threads: Option<usize>) -> &mut Self {
+        self.config.concurrency.caching_threads = caching_threads;
+        self
+    }
+
+    pub fn with_max_concurrent_compute(
+        &mut self,
+        max_concurrent_compute: Option<usize>,
+    ) -> &mut Self {
+        self.config.concurrency.max_concurrent_compute = max_concurrent_compute;
+        self
+    }
+
+    pub fn with_compute_stack_size(&mut self, compute_stack_size: Option<usize>) -> &mut Self {
+        self.config.concurrency.compute_stack_size = compute_stack_size;
         self
     }
 
@@ -630,6 +843,24 @@ impl AppConfigBuilder {
         self
     }
 
+    #[cfg(feature = "rdf")]
+    pub fn with_disable_rdf(&mut self, disable_rdf: bool) -> &mut Self {
+        self.config.schema.disable_rdf = disable_rdf;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_disable_sparql_endpoint(&mut self, disable_sparql_endpoint: bool) -> &mut Self {
+        self.config.schema.disable_sparql_endpoint = disable_sparql_endpoint;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_disable_shacl(&mut self, disable_shacl: bool) -> &mut Self {
+        self.config.schema.disable_shacl = disable_shacl;
+        self
+    }
+
     pub fn with_allowed_parquet_paths(&mut self, allowed_paths: Vec<PathBuf>) -> &mut Self {
         self.config.parquet.allowed_paths = allowed_paths;
         self
@@ -637,6 +868,11 @@ impl AppConfigBuilder {
 
     pub fn with_public_dir(&mut self, public_dir: Option<PathBuf>) -> &mut Self {
         self.config.public_dir = public_dir;
+        self
+    }
+
+    pub fn with_base_path(&mut self, base_path: Option<String>) -> &mut Self {
+        self.config.base_path = base_path;
         self
     }
 

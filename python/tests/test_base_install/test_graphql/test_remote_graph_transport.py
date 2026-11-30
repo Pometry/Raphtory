@@ -14,12 +14,10 @@ RPC model:
 """
 
 import contextlib
-import tempfile
 
 import pytest
 
 from raphtory import EdgeSortBy, NodeSortBy, SortByTime
-from raphtory.graphql import GraphServer
 
 # The shared server-startup context managers live in test_utils so every test
 # file stands servers up the same way; population differs per test, so callers
@@ -872,6 +870,7 @@ def test_graph_schema():
         rg.node("hamza").set_node_type("bot")
         rg.node("ben").add_updates(5, properties={"score": 1.5})
         rg.node("ben").add_metadata({"role": "admin"})
+        rg.edge("ben", "hamza").add_updates(7, properties={"n_calls": 3})
         rg.edge("ben", "hamza").add_metadata({"weight": 0.5})
         schema = rg.schema()
 
@@ -893,17 +892,22 @@ def test_graph_schema():
         role_meta = next((p for p in user_schema.metadata if p.key == "role"), None)
         assert role_meta is not None
 
-        # layers: default layer with edges
+        # layers: the default layer reports the keys seen on its edges directly
         default_layer = next((l for l in schema.layers if l.name == "_default"), None)
         assert default_layer is not None
-        assert len(default_layer.edges) >= 1
 
-        # edge schema: user → bot with weight metadata
-        edge_schema = default_layer.edges[0]
-        assert edge_schema.src_type in {"user", "bot"}
-        assert edge_schema.dst_type in {"user", "bot"}
-        weight_meta = next((p for p in edge_schema.metadata if p.key == "weight"), None)
+        # the edge property and metadata set above show up on the layer, typed
+        n_calls_prop = next(
+            (p for p in default_layer.properties if p.key == "n_calls"), None
+        )
+        assert n_calls_prop is not None
+        assert n_calls_prop.property_type == PropType.i64()  # the int 3 above
+
+        weight_meta = next(
+            (p for p in default_layer.metadata if p.key == "weight"), None
+        )
         assert weight_meta is not None
+        assert weight_meta.property_type == PropType.f64()  # the float 0.5 above
 
 
 def test_temporal_property_stats():
@@ -2083,16 +2087,14 @@ def test_filter_by_node_id_keeps_membership_but_getitem_narrows():
 
 
 def test_temporal_multi_op_filter_preserves_op_order_e2e():
-    """End-to-end guard that a multi-op temporal filter keeps its op-order
-    through the wire — the client serializes it via `apply_ops_to_condition`
-    (filtering.rs), so an inversion there would corrupt the query.
+    """End-to-end guard that a multi-op temporal filter keeps its op order
+    through the wire.
 
-    On a list-valued temporal property, `.first().sum()` is shape-valid: First
-    picks the first snapshot's list, Sum reduces it to a scalar. The inversion
-    `.sum().first()` reduces a sequence-of-lists (→ None) and can never match,
-    so any op-order flip in the wire turns `["n"]` into `[]`. Uses the narrowing
-    `graph.filter()` path (not sticky `nodes.filter`) with a distractor node,
-    and pins the remote result against a local twin.
+    On a list-valued temporal property, `.earliest().sum()` picks the first
+    update's list and reduces it to a scalar. The inversion `.sum().earliest()`
+    is refused (`earliest` needs a history), so any op-order flip in the wire
+    cannot pass. Uses the narrowing `graph.filter()` path with a distractor
+    node, and pins the remote result against a local twin.
     """
     from raphtory import Graph
     from raphtory.filter import Node
@@ -2104,8 +2106,8 @@ def test_temporal_multi_op_filter_preserves_op_order_e2e():
         g.add_node(0, "d", properties={"x": [8, 9]})
         g.add_node(1, "d", properties={"x": [10, 11]})
 
-    first_sum_3 = Node.property("x").temporal().first().sum() == 3
-    first_sum_17 = Node.property("x").temporal().first().sum() == 17
+    first_sum_3 = Node.property("x").temporal().earliest().sum() == 3
+    first_sum_17 = Node.property("x").temporal().earliest().sum() == 17
 
     local = Graph()
     build(local)
@@ -4131,3 +4133,32 @@ def test_mixed_kind_filter_expression_remote():
         local_ids = sorted(lg.filter(expr).nodes.id)
         remote_ids = sorted(rg.filter(expr).nodes.id)
         assert remote_ids == local_ids, f"{remote_ids} != {local_ids}"
+
+
+def test_exploded_edges_select_per_item():
+    """`[]` asks its question of the items of the collection it is called on,
+    remotely as locally: once per edge on `edges`, once per exploded edge on
+    `edges.explode()`. Exploding returns the same collection classes."""
+    from raphtory import Graph, filter
+    from raphtory.graphql import RemoteEdges, RemoteNestedEdges
+
+    def build(g):
+        g.add_edge(1, "a", "b", properties={"w": 1}, layer="x")
+        g.add_edge(7, "a", "b", properties={"w": 7}, layer="y")
+        g.add_edge(2, "b", "c", properties={"w": 2}, layer="x")
+        return g
+
+    local = build(Graph())
+    with _remote_graph("g") as rg:
+        build(rg)
+        assert isinstance(rg.edges.explode(), RemoteEdges)
+        assert isinstance(rg.nodes.edges.explode(), RemoteNestedEdges)
+        for expr in (
+            filter.Graph.window(0, 5),
+            filter.ExplodedEdge.property("w") == 7,
+            filter.Edge.property("w") == 7,
+        ):
+            assert len(rg.edges[expr].explode()) == len(local.edges[expr].explode())
+            assert len(rg.edges.explode()[expr]) == len(local.edges.explode()[expr])
+        assert len(rg.edges[filter.Graph.window(0, 5)].explode()) == 3
+        assert len(rg.edges.explode()[filter.Graph.window(0, 5)]) == 2
