@@ -24,10 +24,30 @@ pub fn init_global_logger(log_level: String) {
     });
 }
 
+pub fn global_error_logger() {
+    init_global_logger("ERROR".to_string())
+}
+
+pub fn global_warn_logger() {
+    init_global_logger("WARN".to_string())
+}
+
 pub fn global_info_logger() {
     init_global_logger("INFO".to_string())
 }
 
 pub fn global_debug_logger() {
     init_global_logger("DEBUG".to_string())
+}
+
+pub fn global_trace_logger() {
+    init_global_logger("TRACE".to_string())
+}
+
+pub fn sysout_debug() {
+    tracing_subscriber::fmt::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_target(false)
+        .with_span_events(FmtSpan::ENTER | FmtSpan::CLOSE)
+        .init();
 }
