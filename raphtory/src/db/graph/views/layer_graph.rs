@@ -173,7 +173,10 @@ impl<G: GraphView> LayeredGraph<G> {
             {
                 None
             } else {
-                self.graph.window_masks(&self.layers)
+                // a layer subset answers from masks alone only when they are exact
+                self.graph
+                    .window_masks(&self.layers)
+                    .filter(WindowMasks::is_exact)
             }
         })
     }

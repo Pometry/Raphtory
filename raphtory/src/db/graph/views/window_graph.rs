@@ -104,9 +104,15 @@ pub struct WindowedGraph<G> {
     masks: ViewMasks,
 }
 
-/// Exact nodes and edges of a window over some layers of an otherwise unfiltered graph.
+/// The nodes and edges of a window over some layers, from the time index.
+///
+/// Over an otherwise unfiltered graph they are exactly the window's. Over a filtered graph they
+/// are a domain: every row the view lets through is in them, and every row in them is in the
+/// unfiltered window, but some may fail the filters beneath, which still have to be checked.
 #[derive(Debug)]
 pub struct WindowMasks {
+    /// The masks are exactly the view's rows, so its other checks may be skipped.
+    exact: bool,
     /// Per segment, for checking one id at a time.
     nodes: SegmentBitmaps,
     edges: SegmentBitmaps,
@@ -115,12 +121,18 @@ pub struct WindowMasks {
 }
 
 impl WindowMasks {
+    /// Exactly the view's rows; see [`WindowMasks`].
+    pub(crate) fn is_exact(&self) -> bool {
+        self.exact
+    }
+
+    /// The masks' nodes, exact only when the masks are.
     pub(crate) fn node_list(&self) -> NodeList {
         let keys = self
             .node_list
             .get_or_init(|| Arc::new(self.nodes.to_treemap()));
         NodeList::List {
-            elems: Index::from_bitmap(keys.clone(), true),
+            elems: Index::from_bitmap(keys.clone(), self.exact),
         }
     }
 
@@ -594,31 +606,42 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
                 elems: Index::default(),
             }
         } else if let Some(masks) = self.masks() {
-            masks.node_list()
+            if masks.is_exact() {
+                masks.node_list()
+            } else {
+                // the filters beneath narrow the window's nodes further
+                masks
+                    .node_list()
+                    .intersection(&self.graph.node_list(), self.graph.core_graph())
+            }
         } else {
             self.graph.node_list()
         }
     }
 
     fn node_count(&self) -> Option<usize> {
-        self.masks().map(WindowMasks::node_count)
+        self.exact_masks().map(WindowMasks::node_count)
     }
 
     fn edge_count(&self) -> Option<usize> {
-        self.masks().map(WindowMasks::edge_count)
+        self.exact_masks().map(WindowMasks::edge_count)
     }
 
     fn window_masks(&self, layer_ids: &LayerIds) -> Option<WindowMasks> {
         let WindowBounds::Window { start, end } = &self.bounds else {
             return None;
         };
-        if self.bounds.window_is_empty()
-            || !self.bounds.window_is_bounding(&self.graph)
-            || self.graph.filtered_excluding_layers()
-        {
+        if self.bounds.window_is_empty() || !self.bounds.window_is_bounding(&self.graph) {
             return None;
         }
         let persistent = self.graph.edge_time_semantics().is_persistent();
+        // hiding a deletion can keep an edge alive past it, so the filtered view could hold
+        // rows the unfiltered window does not: the masks would no longer be a domain
+        if persistent && self.graph.internal_exploded_edge_filtered() {
+            return None;
+        }
+        // filters beneath can only remove rows from the window
+        let exact = !self.graph.filtered_excluding_layers();
         let candidates = self.graph.core_graph().window_candidates(
             persistent,
             start.map_or(i64::MIN, |start| start.t()),
@@ -641,6 +664,7 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
             scan.filter_edge(scan.core_edge(Either::Left(EID(eid))).as_ref())
         });
         Some(WindowMasks {
+            exact,
             nodes,
             edges,
             node_list: OnceLock::new(),
@@ -667,14 +691,14 @@ impl<G: GraphView> InternalNodeFilterOps for WindowedGraph<G> {
     #[inline]
     fn internal_node_list_trusted(&self) -> bool {
         self.bounds.window_is_empty()
-            || self.masks.resolved().is_some()
+            || self.masks.resolved().is_some_and(WindowMasks::is_exact)
             || (self.graph.internal_node_list_trusted()
                 && !self.bounds.window_is_bounding(&self.graph))
     }
 
     #[inline]
     fn node_filter_includes_window_filter(&self) -> bool {
-        self.masks.resolved().is_some()
+        self.masks.resolved().is_some_and(WindowMasks::is_exact)
     }
 
     #[inline]
@@ -864,16 +888,16 @@ impl<G: GraphView> InternalEdgeFilterOps for WindowedGraph<G> {
 
     #[inline]
     fn edge_filter_includes_window_filter(&self) -> bool {
-        self.masks.resolved().is_some()
+        self.masks.resolved().is_some_and(WindowMasks::is_exact)
     }
 
     #[inline]
     fn internal_filter_edge_id(&self, eid: EID, layer_ids: &LayerIds) -> Option<bool> {
-        // masks cover this view's layers only
+        // masks cover this view's layers only, and answer alone only when exact
         let masks = self
             .masks
             .resolved()
-            .filter(|_| layer_ids == self.layer_ids())?;
+            .filter(|masks| masks.is_exact() && layer_ids == self.layer_ids())?;
         Some(masks.has_edge(eid))
     }
 
@@ -980,6 +1004,10 @@ impl<G: GraphView> WindowedGraph<G> {
     fn masks(&self) -> Option<&WindowMasks> {
         self.masks
             .get_or_resolve(|| self.window_masks(self.layer_ids()))
+    }
+
+    fn exact_masks(&self) -> Option<&WindowMasks> {
+        self.masks().filter(|masks| masks.is_exact())
     }
 }
 
