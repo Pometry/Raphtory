@@ -941,7 +941,5 @@ fn populate_node_type_index(
         by_type.entry(node_type).or_default().push(vid);
     }
 
-    for (node_type, vids) in &by_type {
-        writer.insert_batch(*node_type, vids.iter().copied());
-    }
+    writer.insert_batches(by_type);
 }

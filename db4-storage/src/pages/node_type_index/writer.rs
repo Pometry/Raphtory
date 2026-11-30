@@ -4,6 +4,7 @@ use crate::{
 };
 use parking_lot::RwLockWriteGuard;
 use raphtory_api::{ArcRwLockReadGuard, core::entities::VID};
+use rayon::prelude::*;
 use std::ops::Deref;
 
 #[derive(Debug)]
@@ -54,6 +55,17 @@ impl<'a, M: Deref<Target = MemNodeTypeIndex>, NTI: NodeTypeIndexOps>
 
     pub fn insert_batch(&mut self, type_id: usize, vids: impl IntoIterator<Item = VID>) {
         let delta = self.head.insert_batch(type_id, vids);
+        self.est_size_delta += delta;
+    }
+
+    /// Bulk-inserts multiple batches of type_id -> vids in parallel.
+    pub fn insert_batches(&mut self, batches: impl IntoParallelIterator<Item = (usize, Vec<VID>)>) {
+        let head: &MemNodeTypeIndex = &self.head;
+        let delta: usize = batches
+            .into_par_iter()
+            .map(|(type_id, vids)| head.insert_batch(type_id, vids))
+            .sum();
+
         self.est_size_delta += delta;
     }
 
