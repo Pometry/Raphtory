@@ -14,6 +14,7 @@ use raphtory_api::core::{
     },
     storage::dict_mapper::MaybeNew,
 };
+use rayon::prelude::*;
 
 pub struct PropCols {
     prop_ids: Vec<usize>,
@@ -32,6 +33,13 @@ impl PropCols {
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    pub fn par_rows(
+        &self,
+    ) -> impl IndexedParallelIterator<Item = impl Iterator<Item = (usize, PropRef<'_>)> + '_> + '_
+    {
+        (0..self.len()).into_par_iter().map(|i| self.iter_row(i))
     }
 
     pub fn rows(

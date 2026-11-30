@@ -794,6 +794,12 @@ impl<
             .collect()
     }
 
+    pub fn to_transformed_hashmap(&self) -> HashMap<String, T> {
+        self.iter()
+            .map(|(node, value)| (node.name(), self.convert(value.clone())))
+            .collect()
+    }
+
     pub fn to_output_nodestate(self) -> OutputTypedNodeState<'graph, G> {
         TypedNodeState::new_mapped(self.state, GenericNodeState::get_nodes)
     }

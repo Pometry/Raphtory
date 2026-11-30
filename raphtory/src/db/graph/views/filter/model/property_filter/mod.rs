@@ -35,6 +35,11 @@ impl Op {
     pub fn is_aggregator(self) -> bool {
         matches!(self, Op::Len | Op::Sum | Op::Avg | Op::Min | Op::Max)
     }
+
+    #[inline]
+    pub fn is_qualifier(self) -> bool {
+        matches!(self, Op::Any | Op::All)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +142,12 @@ impl<M> PropertyFilter<M> {
     #[inline]
     pub fn with_op(mut self, op: Op) -> Self {
         self.ops.push(op);
+        self
+    }
+
+    #[inline]
+    pub fn with_ops(mut self, ops: impl IntoIterator<Item = Op>) -> Self {
+        self.ops.extend(ops);
         self
     }
 

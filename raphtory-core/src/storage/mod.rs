@@ -91,6 +91,10 @@ impl TColumns {
     pub fn iter(&self) -> impl Iterator<Item = &PropColumn> {
         self.t_props_log.iter()
     }
+
+    pub fn num_columns(&self) -> usize {
+        self.t_props_log.len()
+    }
 }
 
 #[derive(Debug)]

@@ -9,7 +9,8 @@ use crate::{
         storage::{
             arc_str::ArcStr,
             dict_mapper::{
-                DictMapper, LockedDictMapper, MaybeNew, StagedDictMapper, WriteLockedDictMapper,
+                DictMapper, LockedDictMapper, MaybeNew, PublicKeys, StagedDictMapper,
+                WriteLockedDictMapper,
             },
         },
     },
@@ -222,6 +223,14 @@ impl Meta {
                 }
             })
             .collect()
+    }
+
+    pub fn get_all_property_names(&self, is_static: bool) -> PublicKeys<ArcStr> {
+        if is_static {
+            self.metadata_mapper.keys()
+        } else {
+            self.temporal_prop_mapper.keys()
+        }
     }
 
     pub fn get_prop_name(&self, prop_id: usize, is_static: bool) -> ArcStr {

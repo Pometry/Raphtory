@@ -1,6 +1,6 @@
 use crate::core::{
     entities::{LayerId, EID, VID},
-    storage::timeindex::EventTime,
+    storage::timeindex::{AsTime, EventTime},
 };
 use std::cmp::Ordering;
 
@@ -75,6 +75,11 @@ impl EdgeRef {
         self.time
     }
 
+    #[inline(always)]
+    pub fn time_t(&self) -> Option<i64> {
+        self.time.map(|t| t.t())
+    }
+
     #[inline]
     pub fn dir(&self) -> Dir {
         self.e_type
@@ -123,5 +128,12 @@ impl EdgeRef {
         let mut e_ref = *self;
         e_ref.layer_id = Some(layer);
         e_ref
+    }
+
+    #[inline]
+    pub fn unexplode(mut self) -> Self {
+        self.layer_id = None;
+        self.time = None;
+        self
     }
 }

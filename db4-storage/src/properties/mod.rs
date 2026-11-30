@@ -90,6 +90,10 @@ impl Properties {
         self.c_properties.get(prop_id)
     }
 
+    pub fn num_t_columns(&self) -> usize {
+        self.t_properties.num_columns()
+    }
+
     pub fn num_c_columns(&self) -> usize {
         self.c_properties.len()
     }

@@ -665,6 +665,10 @@ impl GraphFolder {
         Ok(())
     }
 
+    pub fn is_disk_graph(&self) -> Result<bool, GraphFolderError> {
+        Ok(self.read_graph_meta()?.meta.is_diskgraph)
+    }
+
     /// Creates a zip file from the folder.
     pub fn zip_from_folder<W: Write + Seek>(&self, mut writer: W) -> Result<(), GraphFolderError> {
         if self.is_zip() {

@@ -58,6 +58,17 @@ impl Display for FilterOperator {
 }
 
 impl FilterOperator {
+    pub fn is_string_operation(&self) -> bool {
+        matches!(
+            self,
+            Self::StartsWith
+                | Self::EndsWith
+                | Self::Contains
+                | Self::NotContains
+                | Self::FuzzySearch { .. }
+        )
+    }
+
     /// Fuzzy search
     ///
     /// Arguments:

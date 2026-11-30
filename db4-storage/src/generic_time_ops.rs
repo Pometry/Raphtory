@@ -16,6 +16,7 @@ pub enum LayerIter<'a> {
 }
 
 pub static ALL_LAYERS: LayerIter<'static> = LayerIter::LayerRef(&LayerIds::All);
+pub static NONE_LAYERS: LayerIter<'static> = LayerIter::LayerRef(&LayerIds::None);
 
 impl<'a> LayerIter<'a> {
     pub fn into_iter(self, num_layers: usize) -> impl Iterator<Item = LayerId> + Send + Sync + 'a {

@@ -200,6 +200,10 @@ impl DynamicGraph {
     pub fn new<G: BoxableGraphView + 'static>(graph: G) -> Self {
         Self(Arc::new(graph))
     }
+
+    pub fn new_from_arc<G: BoxableGraphView + 'static>(graph_arc: Arc<G>) -> Self {
+        Self(graph_arc)
+    }
 }
 
 impl Base for DynamicGraph {

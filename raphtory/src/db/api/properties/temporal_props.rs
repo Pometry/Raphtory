@@ -100,6 +100,10 @@ impl<P: InternalPropertiesOps + Clone> TemporalPropertyView<P> {
         self.props.temporal_iter(self.id)
     }
 
+    pub fn iter_indexed_rev(&self) -> impl Iterator<Item = (EventTime, Prop)> + use<'_, P> {
+        self.props.temporal_iter_rev(self.id)
+    }
+
     pub fn at<T: IntoTime>(&self, t: T) -> Option<Prop> {
         let t = EventTime::end(t.into_time().t());
         self.props.temporal_value_at(self.id, t)
