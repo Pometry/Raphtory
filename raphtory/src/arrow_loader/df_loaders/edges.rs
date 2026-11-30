@@ -605,7 +605,7 @@ fn resolve_node_vids_with_cache<'a>(
         .flatten()
         .collect::<Vec<_>>();
 
-    let node_ids = src_col
+    let mut node_ids = src_col
         .iter()
         .chain(dst_col.iter())
         .zip(
@@ -614,9 +614,10 @@ fn resolve_node_vids_with_cache<'a>(
                 .copied()
                 .chain(dst_col_resolved.iter().copied()),
         )
-        .sorted()
-        .dedup()
         .collect::<Vec<_>>();
+
+    node_ids.par_sort_unstable();
+    node_ids.dedup();
 
     Ok((
         src_col_resolved.as_slice(),

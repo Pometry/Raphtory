@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-pub static N: LazyLock<usize> = LazyLock::new(rayon::current_num_threads);
+pub static N: LazyLock<usize> = LazyLock::new(rayon::current_num_threads); // TODO: make this configurable via ENV variable
 
 #[derive(Debug)]
 pub struct FreeSegmentSlots {
