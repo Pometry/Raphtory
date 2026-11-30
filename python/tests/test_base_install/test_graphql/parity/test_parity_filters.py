@@ -35,6 +35,7 @@ import pytest
 
 from _parity import KNOWN_GAPS, assert_parity, canonical, graph_pair
 from raphtory import filter as f
+from raphtory._raphtory import Graph, GraphView
 
 
 # --- fixture ----------------------------------------------------------------
@@ -592,33 +593,105 @@ EXPRS = {
     **EXPLODED_EXPRS,
 }
 
+# --- application sites ------------------------------------------------------
+
+# site -> (how to reach the handle, how to apply an expression, probe)
+FILTER_SITES = {
+    "graph": (lambda g: g, lambda g, e: g.filter(e), _probe_graph),
+    "nodes": (lambda g: g.nodes, lambda g, e: g.nodes.filter(e), _probe_nodes),
+    "nodes_select": (lambda g: g.nodes, lambda g, e: g.nodes[e], _probe_nodes),
+    "node": (
+        lambda g: g.node("hub"),
+        lambda g, e: g.node("hub").filter(e),
+        _probe_node,
+    ),
+    "path_from_node": (
+        lambda g: g.node("hub").neighbours,
+        lambda g, e: g.node("hub").neighbours.filter(e),
+        _probe_path_from_node,
+    ),
+    "path_from_node_select": (
+        lambda g: g.node("hub").neighbours,
+        lambda g, e: g.node("hub").neighbours[e],
+        _probe_path_from_node,
+    ),
+    "path_from_graph": (
+        lambda g: g.nodes.neighbours,
+        lambda g, e: g.nodes.neighbours.filter(e),
+        _probe_path_from_graph,
+    ),
+    "path_from_graph_select": (
+        lambda g: g.nodes.neighbours,
+        lambda g, e: g.nodes.neighbours[e],
+        _probe_path_from_graph,
+    ),
+    "edges": (lambda g: g.edges, lambda g, e: g.edges.filter(e), _probe_edges_view),
+    "edges_select": (lambda g: g.edges, lambda g, e: g.edges[e], _probe_edges_view),
+    "edge": (
+        lambda g: g.edge("hub", "spoke2"),
+        lambda g, e: g.edge("hub", "spoke2").filter(e),
+        _probe_edge_view,
+    ),
+    "nested_edges": (
+        lambda g: g.nodes.edges,
+        lambda g, e: g.nodes.edges.filter(e),
+        _probe_nested_edges,
+    ),
+    "nested_edges_select": (
+        lambda g: g.nodes.edges,
+        lambda g, e: g.nodes.edges[e],
+        _probe_nested_edges,
+    ),
+}
+
+_SITE_MATRIX = [(site, name) for site in sorted(FILTER_SITES) for name in EXPRS]
+_SITE_IDS = [f"{site}-{name}" for site, name in _SITE_MATRIX]
+
 
 # --- parity -----------------------------------------------------------------
-
-
-@pytest.mark.parametrize("name", sorted(EXPRS), ids=sorted(EXPRS))
-def test_expr_parity(filter_pair, name):
-    """Local and remote agree on what an expression selects, through `filter`."""
+#
+# Test each expression against each filter/select site and check they either fail
+# in the same way or succeed with the same answer.
+@pytest.mark.parametrize("site,name", _SITE_MATRIX, ids=_SITE_IDS)
+def test_site_matrix_parity(filter_pair, site, name):
+    """The same expression, at every handle that accepts one, agrees."""
+    _, apply, probe = FILTER_SITES[site]
     build = EXPRS[name]
-    assert_parity(filter_pair, lambda g: _probe_graph(g.filter(build())))
-
-
-@pytest.mark.parametrize("name", sorted(EXPRS), ids=sorted(EXPRS))
-def test_expr_parity(filter_pair, name):
-    """Local and remote agree on what an expression selects, through `filter`."""
-    build = EXPRS[name]
-    assert_parity(filter_pair, lambda g: _probe_graph(g.filter(build())))
+    assert_parity(filter_pair, lambda g: probe(apply(g, build())))
 
 
 # --- non-vacuity guard ------------------------------------------------------
 #
-# Asserted per side, local included. That is not re-testing the local engine,
-# which this suite assumes works — it is testing that *this expression on this
-# fixture* still has bite. Parity compares two answers, so an expression that
-# matches everything (or nothing) makes both sides agree while proving nothing:
-# a backend that ignored filters outright would return exactly the same thing.
-# The local half is what notices, and what it usually catches is the case going
-# stale as the fixture moves, not the engine breaking.
+# Check each expression discriminates against at least one site and each site
+# has at least one discriminating expression. Checked onlyt against the local
+# site as parity between local and remote is already asserted above.
+
+def discriminates(local: GraphView, baseline, apply, build, probe) -> bool:
+    baseline = canonical(probe(baseline(local)))
+    filtered = canonical(probe(apply(local, build())))
+    return baseline != filtered
+
+
+@pytest.mark.parametrize("expr", sorted(EXPRS))
+def test_expression_discriminates_atleast_one_site(filter_pair, expr):
+    build = EXPRS[expr]
+    local = filter_pair.local
+    for baseline, apply, probe in FILTER_SITES.values():
+        if discriminates(local, baseline, apply, build, probe):
+            # found a discriminating case
+            return
+    assert False, f"{expr} failed to discriminate at any site"
+
+
+@pytest.mark.parametrize("site", sorted(FILTER_SITES))
+def test_sites_have_discriminating_expression(filter_pair, site):
+    baseline, apply, probe = FILTER_SITES[site]
+    local = filter_pair.local
+    for build in EXPRS.values():
+        if discriminates(local, baseline, apply, build, probe):
+            # found a discriminating case
+            return
+    assert False, f"{site} does not have any disriminating expression"
 
 
 def _discriminating_axes(probed, baseline):
@@ -763,31 +836,6 @@ _UNIVERSAL_EXPRS = {
 }
 
 
-@pytest.mark.parametrize(
-    "name",
-    sorted(EXPRS),
-    ids=sorted(EXPRS),
-)
-def test_expr_discriminates(filter_pair, name):
-    """The expression must keep some entities and drop some — on each side.
-
-    Asserted per side, not across sides: two backends that both ignored an
-    expression would agree with each other, so `test_expr_parity` alone proves
-    nothing. This is what rules out a silently dropped filter.
-    """
-    build = EXPRS[name]
-    baseline = _baseline(filter_pair, "graph", _probe_graph, lambda g: g)
-
-    for side_name, side in (
-            ("local", filter_pair.local),
-            ("remote", filter_pair.remote),
-    ):
-        probed = canonical(_probe_graph(side.filter(build())))
-        _assert_discriminates(
-            side_name, f"filter({name})", probed, baseline[side_name], name
-        )
-
-
 @pytest.mark.parametrize("name", sorted(_UNIVERSAL_EXPRS), ids=sorted(_UNIVERSAL_EXPRS))
 def test_universal_expr_selects_everything(filter_pair, name):
     """Expressions that cannot discriminate here select *everything*, on both.
@@ -894,192 +942,6 @@ def test_unqualified_edge_metadata_equality_matches_nothing_on_both_sides(filter
         assert layered(side), (
             f"{side_name}: layer-qualified edge metadata equality matched "
             f"nothing, so edge metadata is unreachable by equality entirely"
-        )
-
-
-# --- application sites ------------------------------------------------------
-
-# site -> (how to reach the handle, how to apply an expression, probe)
-FILTER_SITES = {
-    "graph": (lambda g: g, lambda g, e: g.filter(e), _probe_graph),
-    "nodes": (lambda g: g.nodes, lambda g, e: g.nodes.filter(e), _probe_nodes),
-    "nodes_select": (lambda g: g.nodes, lambda g, e: g.nodes[e], _probe_nodes),
-    "node": (
-        lambda g: g.node("hub"),
-        lambda g, e: g.node("hub").filter(e),
-        _probe_node,
-    ),
-    "path_from_node": (
-        lambda g: g.node("hub").neighbours,
-        lambda g, e: g.node("hub").neighbours.filter(e),
-        _probe_path_from_node,
-    ),
-    "path_from_node_select": (
-        lambda g: g.node("hub").neighbours,
-        lambda g, e: g.node("hub").neighbours[e],
-        _probe_path_from_node,
-    ),
-    "path_from_graph": (
-        lambda g: g.nodes.neighbours,
-        lambda g, e: g.nodes.neighbours.filter(e),
-        _probe_path_from_graph,
-    ),
-    "path_from_graph_select": (
-        lambda g: g.nodes.neighbours,
-        lambda g, e: g.nodes.neighbours[e],
-        _probe_path_from_graph,
-    ),
-    "edges": (lambda g: g.edges, lambda g, e: g.edges.filter(e), _probe_edges_view),
-    "edges_select": (lambda g: g.edges, lambda g, e: g.edges[e], _probe_edges_view),
-    "edge": (
-        lambda g: g.edge("hub", "spoke2"),
-        lambda g, e: g.edge("hub", "spoke2").filter(e),
-        _probe_edge_view,
-    ),
-    "nested_edges": (
-        lambda g: g.nodes.edges,
-        lambda g, e: g.nodes.edges.filter(e),
-        _probe_nested_edges,
-    ),
-    "nested_edges_select": (
-        lambda g: g.nodes.edges,
-        lambda g, e: g.nodes.edges[e],
-        _probe_nested_edges,
-    ),
-}
-
-# Expressions applied at every filter site: one per family, each chosen to be
-# discriminating on *every* site (including `path_from_node`, whose members are
-# only `hub`'s neighbours).
-SITE_EXPRS = [
-    "node.prop.gt",
-    "node.name.contains",
-    "node.type.eq",
-    "degree.le",
-    "node.metadata.eq",
-    "node.temporal.first",
-    "edge.prop.gt",
-    "edge.src.name.eq",
-    "comb.and",
-    "comb.not",
-    "comb.nested_3",
-    "comb.mixed_and",
-    "view.window",
-    "view.layer",
-    "view.chain_window_layers",
-    "view.and_node",
-    "scoped.node.window",
-    "scoped.edge.layer",
-    "exploded.prop.gt",
-]
-
-_SITE_MATRIX = [(site, name) for site in sorted(FILTER_SITES) for name in SITE_EXPRS]
-_SITE_IDS = [f"{site}-{name}" for site, name in _SITE_MATRIX]
-
-
-@pytest.mark.parametrize("site,name", _SITE_MATRIX, ids=_SITE_IDS)
-def test_site_matrix_parity(filter_pair, site, name):
-    """The same expression, at every handle that accepts one, agrees."""
-    _, apply, probe = FILTER_SITES[site]
-    build = EXPRS[name]
-    assert_parity(filter_pair, lambda g: probe(apply(g, build())))
-
-
-@pytest.mark.parametrize("site,name", _SITE_MATRIX, ids=_SITE_IDS)
-def test_site_matrix_discriminates(filter_pair, site, name):
-    """Each (site, expression) pair changes what that handle reports, per side."""
-    reach, apply, probe = FILTER_SITES[site]
-    build = EXPRS[name]
-    baseline = _baseline(filter_pair, site, probe, reach)
-
-    for side_name, side in (
-            ("local", filter_pair.local),
-            ("remote", filter_pair.remote),
-    ):
-        probed = canonical(probe(apply(side, build())))
-        _assert_discriminates(
-            side_name, f"{site}.filter({name})", probed, baseline[side_name], name
-        )
-
-
-# --- the `collection[expr]` sugar -------------------------------------------
-#
-# `nodes[expr]` / `edges[expr]` narrow membership at that step only. Remotely
-# they lower to `select(...)`, which is typed to the collection's own entity:
-# `RemoteNodes.select` takes a node filter, `RemoteEdges.select` an edge filter.
-# The expressions below are the ones both sides accept; the ones they disagree
-# about are ledgered at the bottom of this module.
-
-GETITEM_SITES = {
-    "nodes": (
-        lambda g: g.nodes,
-        lambda g, e: g.nodes[e],
-        _probe_nodes,
-        [
-            "node.prop.gt",
-            "node.name.contains",
-            "node.type.is_in",
-            "node.id.starts_with",
-            "node.name.fuzzy",
-            "degree.le",
-            "node.metadata.eq",
-            "node.temporal.first",
-            "comb.and",
-            "comb.not",
-            "comb.nested_3",
-        ],
-    ),
-    "edges": (
-        lambda g: g.edges,
-        lambda g, e: g.edges[e],
-        _probe_edges,
-        [
-            "edge.prop.gt",
-            "edge.prop.is_none",
-            "edge.prop.starts_with",
-            "edge.src.name.eq",
-            "edge.dst.type.eq",
-            "edge.src.property.gt",
-            "edge.src.name.fuzzy",
-            "edge.metadata.is_some",
-            "comb.edge_or",
-            "comb.edge_not",
-            "exploded.prop.gt",
-            "exploded.metadata.eq",
-        ],
-    ),
-}
-
-_GETITEM_MATRIX = [
-    (site, name)
-    for site, (_, _, _, names) in sorted(GETITEM_SITES.items())
-    for name in names
-]
-_GETITEM_IDS = [f"{site}-{name}" for site, name in _GETITEM_MATRIX]
-
-
-@pytest.mark.parametrize("site,name", _GETITEM_MATRIX, ids=_GETITEM_IDS)
-def test_getitem_parity(filter_pair, site, name):
-    """`collection[expr]` selects the same members locally and remotely."""
-    _, apply, probe, _ = GETITEM_SITES[site]
-    build = EXPRS[name]
-    assert_parity(filter_pair, lambda g: probe(apply(g, build())))
-
-
-@pytest.mark.parametrize("site,name", _GETITEM_MATRIX, ids=_GETITEM_IDS)
-def test_getitem_discriminates(filter_pair, site, name):
-    """`collection[expr]` keeps some members and drops some, on each side."""
-    reach, apply, probe, _ = GETITEM_SITES[site]
-    build = EXPRS[name]
-    baseline = _baseline(filter_pair, f"getitem.{site}", probe, reach)
-
-    for side_name, side in (
-            ("local", filter_pair.local),
-            ("remote", filter_pair.remote),
-    ):
-        probed = canonical(probe(apply(side, build())))
-        _assert_discriminates(
-            side_name, f"{site}[{name}]", probed, baseline[side_name], name
         )
 
 
