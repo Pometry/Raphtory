@@ -1332,6 +1332,10 @@ input EdgeRead @oneOf {
 	A node expression evaluated on the edge's destination node.
 	"""
 	dst: EndpointRead
+	"""
+	A node expression evaluated at the neighbour node of the edge (Same as `dst` for an out-edge and `src` for an in-edge
+	"""
+	nbr: EndpointRead
 }
 
 input EdgeSortBy {
@@ -7933,4 +7937,3 @@ schema {
 	query: QueryRoot
 	mutation: MutRoot
 }
-
