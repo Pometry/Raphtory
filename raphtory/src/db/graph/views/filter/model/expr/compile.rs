@@ -1375,23 +1375,24 @@ impl<L: Leaf> Expr<L> {
 
 // ── filters ──────────────────────────────────────────────────────────────────
 
-/// The edge test a node predicate is: both ends pass it.
-pub(crate) fn both_ends(nodes: NodeExpr) -> EdgeExpr {
-    Expr::And(vec![
-        Expr::Term(EdgeLeaf::Src(Box::new(nodes.clone()))),
-        Expr::Term(EdgeLeaf::Dst(Box::new(nodes))),
-    ])
-}
-
-/// The boolean value of each edge a node predicate is: both ends pass it. A
-/// constant predicate is refused, as it is on its own; the check must see the
-/// node predicate itself, since wrapped in `src`/`dst` it is a term.
+/// The boolean value of each edge a node predicate is: both ends pass it. The
+/// predicate is compiled once, as a filter, so a refusal names the predicate
+/// as it does on its own rather than the `and` of the ends.
 fn both_ends_value<'g>(
     nodes: &NodeExpr,
     graph: DynGraphArc<'g>,
 ) -> Result<Arc<<EdgeOps as OpFamily>::Value<'g>>, GraphError> {
-    nodes.refuse_constant()?;
-    both_ends(nodes.clone()).filter_value(graph)
+    let node_op = nodes.filter_value(graph)?;
+    let end = |endpoint| -> Arc<<EdgeOps as OpFamily>::Value<'g>> {
+        Arc::new(EdgeEndpointNodeOp {
+            node_op: node_op.clone(),
+            endpoint,
+        })
+    };
+    Ok(EdgeOps::all_of(vec![
+        end(Endpoint::Src),
+        end(Endpoint::Dst),
+    ]))
 }
 
 /// The boolean value of an existence test.
