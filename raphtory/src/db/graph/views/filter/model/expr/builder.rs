@@ -323,7 +323,8 @@ pub trait NodeFilterFactory: Sized {
         self.node_term(NodeLeaf::is_active)
     }
 
-    /// Matches nodes that exist in the views written before it.
+    /// Matches nodes that exist in the views written before it, or with no
+    /// view, in the graph the filter is applied to.
     fn exists(self) -> Self::Output {
         self.node_term(NodeLeaf::exists)
     }
@@ -405,7 +406,8 @@ pub trait EdgeViewFilterOps<L: EdgeKind>: Into<Chain<L>> {
         Expr::Term(L::is_active(self.into().views))
     }
 
-    /// Matches edges that exist in the views written before it.
+    /// Matches edges that exist in the views written before it, or with no
+    /// view, in the graph the filter is applied to.
     fn exists(self) -> Expr<L> {
         Expr::Term(L::exists(self.into().views))
     }
