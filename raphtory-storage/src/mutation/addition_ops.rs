@@ -156,6 +156,7 @@ pub trait NodeWriteLock: SetLsn + MetadataMutationOps + PropertyMutationOps + Se
     fn set_type(&mut self, node_type: usize);
 
     fn node(&self) -> MaybeNew<VID>;
+    fn delete(&mut self, t: EventTime, layer_id: LayerId);
 }
 
 impl InternalAdditionOps for GraphStorage {

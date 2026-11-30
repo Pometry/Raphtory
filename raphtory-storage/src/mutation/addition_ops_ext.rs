@@ -226,6 +226,9 @@ impl<'a> SetLsn for AtomicAddNode<'a> {
 }
 
 impl<'a> NodeWriteLock for AtomicAddNode<'a> {
+    fn delete(&mut self, t: EventTime, layer_id: LayerId) {
+        self.writer.delete(t, self.local_pos(), layer_id)
+    }
     fn can_set_type(&self) -> bool {
         self.vid.is_new() || self.get_type() == DEFAULT_NODE_TYPE_ID
     }

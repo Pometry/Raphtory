@@ -151,7 +151,7 @@ impl<G: GraphView> FilterOps for G {
     fn filter_node(&self, node: NodeStorageRef) -> bool {
         if self.is_layer_filtered() {
             // layers need filtering
-            if !node.has_layer_additions(LayerIter::WithStatic(self.layer_ids())) {
+            if !node.has_any_layer(LayerIter::WithStatic(self.layer_ids())) {
                 return false;
             }
         }

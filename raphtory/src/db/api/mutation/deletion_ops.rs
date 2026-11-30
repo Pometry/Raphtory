@@ -12,7 +12,9 @@ use crate::{
 use raphtory_api::core::{entities::edges::edge_ref::EdgeRef, utils::time::IntoTimeWithFormat};
 use raphtory_storage::{
     durability_ops::DurabilityOps,
-    mutation::addition_ops::{EdgeWriteLock, GraphMutationOps, InternalAdditionOps, SetLsn},
+    mutation::addition_ops::{
+        EdgeWriteLock, GraphMutationOps, InternalAdditionOps, NodeWriteLock, SetLsn,
+    },
 };
 use storage::wal::{GraphWalOps, WalOps};
 
@@ -91,18 +93,15 @@ pub trait DeletionOps: InternalAdditionOps + StaticGraphViewOps + Sized {
         node: V,
         layer: Option<&str>,
     ) -> Result<NodeView<'static, Self>, GraphError> {
-        let transaction_manager = self.core_graph().transaction_manager()?;
-        let wal = self.core_graph().wal()?;
+        let mutable = self.mutable()?;
+        let transaction_manager = mutable.transaction_manager()?;
+        let wal = mutable.wal()?;
         let transaction_id = transaction_manager.begin_transaction();
-        let session = self.write_session().map_err(|err| err.into())?;
         let node_ref = node.as_node_ref();
         let node_gid = node_ref.as_gid_ref();
-
-        self.validate_gids(node_gid).map_err(into_graph_err)?;
-
-        let ti = time_from_input_session(&session, t)?;
-        let layer_id = self.resolve_layer(layer).map_err(into_graph_err)?;
-        let mut writer = self.atomic_add_node(node_ref).map_err(into_graph_err)?;
+        let ti = time_from_input_session(&mutable, t)?;
+        let mut writer = mutable.atomic_add_node(node_ref, None)?;
+        let layer_id = mutable.resolve_layer(layer);
         let node_id = writer.node().inner();
         let lsn = wal.log_delete_node(
             transaction_id,
@@ -112,7 +111,7 @@ pub trait DeletionOps: InternalAdditionOps + StaticGraphViewOps + Sized {
             layer,
             layer_id.inner(),
         )?;
-        writer.internal_delete(ti, layer_id.inner());
+        writer.delete(ti, layer_id.inner());
 
         // Update node segment with the lsn of the wal entry.
         writer.set_lsn(lsn);

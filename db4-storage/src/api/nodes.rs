@@ -564,6 +564,13 @@ pub trait NodeRefOps<'a>: Copy + Clone + Send + Sync + 'a {
 
     fn has_layer(self, layer_id: LayerId) -> bool;
 
+    fn has_any_layer<L: Into<LayerIter<'a>>>(self, layer_ids: L) -> bool {
+        layer_ids
+            .into()
+            .into_iter(self.num_layers())
+            .any(|layer| self.has_layer(layer))
+    }
+
     fn layer_ids_iter<L: Into<LayerIter<'a>>>(
         self,
         layer_ids: L,
