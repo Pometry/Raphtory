@@ -37,7 +37,7 @@ fn test_path_from_node() {
         .id()
         .collect();
     // make sure we actually look at the correct endpoint
-    assert_eq!(ids, [])
+    assert!(ids.is_empty())
 }
 
 #[test]
@@ -87,4 +87,22 @@ fn test_path_from_node_window() {
         .id()
         .collect();
     assert_eq!(ids, [1]);
+}
+
+#[test]
+fn test_view_with_and() {
+    let g = test_graph();
+    let node0 = g.node(0).unwrap();
+    let ids: Vec<_> = node0
+        .out_neighbours()
+        .select(
+            GraphFilter
+                .window(0, 2)
+                .and(NodeFilter.property("p1").eq(100)),
+        )
+        .unwrap()
+        .id()
+        .collect();
+    dbg!(&ids);
+    assert!(ids.is_empty());
 }
