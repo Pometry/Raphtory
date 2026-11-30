@@ -3,7 +3,7 @@ use raphtory::{
         api::view::{Filter, IntoDynamic, Select},
         graph::views::filter::model::{
             edge_filter::EdgeFilter,
-            expr::NodeExpr,
+            expr::{FilterExpr, NodeExpr},
             filter_operator::{BinaryOp, UnaryOp},
             node_filter::{NodeFilter, NodeFilterFactory},
             EntityAggOps, EntityExprFilterOps, PropertyExprFactory,
@@ -264,6 +264,34 @@ fn the_static_checks_answer_before_any_graph() {
 /// `all()` goes after the comparison it qualifies. Before it, on
 /// the list `last()` picks, it is refused; after it, x and a→b are kept though
 /// their later update lacks `l`.
+#[test]
+fn a_presence_test_on_an_id_or_a_name_is_refused() {
+    let g = graph();
+    let refused: Vec<FilterExpr> = vec![
+        NodeFilter.id().is_none().into(),
+        NodeFilter.name().is_some().into(),
+        EdgeFilter::src().name().is_none().into(),
+        EdgeFilter::dst().id().is_some().into(),
+        EdgeFilter::src().degree().is_none().into(),
+    ];
+    for expr in refused {
+        let err = g.filter(expr.clone()).err().map(|e| e.to_string());
+        assert!(
+            err.as_deref()
+                .is_some_and(|e| e.contains("not valid on an expression that always has a value")),
+            "{expr:?}: {err:?}"
+        );
+    }
+    let accepted: Vec<FilterExpr> = vec![
+        NodeFilter.node_type().is_none().into(),
+        EdgeFilter::src().node_type().is_none().into(),
+        EdgeFilter::dst().property("score").is_none().into(),
+    ];
+    for expr in accepted {
+        assert!(g.filter(expr.clone()).is_ok(), "{expr:?}");
+    }
+}
+
 #[test]
 fn all_after_last_follows_the_comparison() {
     let g = Graph::new();

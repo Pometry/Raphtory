@@ -566,11 +566,18 @@ impl Leaf for NodeLeaf {
         }
     }
 
-    /// Every node has a degree and an answer to whether it is active and
-    /// whether it exists; a node type, like a property, can be missing.
+    /// Every node has an id, a name, a degree and an answer to whether it is
+    /// active and whether it exists; a node type, like a property, can be
+    /// missing.
     fn nullable(&self) -> bool {
         match self {
-            NodeLeaf::Degree { .. } | NodeLeaf::IsActive { .. } | NodeLeaf::Exists { .. } => false,
+            NodeLeaf::Field {
+                field: Field::Id | Field::Name,
+                ..
+            }
+            | NodeLeaf::Degree { .. }
+            | NodeLeaf::IsActive { .. }
+            | NodeLeaf::Exists { .. } => false,
             NodeLeaf::Opaque(value) => value.nullable,
             NodeLeaf::Field { .. } | NodeLeaf::Property { .. } | NodeLeaf::Metadata { .. } => true,
         }
@@ -749,11 +756,14 @@ impl EdgeTerm<'_> {
         }
     }
 
+    /// Every edge has both ends, so an endpoint term is missing only when the
+    /// node term it reads is.
     fn nullable(&self) -> bool {
-        matches!(
-            self,
-            EdgeTerm::Property { .. } | EdgeTerm::Metadata { .. } | EdgeTerm::Endpoint(..)
-        )
+        match self {
+            EdgeTerm::Property { .. } | EdgeTerm::Metadata { .. } => true,
+            EdgeTerm::Endpoint(inner, _) => inner.nullable(),
+            _ => false,
+        }
     }
 }
 
