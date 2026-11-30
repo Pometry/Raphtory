@@ -263,8 +263,8 @@ impl<'a> NodeRefOps<'a> for MemNodeRef<'a> {
         eid.map(|eid| EdgeRef::new_outgoing(eid, src_id, dst))
     }
 
-    fn t_prop<L: Into<LayerIter<'a>>>(self, layer_ids: L, prop_id: usize) -> Self::TProps {
-        NodeTProps::new(self, layer_ids.into(), prop_id)
+    fn t_prop(self, layer_id: LayerId, prop_id: usize) -> Self::TProps {
+        NodeTProps::new_with_layer(self, layer_id, prop_id)
     }
 
     fn num_layers(&self) -> usize {
@@ -278,7 +278,7 @@ impl<'a> NodeRefOps<'a> for MemNodeRef<'a> {
             .is_some_and(|layer| layer.has_item(self.pos))
     }
 
-    fn temp_prop_rows(
+    fn t_prop_rows(
         self,
         w: Option<Range<EventTime>>,
         prop_ids: &'a [usize],

@@ -15,7 +15,7 @@ use raphtory_storage::core_ops::CoreGraphOps;
 use std::ops::Range;
 use storage::{
     api::nodes::{NodeEntryOps, NodeRefOps},
-    generic_time_ops::LayerIter,
+    generic_time_ops::{LayerIter, LayerIter::WithStatic},
 };
 
 #[derive(Debug, Clone)]
@@ -248,6 +248,7 @@ pub trait FilteredNodeStorageOps<'a>:
     Additions = storage::NodePropAdditions<'a>,
     EdgeAdditions = storage::NodeEdgeAdditions<'a>,
     Deletions = storage::NodeDeletions<'a>,
+    TProps = storage::NodeTProps<'a>,
 >
 {
     /// Get a filtered view of the update history of the node
@@ -337,10 +338,10 @@ pub trait FilteredNodeStorageOps<'a>:
     /// `node`'s values for `prop_id` in each layer of `view` that holds it.
     fn filtered_tprops<G: GraphView + 'a>(
         self,
-        view: G,
+        view: &'a G,
         prop_id: usize,
     ) -> impl Iterator<Item = storage::NodeTProps<'a>> + Send + Sync + 'a {
-        self.tprop_iter_layers(view.layer_ids(), prop_id)
+        self.t_prop_iter_layers(WithStatic(view.layer_ids()), prop_id)
             .filter(move |(layer_id, _)| view.node_layer_has_temporal_prop(*layer_id, prop_id))
             .map(|(_, prop)| prop)
     }
@@ -353,6 +354,7 @@ impl<
             Additions = storage::NodePropAdditions<'a>,
             EdgeAdditions = storage::NodeEdgeAdditions<'a>,
             Deletions = storage::NodeDeletions<'a>,
+            TProps = storage::NodeTProps<'a>,
         >,
     > FilteredNodeStorageOps<'a> for T
 {

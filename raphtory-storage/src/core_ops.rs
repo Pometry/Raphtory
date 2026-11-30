@@ -2,7 +2,7 @@ use crate::graph::{
     edges::{edge_entry::EdgeStorageEntry, edges::EdgesStorage},
     graph::GraphStorage,
     locked::ReadLockedGraph,
-    nodes::{node_entry::NodeStorageEntry, node_storage_ops::NodeStorageOps, nodes::NodesStorage},
+    nodes::{node_entry::NodeStorageEntry, nodes::NodesStorage},
 };
 use either::Either;
 use raphtory_api::{

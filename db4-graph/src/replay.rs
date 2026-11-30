@@ -522,9 +522,7 @@ where
     ) -> Result<(), StorageError> {
         // Insert node id into resolver.
         if let Some(ref name) = node_name {
-            self.graph()
-                .logical_to_physical
-                .set(name.as_ref(), node_id)?;
+            self.graph().gid_resolver.set(name.as_ref(), node_id)?;
         }
 
         // Make layer name -> id mapping available to both edge and node meta.
@@ -544,11 +542,7 @@ where
         let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(node_id);
         self.resize_segments_to_vid(node_id);
 
-        let segment = self
-            .graph()
-            .storage()
-            .nodes()
-            .get_or_create_segment(segment_id);
+        let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
 
         let immut_lsn = segment.immut_lsn();
 

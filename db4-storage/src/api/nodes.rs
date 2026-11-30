@@ -3,9 +3,8 @@ use crate::{
     error::StorageError,
     generic_time_ops::LayerIter,
     pages::node_store::increment_and_clamp,
-    persist::strategy::PersistenceStrategy,
     segments::node::segment::MemNodeSegment,
-    utils::{Iter2, Iter3, Iter4},
+    utils::{Iter3, Iter4},
     wal::LSN,
 };
 use itertools::Itertools;
@@ -18,7 +17,7 @@ use raphtory_api::{
             LayerId,
             properties::{
                 meta::{Meta, NODE_ID_PROP_ID, NODE_TYPE_PROP_ID, STATIC_GRAPH_LAYER_ID},
-                prop::{Prop, PropUnwrap, prop_hashable::HashableProp},
+                prop::{Prop, PropRef, PropUnwrap, prop_hashable::HashableProp},
                 tprop::TPropOps,
             },
         },
@@ -45,7 +44,6 @@ use std::{
     },
     time::Duration,
 };
-use raphtory_api::core::entities::properties::prop::PropRef;
 
 /// A property predicate a storage backend may resolve to candidate rows via a
 /// secondary index. String operators use the semantics of the corresponding
@@ -465,7 +463,7 @@ pub trait NodeRefOps<'a>: Copy + Clone + Send + Sync + 'a {
 
     fn node_meta(self) -> &'a Arc<Meta>;
 
-    fn t_prop_rows<L: Into<LayerIter<'a>>>(
+    fn t_prop_rows(
         self,
         w: Option<Range<EventTime>>,
         prop_ids: &'a [usize],
@@ -523,7 +521,7 @@ pub trait NodeRefOps<'a>: Copy + Clone + Send + Sync + 'a {
 
     fn c_prop_str(self, layer_id: LayerId, prop_id: usize) -> Option<&'a str>;
 
-    fn t_prop<L: Into<LayerIter<'a>>>(self, layer_ids: L, prop_id: usize) -> Self::TProps;
+    fn t_prop(self, layer_id: LayerId, prop_id: usize) -> Self::TProps;
 
     /// Iterate over `NodeTProps` for each layer specified by `layer_ids`, always
     /// including `STATIC_GRAPH_LAYER_ID` (the layer for nodes added without an
@@ -566,25 +564,13 @@ pub trait NodeRefOps<'a>: Copy + Clone + Send + Sync + 'a {
 
     fn has_layer(self, layer_id: LayerId) -> bool;
 
-    fn has_layer_inner(self, layer_id: LayerId) -> bool;
-
     fn layer_ids_iter<L: Into<LayerIter<'a>>>(
         self,
         layer_ids: L,
     ) -> impl Iterator<Item = LayerId> + Send + Sync + 'a {
         layer_ids
             .into()
-            .into_iter(self.internal_num_layers())
-            .filter(move |layer| self.has_layer_inner(*layer))
-    }
-
-    fn layer_ids_iter_with_static<L: Into<LayerIter<'a>>>(
-        self,
-        layer_ids: L,
-    ) -> impl Iterator<Item = LayerId> + Send + Sync + 'a {
-        layer_ids
-            .into()
-            .into_iter_with_static(self.internal_num_layers())
-            .filter(move |layer| self.has_layer_inner(*layer))
+            .into_iter(self.num_layers())
+            .filter(move |layer| self.has_layer(*layer))
     }
 }

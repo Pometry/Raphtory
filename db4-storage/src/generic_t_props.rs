@@ -8,7 +8,7 @@ use raphtory_api_macros::box_on_debug_lifetime;
 use raphtory_core::{entities::LayerIds, storage::timeindex::EventTime};
 use std::{borrow::Borrow, ops::Range};
 
-/// `WithTProps` defines behavior for types that store multiple temporal
+/// `WithTProps` defines behaviour for types that store multiple temporal
 /// properties either in memory or on disk.
 ///
 /// Used by `GenericTProps` to implement `TPropOps` for such types.
