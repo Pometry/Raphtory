@@ -1,3 +1,4 @@
+use ahash::HashMap;
 use raphtory::{
     db::{
         api::view::Select,
@@ -37,7 +38,26 @@ fn test_path_from_node() {
         .id()
         .collect();
     // make sure we actually look at the correct endpoint
-    assert!(ids.is_empty())
+    assert!(ids.is_empty());
+
+    let ids: HashMap<_, _> = g
+        .window(0, 5)
+        .nodes()
+        .neighbours()
+        .select(NodeFilter.property("p1").eq(0))
+        .unwrap()
+        .id()
+        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .collect();
+
+    assert_eq!(
+        ids,
+        HashMap::from_iter([
+            (GID::U64(0), vec![]),
+            (GID::U64(1), vec![GID::U64(0)]),
+            (GID::U64(100), vec![])
+        ])
+    )
 }
 
 #[test]
@@ -56,6 +76,29 @@ fn test_path_from_node_mixed_and() {
         .id()
         .collect();
     assert_eq!(ids, [1]);
+
+    let ids: HashMap<_, _> = g
+        .nodes()
+        .out_neighbours()
+        .select(
+            NodeFilter
+                .property("p1")
+                .eq(1)
+                .and(EdgeFilter.property("p2").lt(100)),
+        )
+        .unwrap()
+        .id()
+        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .collect();
+
+    assert_eq!(
+        ids,
+        HashMap::from_iter([
+            (GID::U64(0), vec![GID::U64(1)]),
+            (GID::U64(1), vec![]),
+            (GID::U64(100), vec![])
+        ])
+    )
 }
 
 #[test]
@@ -74,6 +117,29 @@ fn test_path_from_node_mixed_or() {
         .id()
         .collect();
     assert_eq!(ids, [1, 100]);
+
+    let ids: HashMap<_, _> = g
+        .nodes()
+        .out_neighbours()
+        .select(
+            NodeFilter
+                .property("p1")
+                .eq(100)
+                .or(EdgeFilter.property("p2").lt(100)),
+        )
+        .unwrap()
+        .id()
+        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .collect();
+
+    assert_eq!(
+        ids,
+        HashMap::from_iter([
+            (GID::U64(0), vec![GID::U64(1), GID::U64(100)]),
+            (GID::U64(1), vec![GID::U64(0)]),
+            (GID::U64(100), vec![])
+        ])
+    )
 }
 
 #[test]

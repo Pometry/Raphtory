@@ -8,9 +8,7 @@ use either::Either;
 use itertools::Itertools;
 use raphtory_api::core::{
     entities::{
-        edges::edge_ref::{Dir, EdgeRef},
-        layers::Multiple,
-        properties::meta::STATIC_GRAPH_LAYER_ID,
+        edges::edge_ref::EdgeRef, layers::Multiple, properties::meta::STATIC_GRAPH_LAYER_ID,
         LayerIds, ELID, VID,
     },
     storage::timeindex::{EventTime, TimeIndexOps},
