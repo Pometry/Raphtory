@@ -841,8 +841,15 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         }
         if self.filtered() {
             let edges = self.core_edges();
+            let edges = edges.as_ref();
+            // a domain, not an answer: every listed edge is still checked
+            if let EdgeList::List { elems } = self.edge_list() {
+                return elems
+                    .into_par_iter()
+                    .filter(|eid| self.filter_edge(edges.edge(*eid).as_ref()))
+                    .count();
+            }
             edges
-                .as_ref()
                 .par_iter(self.layer_ids())
                 .filter(|e| self.filter_edge(e.as_ref()))
                 .count()
@@ -856,8 +863,17 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         let layer_ids = self.layer_ids();
         let edge_time_semantics = self.edge_time_semantics();
         if self.filtered() {
-            core_edges
-                .as_ref()
+            let edges = core_edges.as_ref();
+            // a domain, not an answer: every listed edge is still checked
+            if let EdgeList::List { elems } = self.edge_list() {
+                return elems
+                    .into_par_iter()
+                    .map(|eid| edges.edge(eid))
+                    .filter(|edge| self.filter_edge(edge.as_ref()))
+                    .map(|edge| edge_time_semantics.edge_exploded_count(edge.as_ref(), self))
+                    .sum();
+            }
+            edges
                 .par_iter(layer_ids)
                 .filter(|e| self.filter_edge(e.as_ref()))
                 .map(move |edge| edge_time_semantics.edge_exploded_count(edge.as_ref(), self))

@@ -122,6 +122,8 @@ pub struct WindowMasks {
     edges: SegmentBitmaps,
     /// `nodes` as one bitmap, for listing; built by the first listing and shared by it.
     node_list: OnceLock<Arc<RoaringTreemap>>,
+    /// `edges` as one bitmap, likewise.
+    edge_list: OnceLock<Arc<RoaringTreemap>>,
 }
 
 impl WindowMasks {
@@ -136,6 +138,16 @@ impl WindowMasks {
             .node_list
             .get_or_init(|| Arc::new(self.nodes.to_treemap()));
         NodeList::List {
+            elems: Index::from_bitmap(keys.clone(), self.exact),
+        }
+    }
+
+    /// The masks' edges, exact only when the masks are.
+    pub(crate) fn edge_list(&self) -> EdgeList {
+        let keys = self
+            .edge_list
+            .get_or_init(|| Arc::new(self.edges.to_treemap()));
+        EdgeList::List {
             elems: Index::from_bitmap(keys.clone(), self.exact),
         }
     }
@@ -672,6 +684,7 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
             nodes,
             edges,
             node_list: OnceLock::new(),
+            edge_list: OnceLock::new(),
         })
     }
 
@@ -679,6 +692,14 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
         if self.bounds.window_is_empty() {
             EdgeList::List {
                 elems: Index::default(),
+            }
+        } else if let Some(masks) = self.masks() {
+            if masks.is_exact() {
+                masks.edge_list()
+            } else {
+                masks
+                    .edge_list()
+                    .intersection(&self.graph.edge_list(), self.graph.core_graph())
             }
         } else {
             self.graph.edge_list()
