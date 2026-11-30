@@ -223,6 +223,19 @@ fn exists_without_a_view_is_existence_in_the_graph_it_is_applied_to() {
     );
 }
 
+/// A window on a node collection keeps every node, so `exists()` with no
+/// view is what drops the nodes with nothing in the window: a→b @7 is the only
+/// event in [5, 10), so c goes.
+#[test]
+fn exists_without_a_view_on_a_windowed_node_collection_is_existence_in_the_window() {
+    let g = graph();
+    let nodes = g.nodes().window(5, 10);
+    assert_eq!(nodes.len(), 3);
+    let mut names: Vec<String> = nodes.select(NodeFilter.exists()).unwrap().name().collect();
+    names.sort();
+    assert_eq!(names, ["a", "b"]);
+}
+
 fn check_scoped_exploded_activity<G: StaticGraphViewOps + AdditionOps>(g: G) {
     g.add_edge(1, "a", "b", NO_PROPS, None).unwrap();
     g.add_edge(3, "a", "b", NO_PROPS, None).unwrap();
