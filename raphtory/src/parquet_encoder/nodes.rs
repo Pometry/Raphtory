@@ -29,7 +29,7 @@ use raphtory_api::{
 use raphtory_core::entities::VID;
 use raphtory_storage::graph::nodes::nodes_ref::NodesStorageEntry;
 use rayon::prelude::*;
-use std::{ops::Deref, sync::Arc};
+use std::ops::Deref;
 
 pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(
     g: &'a G,
@@ -144,10 +144,13 @@ where
     let cols = g.node_meta().temporal_prop_mapper().all_keys();
     let node_types = g.node_meta().node_type_meta().all_keys();
     let layers = g.node_meta().layer_meta().all_keys();
-    // an Arc, as each node's rows hold on to the ids
-    let prop_ids: Arc<[usize]> = g.node_visible_temporal_prop_ids().collect();
-    let (cols, node_types, layers, prop_ids) =
-        (cols.deref(), node_types.deref(), layers.deref(), &prop_ids);
+    let prop_ids = g.node_visible_temporal_prop_ids().collect_vec();
+    let (cols, node_types, layers, prop_ids) = (
+        cols.deref(),
+        node_types.deref(),
+        layers.deref(),
+        prop_ids.deref(),
+    );
     run_encode_indexed(
         g,
         g.node_meta().temporal_prop_mapper(),
@@ -161,7 +164,7 @@ where
                         let rows = if latest_only {
                             node.latest_rows(prop_ids).into_dyn_boxed()
                         } else {
-                            node.rows(prop_ids.clone())
+                            node.rows()
                         };
                         // the same for every row of the node
                         let export_id = node.id();

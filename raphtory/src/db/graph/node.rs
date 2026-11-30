@@ -113,12 +113,11 @@ impl<'graph, G: Send + Sync> AsNodeRef for NodeView<'graph, G> {
 
 impl<'graph, G: GraphViewOps<'graph>> fmt::Debug for NodeView<'graph, G> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let prop_ids = self.graph.node_visible_temporal_prop_ids().collect();
         f.debug_struct("NodeView")
             .field("node", &self.node)
             .field("node_id", &self.id())
             .field("properties", &self.properties())
-            .field("updates", &self.rows(prop_ids).collect::<Vec<_>>())
+            .field("updates", &self.rows().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -293,11 +292,11 @@ impl<'graph, G: GraphViewOps<'graph>> InternalTemporalPropertyViewOps for NodeVi
 pub type NodeUpdateRow = (EventTime, LayerId, Vec<(usize, Prop)>);
 
 impl<'graph, G: GraphView + 'graph> NodeView<'graph, G> {
-    /// The node's updates, with the values they set for the temporal properties in `prop_ids`.
-    pub fn rows<'a>(&'a self, prop_ids: Arc<[usize]>) -> BoxedLIter<'a, NodeUpdateRow>
+    pub fn rows<'a>(&'a self) -> BoxedLIter<'a, NodeUpdateRow>
     where
         'graph: 'a,
     {
+        let prop_ids: Arc<[usize]> = self.graph.node_visible_temporal_prop_ids().collect();
         let semantics = self.graph.node_time_semantics();
         let node = self.graph.core_node(self.node);
         let graph = &self.graph;

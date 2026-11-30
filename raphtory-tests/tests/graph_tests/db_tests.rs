@@ -1135,11 +1135,10 @@ fn temporal_node_rows_1_node() {
         .unwrap();
 
     test_storage!(&graph, |graph| {
-        let prop_ids = graph.node_meta().temporal_prop_mapper().ids().collect();
         let actual = graph
             .node(1)
             .unwrap()
-            .rows(prop_ids)
+            .rows()
             .map(|(t, _, row)| (t, row.into_iter().map(|(_, a)| a).collect::<Vec<_>>()))
             .collect::<Vec<_>>();
 
@@ -1151,11 +1150,10 @@ fn temporal_node_rows_1_node() {
         .unwrap();
 
     test_storage!(&graph, |graph| {
-        let prop_ids = graph.node_meta().temporal_prop_mapper().ids().collect();
         let actual = graph
             .node(1)
             .unwrap()
-            .rows(prop_ids)
+            .rows()
             .map(|(t, _, row)| (t, row.into_iter().map(|(_, a)| a).collect::<Vec<_>>()))
             .collect::<Vec<_>>();
 
@@ -1182,11 +1180,10 @@ fn temporal_node_rows_1_node() {
         .unwrap();
 
     test_storage!(&graph, |graph| {
-        let prop_ids = graph.node_meta().temporal_prop_mapper().ids().collect();
         let actual = graph
             .node(1)
             .unwrap()
-            .rows(prop_ids)
+            .rows()
             .map(|(t, _, row)| (t, row.into_iter().map(|(_, a)| a).collect::<Vec<_>>()))
             .collect::<Vec<_>>();
 
@@ -1203,11 +1200,10 @@ fn temporal_node_rows_1_node() {
     graph.add_edge(3, 1, 1, NO_PROPS, None).unwrap();
 
     test_storage!(&graph, |graph| {
-        let prop_ids = graph.node_meta().temporal_prop_mapper().ids().collect();
         let actual = graph
             .node(1)
             .unwrap()
-            .rows(prop_ids)
+            .rows()
             .map(|(t, _, row)| (t, row.into_iter().map(|(_, a)| a).collect::<Vec<_>>()))
             .collect::<Vec<_>>();
 
@@ -1833,11 +1829,10 @@ fn node_history_rows() {
         .add_node(1, 1, [("cool".to_string(), 3u64)], None, None)
         .unwrap();
 
-    let prop_ids: Arc<[usize]> = graph.node_meta().temporal_prop_mapper().ids().collect();
     let node = graph.node(1).unwrap();
 
     let actual = node
-        .rows(prop_ids.clone())
+        .rows()
         .map(|(t, _, row)| (t, row.into_iter().map(|(_, a)| a).collect::<Vec<_>>()))
         .collect::<Vec<_>>();
 
@@ -1853,7 +1848,7 @@ fn node_history_rows() {
     let node = graph.node(2).unwrap();
 
     let actual = node
-        .rows(prop_ids)
+        .rows()
         .map(|(t, _, row)| (t, row.into_iter().map(|(_, a)| a).collect::<Vec<_>>()))
         .collect::<Vec<_>>();
 
@@ -3696,8 +3691,7 @@ fn materialize_one_node() {
     let n = g.node(0).unwrap();
     let hist = n.history();
     assert!(!hist.is_empty());
-    let prop_ids = g.node_meta().temporal_prop_mapper().ids().collect();
-    let rows = n.rows(prop_ids).collect::<Vec<_>>();
+    let rows = n.rows().collect::<Vec<_>>();
     assert!(!rows.is_empty());
 
     let gw = g.window(0, 1);
