@@ -65,8 +65,9 @@ pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(
         List::List { elems } => {
             let chunk_size = (elems.len() / rayon::current_num_threads().max(1)).max(1);
             let keys = match elems {
-                Index::Partial(index) => Either::Left(index.par_iter()),
-                Index::Sorted { keys, .. } => Either::Right(keys.par_iter()),
+                Index::Partial(index) => Either::Left(Either::Left(index.par_iter().copied())),
+                Index::Sorted { keys, .. } => Either::Left(Either::Right(keys.par_iter().copied())),
+                Index::Roaring { .. } => Either::Right(elems.clone().into_par_iter()),
                 Index::Full(_) => unreachable!("matched by the first arm"),
             };
             let iter = keys
@@ -76,9 +77,9 @@ pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(
                     (
                         c_id,
                         Either::Right(chunk.into_iter().filter_map(move |vid| {
-                            let node = g.core_node(*vid);
+                            let node = g.core_node(vid);
                             if list_trusted || g.filter_node(node.as_ref()) {
-                                Some(NodeView::new_internal(g, *vid))
+                                Some(NodeView::new_internal(g, vid))
                             } else {
                                 None
                             }
@@ -153,7 +154,7 @@ where
     );
     run_encode_indexed(
         g,
-        g.node_meta().temporal_prop_mapper(),
+        &g.node_meta().temporal_prop_mapper().deep_clone_ids(g.node_visible_temporal_prop_ids()),
         nodes,
         sink_factory_fn,
         node_tprop_fixed_fields,
@@ -251,7 +252,7 @@ where
     let (cols, node_types, metadata_ids) = (cols.deref(), node_types.deref(), metadata_ids.deref());
     run_encode_indexed(
         g,
-        g.node_meta().metadata_mapper(),
+        &g.node_meta().metadata_mapper().deep_clone_ids(g.node_visible_metadata_ids()),
         nodes,
         sink_factory_fn,
         node_cprop_fixed_fields,

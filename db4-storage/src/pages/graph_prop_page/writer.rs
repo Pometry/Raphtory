@@ -2,8 +2,9 @@ use crate::{
     api::graph_props::GraphPropSegmentOps, error::StorageError,
     segments::graph_prop::segment::MemGraphPropSegment, wal::LSN,
 };
+use drop_logging::drop_error;
 use parking_lot::RwLockWriteGuard;
-use raphtory_api::core::entities::properties::prop::AsPropRef;
+use raphtory_api::core::entities::properties::prop::{AsPropEntry, AsPropRef, Prop};
 use raphtory_core::storage::timeindex::AsTime;
 
 /// Provides mutable access to a graph segment. Holds an exclusive write lock
@@ -35,16 +36,22 @@ impl<'a, GS: GraphPropSegmentOps> GraphPropWriter<'a, GS> {
         self.graph_props.set_dirty(true);
     }
 
-    pub fn update_metadata<P: AsPropRef>(&mut self, props: impl IntoIterator<Item = (usize, P)>) {
-        let add = self.mem_segment.update_metadata(props);
-
-        self.graph_props.increment_est_size(add);
-        self.graph_props.set_dirty(true);
+    pub fn check_metadata_inner<P: AsPropEntry>(
+        &self,
+        props: impl Iterator<Item = P>,
+    ) -> Result<(), StorageError> {
+        for entry in props {
+            let (prop_id, prop) = entry.as_prop_entry();
+            self.mem_segment.check_metadata(prop_id, prop.clone())?;
+            self.graph_props.check_metadata_immut(prop_id, prop)?;
+        }
+        Ok(())
     }
 
-    pub fn check_metadata<P: AsPropRef>(&self, props: &[(usize, P)]) -> Result<(), StorageError> {
-        self.mem_segment.check_metadata(props)?;
-        self.graph_props.check_metadata_immut(props)
+    pub fn update_metadata_inner(&mut self, props: impl IntoIterator<Item = (usize, Prop)>) {
+        let add = self.mem_segment.update_metadata(props);
+        self.graph_props.increment_est_size(add);
+        self.graph_props.set_dirty(true);
     }
 
     pub fn set_lsn(&mut self, lsn: LSN) {
@@ -54,8 +61,8 @@ impl<'a, GS: GraphPropSegmentOps> GraphPropWriter<'a, GS> {
 
 impl<GS: GraphPropSegmentOps> Drop for GraphPropWriter<'_, GS> {
     fn drop(&mut self) {
-        self.graph_props
-            .notify_write(&mut self.mem_segment)
-            .expect("Failed to persist node page");
+        if let Err(err) = self.graph_props.notify_write(&mut self.mem_segment) {
+            drop_error!("Failed to persist graph props page: {err}")
+        }
     }
 }

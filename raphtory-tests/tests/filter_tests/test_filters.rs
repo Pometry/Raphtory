@@ -1,8 +1,6 @@
 use raphtory::{db::api::view::StaticGraphViewOps, prelude::*};
 use raphtory_api::core::entities::properties::prop::IntoProp;
-use raphtory_storage::mutation::{
-    addition_ops::InternalAdditionOps, property_addition_ops::InternalPropertyAdditionOps,
-};
+use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
 use raphtory_tests::assertions::GraphTransformer;
 
 struct IdentityGraphTransformer;
@@ -26,9 +24,7 @@ mod test_property_semantics {
             prelude::*,
         };
         use raphtory_api::core::entities::properties::prop::Prop;
-        use raphtory_storage::mutation::{
-            addition_ops::InternalAdditionOps, property_addition_ops::InternalPropertyAdditionOps,
-        };
+        use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
         use raphtory_tests::assertions::{assert_filter_nodes_results, TestVariants};
 
         fn init_graph<G: StaticGraphViewOps + AdditionOps + PropertyAdditionOps>(graph: G) -> G {
@@ -90,11 +86,7 @@ mod test_property_semantics {
         }
 
         fn init_graph_for_event_ids<
-            G: StaticGraphViewOps
-                + AdditionOps
-                + InternalAdditionOps
-                + InternalPropertyAdditionOps
-                + PropertyAdditionOps,
+            G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
         >(
             graph: G,
         ) -> G {
@@ -211,11 +203,7 @@ mod test_property_semantics {
         fn test_property_semantics_only_metadata() {
             // For this graph there won't be any temporal property index for property name "p1".
             fn init_graph<
-                G: StaticGraphViewOps
-                    + AdditionOps
-                    + InternalAdditionOps
-                    + InternalPropertyAdditionOps
-                    + PropertyAdditionOps,
+                G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
             >(
                 graph: G,
             ) -> G {
@@ -259,11 +247,7 @@ mod test_property_semantics {
         fn test_property_semantics_only_temporal() {
             // For this graph there won't be any metadata index for property name "p1".
             fn init_graph<
-                G: StaticGraphViewOps
-                    + AdditionOps
-                    + InternalAdditionOps
-                    + InternalPropertyAdditionOps
-                    + PropertyAdditionOps,
+                G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
             >(
                 graph: G,
             ) -> G {
@@ -311,19 +295,13 @@ mod test_property_semantics {
             prelude::*,
         };
         use raphtory_api::core::entities::properties::prop::Prop;
-        use raphtory_storage::mutation::{
-            addition_ops::InternalAdditionOps, property_addition_ops::InternalPropertyAdditionOps,
-        };
+        use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
         use raphtory_tests::assertions::{
             assert_filter_edges_results, TestGraphVariants, TestVariants, WindowGraphTransformer,
         };
 
         fn init_graph<
-            G: StaticGraphViewOps
-                + AdditionOps
-                + InternalAdditionOps
-                + InternalPropertyAdditionOps
-                + PropertyAdditionOps,
+            G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
         >(
             graph: G,
         ) -> G {
@@ -383,11 +361,7 @@ mod test_property_semantics {
         }
 
         fn init_graph_for_event_ids<
-            G: StaticGraphViewOps
-                + AdditionOps
-                + InternalAdditionOps
-                + InternalPropertyAdditionOps
-                + PropertyAdditionOps,
+            G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
         >(
             graph: G,
         ) -> G {
@@ -409,11 +383,7 @@ mod test_property_semantics {
         #[test]
         fn test_persistent_graph_first_window() {
             fn init_graph<
-                G: StaticGraphViewOps
-                    + AdditionOps
-                    + InternalAdditionOps
-                    + InternalPropertyAdditionOps
-                    + PropertyAdditionOps,
+                G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
             >(
                 graph: G,
             ) -> G {
@@ -650,11 +620,7 @@ mod test_property_semantics {
         fn test_property_semantics_only_metadata() {
             // For this graph there won't be any temporal property index for property name "p1".
             fn init_graph<
-                G: StaticGraphViewOps
-                    + AdditionOps
-                    + InternalAdditionOps
-                    + InternalPropertyAdditionOps
-                    + PropertyAdditionOps,
+                G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
             >(
                 graph: G,
             ) -> G {
@@ -699,11 +665,7 @@ mod test_property_semantics {
         fn test_property_semantics_only_temporal() {
             // For this graph there won't be any metadata index for property name "p1".
             fn init_graph<
-                G: StaticGraphViewOps
-                    + AdditionOps
-                    + InternalAdditionOps
-                    + InternalPropertyAdditionOps
-                    + PropertyAdditionOps,
+                G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
             >(
                 graph: G,
             ) -> G {
@@ -737,11 +699,7 @@ mod test_property_semantics {
 }
 
 fn init_nodes_graph<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -885,11 +843,7 @@ fn init_nodes_graph<
 }
 
 fn init_nodes_layers_graph<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -1033,11 +987,7 @@ fn init_nodes_layers_graph<
 }
 
 fn init_nodes_graph_with_num_ids<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -1152,11 +1102,7 @@ fn init_nodes_graph_with_num_ids<
 }
 
 fn init_nodes_graph_with_str_ids<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -1180,11 +1126,7 @@ fn init_nodes_graph_with_str_ids<
 }
 
 fn init_edges_graph<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -1278,11 +1220,7 @@ fn init_edges_graph<
 }
 
 fn init_edges_graph2<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -1372,11 +1310,7 @@ fn init_edges_graph2<
 }
 
 fn init_edges_graph_with_num_ids<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -1456,11 +1390,7 @@ fn init_edges_graph_with_num_ids<
 }
 
 fn init_edges_graph_with_str_ids<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -1483,12 +1413,7 @@ fn init_edges_graph_with_str_ids<
 }
 
 fn init_edges_graph_with_str_ids_del<
-    G: StaticGraphViewOps
-        + AdditionOps
-        + DeletionOps
-        + InternalAdditionOps
-        + InternalPropertyAdditionOps
-        + PropertyAdditionOps,
+    G: StaticGraphViewOps + AdditionOps + DeletionOps + InternalAdditionOps + PropertyAdditionOps,
 >(
     graph: G,
 ) -> G {
@@ -2122,11 +2047,11 @@ mod test_node_filter {
     fn degree_never_compares_with_a_string() {
         let graph = degree_graph_with_add_node_and_add_edge();
         let degrees = [
-            (NodeFilter.degree(), Direction::BOTH),
-            (NodeFilter.in_degree(), Direction::IN),
-            (NodeFilter.out_degree(), Direction::OUT),
+            NodeFilter.degree(),
+            NodeFilter.in_degree(),
+            NodeFilter.out_degree(),
         ];
-        for (degree, dir) in degrees {
+        for degree in degrees {
             // A string constant is refused even when it spells a number.
             let refused = [
                 degree.clone().eq("3"),
@@ -2142,38 +2067,26 @@ mod test_node_filter {
                     "a string constant must not compare with a degree"
                 );
             }
-            // In a set, a string member can never be the degree, so it is simply
-            // not there; the numeric members still count.
+            // A string member of a set is refused the same way: `is_not_in` (or a negated
+            // `is_in`) that ignored it would keep every node.
             let strings_only = vec!["3".into_prop(), "4".into_prop()];
-            assert_filter(
-                &graph,
-                degree.clone().is_in(strings_only.clone()),
-                dir,
-                |_| false,
-                "is_in(strings)",
-            );
-            assert_filter(
-                &graph,
-                degree.clone().is_not_in(strings_only),
-                dir,
-                |_| true,
-                "is_not_in(strings)",
-            );
             let mixed = vec!["3".into_prop(), 4u64.into_prop()];
-            assert_filter(
-                &graph,
-                degree.clone().is_in(mixed.clone()),
-                dir,
-                |d| d == 4,
-                "is_in(string, number)",
-            );
-            assert_filter(
-                &graph,
-                degree.is_not_in(mixed),
-                dir,
-                |d| d != 4,
-                "is_not_in(string, number)",
-            );
+            for members in [strings_only, mixed] {
+                assert!(
+                    matches!(
+                        graph.filter(degree.clone().is_in(members.clone())),
+                        Err(GraphError::InvalidFilter(_))
+                    ),
+                    "is_in must refuse a string member"
+                );
+                assert!(
+                    matches!(
+                        graph.filter(degree.clone().is_not_in(members)),
+                        Err(GraphError::InvalidFilter(_))
+                    ),
+                    "is_not_in must refuse a string member"
+                );
+            }
         }
     }
 
@@ -2801,19 +2714,23 @@ mod test_node_property_filter {
         init_nodes_graph, init_nodes_layers_graph, IdentityGraphTransformer,
     };
     use raphtory::{
-        db::graph::views::filter::model::{
-            graph_filter::GraphFilter, node_filter::NodeFilter, ComposableFilter,
-            PropertyExprFactory, ViewWrapOps,
+        db::{
+            api::view::Select,
+            graph::views::filter::model::{
+                graph_filter::GraphFilter, node_filter::NodeFilter, ComposableFilter,
+                PropertyExprFactory, ViewWrapOps,
+            },
         },
         prelude::{
-            AdditionOps, EntityAggOps, EntityExprFilterOps, Graph, NodeFilterFactory, NO_PROPS,
+            AdditionOps, EntityAggOps, EntityExprFilterOps, Graph, GraphViewOps, NodeFilterFactory,
+            NodeViewOps, NO_PROPS,
         },
     };
     use raphtory_api::core::entities::properties::prop::Prop;
     use raphtory_tests::assertions::{
         assert_filter_nodes_results, assert_select_nodes_results, TestVariants,
     };
-    use std::vec;
+    use std::{iter, vec};
 
     #[test]
     fn test_exact_match() {
@@ -3023,13 +2940,10 @@ mod test_node_property_filter {
             TestVariants::All,
         );
 
-        // Set members compare by value across numeric widths; a member of a
-        // type the property can never equal is simply absent.
-        let filter = NodeFilter.property("p40").is_in(vec![
-            Prop::Str("20".into()),
-            Prop::F64(15.0),
-            Prop::U64(20),
-        ]);
+        // Set members compare by value across numeric widths.
+        let filter = NodeFilter
+            .property("p40")
+            .is_in(vec![Prop::F64(15.0), Prop::U64(20)]);
         let expected_results = vec!["1", "2"];
         assert_filter_nodes_results(
             init_nodes_graph,
@@ -3039,9 +2953,7 @@ mod test_node_property_filter {
             TestVariants::All,
         );
 
-        let filter = NodeFilter
-            .property("p40")
-            .is_in(vec![Prop::Str("20".into()), Prop::F64(15.5)]);
+        let filter = NodeFilter.property("p40").is_in(vec![Prop::F64(15.5)]);
         let expected_results: Vec<&str> = vec![];
         assert_filter_nodes_results(
             init_nodes_graph,
@@ -3050,6 +2962,48 @@ mod test_node_property_filter {
             &expected_results,
             TestVariants::All,
         );
+    }
+
+    /// A set with a member the property can never equal is refused, as `==` is: dropped, the
+    /// member would keep every row under `is_not_in` or `~is_in`. An empty exclusion keeps
+    /// every row that has a value.
+    #[test]
+    fn a_set_refuses_a_member_it_cannot_compare() {
+        use raphtory::{db::api::view::Filter, errors::GraphError, prelude::*};
+        let g = Graph::new();
+        g.add_node(0, 1, [("p", Prop::I64(1))], None, None).unwrap();
+        g.add_node(0, 2, NO_PROPS, None, None).unwrap();
+        let p = || NodeFilter.property("p");
+        let is_in = |members: Vec<Prop>| g.filter(p().is_in(members));
+        let not_in = |members: Vec<Prop>| g.filter(p().is_not_in(members));
+        let mistyped = || vec![Prop::Str("x".into())];
+        let mixed = || vec![Prop::I64(1), Prop::Str("x".into())];
+        for refused in [
+            is_in(mistyped()),
+            is_in(mixed()),
+            not_in(mistyped()),
+            not_in(mixed()),
+        ] {
+            assert!(matches!(
+                refused,
+                Err(GraphError::InvalidFilter(msg))
+                    if msg == "value x of type Str cannot be compared with I64"
+            ));
+        }
+        // negating a mistyped `is_in` used to keep every row
+        assert!(matches!(
+            g.filter(p().is_in(mistyped()).not()),
+            Err(GraphError::InvalidFilter(_))
+        ));
+
+        // numeric widening stays allowed
+        assert_eq!(is_in(vec![Prop::U64(1)]).unwrap().count_nodes(), 1);
+        let widths = vec![Prop::F64(1.0), Prop::U8(7)];
+        assert_eq!(is_in(widths).unwrap().count_nodes(), 1);
+        assert_eq!(not_in(vec![Prop::U64(1)]).unwrap().count_nodes(), 0);
+        assert_eq!(not_in(vec![Prop::I64(2)]).unwrap().count_nodes(), 1);
+        assert_eq!(is_in(vec![]).unwrap().count_nodes(), 0);
+        assert_eq!(not_in(vec![]).unwrap().count_nodes(), 1);
     }
 
     #[test]
@@ -4379,6 +4333,67 @@ mod test_node_property_filter {
             TestVariants::PersistentOnly,
         );
     }
+
+    #[test]
+    fn test_property_filter_empty_lists() {
+        let g = Graph::new();
+        g.add_node(
+            0,
+            "empty",
+            [
+                ("empty", Prop::list(iter::empty::<Prop>()).unwrap()),
+                ("empty_empty", Prop::list(iter::empty::<Prop>()).unwrap()),
+            ],
+            None,
+            None,
+        )
+        .unwrap();
+        g.add_node(
+            0,
+            "empty_empty",
+            [
+                ("empty", Prop::list(iter::empty::<Prop>()).unwrap()),
+                (
+                    "empty_empty",
+                    Prop::list(iter::once(Prop::list(iter::empty::<Prop>()).unwrap())).unwrap(),
+                ),
+            ],
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            g.nodes()
+                .select(
+                    NodeFilter
+                        .property("empty")
+                        .eq(Prop::list(iter::empty::<Prop>()).unwrap())
+                )
+                .unwrap()
+                .id(),
+            ["empty", "empty_empty"]
+        );
+        assert_eq!(
+            g.nodes()
+                .select(
+                    NodeFilter
+                        .property("empty_empty")
+                        .eq(Prop::list(iter::empty::<Prop>()).unwrap())
+                )
+                .unwrap()
+                .id(),
+            ["empty"]
+        );
+        assert_eq!(
+            g.nodes()
+                .select(NodeFilter.property("empty_empty").eq(
+                    Prop::list(iter::once(Prop::list(iter::empty::<Prop>()).unwrap())).unwrap()
+                ))
+                .unwrap()
+                .id(),
+            ["empty_empty"]
+        );
+    }
 }
 
 /// Typed `and`/`or`/`not` composition over node filters.
@@ -4666,9 +4681,7 @@ mod test_node_property_filter_agg {
         entities::properties::prop::{IntoProp, Prop},
         storage::arc_str::ArcStr,
     };
-    use raphtory_storage::mutation::{
-        addition_ops::InternalAdditionOps, property_addition_ops::InternalPropertyAdditionOps,
-    };
+    use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
     use raphtory_tests::assertions::{
         assert_filter_nodes_err, assert_filter_nodes_results, TestVariants::All,
     };
@@ -4711,11 +4724,7 @@ mod test_node_property_filter_agg {
 
     /// Writes a set of node temporal properties and node metadata to the given graph.
     pub fn init_nodes_graph<
-        G: StaticGraphViewOps
-            + AdditionOps
-            + InternalAdditionOps
-            + InternalPropertyAdditionOps
-            + PropertyAdditionOps,
+        G: StaticGraphViewOps + AdditionOps + InternalAdditionOps + PropertyAdditionOps,
     >(
         graph: G,
     ) -> G {

@@ -346,6 +346,9 @@ pub fn local_clustering_coefficient(graph: &PyGraphView, v: PyNodeRef) -> Option
 ///
 /// Returns:
 ///     OutputNodeState: Mapping of vertices to lcc score
+///
+/// Raises:
+///     Exception: If a node of `v` is not in `graph`.
 #[pyfunction]
 #[pyo3(signature = (graph, v=None))]
 pub fn local_clustering_coefficient_batch(
@@ -357,7 +360,7 @@ pub fn local_clustering_coefficient_batch(
         Some(v) => process_node_param(v)?,
         None => Vec::new(),
     };
-    Ok(local_clustering_coefficient_batch_rs(&graph.graph, v).to_output_nodestate())
+    Ok(local_clustering_coefficient_batch_rs(&graph.graph, v)?.to_output_nodestate())
 }
 
 /// Graph density - measures how dense or sparse a graph is.
@@ -558,12 +561,12 @@ pub fn global_temporal_three_node_motif(
 }
 
 /// Projects a temporal bipartite graph into an undirected temporal graph over the pivot node type.
-/// Let `G` be a graph with some nodes of type `A`. Given `delta > 0`, the projection graph `G'` pivoting over type `A` nodes,
-/// will make a connection between nodes `n1` and `n2` (not of type `A`) at time `(t1 + t2)/2`
-/// if they respectively have an edge at time `t1`, `t2` with the same node of type `A` in `G`, and `|t2-t1| < delta`.
+/// Let `G` be a graph with some nodes of type `A`. Given `delta >= 0`, the projection graph `G'` pivoting over type `A` nodes,
+/// will make a connection between distinct nodes `n1` and `n2` (not of type `A`) at time `(t1 + t2)/2`
+/// if they respectively have an edge at time `t1`, `t2` with the same node of type `A` in `G`, and `|t2-t1| <= delta`.
 /// Note that the projection does not contain any existing edges between pairs of nodes that are not of type `A`.
 ///
-/// Raises an error if the pivot type is not a valid node type. However, it is possible for the pivot
+/// Raises an error if `delta` is negative or the pivot type is not a valid node type. However, it is possible for the pivot
 /// set to be empty without an error if all nodes of the pivot type have been filtered out via view filtering.
 ///
 /// Arguments:
@@ -578,7 +581,7 @@ pub fn global_temporal_three_node_motif(
 #[pyo3(signature = (graph, delta, pivot_type))]
 pub fn temporal_bipartite_graph_projection(
     graph: &PyGraphView,
-    delta: i64,
+    delta: u64,
     pivot_type: &str,
 ) -> Result<Graph, GraphError> {
     temporal_bipartite_rs(&graph.graph, delta, pivot_type)
@@ -727,14 +730,17 @@ pub fn min_degree(graph: &PyGraphView) -> usize {
 /// Returns:
 ///     NodeStateNodes: Mapping from end node to shortest path from the source node.
 ///
+/// Raises:
+///     Exception: If `source` is not in `graph`.
+///
 #[pyfunction]
 #[pyo3[signature = (graph, source, cutoff=None)]]
 pub fn single_source_shortest_path(
     graph: &PyGraphView,
     source: PyNodeRef,
     cutoff: Option<usize>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    single_source_shortest_path_rs(&graph.graph, source, cutoff).to_output_nodestate()
+) -> PyResult<OutputTypedNodeState<'static, DynamicGraph>> {
+    Ok(single_source_shortest_path_rs(&graph.graph, source, cutoff)?.to_output_nodestate())
 }
 
 /// Finds the shortest paths from a single source to multiple targets in a graph.
@@ -922,12 +928,15 @@ pub fn temporal_SEIR(
 /// Arguments:
 ///     graph (GraphView): the graph view
 ///     resolution (float): the resolution parameter for modularity. Defaults to 1.0.
-///     weight_prop (str | None): the edge property to use for weights (has to be float)
+///     weight_prop (str | None): the numeric edge property to use for weights; an edge without it has weight 1.0
 ///     tol (None | float): the floating point tolerance for deciding if improvements are significant (default: 1e-8)
 ///     rng_seed (int | None): seed for the rng used to shuffle nodes; if None, the rng is seeded from the OS (default: None)
 ///
 /// Returns:
 ///     NodeStateUsize: Mapping of nodes to their community assignment
+///
+/// Raises:
+///     Exception: If no edge has `weight_prop`, or it is not numeric.
 #[pyfunction]
 #[pyo3[signature=(graph, resolution=1.0, weight_prop=None, tol=None, rng_seed=None)]]
 pub fn louvain(
@@ -936,9 +945,9 @@ pub fn louvain(
     weight_prop: Option<&str>,
     tol: Option<f64>,
     rng_seed: Option<u64>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
     louvain_rs::<ModularityUnDir, _>(&graph.graph, resolution, weight_prop, tol, rng_seed)
-        .to_output_nodestate()
+        .map(|result| result.to_output_nodestate())
 }
 
 /// Fruchterman Reingold layout algorithm
@@ -1112,7 +1121,7 @@ pub fn fast_rp(
     iter_weights: Vec<f64>,
     seed: Option<u64>,
     threads: Option<usize>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
     fast_rp_rs(
         &graph.graph,
         embedding_dim,
@@ -1121,7 +1130,7 @@ pub fn fast_rp(
         seed,
         threads,
     )
-    .to_output_nodestate()
+    .map(|result| result.to_output_nodestate())
 }
 
 /// Alternating mask algorithm. It is a mock algorithm suitable only for testing purposes.

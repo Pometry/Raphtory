@@ -142,7 +142,7 @@ where
 {
     run_encode_indexed(
         g,
-        g.edge_meta().temporal_prop_mapper(),
+        &g.edge_meta().temporal_prop_mapper().deep_clone_ids(g.edge_visible_temporal_prop_ids()),
         rows,
         sink_factory_fn,
         edge_tprop_fixed_fields,
@@ -252,7 +252,9 @@ pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
         let layer_filter = LayerIds::One(layer_id);
         run_encode_indexed(
             g,
-            g.edge_meta().temporal_prop_mapper(),
+            &g.edge_meta()
+                .temporal_prop_mapper()
+                .deep_clone_ids(g.edge_visible_temporal_prop_ids()),
             get_edges_par_iter(
                 g,
                 &edges_locked,
@@ -368,7 +370,7 @@ where
 {
     run_encode_indexed(
         g,
-        g.edge_meta().metadata_mapper(),
+        &g.edge_meta().metadata_mapper().deep_clone_ids(g.edge_visible_metadata_ids()),
         rows,
         sink_factory_fn,
         edge_cprop_fixed_fields,

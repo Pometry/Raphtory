@@ -1,18 +1,16 @@
+use crate::graph::layer_ids_with_static;
 use raphtory_api::core::{
     entities::{
         edges::edge_ref::EdgeRef,
-        properties::{
-            meta::{STATIC_GRAPH_LAYER, STATIC_GRAPH_LAYER_ID},
-            prop::Prop,
-        },
+        properties::{meta::STATIC_GRAPH_LAYER, prop::Prop},
         GidRef, LayerId, LayerIds, VID,
     },
     storage::timeindex::TimeIndexOps,
     Direction,
 };
-use raphtory_core::{entities::LayerVariants, storage::timeindex::EventTime};
-use std::{borrow::Cow, ops::Range, sync::Arc};
-use storage::{api::nodes::NodeRefOps, generic_time_ops::LayerIter, utils::Iter3, NodeEntryRef};
+use raphtory_core::storage::timeindex::EventTime;
+use std::{borrow::Cow, ops::Range};
+use storage::{api::nodes::NodeRefOps, generic_time_ops::LayerIter, NodeEntryRef};
 
 pub trait NodeStorageOps<'a>: Copy + Sized + Send + Sync + 'a {
     fn degree(self, layers: &LayerIds, dir: Direction) -> usize;
@@ -73,43 +71,15 @@ pub trait NodeStorageOps<'a>: Copy + Sized + Send + Sync + 'a {
 
     /// Iterate over `NodeTProps` for each layer specified by `layer_ids`, always
     /// including `STATIC_GRAPH_LAYER_ID` (the layer for nodes added without an
-    /// explicit layer name).  This mirrors the behaviour of `layer_ids_with_static`
-    /// used for node additions: unlayered nodes must be visible in every view.
+    /// explicit layer name). Unlayered nodes must be visible in every view.
     fn tprop_iter_layers(
         self,
         layer_ids: &LayerIds,
         prop_id: usize,
-    ) -> impl Iterator<Item = storage::NodeTProps<'a>> + Send + Sync + 'a {
-        self.tprop_iter_layers_with_id(layer_ids, prop_id)
-            .map(|(_, prop)| prop)
-    }
-
-    /// [`tprop_iter_layers`](Self::tprop_iter_layers), with the id of each layer.
-    fn tprop_iter_layers_with_id(
-        self,
-        layer_ids: &LayerIds,
-        prop_id: usize,
-    ) -> impl Iterator<Item = (LayerId, storage::NodeTProps<'a>)> + Send + Sync + 'a {
-        let layers = match layer_ids {
-            LayerIds::None => LayerVariants::None(std::iter::once(STATIC_GRAPH_LAYER_ID)),
-            LayerIds::All => LayerVariants::All((0..self.num_layers()).map(LayerId)),
-            LayerIds::One(id) => {
-                if *id == STATIC_GRAPH_LAYER_ID {
-                    LayerVariants::One(std::iter::once(*id))
-                } else {
-                    LayerVariants::Multiple(Iter3::I([STATIC_GRAPH_LAYER_ID, *id].into_iter()))
-                }
-            }
-            LayerIds::Multiple(ids) => {
-                if ids.contains(STATIC_GRAPH_LAYER_ID) {
-                    LayerVariants::Multiple(Iter3::J(ids.clone().into_iter()))
-                } else {
-                    let v = std::iter::once(STATIC_GRAPH_LAYER_ID).chain(ids.clone().into_iter());
-                    LayerVariants::Multiple(Iter3::K(v))
-                }
-            }
-        };
-        layers.map(move |id| (id, self.temporal_prop_layer(id, prop_id)))
+    ) -> impl Iterator<Item = (LayerId, storage::NodeTProps<'a>)> + Send + Sync + use<'a, Self>
+    {
+        layer_ids_with_static(self.num_layers(), layer_ids)
+            .map(move |id| (id, self.temporal_prop_layer(id, prop_id)))
     }
 
     fn constant_prop_layer(self, layer_id: LayerId, prop_id: usize) -> Option<Prop>;
@@ -126,15 +96,21 @@ pub trait NodeStorageOps<'a>: Copy + Sized + Send + Sync + 'a {
     fn temp_prop_rows_range(
         self,
         w: Option<Range<EventTime>>,
-        prop_ids: Arc<[usize]>,
-    ) -> impl Iterator<Item = (EventTime, usize, Vec<(usize, Prop)>)>;
+        prop_ids: &'a [usize],
+        layer_id: LayerId,
+    ) -> impl Iterator<Item = (EventTime, Vec<(usize, Prop)>)> + 'a;
 
     fn temp_prop_rows(
         self,
-        prop_ids: Arc<[usize]>,
-    ) -> impl Iterator<Item = (EventTime, usize, Vec<(usize, Prop)>)> {
-        self.temp_prop_rows_range(None, prop_ids)
+        prop_ids: &'a [usize],
+        layer_id: LayerId,
+    ) -> impl Iterator<Item = (EventTime, Vec<(usize, Prop)>)> + 'a {
+        self.temp_prop_rows_range(None, prop_ids, layer_id)
     }
+    fn layer_ids_iter_with_static(
+        self,
+        layer_ids: &'a LayerIds,
+    ) -> impl Iterator<Item = LayerId> + Send + Sync + 'a;
 }
 
 impl<'a> NodeStorageOps<'a> for NodeEntryRef<'a> {
@@ -170,20 +146,14 @@ impl<'a> NodeStorageOps<'a> for NodeEntryRef<'a> {
         self,
         layer_ids: &'a LayerIds,
     ) -> impl Iterator<Item = LayerId> + Send + Sync + 'a {
-        match layer_ids {
-            LayerIds::None => LayerVariants::None(std::iter::empty()),
-            LayerIds::All => LayerVariants::All(
-                (0..self.internal_num_layers())
-                    .map(LayerId)
-                    .filter(move |&l| self.has_layer_inner(l)),
-            ),
-            LayerIds::One(id) => {
-                LayerVariants::One(self.has_layer_inner(*id).then_some(*id).into_iter())
-            }
-            LayerIds::Multiple(ids) => {
-                LayerVariants::Multiple(ids.iter().filter(move |&id| self.has_layer_inner(id)))
-            }
-        }
+        NodeRefOps::layer_ids_iter(self, layer_ids)
+    }
+
+    fn layer_ids_iter_with_static(
+        self,
+        layer_ids: &'a LayerIds,
+    ) -> impl Iterator<Item = LayerId> + Send + Sync + 'a {
+        NodeRefOps::layer_ids_iter_with_static(self, layer_ids)
     }
 
     fn node_prop_additions<L: Into<LayerIter<'a>>>(
@@ -219,8 +189,9 @@ impl<'a> NodeStorageOps<'a> for NodeEntryRef<'a> {
     fn temp_prop_rows_range(
         self,
         w: Option<Range<EventTime>>,
-        prop_ids: Arc<[usize]>,
-    ) -> impl Iterator<Item = (EventTime, usize, Vec<(usize, Prop)>)> {
-        NodeRefOps::temp_prop_rows(self, w, prop_ids)
+        prop_ids: &'a [usize],
+        layer_id: LayerId,
+    ) -> impl Iterator<Item = (EventTime, Vec<(usize, Prop)>)> {
+        NodeRefOps::temp_prop_rows(self, w, prop_ids, layer_id)
     }
 }

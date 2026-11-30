@@ -34,6 +34,8 @@ pub struct AppConfig {
     pub schema: SchemaConfig,
     pub parquet: ParquetConfig,
     pub public_dir: Option<PathBuf>,
+    /// The path prefix the server is reached under behind a reverse proxy, e.g. `/proxy/1736`.
+    pub base_path: Option<String>,
     // extensions are top-level and not prefixed with extensions, skip it
     #[serde(flatten)]
     #[field_name(skip)]
@@ -133,6 +135,9 @@ impl AppConfigBuilder {
         }
         if let Some(public_dir) = server_args.public_dir.clone() {
             builder.with_public_dir(Some(public_dir));
+        }
+        if let Some(base_path) = server_args.base_path.clone() {
+            builder.with_base_path(Some(base_path));
         }
         if let Some(require_auth_for_reads) = server_args.require_auth_for_reads {
             builder.with_require_auth_for_reads(require_auth_for_reads);
@@ -416,6 +421,24 @@ impl AppConfigBuilder {
                                         .map_err(|e| invalid_value([path, sub_path], e))?,
                                 );
                             }
+                            ConcurrencyConfigFieldName::CachingThreads => {
+                                self.with_caching_threads(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            ConcurrencyConfigFieldName::MaxConcurrentCompute => {
+                                self.with_max_concurrent_compute(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            ConcurrencyConfigFieldName::ComputeStackSize => {
+                                self.with_compute_stack_size(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
                             ConcurrencyConfigFieldName::MaxPageSize => {
                                 self.with_max_page_size(
                                     Deserialize::deserialize(value)
@@ -561,6 +584,11 @@ impl AppConfigBuilder {
                 }
                 AppConfigFieldName::PublicDir => {
                     self.with_public_dir(
+                        Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
+                    );
+                }
+                AppConfigFieldName::BasePath => {
+                    self.with_base_path(
                         Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
                     );
                 }
@@ -764,6 +792,24 @@ impl AppConfigBuilder {
         self
     }
 
+    pub fn with_caching_threads(&mut self, caching_threads: Option<usize>) -> &mut Self {
+        self.config.concurrency.caching_threads = caching_threads;
+        self
+    }
+
+    pub fn with_max_concurrent_compute(
+        &mut self,
+        max_concurrent_compute: Option<usize>,
+    ) -> &mut Self {
+        self.config.concurrency.max_concurrent_compute = max_concurrent_compute;
+        self
+    }
+
+    pub fn with_compute_stack_size(&mut self, compute_stack_size: Option<usize>) -> &mut Self {
+        self.config.concurrency.compute_stack_size = compute_stack_size;
+        self
+    }
+
     pub fn with_max_query_depth(&mut self, max_query_depth: Option<usize>) -> &mut Self {
         self.config.schema.max_query_depth = max_query_depth;
         self
@@ -822,6 +868,11 @@ impl AppConfigBuilder {
 
     pub fn with_public_dir(&mut self, public_dir: Option<PathBuf>) -> &mut Self {
         self.config.public_dir = public_dir;
+        self
+    }
+
+    pub fn with_base_path(&mut self, base_path: Option<String>) -> &mut Self {
+        self.config.base_path = base_path;
         self
     }
 

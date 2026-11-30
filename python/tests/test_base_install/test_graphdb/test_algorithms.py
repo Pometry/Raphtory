@@ -674,6 +674,21 @@ def test_label_propagation_algorithm():
     assert groups == expected
 
 
+def test_louvain_reads_an_integer_weight_and_defaults_a_missing_one():
+    g = Graph()
+    g.add_edge(1, "a", "b", properties={"w": 3})
+    g.add_edge(1, "b", "c")
+    result = algorithms.louvain(g, weight_prop="w", rng_seed=1)
+    assert sorted(node.name for node in result.nodes()) == ["a", "b", "c"]
+
+
+def test_louvain_raises_on_a_weight_no_edge_has():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    with pytest.raises(Exception, match="absent"):
+        algorithms.louvain(g, weight_prop="absent")
+
+
 def test_k_core():
     graph = Graph()
 
@@ -909,6 +924,15 @@ def test_temporal_bipartite_graph_projection():
     assert "Node type 'Item' does not exist" in str(e.value)
 
 
+def test_temporal_bipartite_graph_projection_refuses_negative_delta():
+    g = Graph()
+    g.add_node(1, "A", node_type="Left")
+    g.add_node(1, "1", node_type="Right")
+    g.add_edge(1, "A", "1")
+    with pytest.raises(OverflowError):
+        algorithms.temporal_bipartite_graph_projection(g, -1, "Right")
+
+
 def test_temporal_bipartite_graph_projection_untyped_node_works():
     # one untyped node among typed ones is still an error
     g = Graph()
@@ -921,3 +945,63 @@ def test_temporal_bipartite_graph_projection_untyped_node_works():
     assert not projected.has_edge("A", "1")
     assert not projected.has_edge("B", "1")
     assert not projected.has_node("1")
+
+
+def test_single_source_shortest_path_raises_on_a_missing_source():
+    g = Graph()
+    g.add_edge(0, "a", "b")
+
+    with pytest.raises(Exception) as excinfo:
+        algorithms.single_source_shortest_path(g, "nope")
+    assert "Node nope does not exist" in str(excinfo.value)
+
+
+def test_local_clustering_coefficient_batch_raises_on_a_missing_node():
+    g = Graph()
+    g.add_edge(0, "a", "b")
+
+    with pytest.raises(Exception) as excinfo:
+        algorithms.local_clustering_coefficient_batch(g, ["a", "nope"])
+    assert "Node nope does not exist" in str(excinfo.value)
+
+
+def test_sort_by_and_top_k_on_an_unknown_column_raise_a_regular_exception():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    result = algorithms.degree_centrality(g)
+
+    # a regular exception that names the valid columns, never a PanicException
+    with pytest.raises(Exception, match="degree_centrality"):
+        result.sort_by({"node": "asc"})
+    with pytest.raises(Exception, match="degree_centrality"):
+        result.top_k({"node": "asc"}, 1)
+
+
+def test_groups_with_no_columns_raises_a_regular_exception():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+
+    # a regular exception, never a PanicException
+    with pytest.raises(Exception, match="at least one column"):
+        algorithms.hits(g).groups([])
+
+
+_STABLE_COIN_HEADER = "block_number,transaction_index,from_address,to_address,time_stamp,contract_address,value\n"
+_USD = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+
+
+@pytest.mark.parametrize(
+    "row, message",
+    [
+        (f"2,0,0xaa,0xcc,1600000001,{_USD},abc\n", "CSV"),
+        ("3,0,0xaa,0xdd,1600000002,0xdeadbeef,2.0\n", "unknown contract address"),
+    ],
+)
+def test_stable_coin_graph_raises_on_a_bad_row(row, message):
+    with tempfile.TemporaryDirectory() as data_dir:
+        with open(f"{data_dir}/token_transfers.csv", "w") as f:
+            f.write(
+                _STABLE_COIN_HEADER + f"1,0,0xaa,0xbb,1600000000,{_USD},1.5\n" + row
+            )
+        with pytest.raises(Exception, match=message):
+            graph_loader.stable_coin_graph(path=data_dir, subset=True)

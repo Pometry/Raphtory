@@ -53,12 +53,14 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
 
     fn copy_to(&self, src: &Path, dst: &Path) -> Result<(), StorageError>;
 
-    /// Called after every write and checks memory limits to decide if a flush is needed
+    /// Called after every write and checks memory limits to decide if a flush is needed.
+    /// An error is a flush that ran inline and failed; the write itself is in memory.
     fn persist_node_segment(
         &self,
         segment: &Self::NS,
         head: impl DerefMut<Target = MemNodeSegment>,
-    ) where
+    ) -> Result<(), StorageError>
+    where
         Self: Sized;
 
     /// Called after every write and checks memory limits to decide if a flush is needed
@@ -66,14 +68,16 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
         &self,
         segment: &Self::ES,
         head: impl DerefMut<Target = MemEdgeSegment>,
-    ) where
+    ) -> Result<(), StorageError>
+    where
         Self: Sized;
 
     fn persist_graph_prop_segment(
         &self,
         segment: &Self::GS,
         head: impl DerefMut<Target = MemGraphPropSegment>,
-    ) where
+    ) -> Result<(), StorageError>
+    where
         Self: Sized;
 
     fn persist_node_type_index(&self, index: &Self::NTI)
@@ -108,19 +112,14 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
     /// the VID stride. `None` means the predicate cannot be served and the
     /// caller should scan as usual. Candidates may include non-matching nodes
     /// — callers must verify every candidate.
-    fn node_prop_candidates<'a>(
+    fn node_prop_candidates(
         &self,
-        _segments: impl Iterator<Item = &'a Self::NS>,
-        _max_segment_len: u32,
+        _max_candidate_size: usize,
         _prop_id: usize,
         _metadata: bool,
         _predicate: &PropPredicate,
         _semantics: PropSemantics,
-    ) -> Option<GlobalPropCandidates>
-    where
-        Self: Sized,
-        Self::NS: 'a,
-    {
+    ) -> Option<GlobalPropCandidates> {
         None
     }
 
@@ -159,6 +158,11 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
 
     /// Whether the persisted selection includes the node id (GID) column.
     fn indexed_gid(&self) -> bool {
+        false
+    }
+
+    /// Whether the index is built and not stale
+    fn index_serves(&self) -> bool {
         false
     }
 }
@@ -217,24 +221,24 @@ impl PersistenceStrategy for NoOpStrategy {
         &self,
         _segment: &Self::NS,
         _head: impl DerefMut<Target = MemNodeSegment>,
-    ) {
-        // No operation
+    ) -> Result<(), StorageError> {
+        Ok(())
     }
 
     fn persist_edge_segment(
         &self,
         _segment: &Self::ES,
         _head: impl DerefMut<Target = MemEdgeSegment>,
-    ) {
-        // No operation
+    ) -> Result<(), StorageError> {
+        Ok(())
     }
 
     fn persist_graph_prop_segment(
         &self,
         _segment: &Self::GS,
         _head: impl DerefMut<Target = MemGraphPropSegment>,
-    ) {
-        // No operation
+    ) -> Result<(), StorageError> {
+        Ok(())
     }
 
     fn persist_node_type_index(&self, _index: &Self::NTI) {

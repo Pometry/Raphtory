@@ -1,6 +1,6 @@
 use crate::{
     data::Data,
-    graph::GraphWithVectors,
+    graph::{GraphWithVectors, PluginData},
     model::{
         algorithms::GqlAlgorithms,
         graph::{
@@ -18,7 +18,7 @@ use crate::{
         schema::graph_schema::GraphSchema,
     },
     paths::{UnlockedGraphFolder, ValidGraphPaths},
-    rayon::blocking_compute,
+    rayon::{blocking_compute, blocking_write},
     GQLError,
 };
 use async_graphql::Context;
@@ -38,7 +38,10 @@ use raphtory::{
     },
     prelude::*,
 };
-use raphtory_api::core::{storage::timeindex::AsTime, utils::time::IntoTime};
+use raphtory_api::core::{
+    storage::{graph_folder::GraphPaths, timeindex::AsTime},
+    utils::time::IntoTime,
+};
 use raphtory_storage::core_ops::CoreGraphOps;
 use std::{collections::HashSet, convert::Into};
 
@@ -50,11 +53,13 @@ use std::{collections::HashSet, convert::Into};
 pub struct GqlGraph {
     path: UnlockedGraphFolder,
     pub(crate) graph: DynamicGraph,
+    plugin_data: PluginData,
 }
 
 impl From<GraphWithVectors> for GqlGraph {
     fn from(value: GraphWithVectors) -> Self {
         GqlGraph::new(value.folder().clone(), value.graph().clone())
+            .with_plugin_data(value.plugin_data().clone())
     }
 }
 
@@ -63,6 +68,34 @@ impl GqlGraph {
         Self {
             path,
             graph: graph.into_dynamic(),
+            plugin_data: PluginData::default(),
+        }
+    }
+
+    /// This view with the plugin data of the served graph it was made from.
+    pub fn with_plugin_data(self, plugin_data: PluginData) -> Self {
+        Self {
+            plugin_data,
+            ..self
+        }
+    }
+
+    /// The view this object resolves against, for schema extensions that read it directly.
+    pub fn graph(&self) -> &DynamicGraph {
+        &self.graph
+    }
+
+    /// The served graph's plugin data; views derived from it share it.
+    pub fn plugin_data(&self) -> &PluginData {
+        &self.plugin_data
+    }
+
+    /// Whether an access policy limits what the caller reads of this graph (a row filter or
+    /// hidden properties), as opposed to views the caller applied.
+    pub fn access_restricted(&self, ctx: &Context<'_>) -> Result<bool, GQLError> {
+        match ctx.data_unchecked::<Data>().auth_policy.as_ref() {
+            None => Ok(false),
+            Some(policy) => Ok(!policy.full_read(ctx, self.path.local_path())?),
         }
     }
 
@@ -74,6 +107,7 @@ impl GqlGraph {
         Self {
             path: self.path.clone(),
             graph: graph_operation(&self.graph).into_dynamic(),
+            plugin_data: self.plugin_data.clone(),
         }
     }
 }
@@ -88,9 +122,9 @@ impl GqlGraph {
     /// Distinct layer names observed in the current view — any layer that has at
     /// least one edge event visible here. Excludes layers that exist elsewhere in
     /// the graph but whose edges have been filtered out.
-    pub async fn unique_layers(&self) -> Vec<String> {
+    pub async fn unique_layers(&self) -> Result<Vec<String>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.graph.unique_layers().map_into().collect()).await
+        Ok(blocking_compute(move || self_clone.graph.unique_layers().map_into().collect()).await?)
     }
 
     /// View restricted to the default layer — where nodes and edges end up
@@ -107,9 +141,9 @@ impl GqlGraph {
     pub async fn layers(
         &self,
         #[graphql(desc = "Layer names to include.")] names: Vec<String>,
-    ) -> GqlGraph {
+    ) -> Result<GqlGraph, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.apply(|g| g.valid_layers(names.clone()))).await
+        Ok(blocking_compute(move || self_clone.apply(|g| g.valid_layers(names.clone()))).await?)
     }
 
     /// View with the named layers hidden. Updates on those layers are removed; if
@@ -118,9 +152,12 @@ impl GqlGraph {
     pub async fn exclude_layers(
         &self,
         #[graphql(desc = "Layer names to exclude.")] names: Vec<String>,
-    ) -> GqlGraph {
+    ) -> Result<GqlGraph, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.apply(|g| g.exclude_valid_layers(names.clone()))).await
+        Ok(
+            blocking_compute(move || self_clone.apply(|g| g.exclude_valid_layers(names.clone())))
+                .await?,
+        )
     }
 
     /// View restricted to a single layer. Convenience form of
@@ -148,9 +185,9 @@ impl GqlGraph {
     pub async fn subgraph(
         &self,
         #[graphql(desc = "Node ids to keep.")] nodes: Vec<GqlNodeId>,
-    ) -> GqlGraph {
+    ) -> Result<GqlGraph, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.apply(|g| g.subgraph(nodes.clone()))).await
+        Ok(blocking_compute(move || self_clone.apply(|g| g.subgraph(nodes.clone()))).await?)
     }
 
     /// View containing only valid edges — for persistent graphs this drops edges
@@ -165,23 +202,25 @@ impl GqlGraph {
     pub async fn subgraph_node_types(
         &self,
         #[graphql(desc = "Node types to include.")] node_types: Vec<String>,
-    ) -> GqlGraph {
+    ) -> Result<GqlGraph, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.apply(|g| g.subgraph_node_types(node_types.clone())))
-            .await
+        Ok(blocking_compute(move || {
+            self_clone.apply(|g| g.subgraph_node_types(node_types.clone()))
+        })
+        .await?)
     }
 
     /// View with a set of nodes removed (along with any edges touching them).
     pub async fn exclude_nodes(
         &self,
         #[graphql(desc = "Node ids to exclude.")] nodes: Vec<GqlNodeId>,
-    ) -> GqlGraph {
+    ) -> Result<GqlGraph, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             let nodes: Vec<NodeRef> = nodes.iter().map(|v| v.as_node_ref()).collect();
             self_clone.apply(|g| g.exclude_nodes(nodes.clone()))
         })
-        .await
+        .await?)
     }
 
     /// Creates a rolling window with the specified window size and an optional step.
@@ -266,9 +305,9 @@ impl GqlGraph {
     }
 
     /// Creates a view including all events at the latest time.
-    pub async fn latest(&self) -> GqlGraph {
+    pub async fn latest(&self) -> Result<GqlGraph, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.apply(|g| g.latest())).await
+        Ok(blocking_compute(move || self_clone.apply(|g| g.latest())).await?)
     }
 
     /// Create a view including all events that are valid at the specified time.
@@ -335,29 +374,29 @@ impl GqlGraph {
     /// — i.e. when this graph was first saved to the server, not when its earliest
     /// event occurred. Use `earliestTime` for the latter.
     pub async fn created(&self) -> Result<i64, GQLError> {
-        Ok(self.path.created_async().await?)
+        Ok(self.path.created().await?)
     }
 
     /// Returns the graph's last opened timestamp according to system time.
     pub async fn last_opened(&self) -> Result<i64, GQLError> {
-        Ok(self.path.last_opened_async().await?)
+        Ok(self.path.last_opened().await?)
     }
 
     /// Returns the graph's last updated timestamp.
     pub async fn last_updated(&self) -> Result<i64, GQLError> {
-        Ok(self.path.last_updated_async().await?)
+        Ok(self.path.last_updated().await?)
     }
 
     /// Returns the time entry of the earliest activity in the graph.
     pub async fn earliest_time(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
-        Ok(blocking_compute(move || self_clone.graph.earliest_time().into()).await)
+        Ok(blocking_compute(move || self_clone.graph.earliest_time().into()).await?)
     }
 
     /// Returns the time entry of the latest activity in the graph.
     pub async fn latest_time(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
-        Ok(blocking_compute(move || self_clone.graph.latest_time().into()).await)
+        Ok(blocking_compute(move || self_clone.graph.latest_time().into()).await?)
     }
 
     /// Returns the start time of the window. Errors if there is no window.
@@ -371,15 +410,15 @@ impl GqlGraph {
     }
 
     /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
-    pub async fn window_size(&self) -> Option<i64> {
+    pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.graph.window_size().map(|s| s as i64)).await
+        Ok(blocking_compute(move || self_clone.graph.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in the graph.
-    pub async fn has_layer(&self, name: String) -> bool {
+    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.graph.has_layer(name)).await
+        Ok(blocking_compute(move || self_clone.graph.has_layer(name)).await?)
     }
 
     /// The earliest time at which any edge in this graph is valid.
@@ -409,7 +448,7 @@ impl GqlGraph {
                     .into()
             }
         })
-        .await)
+        .await?)
     }
 
     /// The latest time at which any edge in this graph is valid.
@@ -436,7 +475,7 @@ impl GqlGraph {
                     .into()
             }
         })
-        .await)
+        .await?)
     }
 
     ////////////////////////
@@ -447,23 +486,23 @@ impl GqlGraph {
     ///
     /// Returns:
     ///     int:
-    pub async fn count_edges(&self) -> usize {
+    pub async fn count_edges(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.graph.count_edges()).await
+        Ok(blocking_compute(move || self_clone.graph.count_edges()).await?)
     }
 
     /// Returns the number of temporal edges in the graph.
-    pub async fn count_temporal_edges(&self) -> usize {
+    pub async fn count_temporal_edges(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.graph.count_temporal_edges()).await
+        Ok(blocking_compute(move || self_clone.graph.count_temporal_edges()).await?)
     }
 
     /// Returns the number of nodes in the graph.
     ///
     /// Optionally takes a list of node ids to return a subset.
-    pub async fn count_nodes(&self) -> usize {
+    pub async fn count_nodes(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.graph.count_nodes()).await
+        Ok(blocking_compute(move || self_clone.graph.count_nodes()).await?)
     }
 
     ////////////////////////
@@ -523,7 +562,7 @@ impl GqlGraph {
         let nn = self.graph.nodes();
 
         if let Some(sel) = select {
-            let narrowed = blocking_compute(move || nn.select(sel)).await?;
+            let narrowed = blocking_compute(move || nn.select(sel)).await??;
             return Ok(GqlNodes::new(narrowed));
         }
 
@@ -551,7 +590,7 @@ impl GqlGraph {
         let base = self.graph.edges_unlocked();
 
         if let Some(sel) = select {
-            let narrowed = blocking_compute(move || base.select(sel)).await?;
+            let narrowed = blocking_compute(move || base.select(sel)).await??;
             return Ok(GqlEdges::new(narrowed));
         }
 
@@ -601,7 +640,7 @@ impl GqlGraph {
     /// Returns the graph schema.
     pub async fn schema(&self) -> Result<GraphSchema, GQLError> {
         let self_clone = self.clone();
-        Ok(blocking_compute(move || GraphSchema::new(&self_clone.graph)).await)
+        Ok(blocking_compute(move || GraphSchema::new(&self_clone.graph)).await?)
     }
 
     /// Access the algorithms that can be run on this graph view.
@@ -645,14 +684,14 @@ impl GqlGraph {
                 None => vec![],
             }
         })
-        .await)
+        .await?)
     }
 
     /// All node types present in the graph. Mirrors the local
     /// `Graph.get_all_node_types`.
-    pub async fn get_all_node_types(&self) -> Vec<String> {
+    pub async fn get_all_node_types(&self) -> Result<Vec<String>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             self_clone
                 .graph
                 .get_all_node_types()
@@ -660,7 +699,7 @@ impl GqlGraph {
                 .map(|t| t.to_string())
                 .collect()
         })
-        .await
+        .await?)
     }
 
     /// Copy all nodes and edges of the current graph view into another already-
@@ -674,16 +713,20 @@ impl GqlGraph {
         let data = ctx.data_unchecked::<Data>();
         let other_g = data
             .get_graph_with_write_permission(ctx, path.as_ref())
-            .await?
-            .graph()
-            .clone();
+            .await?;
         let g = self.graph.clone();
-        blocking_compute(move || {
-            other_g.import_nodes(g.nodes(), true)?;
-            other_g.import_edges(g.edges(), true)?;
-            Ok(true)
+        // A write: on the compute pool a reader of `other_g` can pick this job up while it holds
+        // the segment read locks the import needs, and never release them.
+        blocking_write(move || {
+            // dirty before the import, so what a failed import did write is persisted too
+            other_g.set_dirty(true);
+            other_g.graph().import_nodes(g.nodes(), true)?;
+            other_g.graph().import_edges(g.edges(), true)?;
+            Ok::<_, raphtory::errors::GraphError>(())
         })
-        .await
+        .await??;
+        data.notify_graph_mutated(&path);
+        Ok(true)
     }
 
     /// Returns a filtered view of the graph. Applies a mixed node/edge filter
@@ -691,7 +734,13 @@ impl GqlGraph {
     pub async fn filter(
         &self,
         #[graphql(
-            desc = "Optional filter expression made of node/edge predicates, graph views (window, layer, ...), or and/or/not combinations of them. `and` is an intersection, each expression evaluated independently on the same graph and the results intersected. A `view` expression keeps what exists in the view; to filter inside a window use `graph.window(..).filter(expr)`. Views alone combine under `or` and `not` into one view; a `view` beside a predicate cannot appear under `or` or `not`. If omitted, applies the identity filter."
+            desc = "Optional filter expression made of node/edge predicates, graph views (window, \
+                    layer, ...), or and/or/not combinations of them. `and` is an intersection, \
+                    each expression evaluated independently on the same graph and the results \
+                    intersected. A `view` expression keeps what exists in the view; to filter \
+                    inside a window use `graph.window(..).filter(expr)`. Views alone combine under \
+                    `or` and `not` into one view; a `view` beside a predicate cannot appear under \
+                    `or` or `not`. If omitted, applies the identity filter."
         )]
         expr: Option<GqlFilter>,
     ) -> Result<Self, GQLError> {
@@ -706,6 +755,22 @@ impl GqlGraph {
                 filtered_graph.into_dynamic(),
             ))
         })
-        .await
+        .await?
+    }
+
+    ////////////////////////
+    //////// VERSIONS //////
+    ////////////////////////
+
+    /// Version id of the active data snapshot for this graph path.
+    pub async fn active_version(&self) -> Result<u32, GQLError> {
+        let path = self.path.clone();
+        Ok(blocking_compute(move || path.graph_folder().active_version()).await??)
+    }
+
+    /// All version ids for this graph, excluding versions that are being modified.
+    pub async fn versions(&self) -> Result<Vec<u32>, GQLError> {
+        let path = self.path.clone();
+        Ok(blocking_compute(move || path.graph_folder().all_versions()).await??)
     }
 }

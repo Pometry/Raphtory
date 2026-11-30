@@ -55,7 +55,6 @@ __all__ = [
     "RemoteGraphSchema",
     "RemoteNodeSchema",
     "RemoteLayerSchema",
-    "RemoteEdgeSchema",
     "RemotePropertySchema",
     "RemoteNodeAddition",
     "RemoteUpdate",
@@ -130,6 +129,9 @@ class GraphServer(object):
                                    parquet loading is restricted to
                                  * `public_dir` (str | PathLike): directory served as static
                                    files
+                                 * `base_path` (str): the path prefix the server is reached
+                                   under behind a reverse proxy, e.g. `/proxy/1736`; the UI
+                                   then builds its routes and requests under it
 
                                  A section naming none of the above is taken as a server
                                  extension's settings, so which further sections are accepted
@@ -224,7 +226,7 @@ class RunningGraphServer(object):
     """A Raphtory server handler that also enables querying the server"""
 
     def __enter__(self): ...
-    def __exit__(self, _exc_type, _exc_val, _exc_tb): ...
+    def __exit__(self, exc_type, _exc_val, _exc_tb): ...
     def get_client(self) -> RaphtoryClient:
         """
         Get the client for the server.
@@ -5523,12 +5525,12 @@ class RemoteLayerSchema(object):
         """Return repr(self)."""
 
     @property
-    def edges(self) -> list[RemoteEdgeSchema]:
+    def metadata(self) -> list[RemotePropertySchema]:
         """
-        The edge schemas in this layer, one per `(src_type, dst_type)` pair.
+        The metadata schemas observed on edges in this layer.
 
         Returns:
-            list[RemoteEdgeSchema]: one entry per endpoint-type pair.
+            list[RemotePropertySchema]: one entry per metadata key.
         """
 
     @property
@@ -5540,46 +5542,13 @@ class RemoteLayerSchema(object):
             str: the layer name.
         """
 
-class RemoteEdgeSchema(object):
-    """Schema for edges between a specific `(src_type, dst_type)` pair."""
-
-    def __repr__(self):
-        """Return repr(self)."""
-
-    @property
-    def dst_type(self) -> str:
-        """
-        The node type of the edges' destination endpoint.
-
-        Returns:
-            str: the destination node type.
-        """
-
-    @property
-    def metadata(self) -> list[RemotePropertySchema]:
-        """
-        The metadata schemas observed on these edges.
-
-        Returns:
-            list[RemotePropertySchema]: one entry per metadata key.
-        """
-
     @property
     def properties(self) -> list[RemotePropertySchema]:
         """
-        The temporal property schemas observed on these edges.
+        The temporal property schemas observed on edges in this layer.
 
         Returns:
             list[RemotePropertySchema]: one entry per property key.
-        """
-
-    @property
-    def src_type(self) -> str:
-        """
-        The node type of the edges' source endpoint.
-
-        Returns:
-            str: the source node type.
         """
 
 class RemotePropertySchema(object):
@@ -5713,7 +5682,7 @@ def schema() -> str:
 
 def cli() -> None:
     """
-    Run the Raphtory GraphQL CLI from Python. Uses `sys.argv` for arguments.
+    Run the Raphtory GraphQL CLI from Python with the arguments in `sys.argv`.
 
     Returns:
         None:
