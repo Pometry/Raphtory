@@ -1,3 +1,4 @@
+use crate::LocalPOS;
 use either::Either;
 use raphtory_api::core::storage::sorted_vec_map::SVM;
 use raphtory_core::storage::timeindex::EventTime;
@@ -7,12 +8,12 @@ use std::{collections::BTreeMap, ops::RangeInclusive};
 /// out-of-order insert stops costing a shift of the whole vector.
 const REVERSE_TINDEX_BTREE_CUTOFF: usize = 128;
 
-pub type Entry = (EventTime, u32);
+pub type Entry = (EventTime, LocalPOS);
 
-/// Reverse time index: the rows updated at each time, ordered by `(time, row)`, each with a
-/// value `V` (what the update was, where the row alone does not say). One time can map to
-/// several rows; a repeated `(time, row)` keeps the last value written, as the row's own
-/// cell does.
+/// Reverse time index: the positions updated at each time, ordered by `(time, position)`, each
+/// with a value `V` (what the update was, where the position alone does not say). One time can
+/// map to several positions; a repeated `(time, position)` keeps the last value written, as the
+/// position's own cell does.
 ///
 /// Bulk loads append to the vector without ordering it ([`Self::push_unsorted`]) and order it
 /// once ([`Self::sort_dedup`]), so it stays a vector however large it grows. Online writes keep
@@ -31,18 +32,18 @@ impl<V> Default for ReverseTIndex<V> {
 
 impl<V> ReverseTIndex<V> {
     /// Online insert: keeps the index ordered.
-    pub fn insert(&mut self, t: EventTime, row: u32, value: V) {
+    pub fn insert(&mut self, t: EventTime, pos: LocalPOS, value: V) {
         match self {
             Self::Svm(svm) if svm.len() < REVERSE_TINDEX_BTREE_CUTOFF => {
-                svm.insert((t, row), value);
+                svm.insert((t, pos), value);
             }
             Self::Svm(svm) => {
                 let mut map: BTreeMap<Entry, V> = std::mem::take(svm).into_iter().collect();
-                map.insert((t, row), value);
+                map.insert((t, pos), value);
                 *self = Self::BTree(map);
             }
             Self::BTree(map) => {
-                map.insert((t, row), value);
+                map.insert((t, pos), value);
             }
         }
     }
@@ -50,11 +51,11 @@ impl<V> ReverseTIndex<V> {
     /// Bulk-load insert: appends without ordering; [`Self::sort_dedup`] must run before the
     /// index is read.
     #[inline]
-    pub fn push_unsorted(&mut self, t: EventTime, row: u32, value: V) {
+    pub fn push_unsorted(&mut self, t: EventTime, pos: LocalPOS, value: V) {
         match self {
-            Self::Svm(svm) => svm.push_unsorted((t, row), value),
+            Self::Svm(svm) => svm.push_unsorted((t, pos), value),
             Self::BTree(map) => {
-                map.insert((t, row), value);
+                map.insert((t, pos), value);
             }
         }
     }
@@ -78,7 +79,7 @@ impl<V> ReverseTIndex<V> {
         self.len() == 0
     }
 
-    /// The `(time, row)` entries within `range` with their values, in order.
+    /// The `(time, position)` entries within `range` with their values, in order.
     pub fn range(&self, range: RangeInclusive<Entry>) -> impl Iterator<Item = (&Entry, &V)> {
         if range.start() > range.end() {
             return Either::Left(std::iter::empty());
@@ -101,7 +102,7 @@ impl<V> ReverseTIndex<V> {
 
     /// Every entry with its value, in order.
     pub fn iter(&self) -> impl Iterator<Item = (&Entry, &V)> {
-        self.range((EventTime::MIN, 0)..=(EventTime::MAX, u32::MAX))
+        self.range((EventTime::MIN, LocalPOS(0))..=(EventTime::MAX, LocalPOS(u32::MAX)))
     }
 }
 
@@ -113,17 +114,21 @@ mod tests {
         EventTime(t, 0)
     }
 
+    fn p(pos: u32) -> LocalPOS {
+        LocalPOS(pos)
+    }
+
     fn all<V: Copy>(index: &ReverseTIndex<V>) -> Vec<(Entry, V)> {
         index.iter().map(|(e, v)| (*e, *v)).collect()
     }
 
     #[test]
-    fn keeps_several_rows_at_one_time() {
+    fn keeps_several_positions_at_one_time() {
         let mut index = ReverseTIndex::default();
-        index.insert(t(5), 2, 'a');
-        index.insert(t(5), 1, 'b');
-        index.insert(t(5), 2, 'c');
-        assert_eq!(all(&index), vec![((t(5), 1), 'b'), ((t(5), 2), 'c')]);
+        index.insert(t(5), p(2), 'a');
+        index.insert(t(5), p(1), 'b');
+        index.insert(t(5), p(2), 'c');
+        assert_eq!(all(&index), vec![((t(5), p(1)), 'b'), ((t(5), p(2)), 'c')]);
     }
 
     #[test]
@@ -131,13 +136,13 @@ mod tests {
         // repeats of an entry carry different values: the last one written stays
         let entries: Vec<(Entry, u32)> = (0..1000u32)
             .rev()
-            .map(|i| ((t((i % 300) as i64), i % 7), i))
+            .map(|i| ((t((i % 300) as i64), p(i % 7)), i))
             .collect();
         let mut online = ReverseTIndex::default();
         let mut bulk = ReverseTIndex::default();
-        for &((time, row), value) in &entries {
-            online.insert(time, row, value);
-            bulk.push_unsorted(time, row, value);
+        for &((time, pos), value) in &entries {
+            online.insert(time, pos, value);
+            bulk.push_unsorted(time, pos, value);
         }
         bulk.sort_dedup();
         assert!(matches!(online, ReverseTIndex::BTree(_)));
@@ -150,17 +155,17 @@ mod tests {
     fn online_insert_past_cutoff_flips_a_sorted_bulk_vector() {
         let mut index = ReverseTIndex::default();
         for i in (0..200u32).rev() {
-            index.push_unsorted(t(i as i64), i, ());
+            index.push_unsorted(t(i as i64), p(i), ());
         }
         index.sort_dedup();
-        index.insert(t(50), 999, ());
+        index.insert(t(50), p(999), ());
         assert!(matches!(index, ReverseTIndex::BTree(_)));
         assert_eq!(index.len(), 201);
         let at_50: Vec<_> = index
-            .range((t(50), 0)..=(t(50), u32::MAX))
+            .range((t(50), p(0))..=(t(50), p(u32::MAX)))
             .map(|(e, _)| *e)
             .collect();
-        assert_eq!(at_50, vec![(t(50), 50), (t(50), 999)]);
+        assert_eq!(at_50, vec![(t(50), p(50)), (t(50), p(999))]);
     }
 
     #[test]
@@ -168,16 +173,16 @@ mod tests {
         let mut svm = ReverseTIndex::default();
         let mut btree = ReverseTIndex::BTree(BTreeMap::new());
         for i in 0..10u32 {
-            svm.insert(t(i as i64), 0, ());
-            btree.insert(t(i as i64), 0, ());
+            svm.insert(t(i as i64), p(0), ());
+            btree.insert(t(i as i64), p(0), ());
         }
         for index in [&svm, &btree] {
             let got: Vec<_> = index
-                .range((t(2), 0)..=(t(4), u32::MAX))
+                .range((t(2), p(0))..=(t(4), p(u32::MAX)))
                 .map(|(e, _)| e.0.0)
                 .collect();
             assert_eq!(got, vec![2, 3, 4]);
-            assert_eq!(index.range((t(4), 0)..=(t(2), u32::MAX)).count(), 0);
+            assert_eq!(index.range((t(4), p(0))..=(t(2), p(u32::MAX))).count(), 0);
         }
     }
 }

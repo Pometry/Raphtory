@@ -212,7 +212,7 @@ impl MemEdgeSegment {
 
         let mut prop_entry: PropMutEntry<'_> = self.layers[layer_id.0]
             .properties_mut()
-            .get_mut_entry(local_row);
+            .get_mut_entry(local_row, edge_pos);
 
         let ts = EventTime::new(t.t(), t.i());
         prop_entry.append_t_props(ts, props, mode);
@@ -257,7 +257,7 @@ impl MemEdgeSegment {
             .into_inner_with_status();
         let props = self.layers[layer_id.0].properties_mut();
         props
-            .get_mut_entry(local_row)
+            .get_mut_entry(local_row, edge_pos)
             .deletion_timestamp(t, None, mode);
         let layer_est_size = self.layers[layer_id.0].est_size();
         self.est_size += layer_est_size.saturating_sub(est_size);
@@ -355,7 +355,7 @@ impl MemEdgeSegment {
         let local_row = self.reserve_local_row(edge_pos, src, dst, layer_id).inner();
         let mut prop_entry: PropMutEntry<'_> = self.layers[layer_id.0]
             .properties_mut()
-            .get_mut_entry(local_row);
+            .get_mut_entry(local_row, edge_pos);
         prop_entry.append_const_props(props);
 
         let layer_est_size = self.layers[layer_id.0].est_size() + 8;
@@ -692,6 +692,29 @@ mod test {
     fn create_test_segment() -> MemEdgeSegment {
         let meta = Arc::new(Meta::default());
         MemEdgeSegment::new(1, 100, meta, Arc::new(AtomicUsize::new(0)))
+    }
+
+    /// The reverse time indexes map times to positions, whatever order the positions were
+    /// first written in: here position 4 is row 0 and position 1 is row 1.
+    #[test]
+    fn reverse_time_indexes_hold_positions() {
+        let mut segment = create_test_segment();
+        let layer = LayerId(1);
+        let none = std::iter::empty::<(usize, Prop)>;
+        segment.insert_edge_internal(1, LocalPOS(4), VID(0), VID(1), layer, none());
+        segment.insert_edge_internal(2, LocalPOS(1), VID(2), VID(3), layer, none());
+        segment.delete_edge_internal(3, LocalPOS(4), VID(0), VID(1), layer);
+        let properties = segment.get_layer(layer).unwrap().properties();
+        let additions: Vec<_> = properties
+            .reverse_tindex_props()
+            .map(|(t, pos)| (t.t(), pos))
+            .collect();
+        let deletions: Vec<_> = properties
+            .reverse_tindex_events()
+            .map(|(t, pos, _)| (t.t(), pos))
+            .collect();
+        assert_eq!(additions, vec![(1, LocalPOS(4)), (2, LocalPOS(1))]);
+        assert_eq!(deletions, vec![(3, LocalPOS(4))]);
     }
 
     #[test]

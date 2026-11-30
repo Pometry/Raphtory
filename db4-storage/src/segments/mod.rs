@@ -404,27 +404,7 @@ impl<T: HasRow> SegmentContainer<T> {
         events: bool,
         window: RangeInclusive<i64>,
     ) -> impl Iterator<Item = (LocalPOS, i64)> + '_ {
-        let mut updated = self
-            .properties
-            .rows_updated_in(props, events, window)
-            .peekable();
-        let positions = match updated.peek() {
-            Some(_) => self.row_positions(),
-            None => Vec::new(),
-        };
-        updated.map(move |(row, t)| (positions[row], t))
-    }
-
-    /// The position of each row, by row.
-    pub fn row_positions(&self) -> Vec<LocalPOS> {
-        let mut positions = Vec::new();
-        for (pos, entry) in self.data.iter_filled() {
-            if positions.len() <= entry.row() {
-                positions.resize(entry.row() + 1, pos);
-            }
-            positions[entry.row()] = pos;
-        }
-        positions
+        self.properties.positions_updated_in(props, events, window)
     }
 
     /// return filled entries ordered by index

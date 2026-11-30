@@ -277,7 +277,7 @@ impl MemNodeSegment {
         };
         layer.inc_out_count(is_new_edge as usize);
         if let Some(t) = t {
-            self.update_timestamp_inner(t, row, e_id, mode);
+            self.update_timestamp_inner(t, row, src_pos, e_id, mode);
         }
         let layer_est_size = self.layers[layer_id.0].est_size();
         let added_size =
@@ -327,7 +327,7 @@ impl MemNodeSegment {
         layer.inc_inb_count(is_new_edge as usize);
 
         if let Some(t) = t {
-            self.update_timestamp_inner(t, row, e_id, mode);
+            self.update_timestamp_inner(t, row, dst_pos, e_id, mode);
         }
         let layer_est_size = self.layers[layer_id.0].est_size();
         let added_size =
@@ -335,10 +335,17 @@ impl MemNodeSegment {
         (new_entry, added_size)
     }
 
-    fn update_timestamp_inner<T: AsTime>(&mut self, t: T, row: usize, e_id: ELID, mode: WriteMode) {
+    fn update_timestamp_inner<T: AsTime>(
+        &mut self,
+        t: T,
+        row: usize,
+        pos: LocalPOS,
+        e_id: ELID,
+        mode: WriteMode,
+    ) {
         let mut prop_mut_entry = self.layers[e_id.layer().0]
             .properties_mut()
-            .get_mut_entry(row);
+            .get_mut_entry(row, pos);
         let ts = EventTime::new(t.t(), t.i());
 
         prop_mut_entry.addition_timestamp(ts, e_id, mode);
@@ -358,7 +365,7 @@ impl MemNodeSegment {
             let row = segment_container.reserve_local_row(node_pos).inner().row();
             (est_size, row)
         };
-        self.update_timestamp_inner(t, row, e_id, mode);
+        self.update_timestamp_inner(t, row, node_pos, e_id, mode);
         let layer_est_size = self.layers[layer_id.0].est_size();
         layer_est_size - est_size
     }
@@ -375,7 +382,7 @@ impl MemNodeSegment {
         let row = layer.reserve_local_row(node_pos);
         let is_new = row.is_new();
         let row = row.inner().row;
-        let mut prop_mut_entry = layer.properties_mut().get_mut_entry(row);
+        let mut prop_mut_entry = layer.properties_mut().get_mut_entry(row, node_pos);
         let ts = EventTime::new(t.t(), t.i());
         prop_mut_entry.append_t_props(ts, props, WriteMode::Online);
         let layer_est_size = layer.est_size();
@@ -407,7 +414,9 @@ impl MemNodeSegment {
         let row = segment_container.reserve_local_row(node_pos).map(|a| a.row);
         let is_new = row.is_new();
         let row = row.inner();
-        let mut prop_mut_entry = segment_container.properties_mut().get_mut_entry(row);
+        let mut prop_mut_entry = segment_container
+            .properties_mut()
+            .get_mut_entry(row, node_pos);
         prop_mut_entry.append_const_props(props);
 
         let layer_est_size = segment_container.est_size();
@@ -699,6 +708,40 @@ mod test {
     use raphtory_core::entities::{EID, ELID, VID};
     use std::sync::Arc;
     use tempfile::tempdir;
+
+    /// The reverse time indexes map times to positions, whatever order the positions were
+    /// first written in: here position 5 is row 0 and position 2 is row 1, in each layer.
+    #[test]
+    fn reverse_time_indexes_hold_positions() {
+        use super::MemNodeSegment;
+        use crate::properties::WriteMode;
+        use raphtory_api::core::{entities::LayerId, storage::timeindex::AsTime};
+
+        let meta = Arc::new(Meta::default());
+        let mut segment = MemNodeSegment::new(0, 10, meta, Default::default());
+        let none = std::iter::empty::<(usize, Prop)>;
+        segment.add_props(1, LocalPOS(5), LayerId(0), none());
+        segment.add_props(2, LocalPOS(2), LayerId(0), none());
+        let edge = |id| EID(id).with_layer(LayerId(1));
+        segment.add_outbound_edge(Some(3), LocalPOS(7), VID(1), edge(0), WriteMode::Online);
+        segment.add_inbound_edge(Some(4), LocalPOS(3), VID(1), edge(1), WriteMode::Online);
+        let props: Vec<_> = segment
+            .get_layer(LayerId(0))
+            .unwrap()
+            .properties()
+            .reverse_tindex_props()
+            .map(|(t, pos)| (t.t(), pos))
+            .collect();
+        let events: Vec<_> = segment
+            .get_layer(LayerId(1))
+            .unwrap()
+            .properties()
+            .reverse_tindex_events()
+            .map(|(t, pos, _)| (t.t(), pos))
+            .collect();
+        assert_eq!(props, vec![(1, LocalPOS(5)), (2, LocalPOS(2))]);
+        assert_eq!(events, vec![(3, LocalPOS(7)), (4, LocalPOS(3))]);
+    }
 
     #[test]
     fn est_size_changes() {
