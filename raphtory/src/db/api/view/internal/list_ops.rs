@@ -5,7 +5,7 @@ use crate::{
             state::{Index, IndexParIter},
             view::Base,
         },
-        graph::views::window_graph::WindowMasks,
+        graph::views::window_graph::WindowMask,
     },
 };
 use itertools::Itertools;
@@ -31,8 +31,13 @@ pub trait ListOps {
         None
     }
 
-    /// Time-index masks for this view over `layer_ids`.
-    fn window_masks(&self, _layer_ids: &LayerIds) -> Option<WindowMasks> {
+    /// This view's nodes over `layer_ids`, from the time index.
+    fn window_node_mask(&self, _layer_ids: &LayerIds) -> Option<WindowMask> {
+        None
+    }
+
+    /// This view's edges over `layer_ids`, from the time index.
+    fn window_edge_mask(&self, _layer_ids: &LayerIds) -> Option<WindowMask> {
         None
     }
 }
@@ -59,8 +64,12 @@ where
         self.base().edge_count()
     }
 
-    fn window_masks(&self, layer_ids: &LayerIds) -> Option<WindowMasks> {
-        self.base().window_masks(layer_ids)
+    fn window_node_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
+        self.base().window_node_mask(layer_ids)
+    }
+
+    fn window_edge_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
+        self.base().window_edge_mask(layer_ids)
     }
 }
 

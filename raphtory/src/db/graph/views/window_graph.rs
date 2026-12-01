@@ -84,17 +84,15 @@ use raphtory_storage::{
         nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
     },
 };
-use roaring::{RoaringBitmap, RoaringTreemap};
+use rayon::prelude::*;
+use roaring::RoaringTreemap;
 use std::{
     fmt::{Debug, Formatter},
     iter,
     ops::Range,
     sync::{Arc, OnceLock},
 };
-use storage::{
-    api::time_index::{SegmentBitmaps, TimeWindow, WindowBitmaps},
-    utils::map_on_threads,
-};
+use storage::api::time_index::{SegmentBitmaps, TimeWindow, WindowBitmaps};
 
 /// A struct that represents a windowed view of a `Graph`.
 #[derive(Clone)]
@@ -108,90 +106,126 @@ pub struct WindowedGraph<G> {
     masks: ViewMasks,
 }
 
-/// The nodes and edges of a window over some layers, from the time index.
+/// The nodes or the edges of a window over some layers, from the time index.
 ///
 /// Over an otherwise unfiltered graph they are exactly the window's. Over a filtered graph they
 /// are a domain: every row the view lets through is in them, and every row in them is in the
 /// unfiltered window, but some may fail the filters beneath, which still have to be checked.
 #[derive(Debug)]
-pub struct WindowMasks {
-    /// The masks are exactly the view's rows, so its other checks may be skipped.
+pub struct WindowMask {
+    /// The mask is exactly the view's rows, so its other checks may be skipped.
     exact: bool,
     /// Per segment, for checking one id at a time.
-    nodes: SegmentBitmaps,
-    edges: SegmentBitmaps,
-    /// `nodes` as one bitmap, for listing; built by the first listing and shared by it.
-    node_list: OnceLock<Arc<RoaringTreemap>>,
-    /// `edges` as one bitmap, likewise.
-    edge_list: OnceLock<Arc<RoaringTreemap>>,
+    ids: SegmentBitmaps,
+    /// `ids` as one bitmap, for listing; built by the first listing and shared by it.
+    list: OnceLock<Arc<RoaringTreemap>>,
 }
 
-impl WindowMasks {
-    /// Exactly the view's rows; see [`WindowMasks`].
+impl WindowMask {
+    fn new(exact: bool, ids: SegmentBitmaps) -> Self {
+        Self {
+            exact,
+            ids,
+            list: OnceLock::new(),
+        }
+    }
+
+    /// Exactly the view's rows; see [`WindowMask`].
     pub(crate) fn is_exact(&self) -> bool {
         self.exact
     }
 
-    /// The masks' nodes, exact only when the masks are.
+    fn index<T>(&self) -> Index<T>
+    where
+        T: From<usize> + Copy + Eq + std::hash::Hash + Into<usize> + Send + Sync,
+    {
+        let keys = self.list.get_or_init(|| Arc::new(self.ids.to_treemap()));
+        Index::from_bitmap(keys.clone(), self.exact)
+    }
+
+    /// The mask's nodes, exact only when the mask is.
     pub(crate) fn node_list(&self) -> NodeList {
-        let keys = self
-            .node_list
-            .get_or_init(|| Arc::new(self.nodes.to_treemap()));
         NodeList::List {
-            elems: Index::from_bitmap(keys.clone(), self.exact),
+            elems: self.index(),
         }
     }
 
-    /// The masks' edges, exact only when the masks are.
+    /// The mask's edges, exact only when the mask is.
     pub(crate) fn edge_list(&self) -> EdgeList {
-        let keys = self
-            .edge_list
-            .get_or_init(|| Arc::new(self.edges.to_treemap()));
         EdgeList::List {
-            elems: Index::from_bitmap(keys.clone(), self.exact),
+            elems: self.index(),
         }
     }
 
-    pub(crate) fn node_count(&self) -> usize {
-        self.nodes.len()
-    }
-
-    pub(crate) fn edge_count(&self) -> usize {
-        self.edges.len()
+    pub(crate) fn count(&self) -> usize {
+        self.ids.len()
     }
 
     #[inline]
     pub(crate) fn has_node(&self, vid: VID) -> bool {
-        self.nodes.contains(vid.index())
+        self.ids.contains(vid.index())
     }
 
     #[inline]
     pub(crate) fn has_edge(&self, eid: EID) -> bool {
-        self.edges.contains(eid.0)
+        self.ids.contains(eid.0)
     }
 }
 
-/// Filled by the first listing or count, shared by clones; per-entity checks only read.
+/// A view's node and edge masks, each filled by the first listing or count that needs it and
+/// shared by clones; per-entity checks only read them.
 #[derive(Clone, Default)]
-pub(crate) struct ViewMasks(Arc<OnceLock<Option<WindowMasks>>>);
+pub(crate) struct ViewMasks(Arc<MaskCells>);
+
+#[derive(Default)]
+struct MaskCells {
+    nodes: OnceLock<Option<WindowMask>>,
+    edges: OnceLock<Option<WindowMask>>,
+}
 
 impl ViewMasks {
     /// Never resolves.
     pub(crate) fn none() -> Self {
-        Self(Arc::new(OnceLock::from(None)))
+        Self(Arc::new(MaskCells {
+            nodes: OnceLock::from(None),
+            edges: OnceLock::from(None),
+        }))
     }
 
-    pub(crate) fn get_or_resolve(
+    pub(crate) fn nodes(
         &self,
-        resolve: impl FnOnce() -> Option<WindowMasks>,
-    ) -> Option<&WindowMasks> {
-        self.0.get_or_init(resolve).as_ref()
+        resolve: impl FnOnce() -> Option<WindowMask>,
+    ) -> Option<&WindowMask> {
+        get_or_compute(&self.0.nodes, resolve).as_ref()
+    }
+
+    pub(crate) fn edges(
+        &self,
+        resolve: impl FnOnce() -> Option<WindowMask>,
+    ) -> Option<&WindowMask> {
+        get_or_compute(&self.0.edges, resolve).as_ref()
     }
 
     #[inline]
-    pub(crate) fn resolved(&self) -> Option<&WindowMasks> {
-        self.0.get().and_then(|masks| masks.as_ref())
+    pub(crate) fn resolved_nodes(&self) -> Option<&WindowMask> {
+        self.0.nodes.get().and_then(|mask| mask.as_ref())
     }
+
+    #[inline]
+    pub(crate) fn resolved_edges(&self) -> Option<&WindowMask> {
+        self.0.edges.get().and_then(|mask| mask.as_ref())
+    }
+}
+
+/// `cell`'s value, computed outside the cell and then published, so `compute` may run rayon
+/// work: a worker never blocks on the cell, so it never steals a job that waits for it. Two
+/// threads may both compute; the first value set is kept and the other dropped.
+fn get_or_compute<T>(cell: &OnceLock<T>, compute: impl FnOnce() -> T) -> &T {
+    if let Some(value) = cell.get() {
+        return value;
+    }
+    let _ = cell.set(compute());
+    cell.get().expect("the cell was just set")
 }
 
 /// The time a view is bounded to: one window, or a set of disjoint ranges. The
@@ -621,13 +655,12 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
             NodeList::List {
                 elems: Index::default(),
             }
-        } else if let Some(masks) = self.masks() {
-            if masks.is_exact() {
-                masks.node_list()
+        } else if let Some(mask) = self.node_mask() {
+            if mask.is_exact() {
+                mask.node_list()
             } else {
                 // the filters beneath narrow the window's nodes further
-                masks
-                    .node_list()
+                mask.node_list()
                     .intersection(&self.graph.node_list(), self.graph.core_graph())
             }
         } else {
@@ -636,14 +669,44 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
     }
 
     fn node_count(&self) -> Option<usize> {
-        self.exact_masks().map(WindowMasks::node_count)
+        let mask = self.node_mask().filter(|mask| mask.is_exact());
+        mask.map(WindowMask::count)
     }
 
     fn edge_count(&self) -> Option<usize> {
-        self.exact_masks().map(WindowMasks::edge_count)
+        let mask = self.edge_mask().filter(|mask| mask.is_exact());
+        mask.map(WindowMask::count)
     }
 
-    fn window_masks(&self, layer_ids: &LayerIds) -> Option<WindowMasks> {
+    fn window_node_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
+        self.window_mask(layer_ids, Ids::Nodes)
+    }
+
+    fn window_edge_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
+        self.window_mask(layer_ids, Ids::Edges)
+    }
+
+    fn edge_list(&self) -> EdgeList {
+        if self.bounds.window_is_empty() {
+            EdgeList::List {
+                elems: Index::default(),
+            }
+        } else if let Some(mask) = self.edge_mask() {
+            if mask.is_exact() {
+                mask.edge_list()
+            } else {
+                mask.edge_list()
+                    .intersection(&self.graph.edge_list(), self.graph.core_graph())
+            }
+        } else {
+            self.graph.edge_list()
+        }
+    }
+}
+
+impl<'graph, G: GraphViewOps<'graph>> WindowedGraph<G> {
+    /// The window's nodes or edges over `layer_ids`, from the time index.
+    fn window_mask(&self, layer_ids: &LayerIds, ids: Ids) -> Option<WindowMask> {
         let WindowBounds::Window { start, end } = &self.bounds else {
             return None;
         };
@@ -664,13 +727,13 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
             end: end.map_or(i64::MAX, |end| end.t()),
         };
         let core = self.graph.core_graph();
-        let candidates = (
-            core.window_nodes(&window, layer_ids)?,
-            core.window_edges(&window, layer_ids)?,
-        );
-        let (nodes, edges) = if exact {
+        let candidates = match ids {
+            Ids::Nodes => core.window_nodes(&window, layer_ids)?,
+            Ids::Edges => core.window_edges(&window, layer_ids)?,
+        };
+        let verified = if exact {
             // an unmasked copy of this view checks the `maybe` rows
-            verified_window(&self.graph, &self.bounds, layer_ids, candidates)
+            verified_window(&self.graph, &self.bounds, layer_ids, candidates, ids)
         } else {
             // the unfiltered window checks the `maybe` rows: the filters beneath run later, and only
             // on the rows a count or listing visits, never on every row of an unindexed part
@@ -678,36 +741,12 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
             match persistent {
                 true => {
                     let base = PersistentGraph::from(base);
-                    verified_window(&base, &self.bounds, layer_ids, candidates)
+                    verified_window(&base, &self.bounds, layer_ids, candidates, ids)
                 }
-                false => verified_window(&base, &self.bounds, layer_ids, candidates),
+                false => verified_window(&base, &self.bounds, layer_ids, candidates, ids),
             }
         };
-        Some(WindowMasks {
-            exact,
-            nodes,
-            edges,
-            node_list: OnceLock::new(),
-            edge_list: OnceLock::new(),
-        })
-    }
-
-    fn edge_list(&self) -> EdgeList {
-        if self.bounds.window_is_empty() {
-            EdgeList::List {
-                elems: Index::default(),
-            }
-        } else if let Some(masks) = self.masks() {
-            if masks.is_exact() {
-                masks.edge_list()
-            } else {
-                masks
-                    .edge_list()
-                    .intersection(&self.graph.edge_list(), self.graph.core_graph())
-            }
-        } else {
-            self.graph.edge_list()
-        }
+        Some(WindowMask::new(exact, verified))
     }
 }
 
@@ -720,14 +759,19 @@ impl<G: GraphView> InternalNodeFilterOps for WindowedGraph<G> {
     #[inline]
     fn internal_node_list_trusted(&self) -> bool {
         self.bounds.window_is_empty()
-            || self.masks.resolved().is_some_and(WindowMasks::is_exact)
+            || self
+                .masks
+                .resolved_nodes()
+                .is_some_and(WindowMask::is_exact)
             || (self.graph.internal_node_list_trusted()
                 && !self.bounds.window_is_bounding(&self.graph))
     }
 
     #[inline]
     fn node_filter_includes_window_filter(&self) -> bool {
-        self.masks.resolved().is_some_and(WindowMasks::is_exact)
+        self.masks
+            .resolved_nodes()
+            .is_some_and(WindowMask::is_exact)
     }
 
     #[inline]
@@ -750,8 +794,8 @@ impl<G: GraphView> InternalNodeFilterOps for WindowedGraph<G> {
         !self.bounds.window_is_empty()
             && self
                 .masks
-                .resolved()
-                .is_none_or(|masks| masks.has_node(node.vid()))
+                .resolved_nodes()
+                .is_none_or(|mask| mask.has_node(node.vid()))
             && self.graph.internal_filter_node(node, layer_ids)
     }
 }
@@ -910,24 +954,26 @@ impl<G: GraphView> InternalEdgeFilterOps for WindowedGraph<G> {
         !self.bounds.window_is_empty()
             && self
                 .masks
-                .resolved()
-                .is_none_or(|masks| masks.has_edge(edge.eid()))
+                .resolved_edges()
+                .is_none_or(|mask| mask.has_edge(edge.eid()))
             && self.graph.internal_filter_edge(edge, layer_ids)
     }
 
     #[inline]
     fn edge_filter_includes_window_filter(&self) -> bool {
-        self.masks.resolved().is_some_and(WindowMasks::is_exact)
+        self.masks
+            .resolved_edges()
+            .is_some_and(WindowMask::is_exact)
     }
 
     #[inline]
     fn internal_filter_edge_id(&self, eid: EID, layer_ids: &LayerIds) -> Option<bool> {
-        // masks cover this view's layers only, and answer alone only when exact
-        let masks = self
+        // the mask covers this view's layers only, and answers alone only when exact
+        let mask = self
             .masks
-            .resolved()
-            .filter(|masks| masks.is_exact() && layer_ids == self.layer_ids())?;
-        Some(masks.has_edge(eid))
+            .resolved_edges()
+            .filter(|mask| mask.is_exact() && layer_ids == self.layer_ids())?;
+        Some(mask.has_edge(eid))
     }
 
     #[inline]
@@ -1030,24 +1076,31 @@ impl<G: GraphView> WindowedGraph<G> {
         }
     }
 
-    fn masks(&self) -> Option<&WindowMasks> {
-        self.masks
-            .get_or_resolve(|| self.window_masks(self.layer_ids()))
+    fn node_mask(&self) -> Option<&WindowMask> {
+        self.masks.nodes(|| self.window_node_mask(self.layer_ids()))
     }
 
-    fn exact_masks(&self) -> Option<&WindowMasks> {
-        self.masks().filter(|masks| masks.is_exact())
+    fn edge_mask(&self) -> Option<&WindowMask> {
+        self.masks.edges(|| self.window_edge_mask(self.layer_ids()))
     }
 }
 
-/// The nodes and edges of `candidates` in the window `bounds` over `layer_ids` of `graph`:
-/// each `sure`, plus the ids of its `maybe` that an unmasked copy of that window lets through.
+/// Which ids a mask holds.
+#[derive(Clone, Copy)]
+enum Ids {
+    Nodes,
+    Edges,
+}
+
+/// The nodes or edges of `candidates` in the window `bounds` over `layer_ids` of `graph`:
+/// `sure`, plus the ids of `maybe` that an unmasked copy of that window lets through.
 fn verified_window<G: GraphView>(
     graph: &G,
     bounds: &WindowBounds,
     layer_ids: &LayerIds,
-    (nodes, edges): (WindowBitmaps, WindowBitmaps),
-) -> (SegmentBitmaps, SegmentBitmaps) {
+    candidates: WindowBitmaps,
+    ids: Ids,
+) -> SegmentBitmaps {
     let scan = LayeredGraph::unmasked(
         WindowedGraph {
             graph,
@@ -1056,34 +1109,29 @@ fn verified_window<G: GraphView>(
         },
         layer_ids.clone(),
     );
-    let nodes = verified(nodes.sure, nodes.maybe, |vid| {
-        scan.filter_node(scan.core_node(VID(vid)).as_ref())
-    });
-    let edges = verified(edges.sure, edges.maybe, |eid| {
-        scan.filter_edge(scan.core_edge(Either::Left(EID(eid))).as_ref())
-    });
-    (nodes, edges)
+    match ids {
+        Ids::Nodes => verified(candidates, |vid| {
+            scan.filter_node(scan.core_node(VID(vid)).as_ref())
+        }),
+        Ids::Edges => verified(candidates, |eid| {
+            scan.filter_edge(scan.core_edge(Either::Left(EID(eid))).as_ref())
+        }),
+    }
 }
 
-/// `sure` plus the ids of `maybe` that pass `check`.
-fn verified(
-    mut sure: SegmentBitmaps,
-    mut maybe: SegmentBitmaps,
-    check: impl Fn(usize) -> bool + Sync,
-) -> SegmentBitmaps {
+/// `sure` plus the ids of `maybe` that pass `check`, segment by segment in parallel.
+fn verified(candidates: WindowBitmaps, check: impl Fn(usize) -> bool + Sync) -> SegmentBitmaps {
+    let WindowBitmaps { mut sure, maybe } = candidates;
     let stride = sure.stride;
-    let segments = sure.segments.len().max(maybe.segments.len());
-    sure.segments.resize(segments, RoaringBitmap::new());
-    maybe.segments.resize(segments, RoaringBitmap::new());
-    let unsure = sure.segments.iter_mut().zip(&maybe.segments).enumerate();
-    let unsure = unsure.filter(|(_, (_, maybe))| !maybe.is_empty()).collect();
-    // the caller holds the view's masks, which other rayon jobs wait on
-    map_on_threads(unsure, |(segment, (sure, maybe))| {
-        sure.extend(
-            maybe
-                .iter()
-                .filter(|pos| check(segment * stride + *pos as usize)),
-        );
-    });
+    // one answer per segment in both
+    debug_assert_eq!(sure.segments.len(), maybe.segments.len());
+    let segments = sure.segments.par_iter_mut().zip(&maybe.segments);
+    segments
+        .enumerate()
+        .filter(|(_, (_, maybe))| !maybe.is_empty())
+        .for_each(|(segment, (sure, maybe))| {
+            let start = segment * stride;
+            sure.extend(maybe.iter().filter(|pos| check(start + *pos as usize)));
+        });
     sure
 }

@@ -13,7 +13,7 @@ use crate::{
                 NodeList, Static,
             },
         },
-        graph::views::window_graph::{ViewMasks, WindowMasks},
+        graph::views::window_graph::{ViewMasks, WindowMask},
     },
 };
 use raphtory_api::{
@@ -65,8 +65,8 @@ impl<G: GraphView> InheritTimeSemantics for LayeredGraph<G> {}
 
 impl<G: GraphView> ListOps for LayeredGraph<G> {
     fn node_list(&self) -> NodeList {
-        match self.masks() {
-            Some(masks) => masks.node_list(),
+        match self.node_mask() {
+            Some(mask) => mask.node_list(),
             None => self.graph.node_list(),
         }
     }
@@ -76,21 +76,25 @@ impl<G: GraphView> ListOps for LayeredGraph<G> {
     }
 
     fn node_count(&self) -> Option<usize> {
-        match self.masks() {
-            Some(masks) => Some(masks.node_count()),
+        match self.node_mask() {
+            Some(mask) => Some(mask.count()),
             None => self.graph.node_count().filter(|_| self.layers.is_all()),
         }
     }
 
     fn edge_count(&self) -> Option<usize> {
-        match self.masks() {
-            Some(masks) => Some(masks.edge_count()),
+        match self.edge_mask() {
+            Some(mask) => Some(mask.count()),
             None => self.graph.edge_count().filter(|_| self.layers.is_all()),
         }
     }
 
-    fn window_masks(&self, layer_ids: &LayerIds) -> Option<WindowMasks> {
-        self.graph.window_masks(layer_ids)
+    fn window_node_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
+        self.graph.window_node_mask(layer_ids)
+    }
+
+    fn window_edge_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
+        self.graph.window_edge_mask(layer_ids)
     }
 }
 
@@ -116,13 +120,13 @@ impl<G: GraphView> InternalNodeFilterOps for LayeredGraph<G> {
 
     fn internal_node_list_trusted(&self) -> bool {
         // after applying a layer, previously filtered lists can no longer be trusted
-        self.masks.resolved().is_some()
+        self.masks.resolved_nodes().is_some()
             || (self.graph.internal_node_list_trusted()
                 && (self.layers.is_all() || self.graph.node_list().is_empty()))
     }
 
     fn node_filter_includes_window_filter(&self) -> bool {
-        self.masks.resolved().is_some()
+        self.masks.resolved_nodes().is_some()
     }
 
     fn edge_filter_includes_node_filter(&self) -> bool {
@@ -142,8 +146,8 @@ impl<G: GraphView> InternalNodeFilterOps for LayeredGraph<G> {
 
     fn internal_filter_node(&self, node: NodeStorageRef, layer_ids: &LayerIds) -> bool {
         self.masks
-            .resolved()
-            .is_none_or(|masks| masks.has_node(node.vid()))
+            .resolved_nodes()
+            .is_none_or(|mask| mask.has_node(node.vid()))
             && self.graph.internal_filter_node(node, layer_ids)
     }
 }
@@ -166,18 +170,27 @@ impl<G: GraphView> LayeredGraph<G> {
         }
     }
 
-    fn masks(&self) -> Option<&WindowMasks> {
-        self.masks.get_or_resolve(|| {
-            // masks exist only for an otherwise unfiltered window
-            if self.layers.is_all() || self.graph.filtered_inner() || !self.graph.window_filtered()
-            {
-                None
-            } else {
-                // a layer subset answers from masks alone only when they are exact
-                self.graph
-                    .window_masks(&self.layers)
-                    .filter(WindowMasks::is_exact)
-            }
+    /// Masks exist only for a layer subset of an otherwise unfiltered window.
+    fn masked(&self) -> bool {
+        !self.layers.is_all() && !self.graph.filtered_inner() && self.graph.window_filtered()
+    }
+
+    // a layer subset answers from masks alone only when they are exact
+    fn node_mask(&self) -> Option<&WindowMask> {
+        self.masks.nodes(|| {
+            let mask = self
+                .masked()
+                .then(|| self.graph.window_node_mask(&self.layers));
+            mask.flatten().filter(WindowMask::is_exact)
+        })
+    }
+
+    fn edge_mask(&self) -> Option<&WindowMask> {
+        self.masks.edges(|| {
+            let mask = self
+                .masked()
+                .then(|| self.graph.window_edge_mask(&self.layers));
+            mask.flatten().filter(WindowMask::is_exact)
         })
     }
 }
@@ -231,8 +244,8 @@ impl<G: GraphView> InternalEdgeFilterOps for LayeredGraph<G> {
 
     fn internal_filter_edge(&self, edge: EdgeEntryRef, layer_ids: &LayerIds) -> bool {
         self.masks
-            .resolved()
-            .is_none_or(|masks| masks.has_edge(edge.eid()))
+            .resolved_edges()
+            .is_none_or(|mask| mask.has_edge(edge.eid()))
             && self.graph.internal_filter_edge(edge, layer_ids)
     }
 
@@ -250,12 +263,12 @@ impl<G: GraphView> InternalEdgeFilterOps for LayeredGraph<G> {
 
     // the window's own masks cover more layers
     fn edge_filter_includes_window_filter(&self) -> bool {
-        self.masks.resolved().is_some()
+        self.masks.resolved_edges().is_some()
     }
 
     fn internal_filter_edge_id(&self, eid: EID, layer_ids: &LayerIds) -> Option<bool> {
-        match self.masks.resolved() {
-            Some(masks) if layer_ids == &self.layers => Some(masks.has_edge(eid)),
+        match self.masks.resolved_edges() {
+            Some(mask) if layer_ids == &self.layers => Some(mask.has_edge(eid)),
             _ => self.graph.internal_filter_edge_id(eid, layer_ids),
         }
     }
