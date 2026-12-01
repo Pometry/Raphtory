@@ -30,7 +30,6 @@ import networkx as nx  # type: ignore
 import pyvis  # type: ignore
 
 __all__ = [
-    "NestedUtcDateTimeIterable",
     "NestedGIDIterable",
     "GIDIterable",
     "StringIterable",
@@ -40,17 +39,12 @@ __all__ = [
     "NestedOptionArcStringIterable",
     "NestedStringIterable",
     "NestedOptionI64Iterable",
-    "NestedI64VecIterable",
     "NestedUsizeIterable",
     "BoolIterable",
     "ArcStringIterable",
-    "NestedVecUtcDateTimeIterable",
-    "OptionVecUtcDateTimeIterable",
     "GIDGIDIterable",
     "NestedGIDGIDIterable",
     "NestedBoolIterable",
-    "U64Iterable",
-    "OptionUtcDateTimeIterable",
     "ArcStringVecIterable",
     "NestedArcStringVecIterable",
     "NestedEventTimeIterable",
@@ -95,44 +89,6 @@ __all__ = [
     "OptionOptionUsizeIterable",
     "OptionOptionEventTimeIterable",
 ]
-
-class NestedUtcDateTimeIterable(object):
-    """A lazy nested iterable of optional UTC datetimes, one inner iterable per outer element."""
-
-    def __eq__(self, value):
-        """Return self==value."""
-
-    def __ge__(self, value):
-        """Return self>=value."""
-
-    def __gt__(self, value):
-        """Return self>value."""
-
-    def __iter__(self):
-        """Implement iter(self)."""
-
-    def __le__(self, value):
-        """Return self<=value."""
-
-    def __len__(self):
-        """Return len(self)."""
-
-    def __lt__(self, value):
-        """Return self<value."""
-
-    def __ne__(self, value):
-        """Return self!=value."""
-
-    def __repr__(self):
-        """Return repr(self)."""
-
-    def collect(self) -> list[list[Optional[datetime]]]:
-        """
-        Materialise the nested iterable as a list of lists.
-
-        Returns:
-            list[list[Optional[datetime]]]: One inner list per outer element.
-        """
 
 class NestedGIDIterable(object):
     """A lazy nested iterable of node ids, one inner iterable per outer element."""
@@ -572,44 +528,6 @@ class NestedOptionI64Iterable(object):
             OptionOptionI64Iterable: The minimum of each row.
         """
 
-class NestedI64VecIterable(object):
-    """A lazy nested iterable of lists of integers, one inner iterable per outer element."""
-
-    def __eq__(self, value):
-        """Return self==value."""
-
-    def __ge__(self, value):
-        """Return self>=value."""
-
-    def __gt__(self, value):
-        """Return self>value."""
-
-    def __iter__(self):
-        """Implement iter(self)."""
-
-    def __le__(self, value):
-        """Return self<=value."""
-
-    def __len__(self):
-        """Return len(self)."""
-
-    def __lt__(self, value):
-        """Return self<value."""
-
-    def __ne__(self, value):
-        """Return self!=value."""
-
-    def __repr__(self):
-        """Return repr(self)."""
-
-    def collect(self) -> list[list[list[int]]]:
-        """
-        Materialise the nested iterable as a list of lists.
-
-        Returns:
-            list[list[list[int]]]: One inner list per outer element.
-        """
-
 class NestedUsizeIterable(object):
     """A lazy nested iterable of non-negative integers, one inner iterable per outer element."""
 
@@ -736,82 +654,6 @@ class ArcStringIterable(object):
 
         Returns:
             list[str]: The values.
-        """
-
-class NestedVecUtcDateTimeIterable(object):
-    """A lazy nested iterable of optional lists of UTC datetimes, one inner iterable per outer element."""
-
-    def __eq__(self, value):
-        """Return self==value."""
-
-    def __ge__(self, value):
-        """Return self>=value."""
-
-    def __gt__(self, value):
-        """Return self>value."""
-
-    def __iter__(self):
-        """Implement iter(self)."""
-
-    def __le__(self, value):
-        """Return self<=value."""
-
-    def __len__(self):
-        """Return len(self)."""
-
-    def __lt__(self, value):
-        """Return self<value."""
-
-    def __ne__(self, value):
-        """Return self!=value."""
-
-    def __repr__(self):
-        """Return repr(self)."""
-
-    def collect(self) -> list[list[Optional[list[datetime]]]]:
-        """
-        Materialise the nested iterable as a list of lists.
-
-        Returns:
-            list[list[Optional[list[datetime]]]]: One inner list per outer element.
-        """
-
-class OptionVecUtcDateTimeIterable(object):
-    """A lazy iterable of optional lists of UTC datetimes."""
-
-    def __eq__(self, value):
-        """Return self==value."""
-
-    def __ge__(self, value):
-        """Return self>=value."""
-
-    def __gt__(self, value):
-        """Return self>value."""
-
-    def __iter__(self):
-        """Implement iter(self)."""
-
-    def __le__(self, value):
-        """Return self<=value."""
-
-    def __len__(self):
-        """Return len(self)."""
-
-    def __lt__(self, value):
-        """Return self<value."""
-
-    def __ne__(self, value):
-        """Return self!=value."""
-
-    def __repr__(self):
-        """Return repr(self)."""
-
-    def collect(self) -> list[Optional[list[datetime]]]:
-        """
-        Materialise the iterable as a Python list.
-
-        Returns:
-            list[Optional[list[datetime]]]: The values.
         """
 
 class GIDGIDIterable(object):
@@ -958,114 +800,6 @@ class NestedBoolIterable(object):
 
         Returns:
             list[list[bool]]: One inner list per outer element.
-        """
-
-class U64Iterable(object):
-    """A lazy iterable of unsigned integers."""
-
-    def __eq__(self, value):
-        """Return self==value."""
-
-    def __ge__(self, value):
-        """Return self>=value."""
-
-    def __gt__(self, value):
-        """Return self>value."""
-
-    def __iter__(self):
-        """Implement iter(self)."""
-
-    def __le__(self, value):
-        """Return self<=value."""
-
-    def __len__(self):
-        """Return len(self)."""
-
-    def __lt__(self, value):
-        """Return self<value."""
-
-    def __ne__(self, value):
-        """Return self!=value."""
-
-    def __repr__(self):
-        """Return repr(self)."""
-
-    def collect(self) -> list[int]:
-        """
-        Materialise the iterable as a Python list.
-
-        Returns:
-            list[int]: The values.
-        """
-
-    def max(self) -> Optional[int]:
-        """
-        Maximum value in the iterable, or `None` if empty.
-
-        Returns:
-            Optional[int]: The maximum value.
-        """
-
-    def mean(self) -> float:
-        """
-        Mean of all values in the iterable.
-
-        Returns:
-            float: The mean, or 0.0 if the iterable is empty.
-        """
-
-    def min(self) -> Optional[int]:
-        """
-        Minimum value in the iterable, or `None` if empty.
-
-        Returns:
-            Optional[int]: The minimum value.
-        """
-
-    def sum(self) -> int:
-        """
-        Sum of all values in the iterable.
-
-        Returns:
-            int: The sum, or 0 if the iterable is empty.
-        """
-
-class OptionUtcDateTimeIterable(object):
-    """A lazy iterable of optional UTC datetimes."""
-
-    def __eq__(self, value):
-        """Return self==value."""
-
-    def __ge__(self, value):
-        """Return self>=value."""
-
-    def __gt__(self, value):
-        """Return self>value."""
-
-    def __iter__(self):
-        """Implement iter(self)."""
-
-    def __le__(self, value):
-        """Return self<=value."""
-
-    def __len__(self):
-        """Return len(self)."""
-
-    def __lt__(self, value):
-        """Return self<value."""
-
-    def __ne__(self, value):
-        """Return self!=value."""
-
-    def __repr__(self):
-        """Return repr(self)."""
-
-    def collect(self) -> list[Optional[datetime]]:
-        """
-        Materialise the iterable as a Python list.
-
-        Returns:
-            list[Optional[datetime]]: The values.
         """
 
 class ArcStringVecIterable(object):

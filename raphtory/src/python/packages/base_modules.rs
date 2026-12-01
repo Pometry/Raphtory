@@ -2,7 +2,7 @@
 use crate::{
     add_classes, add_functions,
     python::{
-        algorithm::{epidemics::PyInfected, max_weight_matching::PyMatching},
+        algorithm::max_weight_matching::PyMatching,
         graph::{
             edge::{PyEdge, PyMutableEdge},
             edges::{PyEdges, PyNestedEdges},
@@ -36,15 +36,13 @@ use crate::{
                 ArcStringIterable, ArcStringVecIterable, BoolIterable, EventTimeIterable,
                 Float64Iterable, GIDGIDIterable, GIDIterable, I64Iterable, NestedArcStringIterable,
                 NestedArcStringVecIterable, NestedBoolIterable, NestedEventTimeIterable,
-                NestedGIDGIDIterable, NestedGIDIterable, NestedI64Iterable, NestedI64VecIterable,
+                NestedGIDGIDIterable, NestedGIDIterable, NestedI64Iterable,
                 NestedOptionArcStringIterable, NestedOptionEventTimeIterable,
                 NestedOptionI64Iterable, NestedOptionUsizeIterable, NestedStringIterable,
-                NestedUsizeIterable, NestedUtcDateTimeIterable, NestedVecUtcDateTimeIterable,
-                OptionArcStringIterable, OptionEventTimeIterable, OptionGIDGIDIterable,
-                OptionGIDIterable, OptionI64Iterable, OptionOptionEventTimeIterable,
-                OptionOptionI64Iterable, OptionOptionUsizeIterable, OptionUsizeIterable,
-                OptionUtcDateTimeIterable, OptionVecUtcDateTimeIterable, PropIterable,
-                StringIterable, U64Iterable, UsizeIterable,
+                NestedUsizeIterable, OptionArcStringIterable, OptionEventTimeIterable,
+                OptionGIDGIDIterable, OptionGIDIterable, OptionI64Iterable,
+                OptionOptionEventTimeIterable, OptionOptionI64Iterable, OptionOptionUsizeIterable,
+                OptionUsizeIterable, PropIterable, StringIterable, UsizeIterable,
             },
         },
         utils::PyWindowSet,
@@ -114,7 +112,6 @@ pub fn base_iterables_module(py: Python<'_>) -> Result<Bound<'_, PyModule>, PyEr
     let iterables_module = PyModule::new(py, "iterables")?;
     add_classes!(
         iterables_module,
-        NestedUtcDateTimeIterable,
         NestedGIDIterable,
         GIDIterable,
         StringIterable,
@@ -124,17 +121,12 @@ pub fn base_iterables_module(py: Python<'_>) -> Result<Bound<'_, PyModule>, PyEr
         NestedOptionArcStringIterable,
         NestedStringIterable,
         NestedOptionI64Iterable,
-        NestedI64VecIterable,
         NestedUsizeIterable,
         BoolIterable,
         ArcStringIterable,
-        NestedVecUtcDateTimeIterable,
-        OptionVecUtcDateTimeIterable,
         GIDGIDIterable,
         NestedGIDGIDIterable,
         NestedBoolIterable,
-        U64Iterable,
-        OptionUtcDateTimeIterable,
         ArcStringVecIterable,
         NestedArcStringVecIterable,
         NestedEventTimeIterable,
@@ -230,7 +222,7 @@ pub fn base_algorithm_module(py: Python<'_>) -> Result<Bound<'_, PyModule>, PyEr
         max_weight_matching
     );
 
-    add_classes!(&algorithm_module, PyMatching, PyInfected);
+    add_classes!(&algorithm_module, PyMatching);
     Ok(algorithm_module)
 }
 

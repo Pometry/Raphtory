@@ -77,7 +77,6 @@ __all__ = [
     "cohesive_fruchterman_reingold",
     "max_weight_matching",
     "Matching",
-    "Infected",
 ]
 
 def dijkstra_single_source_shortest_paths(
@@ -949,37 +948,4 @@ class Matching(object):
         Returns:
             Optional[Node]: The matched source node if it exists
 
-        """
-
-class Infected(object):
-    """The infection, activation and recovery times of a node in an SEIR simulation"""
-
-    def __repr__(self):
-        """Return repr(self)."""
-
-    @property
-    def active(self) -> int:
-        """
-        The timestamp at which the infected node started spreading the infection
-
-        Returns:
-            int: The timestamp.
-        """
-
-    @property
-    def infected(self) -> int:
-        """
-        The timestamp at which the node was infected
-
-        Returns:
-            int: The timestamp.
-        """
-
-    @property
-    def recovered(self) -> int:
-        """
-        The timestamp at which the infected node stopped spreading the infection
-
-        Returns:
-            int: The timestamp.
         """

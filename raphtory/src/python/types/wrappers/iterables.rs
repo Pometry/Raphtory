@@ -1,5 +1,4 @@
 use crate::{db::api::view::BoxedIter, prelude::Prop, python::types::repr::Repr};
-use chrono::{DateTime, Utc};
 use num::cast::AsPrimitive;
 use pyo3::prelude::*;
 use raphtory_api::core::{
@@ -52,17 +51,6 @@ py_nested_ordered_iterable!(
 );
 py_iterable_comp!(NestedGIDIterable, GIDIterableCmp, NestedGIDIterableCmp);
 
-py_numeric_iterable!(
-    /// A lazy iterable of unsigned integers.
-    U64Iterable, u64 => "int"
-);
-py_iterable_comp!(U64Iterable, u64, U64IterableCmp);
-py_nested_numeric_iterable!(
-    /// A lazy nested iterable of unsigned integers, one inner iterable per outer element.
-    NestedU64Iterable, u64, U64Iterable, OptionU64Iterable => "int"
-);
-py_iterable_comp!(NestedU64Iterable, U64IterableCmp, NestedU64IterableCmp);
-
 py_iterable!(
     /// A lazy iterable of optional (source id, destination id) pairs.
     OptionGIDGIDIterable, Option<(GID, GID)> => "Optional[Tuple[GID, GID]]"
@@ -86,13 +74,6 @@ py_iterable_comp!(
     GIDGIDIterableCmp,
     NestedGIDGIDIterableCmp
 );
-
-py_iterable!(
-    /// A lazy iterable of optional unsigned integers.
-    OptionU64Iterable, Option<u64>, Option<u64> => "Optional[int]"
-);
-_py_ord_max_min_methods!(OptionU64Iterable, Option<u64>, "int");
-py_iterable_comp!(OptionU64Iterable, Option<u64>, OptionU64IterableCmp);
 
 py_iterable!(
     /// A lazy iterable of property values.
@@ -300,57 +281,4 @@ py_iterable_comp!(
     NestedArcStringVecIterable,
     ArcStringVecIterableCmp,
     NestedArcStringVecIterableCmp
-);
-
-py_iterable!(
-    /// A lazy iterable of lists of integers.
-    I64VecIterable, Vec<i64> => "list[int]"
-);
-py_iterable_comp!(I64VecIterable, Vec<i64>, I64VecIterableCmp);
-py_nested_iterable!(
-    /// A lazy nested iterable of lists of integers, one inner iterable per outer element.
-    NestedI64VecIterable, Vec<i64> => "list[int]"
-);
-py_iterable_comp!(
-    NestedI64VecIterable,
-    I64VecIterableCmp,
-    NestedI64VecIterableCmp
-);
-
-py_iterable!(
-    /// A lazy iterable of optional UTC datetimes.
-    OptionUtcDateTimeIterable, Option<DateTime<Utc>> => "Optional[datetime]"
-);
-py_iterable_comp!(
-    OptionUtcDateTimeIterable,
-    Option<DateTime<Utc>>,
-    OptionUtcDateTimeIterableCmp
-);
-py_nested_iterable!(
-    /// A lazy nested iterable of optional UTC datetimes, one inner iterable per outer element.
-    NestedUtcDateTimeIterable, Option<DateTime<Utc>> => "Optional[datetime]"
-);
-py_iterable_comp!(
-    NestedUtcDateTimeIterable,
-    OptionUtcDateTimeIterableCmp,
-    NestedUtcDateTimeIterableCmp
-);
-
-py_iterable!(
-    /// A lazy iterable of optional lists of UTC datetimes.
-    OptionVecUtcDateTimeIterable, Option<Vec<DateTime<Utc>>> => "Optional[list[datetime]]"
-);
-py_iterable_comp!(
-    OptionVecUtcDateTimeIterable,
-    Option<Vec<DateTime<Utc>>>,
-    OptionVecUtcDateTimeIterableCmp
-);
-py_nested_iterable!(
-    /// A lazy nested iterable of optional lists of UTC datetimes, one inner iterable per outer element.
-    NestedVecUtcDateTimeIterable, Option<Vec<DateTime<Utc>>> => "Optional[list[datetime]]"
-);
-py_iterable_comp!(
-    NestedVecUtcDateTimeIterable,
-    OptionVecUtcDateTimeIterableCmp,
-    NestedVecUtcDateTimeIterableCmp
 );
