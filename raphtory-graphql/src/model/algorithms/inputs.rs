@@ -14,8 +14,11 @@ use raphtory_api::core::{entities::VID, Direction};
 #[derive(Enum, Copy, Clone)]
 #[graphql(name = "Direction")]
 pub enum GqlDirection {
+    /// Follow outgoing edges.
     Out,
+    /// Follow incoming edges.
     In,
+    /// Follow edges in either direction.
     Both,
 }
 

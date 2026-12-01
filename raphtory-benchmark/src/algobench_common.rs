@@ -115,42 +115,6 @@ pub fn large_random_attachment_layered() -> impl StaticGraphViewOps {
     graph.default_layer()
 }
 
-pub fn build_large_weighted_random_attachment_graph() -> Graph {
-    let graph = build_large_random_attachment_graph();
-    let ids = graph.nodes().id().iter_values().collect::<Vec<_>>();
-    if let (Some(src), Some(dst)) = (ids.first(), ids.get(1)) {
-        graph
-            .add_edge(0, src.clone(), dst.clone(), [("weight", 1.0f64)], None)
-            .expect("unable to add weighted edge");
-    }
-    graph
-}
-
-pub fn large_weighted_random_attachment_graph() -> Graph {
-    static GRAPH: OnceLock<Graph> = OnceLock::new();
-    GRAPH
-        .get_or_init(build_large_weighted_random_attachment_graph)
-        .clone()
-}
-
-pub fn build_large_typed_random_attachment_graph() -> Graph {
-    let graph = build_large_random_attachment_graph();
-    let ids = graph.nodes().id().iter_values().collect::<Vec<_>>();
-    for id in ids {
-        graph
-            .add_node(0, id, NO_PROPS, Some("Right"), None)
-            .expect("unable to set node type");
-    }
-    graph
-}
-
-pub fn large_typed_random_attachment_graph() -> Graph {
-    static GRAPH: OnceLock<Graph> = OnceLock::new();
-    GRAPH
-        .get_or_init(build_large_typed_random_attachment_graph)
-        .clone()
-}
-
 pub fn build_medium_random_attachment_graph() -> Graph {
     let graph = Graph::new();
     let seed: [u8; 32] = [1; 32];

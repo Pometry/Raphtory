@@ -52,7 +52,7 @@ pub(crate) fn node_subscript(filter: PyFilterExpr) -> Result<FilterExpr, GraphEr
     Ok(tree)
 }
 
-/// A temporal update
+/// A temporal update, for the `updates` list of `RemoteNodeAddition` and `RemoteEdgeAddition`.
 ///
 /// Arguments:
 ///     time (TimeInput): the timestamp for the update
@@ -76,7 +76,7 @@ impl PyUpdate {
     }
 }
 
-/// Node addition update
+/// Node addition update, the input of `RemoteGraph.add_nodes()`.
 ///
 /// Arguments:
 ///     name (GID): the id of the node
@@ -115,7 +115,7 @@ impl PyNodeAddition {
     }
 }
 
-/// An edge update
+/// An edge addition update, the input of `RemoteGraph.add_edges()`.
 ///
 /// Arguments:
 ///     src (GID): the id of the source node

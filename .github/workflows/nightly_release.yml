@@ -58,7 +58,7 @@ jobs:
         run: |
           cd graphql-bench
           docker run -d --rm nightly-${{ needs.get_date.outputs.date }}-python
-          make stress-test-long
+          make stress-test-long SCHEMA_CMD="docker run --rm --entrypoint raphtory nightly-${{ needs.get_date.outputs.date }}-python schema"
   multiple-stress-tests:
     needs: release-python-docker
     runs-on: ubuntu-latest
@@ -67,4 +67,4 @@ jobs:
         run: |
           cd graphql-bench
           docker run -d --rm nightly-${{ needs.get_date.outputs.date }}-python
-          make stress-test-multiple
+          make stress-test-multiple SCHEMA_CMD="docker run --rm --entrypoint raphtory nightly-${{ needs.get_date.outputs.date }}-python schema"

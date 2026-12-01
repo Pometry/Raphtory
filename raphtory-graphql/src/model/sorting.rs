@@ -2,6 +2,8 @@ use crate::GQLError;
 use dynamic_graphql::{Enum, InputObject};
 use raphtory::db::api::view::sort;
 
+/// One sort key for an edge collection. Set exactly one of `src`, `dst`,
+/// `neighbour`, `time` or `property`.
 #[derive(InputObject, Clone, Debug, Eq, PartialEq)]
 pub struct EdgeSortBy {
     /// Reverse order. Applies to the `time` / `property` keys; the node keys
@@ -16,34 +18,40 @@ pub struct EdgeSortBy {
     /// edges were traversed from (the destination for a graph-level edge
     /// collection).
     pub neighbour: Option<NodeSortBy>,
-    /// Time
+    /// Sort by the edge's earliest or latest event time.
     pub time: Option<SortByTime>,
-    /// Property
+    /// Sort by the latest value of this property. Edges without it sort first,
+    /// or last when `reverse` is true.
     pub property: Option<String>,
 }
 
+/// One sort key for a node collection. Set exactly one of `id`, `name`,
+/// `type`, `time` or `property`.
 #[derive(InputObject, Clone, Debug, Eq, PartialEq)]
 pub struct NodeSortBy {
-    /// Reverse order
+    /// Reverse order.
     pub reverse: Option<bool>,
-    /// Unique Id
+    /// Sort by node id.
     pub id: Option<bool>,
-    /// Node name
+    /// Sort by node name.
     pub name: Option<bool>,
-    /// Node type. Untyped nodes sort first (before any named type).
+    /// Sort by node type. Untyped nodes sort first, or last when `reverse` is
+    /// true.
     #[graphql(name = "type")]
     pub type_: Option<bool>,
-    /// Time
+    /// Sort by the node's earliest or latest event time.
     pub time: Option<SortByTime>,
-    /// Property
+    /// Sort by the latest value of this property. Nodes without it sort first,
+    /// or last when `reverse` is true.
     pub property: Option<String>,
 }
 
+/// Which event time a `time` sort key uses.
 #[derive(Enum, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SortByTime {
-    /// Latest time
+    /// Sort by the time of the latest event.
     Latest,
-    /// Earliest time
+    /// Sort by the time of the earliest event.
     Earliest,
 }
 

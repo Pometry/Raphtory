@@ -68,7 +68,7 @@ use raphtory_api::{
 };
 use std::{collections::HashSet, sync::Arc};
 
-/// A node (or node) in the graph.
+/// A node (or vertex) in the graph.
 #[pyclass(name = "Node", subclass, module = "raphtory", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct PyNode {
@@ -99,9 +99,7 @@ impl AsNodeRef for PyNode {
     }
 }
 
-/// Defines the `Node`, which represents a node in the graph.
-/// A node is a node in the graph, and can have properties and edges.
-/// It can also be used to navigate the graph.
+/// A node (or vertex) in the graph.
 #[pymethods]
 impl PyNode {
     /// checks if a node is equal to another by their id (ids are unique)
@@ -183,7 +181,7 @@ impl PyNode {
     /// The properties of the node
     ///
     /// Returns:
-    ///     Properties: A list of properties.
+    ///     Properties: The node's properties, addressed by name.
     #[getter]
     pub fn properties(&self) -> Properties<NodeView<'static, DynamicGraph>> {
         self.node.properties()
@@ -192,7 +190,7 @@ impl PyNode {
     /// The metadata of the node
     ///
     /// Returns:
-    ///     Metadata:
+    ///     Metadata: The metadata.
     #[getter]
     pub fn metadata(&self) -> Metadata<'static, NodeView<'static, DynamicGraph>> {
         self.node.metadata()
@@ -207,7 +205,8 @@ impl PyNode {
         self.node.node_type()
     }
 
-    /// Get the degree of this node (i.e., the number of edges that are incident to it).
+    /// Get the degree of this node: the number of distinct nodes it has an edge to or from,
+    /// itself included if it has a self-loop.
     ///
     /// Returns:
     ///     int: The degree of this node.
@@ -215,7 +214,8 @@ impl PyNode {
         self.node.degree()
     }
 
-    /// Get the in-degree of this node (i.e., the number of edges that are incident to it from other nodes).
+    /// Get the in-degree of this node: the number of distinct nodes with an edge to it,
+    /// itself included if it has a self-loop.
     ///
     /// Returns:
     ///    int: The in-degree of this node.
@@ -223,7 +223,8 @@ impl PyNode {
         self.node.in_degree()
     }
 
-    /// Get the out-degree of this node (i.e., the number of edges that are incident to it from this node).
+    /// Get the out-degree of this node: the number of distinct nodes it has an edge to,
+    /// itself included if it has a self-loop.
     ///
     /// Returns:
     ///   int: The out-degree of this node.
@@ -248,10 +249,10 @@ impl PyNode {
         self.node.edge_history_count()
     }
 
-    /// Check if the node is active (it's history is not empty).
+    /// Check if the node is active (its history is not empty).
     ///
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if it has at least one update in the view.
     pub fn is_active(&self) -> bool {
         self.node.is_active()
     }
@@ -294,6 +295,7 @@ impl<'graph, G: GraphViewOps<'graph>> Repr for NodeView<'graph, G> {
     }
 }
 
+/// A node of a `Graph` or `PersistentGraph` that can be updated, as returned by `add_node()` and `node()`.
 #[pyclass(name = "MutableNode", extends = PyNode, module="raphtory", frozen)]
 pub struct PyMutableNode {
     node: NodeView<'static, MaterializedGraph>,
@@ -342,14 +344,16 @@ impl<G: Into<MaterializedGraph>> From<NodeView<'static, G>> for PyMutableNode {
 
 #[pymethods]
 impl PyMutableNode {
-    /// Set the type on the node. This only works if the type has not been previously set, otherwise will
-    /// throw an error
+    /// Set the type of the node. Setting the type it already has is accepted.
     ///
     /// Arguments:
     ///     new_type (str): The new type to be set
     ///
     /// Returns:
     ///     None:
+    ///
+    /// Raises:
+    ///     GraphError: If the node already has a different type.
     pub fn set_node_type(&self, new_type: &str) -> Result<(), GraphError> {
         self.node.set_node_type(new_type)
     }
@@ -358,7 +362,7 @@ impl PyMutableNode {
     /// This function allows for the addition of property updates to a node within the graph. The updates are time-stamped, meaning they are applied at the specified time.
     ///
     /// Arguments:
-    ///    t (TimeInput): The timestamp at which the updates should be applied.
+    ///    t (UpdateTimeInput): The timestamp at which the updates should be applied.
     ///    properties (PropInput, optional): A dictionary of properties to update. Each key is a
     ///                                      string representing the property name, and each value
     ///                                      is of type Prop representing the property value.
@@ -391,11 +395,9 @@ impl PyMutableNode {
     }
 
     /// Add metadata to a node in the graph.
-    /// This function is used to add properties to a node that do not
-    /// change over time. These properties are fundamental attributes of the node.
     ///
     /// Arguments:
-    ///     metadata (PropInput): A dictionary of properties to be added to the node. Each key is a string representing the property name, and each value is of type Prop representing the property value.
+    ///     metadata (PropInput): The metadata to add.
     ///
     /// Returns:
     ///     None:
@@ -404,11 +406,9 @@ impl PyMutableNode {
     }
 
     /// Update metadata of a node in the graph overwriting existing values.
-    /// This function is used to add properties to a node that do not
-    /// change over time. These properties are fundamental attributes of the node.
     ///
     /// Arguments:
-    ///     metadata (PropInput): A dictionary of properties to be added to the node. Each key is a string representing the property name, and each value is of type Prop representing the property value.
+    ///     metadata (PropInput): The metadata to set.
     ///
     /// Returns:
     ///     None:
@@ -703,13 +703,13 @@ impl PyNodes {
     /// The metadata of the nodes.
     ///
     /// Returns:
-    ///     MetadataView: A view of the node metadata.
+    ///     MetadataView: A view of the metadata of the nodes.
     #[getter]
     fn metadata(&self) -> MetadataView {
         MetadataView::new(CollectionOf::Nodes(self.nodes.clone()))
     }
 
-    /// Returns the number of edges of the nodes.
+    /// Returns the degree of each node: the number of distinct nodes it has an edge to or from.
     ///
     /// Returns:
     ///     DegreeView: a view of the undirected node degrees.
@@ -720,7 +720,7 @@ impl PyNodes {
         self.nodes.degree()
     }
 
-    /// Returns the number of in edges of the nodes.
+    /// Returns the in-degree of each node: the number of distinct nodes with an edge to it.
     ///
     /// Returns:
     ///     DegreeView: a view of the in-degrees of the nodes
@@ -731,7 +731,7 @@ impl PyNodes {
         self.nodes.in_degree()
     }
 
-    /// Returns the number of out edges of the nodes.
+    /// Returns the out-degree of each node: the number of distinct nodes it has an edge to.
     ///
     /// Returns:
     ///     DegreeView: a view of the out-degrees of the nodes.
@@ -746,11 +746,11 @@ impl PyNodes {
     /// their metadata, with one row per node.
     ///
     /// The updates DataFrame has the following columns:
-    /// - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
-    /// - "rap_node_type": the type of the node.
-    /// - "rap_time": the time of the update, in milliseconds since the epoch.
-    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
-    /// - "rap_layer": the node layer of the update, empty for the default layer.
+    /// - "rap_node_gid": The id of the node, an integer or a string depending on the graph.
+    /// - "rap_node_type": The node type, or an empty string if it has none.
+    /// - "rap_time": The time of the update, in milliseconds since the epoch.
+    /// - "rap_secondary_index": The event id of the update, which orders updates made at the same time.
+    /// - "rap_layer": The node layer of the update, empty for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property. By default, only the updates that hold the latest value of a property are included.
@@ -838,6 +838,9 @@ impl<'graph, G: GraphViewOps<'graph>, GH: GraphViewOps<'graph>, F: NodeFilterOp 
     }
 }
 
+/// The nodes reached by a traversal from each node of a `Nodes`, such as `nodes.neighbours`.
+///
+/// Iterating yields a `(Node, PathFromNode)` pair per starting node.
 #[pyclass(name = "PathFromGraph", module = "raphtory")]
 pub struct PyPathFromGraph {
     path: PathFromGraph<'static, DynamicGraph>,
@@ -864,7 +867,7 @@ impl PyPathFromGraph {
     /// The node ids
     ///
     /// Returns:
-    ///     NestedGIDIterable:
+    ///     NestedGIDIterable: The id of each node.
     #[getter]
     fn id(&self) -> NestedGIDIterable {
         let path = self.path.clone();
@@ -874,7 +877,7 @@ impl PyPathFromGraph {
     /// The node names.
     ///
     /// Returns:
-    ///     NestedStringIterable:
+    ///     NestedStringIterable: The name of each node.
     #[getter]
     fn name(&self) -> NestedStringIterable {
         let path = self.path.clone();
@@ -884,7 +887,7 @@ impl PyPathFromGraph {
     /// The node types.
     ///
     /// Returns:
-    ///     NestedOptionArcStringIterable:
+    ///     NestedOptionArcStringIterable: The type of each node, `None` where it has none.
     #[getter]
     fn node_type(&self) -> NestedOptionArcStringIterable {
         let path = self.path.clone();
@@ -894,7 +897,7 @@ impl PyPathFromGraph {
     /// The node earliest times.
     ///
     /// Returns:
-    ///     NestedOptionEventTimeIterable:
+    ///     NestedOptionEventTimeIterable: The earliest time of each node.
     #[getter]
     fn earliest_time(&self) -> NestedOptionEventTimeIterable {
         let path = self.path.clone();
@@ -904,7 +907,7 @@ impl PyPathFromGraph {
     /// The node latest times.
     ///
     /// Returns:
-    ///     NestedOptionEventTimeIterable:
+    ///     NestedOptionEventTimeIterable: The latest time of each node.
     #[getter]
     fn latest_time(&self) -> NestedOptionEventTimeIterable {
         let path = self.path.clone();
@@ -937,7 +940,7 @@ impl PyPathFromGraph {
     /// Returns the number of edge updates for each node.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The number of edge updates of each node.
     fn edge_history_count(&self) -> NestedUsizeIterable {
         let path = self.path.clone();
         (move || path.edge_history_count().map(|(_, v)| v)).into()
@@ -946,7 +949,7 @@ impl PyPathFromGraph {
     /// Returns the node properties.
     ///
     /// Returns:
-    ///     PyNestedPropsIterable:
+    ///     PyNestedPropsIterable: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PyNestedPropsIterable {
         let path = self.path.clone();
@@ -956,7 +959,7 @@ impl PyPathFromGraph {
     /// Returns the node metadata.
     ///
     /// Returns:
-    ///     MetadataListList:
+    ///     MetadataListList: The metadata, with one value per entity for each key.
     #[getter]
     fn metadata(&self) -> MetadataListList {
         let path = self.path.clone();
@@ -966,7 +969,7 @@ impl PyPathFromGraph {
     /// Returns the node degrees.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The degree of each node.
     fn degree(&self) -> NestedUsizeIterable {
         let path = self.path.clone();
         (move || path.degree().map(|(_, v)| v)).into()
@@ -975,7 +978,7 @@ impl PyPathFromGraph {
     /// Returns the node in-degrees.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The in-degree of each node.
     fn in_degree(&self) -> NestedUsizeIterable {
         let path = self.path.clone();
         (move || path.in_degree().map(|(_, v)| v)).into()
@@ -984,7 +987,7 @@ impl PyPathFromGraph {
     /// Returns the node out-degrees.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The out-degree of each node.
     fn out_degree(&self) -> NestedUsizeIterable {
         let path = self.path.clone();
         (move || path.out_degree().map(|(_, v)| v)).into()
@@ -1033,6 +1036,7 @@ impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py> for PathFromGra
     }
 }
 
+/// The nodes reached from one node by a traversal such as `node.neighbours`.
 #[pyclass(name = "PathFromNode", module = "raphtory")]
 pub struct PyPathFromNode {
     path: PathFromNode<'static, DynamicGraph>,
@@ -1076,7 +1080,7 @@ impl PyPathFromNode {
     /// The node IDs.
     ///
     /// Returns:
-    ///     GIDIterable:
+    ///     GIDIterable: The id of each node.
     #[getter]
     fn id(&self) -> GIDIterable {
         let path = self.path.clone();
@@ -1086,7 +1090,7 @@ impl PyPathFromNode {
     /// The node names.
     ///
     /// Returns:
-    ///     StringIterable:
+    ///     StringIterable: The name of each node.
     #[getter]
     fn name(&self) -> StringIterable {
         let path = self.path.clone();
@@ -1096,7 +1100,7 @@ impl PyPathFromNode {
     /// The node types.
     ///
     /// Returns:
-    ///     OptionArcStringIterable:
+    ///     OptionArcStringIterable: The type of each node, `None` where it has none.
     #[getter]
     fn node_type(&self) -> OptionArcStringIterable {
         let path = self.path.clone();
@@ -1106,7 +1110,7 @@ impl PyPathFromNode {
     /// Get the number of edge updates for each node.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The number of edge updates of each node.
     fn edge_history_count(&self) -> UsizeIterable {
         let path = self.path.clone();
         (move || path.edge_history_count()).into()
@@ -1144,7 +1148,7 @@ impl PyPathFromNode {
     /// The node properties.
     ///
     /// Returns:
-    ///     PropertiesView:
+    ///     PropertiesView: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PropertiesView {
         PropertiesView::new(CollectionOf::Path(self.path.clone()))
@@ -1153,7 +1157,7 @@ impl PyPathFromNode {
     /// The node metadata.
     ///
     /// Returns:
-    ///     MetadataView:
+    ///     MetadataView: The metadata, with one value per entity for each key.
     #[getter]
     fn metadata(&self) -> MetadataView {
         MetadataView::new(CollectionOf::Path(self.path.clone()))
@@ -1162,7 +1166,7 @@ impl PyPathFromNode {
     /// The node in-degrees.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The in-degree of each node.
     fn in_degree(&self) -> UsizeIterable {
         let path = self.path.clone();
         (move || path.in_degree()).into()
@@ -1171,7 +1175,7 @@ impl PyPathFromNode {
     /// The node out-degrees.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The out-degree of each node.
     fn out_degree(&self) -> UsizeIterable {
         let path = self.path.clone();
         (move || path.out_degree()).into()
@@ -1180,7 +1184,7 @@ impl PyPathFromNode {
     /// The node degrees.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The degree of each node.
     fn degree(&self) -> UsizeIterable {
         let path = self.path.clone();
         (move || path.degree()).into()

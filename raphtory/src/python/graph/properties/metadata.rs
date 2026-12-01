@@ -68,7 +68,7 @@ impl PyMetadata {
     ///         the given order. Defaults to every key, in `keys()` order.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     list[PropValue]: The values, in key order.
     #[pyo3(signature = (keys = None))]
     pub fn values(&self, keys: Option<Vec<String>>) -> Vec<Prop> {
         match keys {
@@ -107,18 +107,16 @@ impl PyMetadata {
     ///     key (str): the name of the property
     ///
     /// Returns:
-    ///     PropValue: the property value or `None` if value for `key` does not exist
+    ///     Optional[PropValue]: the metadata value or `None` if value for `key` does not exist
     pub fn get(&self, key: &str) -> Option<Prop> {
         // Fixme: Add option to specify default?
         self.props.get(key)
     }
 
-    /// as_dict() -> dict[str, Any]
-    ///
-    /// Convert the properties view to a python dict
+    /// Convert the metadata to a Python dict.
     ///
     /// Returns:
-    ///     dict[str, PropValue]:
+    ///     dict[str, PropValue]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Prop> {
         self.props.as_map()
     }
@@ -219,7 +217,7 @@ impl MetadataView {
     /// Metadata keys present across the underlying entities.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     pub fn keys(&self) -> Vec<ArcStr> {
         self.iter()
             .next()
@@ -230,7 +228,7 @@ impl MetadataView {
     /// Metadata values aligned with `keys()`.
     ///
     /// Returns:
-    ///     list[PyPropValueList]:
+    ///     list[PyPropValueList]: The values, in key order.
     pub fn values(&self) -> Vec<PyPropValueList> {
         self.keys()
             .into_iter()
@@ -241,7 +239,7 @@ impl MetadataView {
     /// Pairs of `(key, value list)` for every metadata key.
     ///
     /// Returns:
-    ///     list[tuple[str, PyPropValueList]]:
+    ///     list[tuple[str, PyPropValueList]]: The `(key, value)` pairs.
     pub fn items(&self) -> Vec<(ArcStr, PyPropValueList)> {
         self.keys().into_iter().zip(self.values()).collect()
     }
@@ -256,7 +254,7 @@ impl MetadataView {
     ///     key (str): metadata key.
     ///
     /// Returns:
-    ///     Optional[PyPropValueList]:
+    ///     Optional[PyPropValueList]: The value for the key, or `None` if the key is missing.
     pub fn get(&self, key: ArcStr) -> Option<PyPropValueList> {
         self.__contains__(&key).then(|| {
             let builder = self.builder.clone();
@@ -281,7 +279,7 @@ impl MetadataView {
     /// list of values seen across the underlying entities.
     ///
     /// Returns:
-    ///     dict[str, list]:
+    ///     dict[str, list]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Vec<Option<Prop>>> {
         self.items()
             .into_iter()
@@ -320,7 +318,7 @@ impl MetadataListList {
     /// Metadata keys present across the underlying entities.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     pub fn keys(&self) -> Vec<ArcStr> {
         self.iter()
             .flat_map(|mut it| it.next().map(|p| p.keys().collect()))
@@ -331,7 +329,7 @@ impl MetadataListList {
     /// Per-key list of value lists.
     ///
     /// Returns:
-    ///     list[PyPropValueListList]:
+    ///     list[PyPropValueListList]: The values, in key order.
     pub fn values(&self) -> Vec<PyPropValueListList> {
         self.keys()
             .into_iter()
@@ -342,7 +340,7 @@ impl MetadataListList {
     /// Pairs of `(key, value list-of-lists)` for every metadata key.
     ///
     /// Returns:
-    ///     list[tuple[str, PyPropValueListList]]:
+    ///     list[tuple[str, PyPropValueListList]]: The `(key, value)` pairs.
     pub fn items(&self) -> Vec<(ArcStr, PyPropValueListList)> {
         self.keys().into_iter().zip(self.values()).collect()
     }
@@ -361,7 +359,7 @@ impl MetadataListList {
     ///     key (str): metadata key.
     ///
     /// Returns:
-    ///     Optional[PyPropValueListList]:
+    ///     Optional[PyPropValueListList]: The value for the key, or `None` if the key is missing.
     pub fn get(&self, key: ArcStr) -> Option<PyPropValueListList> {
         self.__contains__(&key).then(|| {
             let builder = self.builder.clone();
@@ -387,7 +385,7 @@ impl MetadataListList {
     /// Materialise as a dict mapping each key to a list of value lists.
     ///
     /// Returns:
-    ///     dict[str, list]:
+    ///     dict[str, list]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Vec<Vec<Option<Prop>>>> {
         self.items()
             .into_iter()

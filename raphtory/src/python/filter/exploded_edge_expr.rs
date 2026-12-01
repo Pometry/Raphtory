@@ -44,7 +44,7 @@ impl PyExplodedEdgeFilter {
     ///     name (str): Property key.
     ///
     /// Returns:
-    ///     filter.PropertyExpr:
+    ///     filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
     fn property(&self, name: String) -> PyPropertyExpr {
         self.0.clone().property(name).into()
     }
@@ -57,7 +57,7 @@ impl PyExplodedEdgeFilter {
     ///     name (str): Metadata key.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The metadata field, to compare with a value.
     fn metadata(&self, name: String) -> PyExpr {
         PyExpr(self.0.clone().metadata(name).into())
     }
@@ -71,7 +71,7 @@ impl PyExplodedEdgeFilter {
     ///     end (TimeInput): End time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn window(&self, start: EventTime, end: EventTime) -> PyExplodedEdgeFilter {
         Self(self.0.clone().window(start, end))
     }
@@ -82,7 +82,7 @@ impl PyExplodedEdgeFilter {
     ///     time (TimeInput): Event time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn at(&self, time: EventTime) -> PyExplodedEdgeFilter {
         Self(self.0.clone().at(time))
     }
@@ -93,7 +93,7 @@ impl PyExplodedEdgeFilter {
     ///     time (TimeInput): Lower time bound.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn after(&self, time: EventTime) -> PyExplodedEdgeFilter {
         Self(self.0.clone().after(time))
     }
@@ -104,7 +104,7 @@ impl PyExplodedEdgeFilter {
     ///     time (TimeInput): Upper time bound.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn before(&self, time: EventTime) -> PyExplodedEdgeFilter {
         Self(self.0.clone().before(time))
     }
@@ -114,7 +114,7 @@ impl PyExplodedEdgeFilter {
     /// no value there. For each edge's own last value, use `snapshot_latest()`.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn latest(&self) -> PyExplodedEdgeFilter {
         Self(self.0.clone().latest())
     }
@@ -125,7 +125,7 @@ impl PyExplodedEdgeFilter {
     ///     time (TimeInput): Snapshot time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn snapshot_at(&self, time: EventTime) -> PyExplodedEdgeFilter {
         Self(self.0.clone().snapshot_at(time))
     }
@@ -133,7 +133,7 @@ impl PyExplodedEdgeFilter {
     /// Evaluates exploded edge predicates against the most recent snapshot of the graph.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn snapshot_latest(&self) -> PyExplodedEdgeFilter {
         Self(self.0.clone().snapshot_latest())
     }
@@ -144,7 +144,7 @@ impl PyExplodedEdgeFilter {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn layer(&self, layer: String) -> PyExplodedEdgeFilter {
         Self(self.0.clone().layers(layer))
     }
@@ -155,7 +155,7 @@ impl PyExplodedEdgeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn layers(&self, layers: FromIterable<String>) -> PyExplodedEdgeFilter {
         Self(self.0.clone().layers(Vec::<String>::from(layers)))
     }
@@ -163,7 +163,7 @@ impl PyExplodedEdgeFilter {
     /// Reads through a view of the default layer only.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn default_layer(&self) -> PyExplodedEdgeFilter {
         Self(self.0.clone().default_layer())
     }
@@ -174,7 +174,7 @@ impl PyExplodedEdgeFilter {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn exclude_layer(&self, layer: String) -> PyExplodedEdgeFilter {
         Self(self.0.clone().exclude_layers(layer))
     }
@@ -185,7 +185,7 @@ impl PyExplodedEdgeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn exclude_layers(&self, layers: FromIterable<String>) -> PyExplodedEdgeFilter {
         Self(self.0.clone().exclude_layers(Vec::<String>::from(layers)))
     }
@@ -198,7 +198,7 @@ impl PyExplodedEdgeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn valid_layers(&self, layers: FromIterable<String>) -> PyExplodedEdgeFilter {
         Self(self.0.clone().valid_layers(Vec::<String>::from(layers)))
     }
@@ -211,7 +211,7 @@ impl PyExplodedEdgeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn exclude_valid_layers(&self, layers: FromIterable<String>) -> PyExplodedEdgeFilter {
         Self(
             self.0
@@ -228,7 +228,7 @@ impl PyExplodedEdgeFilter {
     ///     start (TimeInput): New start time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn shrink_start(&self, start: EventTime) -> PyExplodedEdgeFilter {
         Self(self.0.clone().shrink_start(start))
     }
@@ -241,7 +241,7 @@ impl PyExplodedEdgeFilter {
     ///     end (TimeInput): New end time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn shrink_end(&self, end: EventTime) -> PyExplodedEdgeFilter {
         Self(self.0.clone().shrink_end(end))
     }
@@ -254,7 +254,7 @@ impl PyExplodedEdgeFilter {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn exclude_nodes(&self, nodes: FromIterable<GID>) -> PyExplodedEdgeFilter {
         Self(self.0.clone().exclude_nodes(nodes))
     }
@@ -267,7 +267,7 @@ impl PyExplodedEdgeFilter {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn subgraph(&self, nodes: FromIterable<GID>) -> PyExplodedEdgeFilter {
         Self(self.0.clone().subgraph(nodes))
     }
@@ -278,7 +278,7 @@ impl PyExplodedEdgeFilter {
     ///     node_types (list[str]): Node types.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn subgraph_node_types(&self, node_types: FromIterable<String>) -> PyExplodedEdgeFilter {
         Self(self.0.clone().subgraph_node_types(node_types))
     }
@@ -286,10 +286,11 @@ impl PyExplodedEdgeFilter {
     /// Reads through a view of the edges that are valid in the current view.
     ///
     /// On a persistent graph an edge is valid when its last update is an addition;
-    /// on an event graph when it has at least one addition. Nodes are untouched.
+    /// on an event graph when it has at least one addition. A node with no update of its own
+    /// leaves the view with its last valid edge.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     fn valid(&self) -> PyExplodedEdgeFilter {
         Self(self.0.clone().valid())
     }
@@ -297,7 +298,7 @@ impl PyExplodedEdgeFilter {
     /// Matches exploded edges that have at least one event in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_active(&self) -> PyExpr {
         PyExpr(self.0.clone().is_active().into())
     }
@@ -305,7 +306,7 @@ impl PyExplodedEdgeFilter {
     /// Matches exploded edges that exist in the views written before it.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn exists(&self) -> PyExpr {
         PyExpr(self.0.clone().exists().into())
     }
@@ -313,7 +314,7 @@ impl PyExplodedEdgeFilter {
     /// Matches exploded edges that are structurally valid in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_valid(&self) -> PyExpr {
         PyExpr(self.0.clone().is_valid().into())
     }
@@ -321,7 +322,7 @@ impl PyExplodedEdgeFilter {
     /// Matches exploded edges that have been deleted.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_deleted(&self) -> PyExpr {
         PyExpr(self.0.clone().is_deleted().into())
     }
@@ -329,7 +330,7 @@ impl PyExplodedEdgeFilter {
     /// Matches exploded edges that are self-loops (source == destination).
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_self_loop(&self) -> PyExpr {
         PyExpr(self.0.clone().is_self_loop().into())
     }
@@ -352,7 +353,7 @@ impl PyExplodedEdge {
     ///     name (str): Property key.
     ///
     /// Returns:
-    ///     filter.PropertyExpr:
+    ///     filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
     #[staticmethod]
     fn property(name: String) -> PyPropertyExpr {
         PyExplodedEdgeFilter::root().property(name)
@@ -366,7 +367,7 @@ impl PyExplodedEdge {
     ///     name (str): Metadata key.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The metadata field, to compare with a value.
     #[staticmethod]
     fn metadata(name: String) -> PyExpr {
         PyExplodedEdgeFilter::root().metadata(name)
@@ -381,7 +382,7 @@ impl PyExplodedEdge {
     ///     end (TimeInput): End time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn window(start: EventTime, end: EventTime) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().window(start, end)
@@ -393,7 +394,7 @@ impl PyExplodedEdge {
     ///     time (TimeInput): Event time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn at(time: EventTime) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().at(time)
@@ -405,7 +406,7 @@ impl PyExplodedEdge {
     ///     time (TimeInput): Lower time bound.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn after(time: EventTime) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().after(time)
@@ -417,7 +418,7 @@ impl PyExplodedEdge {
     ///     time (TimeInput): Upper time bound.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn before(time: EventTime) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().before(time)
@@ -428,7 +429,7 @@ impl PyExplodedEdge {
     /// no value there. For each edge's own last value, use `snapshot_latest()`.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn latest() -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().latest()
@@ -440,7 +441,7 @@ impl PyExplodedEdge {
     ///     time (TimeInput): Snapshot time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn snapshot_at(time: EventTime) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().snapshot_at(time)
@@ -449,7 +450,7 @@ impl PyExplodedEdge {
     /// Evaluates exploded edge predicates against the most recent snapshot of the graph.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn snapshot_latest() -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().snapshot_latest()
@@ -461,7 +462,7 @@ impl PyExplodedEdge {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn layer(layer: String) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().layer(layer)
@@ -473,7 +474,7 @@ impl PyExplodedEdge {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn layers(layers: FromIterable<String>) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().layers(layers)
@@ -482,7 +483,7 @@ impl PyExplodedEdge {
     /// Reads through a view of the default layer only.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn default_layer() -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().default_layer()
@@ -494,7 +495,7 @@ impl PyExplodedEdge {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_layer(layer: String) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().exclude_layer(layer)
@@ -506,7 +507,7 @@ impl PyExplodedEdge {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_layers(layers: FromIterable<String>) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().exclude_layers(layers)
@@ -520,7 +521,7 @@ impl PyExplodedEdge {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn valid_layers(layers: FromIterable<String>) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().valid_layers(layers)
@@ -534,7 +535,7 @@ impl PyExplodedEdge {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_valid_layers(layers: FromIterable<String>) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().exclude_valid_layers(layers)
@@ -548,7 +549,7 @@ impl PyExplodedEdge {
     ///     start (TimeInput): New start time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn shrink_start(start: EventTime) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().shrink_start(start)
@@ -562,7 +563,7 @@ impl PyExplodedEdge {
     ///     end (TimeInput): New end time.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn shrink_end(end: EventTime) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().shrink_end(end)
@@ -576,7 +577,7 @@ impl PyExplodedEdge {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_nodes(nodes: FromIterable<GID>) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().exclude_nodes(nodes)
@@ -590,7 +591,7 @@ impl PyExplodedEdge {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn subgraph(nodes: FromIterable<GID>) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().subgraph(nodes)
@@ -602,7 +603,7 @@ impl PyExplodedEdge {
     ///     node_types (list[str]): Node types.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn subgraph_node_types(node_types: FromIterable<String>) -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().subgraph_node_types(node_types)
@@ -611,10 +612,11 @@ impl PyExplodedEdge {
     /// Reads through a view of the edges that are valid in the current view.
     ///
     /// On a persistent graph an edge is valid when its last update is an addition;
-    /// on an event graph when it has at least one addition. Nodes are untouched.
+    /// on an event graph when it has at least one addition. A node with no update of its own
+    /// leaves the view with its last valid edge.
     ///
     /// Returns:
-    ///     filter.ExplodedEdgeFilter:
+    ///     filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn valid() -> PyExplodedEdgeFilter {
         PyExplodedEdgeFilter::root().valid()
@@ -623,16 +625,16 @@ impl PyExplodedEdge {
     /// Matches exploded edges that have at least one event in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_active() -> PyExpr {
         PyExplodedEdgeFilter::root().is_active()
     }
 
-    /// Matches exploded edges that exist in the views written before it.
+    /// Matches exploded edges that exist in the graph the filter is applied to.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn exists() -> PyExpr {
         PyExplodedEdgeFilter::root().exists()
@@ -641,7 +643,7 @@ impl PyExplodedEdge {
     /// Matches exploded edges that are structurally valid in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_valid() -> PyExpr {
         PyExplodedEdgeFilter::root().is_valid()
@@ -650,7 +652,7 @@ impl PyExplodedEdge {
     /// Matches exploded edges that have been deleted.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_deleted() -> PyExpr {
         PyExplodedEdgeFilter::root().is_deleted()
@@ -659,7 +661,7 @@ impl PyExplodedEdge {
     /// Matches exploded edges that are self-loops (source == destination).
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_self_loop() -> PyExpr {
         PyExplodedEdgeFilter::root().is_self_loop()

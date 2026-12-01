@@ -315,10 +315,11 @@ where
 /// - `threads`: Number of threads to use
 ///
 /// # Returns
-/// A 40 dimensional array with the counts of each motif, given in the same order as described above. Note that the two-node motif counts are symmetrical so it may be more useful just to consider the first four elements.
+/// A 40 dimensional array with the counts of each motif, given in the same order as described above. Elements 0-23 are the star motifs, 24-31 the two-node motifs and 32-39 the triangles.
 ///
 /// # Notes
-/// This is achieved by calling the local motif counting algorithm, summing the resulting arrays and dealing with overcounted motifs: the triangles (by dividing each motif count by three) and two-node motifs (dividing by two).
+/// Star motifs are counted at their centre node and summed over all nodes. Two-node motifs are summed over both of their nodes
+/// and not halved, so each one is counted once from each node's perspective. Each triangle is counted once.
 ///
 pub fn global_temporal_three_node_motif<G: StaticGraphViewOps>(
     graph: &G,

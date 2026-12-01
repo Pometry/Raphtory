@@ -171,7 +171,7 @@ impl HistoryView {
     /// Compute all values and return the result as a node view
     ///
     /// Returns:
-    ///     NodeStateHistory: the computed `NodeState`
+    ///     NodeStateHistory: the computed values
     fn compute(
         &self,
     ) -> NodeState<'static, History<'static, NodeView<'static, DynamicGraph>>, DynamicGraph> {
@@ -769,6 +769,7 @@ impl From<PyIntervals> for IntervalsStruct {
 // we can use macros for the LazyNodeStates and computed NodeStates of PyHistoryTimestamp, PyHistoryEventId, and PyHistoryDateTime
 type HistoryI64<G> = ArrowMap<Map<HistoryOp<'static, G>, PyHistoryTimestamp>, TimeStampsStruct>;
 impl_lazy_node_state!(
+    /// A lazy view over the history of each node as timestamps.
     HistoryTimestampView<HistoryI64<DynamicGraph>>,
     "NodeStateHistoryTimestamp",
     "HistoryTimestamp"
@@ -781,6 +782,7 @@ impl_node_state!(
 
 type HistoryU64<G> = ArrowMap<Map<HistoryOp<'static, G>, PyHistoryEventId>, EventIdsStruct>;
 impl_lazy_node_state!(
+    /// A lazy view over the history of each node as event ids.
     HistoryEventIdView<HistoryU64<DynamicGraph>>,
     "NodeStateHistoryEventId",
     "HistoryEventId"
@@ -793,6 +795,7 @@ impl_node_state!(
 
 type HistoryDT<G> = ArrowMap<Map<HistoryOp<'static, G>, PyHistoryDateTime>, DateTimesStruct>;
 impl_lazy_node_state!(
+    /// A lazy view over the history of each node as datetimes.
     HistoryDateTimeView<HistoryDT<DynamicGraph>>,
     "NodeStateHistoryDateTime",
     "HistoryDateTime"

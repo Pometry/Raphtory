@@ -16,11 +16,16 @@ use pyo3::prelude::*;
 /// Callaway, Duncan S., et al. "Are randomly grown graphs really random?."
 /// Physical Review E 64.4 (2001): 041902.
 ///
+/// At each step one new node is added, with edges from it to `edges_per_step` distinct existing nodes
+/// drawn uniformly at random (without replacement).
+/// If the graph has fewer than `edges_per_step` nodes, nodes are added first until it has that many.
+/// Timestamps continue from the graph's latest time (0 for an empty graph), increasing by 1 for each node added.
+///
 /// Arguments:
 ///   g (Graph): The graph you wish to add nodes and edges to
-///   nodes_to_add (int): The amount of nodes you wish to add to the graph (steps)
+///   nodes_to_add (int): The number of nodes to add, one per step
 ///   edges_per_step (int): The amount of edges a joining node should add to the graph
-///   seed (list[int], optional): The seed used in rng, an array of length 32 containing ints (ints must have a max size of u8)
+///   seed (list[int], optional): Seed for the random number generator, a list of exactly 32 ints each in 0-255
 ///
 /// Returns:
 ///  None:
@@ -45,14 +50,18 @@ pub fn random_attachment(
 /// nodes with higher degree (more connections).
 /// This sampling is conducted without replacement.
 ///
-/// **Note:**  If the provided graph doesnt have enough nodes/edges for the initial sample,
-/// the min number of both will be added before generation begins.
+/// Each new node gets edges from it to `edges_per_step` distinct existing nodes.
+///
+/// **Note:** Before generation begins, if the graph has fewer than `edges_per_step + 1` nodes, nodes are added
+/// until it has that many, and if it has fewer than `edges_per_step` edges, a chain of edges linking
+/// consecutive nodes is added. These are added at the graph's latest time (0 for an empty graph); each
+/// later step adds its node and edges at the next timestamp.
 ///
 /// Arguments:
 ///    g (Graph): The graph you wish to add nodes and edges to
-///    nodes_to_add (int): The amount of nodes you wish to add to the graph (steps)
+///    nodes_to_add (int): The number of nodes to add, one per step
 ///    edges_per_step (int): The amount of edges a joining node should add to the graph
-///    seed (list[int], optional): The seed used in rng, an array of length 32 containing ints (ints must have a max size of u8)
+///    seed (list[int], optional): Seed for the random number generator, a list of exactly 32 ints each in 0-255
 ///
 /// Returns:
 ///     None:

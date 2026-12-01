@@ -67,7 +67,7 @@ class VectorisedGraph(object):
         Return an empty selection of entities.
 
         Returns:
-            VectorSelection:
+            VectorSelection: An empty selection.
         """
 
     def entities_by_similarity(
@@ -144,7 +144,7 @@ class Document(object):
         The graph entity corresponding to the document.
 
         Returns:
-            Optional[Any]:
+            Optional[Any]: The node or edge the document was made from.
         """
 
 class Embedding(object):
@@ -153,12 +153,12 @@ class Embedding(object):
     def __repr__(self):
         """Return repr(self)."""
 
-    def to_arrow(self) -> pyarrow.Array:
+    def to_arrow(self) -> Any:
         """
-        Returns the embedding as a `pyarrow.Array` of floats.
+        Returns the embedding as an Arrow array of floats.
 
         Returns:
-            pyarrow.Array:
+            Any: an `arro3.core.Array`, which `pyarrow.array()` accepts.
         """
 
 class VectorSelection(object):
