@@ -63,47 +63,47 @@ fn without_string_views(data_type: &DataType) -> DataType {
     }
 }
 
-/// The columns of the encoder schema `encoded` to export: its first `num_fixed` columns without
-/// the `internal_excluded` ones, followed by all its property columns; `schema` should only contain
-/// property columns to export
+/// The columns of the encoder schema `encoded_schema` to export: its first `num_fixed` columns
+/// without the `internal_excluded` ones, followed by all its property columns; `encoded_schema`
+/// should only contain property columns to export
 fn exported_columns_idx(
-    encoded: &Schema,
+    encoded_schema: &Schema,
     num_fixed: usize,
     internal_excluded: &[&str],
 ) -> Vec<usize> {
-    (0..encoded.fields().len())
+    (0..encoded_schema.fields().len())
         .filter(|&i| {
             let is_property = i >= num_fixed;
-            is_property || !internal_excluded.contains(&encoded.field(i).name().as_str())
+            is_property || !internal_excluded.contains(&encoded_schema.field(i).name().as_str())
         })
         .collect()
 }
 
-/// Keeps the columns at `indices` of `batches`, which follow the encoder schema `encoded`, and
-/// converts string views to strings and, when `convert_datetime` is set, converts the time column
-/// to UTC datetimes.
-fn select_columns(
-    encoded: &Schema,
+/// Keeps the columns at `indices` of `batches`, which follow the encoder schema `encoded_schema`,
+/// and converts string views to strings and, when `convert_datetime` is set, converts the time
+/// column to UTC datetimes.
+fn select_and_cast_columns(
+    encoded_schema: &Schema,
     batches: Vec<RecordBatch>,
     indices: &[usize],
     convert_datetime: bool,
 ) -> Result<ArrowExportTable, GraphError> {
-    let projected = encoded.project(indices)?;
+    let projected_schema = encoded_schema.project(indices)?;
     let time = convert_datetime
-        .then(|| projected.index_of(TIME_COL))
+        .then(|| projected_schema.index_of(TIME_COL))
         .transpose()?;
-    let mut builder = SchemaBuilder::from(&projected);
-    for (i, field) in projected.fields().iter().enumerate() {
+    let mut schema_builder = SchemaBuilder::from(&projected_schema);
+    for (i, field) in projected_schema.fields().iter().enumerate() {
         let data_type = if Some(i) == time {
             datetime_type()
         } else {
             without_string_views(field.data_type())
         };
         if &data_type != field.data_type() {
-            Arc::make_mut(builder.field_mut(i)).set_data_type(data_type);
+            Arc::make_mut(schema_builder.field_mut(i)).set_data_type(data_type);
         }
     }
-    let schema = Arc::new(builder.finish());
+    let schema = Arc::new(schema_builder.finish());
     let batches = batches
         .iter()
         .map(|batch| {

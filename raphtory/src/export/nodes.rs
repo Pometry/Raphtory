@@ -1,4 +1,6 @@
-use super::{exported_columns_idx, lazy_chunks, select_columns, ArrowExportTable, ChunkCollector};
+use super::{
+    exported_columns_idx, lazy_chunks, select_and_cast_columns, ArrowExportTable, ChunkCollector,
+};
 use crate::{
     core::entities::VID,
     db::{
@@ -76,16 +78,16 @@ where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>>,
 {
-    let encoded = node_tprop_schema(graph)?;
-    let num_fixed = node_tprop_fixed_fields(encoded.field(0).data_type()).len();
-    let columns = exported_columns_idx(&encoded, num_fixed, &NODE_INTERNAL_COLS);
+    let encoded_schema = node_tprop_schema(graph)?;
+    let num_fixed = node_tprop_fixed_fields(encoded_schema.field(0).data_type()).len();
+    let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
     encode_node_rows(graph, chunks, latest_only, |_, chunk, _| {
         Ok(collector.sink(chunk))
     })?;
-    select_columns(
-        &encoded,
+    select_and_cast_columns(
+        &encoded_schema,
         collector.into_batches(),
         &columns,
         convert_datetime,
@@ -132,13 +134,13 @@ where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>>,
 {
-    let encoded = node_cprop_schema(graph)?;
-    let num_fixed = node_cprop_fixed_fields(encoded.field(0).data_type()).len();
-    let columns = exported_columns_idx(&encoded, num_fixed, &NODE_INTERNAL_COLS);
+    let encoded_schema = node_cprop_schema(graph)?;
+    let num_fixed = node_cprop_fixed_fields(encoded_schema.field(0).data_type()).len();
+    let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
     encode_node_metadata(graph, chunks, |_, chunk, _| Ok(collector.sink(chunk)))?;
-    select_columns(&encoded, collector.into_batches(), &columns, false)
+    select_and_cast_columns(&encoded_schema, collector.into_batches(), &columns, false)
 }
 
 /// Splits `nodes`, whose positions are given by `index`, into chunks for parallel encoding.
