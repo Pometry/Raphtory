@@ -3328,7 +3328,7 @@ class Nodes(object):
         """
 
     def to_arrow(
-        self, include_property_history: bool = False, convert_datetime: bool = False
+        self, latest_only: bool = False, convert_datetime: bool = False
     ) -> tuple[pyarrow.Table, pyarrow.Table]:
         """
         Converts the nodes into two pyarrow Tables: their updates, with one row per update, and
@@ -3342,13 +3342,13 @@ class Nodes(object):
         - "rap_layer": the node layer of the update, empty for the default layer.
 
         These are followed by one column per temporal property. A cell is empty when the update did
-        not set that property. By default, only the updates that hold the latest value of a property are included.
+        not set that property.
 
         The metadata Table has the columns "rap_node_gid" and "rap_node_type", followed by one
         column per metadata key. A cell is empty when the node has no value for that key.
 
         Args:
-            include_property_history (bool): If True, include every update instead of only the updates that hold a property's latest value. Defaults to False.
+            latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
             convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
         Returns:
@@ -3356,7 +3356,7 @@ class Nodes(object):
         """
 
     def to_df(
-        self, include_property_history: bool = False, convert_datetime: bool = False
+        self, latest_only: bool = False, convert_datetime: bool = False
     ) -> tuple[DataFrame, DataFrame]:
         """
         Converts the nodes into two pandas DataFrames: their updates, with one row per update, and
@@ -3370,7 +3370,7 @@ class Nodes(object):
         - "rap_layer": The node layer of the update, empty for the default layer.
 
         These are followed by one column per temporal property. A cell is empty when the update did
-        not set that property. By default, only the updates that hold the latest value of a property are included.
+        not set that property.
 
         The metadata DataFrame has the columns "rap_node_gid" and "rap_node_type", followed by one
         column per metadata key. A cell is empty when the node has no value for that key.
@@ -3378,7 +3378,7 @@ class Nodes(object):
         Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
 
         Args:
-            include_property_history (bool): If True, include every update instead of only the updates that hold a property's latest value. Defaults to False.
+            latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
             convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
         Returns:
@@ -5544,7 +5544,7 @@ class Edges(object):
         """
 
     def to_arrow(
-        self, include_property_history: bool = False, convert_datetime: bool = False
+        self, latest_only: bool = False, convert_datetime: bool = False
     ) -> tuple[pyarrow.Table, pyarrow.Table]:
         """
         Converts the edges into two pyarrow Tables: their updates, with one row per update, and
@@ -5558,14 +5558,14 @@ class Edges(object):
         - "rap_layer": the layer of the update.
 
         These are followed by one column per temporal property. A cell is empty when the update did
-        not set that property. By default, only the updates that hold the latest value of a property are included.
+        not set that property.
 
         The metadata Table has the columns "rap_src_gid", "rap_dst_gid" and "rap_layer", followed
         by one column per metadata key. A cell is empty when the edge has no value for that key in that
         layer.
 
         Args:
-            include_property_history (bool): If True, include every update instead of only the updates that hold a property's latest value. Defaults to False.
+            latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
             convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
         Returns:
@@ -5573,7 +5573,7 @@ class Edges(object):
         """
 
     def to_df(
-        self, include_property_history: bool = False, convert_datetime: bool = False
+        self, latest_only: bool = False, convert_datetime: bool = False
     ) -> tuple[DataFrame, DataFrame]:
         """
         Converts the edges into two pandas DataFrames: their temporal updates, with one row per
@@ -5587,7 +5587,7 @@ class Edges(object):
         - "rap_layer": the layer of the update.
 
         These are followed by one column per temporal property. A cell is empty when the update did
-        not set that property. By default, only the updates that hold the latest value of a property are included.
+        not set that property.
 
         The metadata DataFrame has the columns "rap_src_gid", "rap_dst_gid" and "rap_layer",
         followed by one column per metadata key. A cell is empty when the edge has no value for that
@@ -5596,7 +5596,7 @@ class Edges(object):
         Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
 
         Args:
-            include_property_history (bool): If True, include every update instead of only the updates that hold a property's latest value. Defaults to False.
+            latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
             convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
         Returns:

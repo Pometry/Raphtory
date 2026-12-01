@@ -439,11 +439,11 @@ impl PyNodes {
     fn node_tables<'py>(
         &self,
         py: Python<'py>,
-        include_property_history: bool,
+        latest_only: bool,
         convert_datetime: bool,
     ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
         let (updates, metadata) = py.detach(|| {
-            let updates = node_updates(&self.nodes, !include_property_history, convert_datetime)?;
+            let updates = node_updates(&self.nodes, latest_only, convert_datetime)?;
             Ok::<_, GraphError>((updates, node_metadata(&self.nodes)?))
         })?;
         Ok((
@@ -753,7 +753,7 @@ impl PyNodes {
     /// - "rap_layer": The node layer of the update, empty for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
-    /// not set that property. By default, only the updates that hold the latest value of a property are included.
+    /// not set that property.
     ///
     /// The metadata DataFrame has the columns "rap_node_gid" and "rap_node_type", followed by one
     /// column per metadata key. A cell is empty when the node has no value for that key.
@@ -761,20 +761,19 @@ impl PyNodes {
     /// Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
     ///
     /// Args:
-    ///     include_property_history (bool): If True, include every update instead of only the updates that hold a property's latest value. Defaults to False.
+    ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
     ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
     ///     tuple[DataFrame, DataFrame]: the node updates and the node metadata as pandas DataFrames.
-    #[pyo3(signature = (include_property_history = false, convert_datetime = false))]
+    #[pyo3(signature = (latest_only = false, convert_datetime = false))]
     pub fn to_df<'py>(
         &self,
         py: Python<'py>,
-        include_property_history: bool,
+        latest_only: bool,
         convert_datetime: bool,
     ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-        let (updates, metadata) =
-            self.node_tables(py, include_property_history, convert_datetime)?;
+        let (updates, metadata) = self.node_tables(py, latest_only, convert_datetime)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item("types_mapper", py.import("pandas")?.getattr("ArrowDtype")?)?;
         Ok((
@@ -794,25 +793,25 @@ impl PyNodes {
     /// - "rap_layer": the node layer of the update, empty for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
-    /// not set that property. By default, only the updates that hold the latest value of a property are included.
+    /// not set that property.
     ///
     /// The metadata Table has the columns "rap_node_gid" and "rap_node_type", followed by one
     /// column per metadata key. A cell is empty when the node has no value for that key.
     ///
     /// Args:
-    ///     include_property_history (bool): If True, include every update instead of only the updates that hold a property's latest value. Defaults to False.
+    ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
     ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
     ///     tuple[pyarrow.Table, pyarrow.Table]: the node updates and the node metadata as pyarrow Tables.
-    #[pyo3(signature = (include_property_history = false, convert_datetime = false))]
+    #[pyo3(signature = (latest_only = false, convert_datetime = false))]
     pub fn to_arrow<'py>(
         &self,
         py: Python<'py>,
-        include_property_history: bool,
+        latest_only: bool,
         convert_datetime: bool,
     ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-        self.node_tables(py, include_property_history, convert_datetime)
+        self.node_tables(py, latest_only, convert_datetime)
     }
 
     /// Filter nodes by node type.
