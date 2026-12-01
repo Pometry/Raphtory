@@ -1873,10 +1873,9 @@ impl FilterExpr {
     /// an exploded one: an edge predicate is its value on the item, a node
     /// predicate asks that both ends pass, a view asks that the item exist in
     /// the view (its `exists()` test), `not` of an expression with a view asks
-    /// that the item exist in the graph that `not` keeps, `not` of a
-    /// combination distributes over it as on a graph, `not` of a leaf is one op
-    /// over its value, and otherwise `and` and `or` are one op over the values
-    /// of their expressions. A `not` that puts a view beside a predicate has no
+    /// that the item exist in the graph that `not` keeps, any other `not` is
+    /// pushed into its tests as on a graph, and `and` and `or` are one op over
+    /// the values of their expressions. A `not` that puts a view beside a predicate has no
     /// such graph, so it refuses with the graph's message.
     /// Expressions that only test nodes combine into one node predicate
     /// first, so `name == "b" | name == "c"` keeps the edge b→c.
@@ -1910,29 +1909,16 @@ impl FilterExpr {
             FilterExpr::Not(inner) if inner.has_view() => Arc::new(
                 EdgeExistsOp::new(self.clone().create_graph_filter(graph)?).map(exists_value),
             ),
-            // A `not` over a combination is pushed down to its leaves, as on a graph.
-            FilterExpr::Not(inner)
-                if matches!(
-                    inner.as_ref(),
-                    FilterExpr::And(_) | FilterExpr::Or(_) | FilterExpr::Not(_)
-                ) =>
-            {
-                inner.as_ref().clone().negated().edge_value(graph)?
-            }
-            FilterExpr::Not(inner) => EdgeOps::unary(
-                inner.edge_value(graph)?,
-                (),
-                not_kernel,
-                PropType::Bool,
-                NodeList::All,
-            ),
+            // A `not` is pushed into the tests, as on a graph.
+            FilterExpr::Not(inner) => inner.as_ref().clone().negated().edge_value(graph)?,
         })
     }
 
-    /// The negation of this filter pushed down to its leaves: the `not` of an
+    /// The negation of this filter pushed into its tests: the `not` of an
     /// `and` is the `or` of its negated expressions, the `not` of an `or` the
-    /// `and` of them, and the `not` of a `not` the expression under it. A leaf
-    /// or a view takes the `not`.
+    /// `and` of them, and the `not` of a `not` the expression under it. A node,
+    /// edge or exploded-edge test takes the `not` inside it, as on a graph, so
+    /// a negated update test asks each update. A view takes the `not`.
     fn negated(self) -> FilterExpr {
         let each = |expressions: Vec<FilterExpr>| {
             expressions.into_iter().map(FilterExpr::negated).collect()
@@ -1941,7 +1927,10 @@ impl FilterExpr {
             FilterExpr::And(expressions) => FilterExpr::Or(each(expressions)),
             FilterExpr::Or(expressions) => FilterExpr::And(each(expressions)),
             FilterExpr::Not(inner) => *inner,
-            leaf => FilterExpr::Not(Box::new(leaf)),
+            FilterExpr::Node(expr) => FilterExpr::Node(Expr::Not(Box::new(expr))),
+            FilterExpr::Edge(expr) => FilterExpr::Edge(Expr::Not(Box::new(expr))),
+            FilterExpr::ExplodedEdge(expr) => FilterExpr::ExplodedEdge(Expr::Not(Box::new(expr))),
+            view @ FilterExpr::View(_) => FilterExpr::Not(Box::new(view)),
         }
     }
 
