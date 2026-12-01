@@ -4,6 +4,7 @@ use crate::{
     api::{
         node_type_index::NodeTypeIndexOps,
         nodes::{LockedNSSegment, NodeEntryOps, NodeSegmentOps},
+        time_index::{TimeWindow, WindowBitmaps},
     },
     error::StorageError,
     pages::{
@@ -159,6 +160,17 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     #[inline(always)]
     pub fn segments(&self) -> &[NS::ArcLockedSegment] {
         &self.segments
+    }
+
+    /// The nodes in `window` over the selected `layers`, each segment answering for itself.
+    pub fn window_rows<L: Iterator<Item = LayerId>>(
+        &self,
+        window: &TimeWindow,
+        layers: impl Fn() -> L + Sync,
+    ) -> WindowBitmaps {
+        let rows = self.segments.par_iter();
+        let rows = rows.map(|segment| segment.window_rows(window, layers()));
+        WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
 }
 

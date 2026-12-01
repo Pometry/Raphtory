@@ -37,6 +37,7 @@
 //!  assert_eq!(wg.edge(1, 2).unwrap().src().id(), GID::U64(1));
 //! ```
 
+use crate::db::graph::views::deletion_graph::PersistentGraph;
 use crate::{
     core::entities::LayerIds,
     db::{
@@ -61,7 +62,6 @@ use crate::{
     },
     prelude::GraphViewOps,
 };
-use crate::db::graph::views::deletion_graph::PersistentGraph;
 use either::Either;
 use raphtory_api::{
     core::{
@@ -92,7 +92,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 use storage::{
-    api::time_index::{SegmentBitmaps, WindowCandidates},
+    api::time_index::{SegmentBitmaps, TimeWindow, WindowBitmaps},
     utils::map_on_threads,
 };
 
@@ -658,17 +658,21 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
         }
         // filters beneath can only remove rows from the window
         let exact = !self.graph.filtered_excluding_layers();
-        let candidates = self.graph.core_graph().window_candidates(
+        let window = TimeWindow {
             persistent,
-            start.map_or(i64::MIN, |start| start.t()),
-            end.map_or(i64::MAX, |end| end.t()),
-            layer_ids,
-        )?;
+            start: start.map_or(i64::MIN, |start| start.t()),
+            end: end.map_or(i64::MAX, |end| end.t()),
+        };
+        let core = self.graph.core_graph();
+        let candidates = (
+            core.window_nodes(&window, layer_ids)?,
+            core.window_edges(&window, layer_ids)?,
+        );
         let (nodes, edges) = if exact {
-            // an unmasked copy of this view checks `maybe_*`
+            // an unmasked copy of this view checks the `maybe` rows
             verified_window(&self.graph, &self.bounds, layer_ids, candidates)
         } else {
-            // the unfiltered window checks `maybe_*`: the filters beneath run later, and only
+            // the unfiltered window checks the `maybe` rows: the filters beneath run later, and only
             // on the rows a count or listing visits, never on every row of an unindexed part
             let base = self.graph.core_graph().clone();
             match persistent {
@@ -1037,12 +1041,12 @@ impl<G: GraphView> WindowedGraph<G> {
 }
 
 /// The nodes and edges of `candidates` in the window `bounds` over `layer_ids` of `graph`:
-/// `sure_*`, plus the ids of `maybe_*` that an unmasked copy of that window lets through.
+/// each `sure`, plus the ids of its `maybe` that an unmasked copy of that window lets through.
 fn verified_window<G: GraphView>(
     graph: &G,
     bounds: &WindowBounds,
     layer_ids: &LayerIds,
-    candidates: WindowCandidates,
+    (nodes, edges): (WindowBitmaps, WindowBitmaps),
 ) -> (SegmentBitmaps, SegmentBitmaps) {
     let scan = LayeredGraph::unmasked(
         WindowedGraph {
@@ -1052,10 +1056,10 @@ fn verified_window<G: GraphView>(
         },
         layer_ids.clone(),
     );
-    let nodes = verified(candidates.sure_nodes, candidates.maybe_nodes, |vid| {
+    let nodes = verified(nodes.sure, nodes.maybe, |vid| {
         scan.filter_node(scan.core_node(VID(vid)).as_ref())
     });
-    let edges = verified(candidates.sure_edges, candidates.maybe_edges, |eid| {
+    let edges = verified(edges.sure, edges.maybe, |eid| {
         scan.filter_edge(scan.core_edge(Either::Left(EID(eid))).as_ref())
     });
     (nodes, edges)

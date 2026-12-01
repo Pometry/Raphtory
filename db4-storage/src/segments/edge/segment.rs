@@ -487,10 +487,14 @@ impl LockedESegment for ArcLockedSegmentView {
         self.num_edges
     }
 
-    fn window_rows(&self, window: &TimeWindow) -> WindowRows {
-        let layers: &[SegmentContainer<EdgeEntry>] = self.inner.deref().as_ref();
-        window.segment_rows(false, layers.len(), self.num_edges, |layer, updates, _| {
-            window.layer_rows(std::iter::empty(), layers.get(layer), updates, updates)
+    fn window_rows(
+        &self,
+        window: &TimeWindow,
+        layers: impl Iterator<Item = LayerId>,
+    ) -> WindowRows {
+        window.segment_rows(false, self.num_edges, layers, |layer, updates, _| {
+            let head = self.inner.get_layer(layer);
+            window.layer_rows(std::iter::empty(), head, updates, updates)
         })
     }
 }
@@ -736,7 +740,6 @@ mod test {
     #[test]
     fn memory_segment_answers_a_window() {
         use crate::api::time_index::{TimeWindow, WindowRows};
-        use raphtory_api::core::entities::LayerIds;
         use roaring::RoaringBitmap;
 
         let mut segment = create_test_segment();
@@ -751,22 +754,22 @@ mod test {
             inner: Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
             num_edges: 7,
         };
-        let rows = |persistent, layers: &LayerIds| {
-            locked.window_rows(&TimeWindow {
+        let rows = |persistent, layers: &[usize]| {
+            let window = TimeWindow {
                 persistent,
                 start: 2,
                 end: 6,
-                layers,
-            })
+            };
+            locked.window_rows(&window, layers.iter().copied().map(LayerId))
         };
         let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
         let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
             sure: set(sure),
             maybe: set(maybe),
         };
-        assert_eq!(rows(false, &LayerIds::All), expected(&[1, 4], &[2, 6]));
-        assert_eq!(rows(false, &LayerIds::One(LayerId(0))), expected(&[], &[]));
-        assert_eq!(rows(true, &LayerIds::All), expected(&[], &[1, 2, 4, 6]));
+        assert_eq!(rows(false, &[1]), expected(&[1, 4], &[2, 6]));
+        assert_eq!(rows(false, &[0]), expected(&[], &[]));
+        assert_eq!(rows(true, &[1]), expected(&[], &[1, 2, 4, 6]));
     }
 
     #[test]

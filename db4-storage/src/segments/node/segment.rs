@@ -494,10 +494,14 @@ impl LockedNSSegment for ArcLockedSegmentView {
         self.num_nodes
     }
 
-    fn window_rows(&self, window: &TimeWindow) -> WindowRows {
-        let layers: &[SegmentContainer<AdjEntry>] = self.inner.deref().as_ref();
-        window.segment_rows(true, layers.len(), self.num_nodes, |layer, act, prop| {
-            window.layer_rows(std::iter::empty(), layers.get(layer), prop, act)
+    fn window_rows(
+        &self,
+        window: &TimeWindow,
+        layers: impl Iterator<Item = LayerId>,
+    ) -> WindowRows {
+        window.segment_rows(true, self.num_nodes, layers, |layer, act, prop| {
+            let head = self.inner.get_layer(layer);
+            window.layer_rows(std::iter::empty(), head, prop, act)
         })
     }
 
@@ -769,7 +773,7 @@ mod test {
             },
             properties::WriteMode,
         };
-        use raphtory_api::core::entities::{LayerId, LayerIds};
+        use raphtory_api::core::entities::LayerId;
         use roaring::RoaringBitmap;
 
         let meta = Arc::new(Meta::default());
@@ -782,27 +786,27 @@ mod test {
         let edge = |id| EID(id).with_layer(LayerId(1));
         segment.add_outbound_edge(Some(5), LocalPOS(7), VID(1), edge(0), WriteMode::Online);
         segment.add_inbound_edge(Some(7), LocalPOS(3), VID(1), edge(1), WriteMode::Online);
-        let locked = ArcLockedSegmentView::new(
-            Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
-            8,
-        );
-        let rows = |persistent, layers: &LayerIds| {
-            locked.window_rows(&TimeWindow {
+        let locked =
+            ArcLockedSegmentView::new(Arc::new(parking_lot::RwLock::new(segment)).read_arc(), 8);
+        let rows = |persistent, layers: &[usize]| {
+            let window = TimeWindow {
                 persistent,
                 start: 2,
                 end: 6,
-                layers,
-            })
+            };
+            locked.window_rows(&window, layers.iter().copied().map(LayerId))
         };
         let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
         let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
             sure: set(sure),
             maybe: set(maybe),
         };
-        assert_eq!(rows(false, &LayerIds::All), expected(&[2, 7], &[4, 6]));
-        // layer 1 holds the edge events
-        assert_eq!(rows(false, &LayerIds::One(LayerId(0))), expected(&[2], &[4, 6]));
-        assert_eq!(rows(true, &LayerIds::All), expected(&[], &[2, 4, 5, 6, 7]));
+        assert_eq!(rows(false, &[1]), expected(&[2, 7], &[4, 6]));
+        // layer 1 holds the edge events; the static layer's properties are always read
+        assert_eq!(rows(false, &[0]), expected(&[2], &[4, 6]));
+        assert_eq!(rows(true, &[1]), expected(&[], &[2, 4, 5, 6, 7]));
+        // no layer selected: nothing is sure
+        assert_eq!(rows(false, &[]), expected(&[], &[2, 4, 6]));
     }
 
     #[test]

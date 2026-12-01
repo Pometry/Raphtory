@@ -1,5 +1,6 @@
 use crate::segments::{HasRow, SegmentContainer};
-use raphtory_api::core::entities::{LayerId, LayerIds};
+use raphtory_api::core::entities::{LayerId, properties::meta::STATIC_GRAPH_LAYER_ID};
+use rayon::prelude::*;
 use roaring::{RoaringBitmap, RoaringTreemap};
 
 /// Id set as per-segment bitmaps; segment `i` holds ids `i * stride..(i + 1) * stride`.
@@ -43,13 +44,41 @@ impl SegmentBitmaps {
     }
 }
 
-/// A window `[start, end)` by timestamp over `layers`.
+/// A window `[start, end)` by timestamp.
 #[derive(Debug, Clone, Copy)]
-pub struct TimeWindow<'a> {
+pub struct TimeWindow {
     pub persistent: bool,
     pub start: i64,
     pub end: i64,
-    pub layers: &'a LayerIds,
+}
+
+/// The ids in a window, as per-segment bitmaps: `sure` are in it, nothing outside
+/// `sure ∪ maybe` is, and the two are disjoint.
+#[derive(Debug, Clone, Default)]
+pub struct WindowBitmaps {
+    pub sure: SegmentBitmaps,
+    pub maybe: SegmentBitmaps,
+}
+
+impl WindowBitmaps {
+    /// Segment `i`'s answer is the `i`th of `rows`.
+    pub fn from_segments(
+        stride: u32,
+        rows: impl IndexedParallelIterator<Item = WindowRows>,
+    ) -> Self {
+        let (sure, maybe) = rows.map(|rows| (rows.sure, rows.maybe)).unzip();
+        let stride = stride as usize;
+        Self {
+            sure: SegmentBitmaps {
+                stride,
+                segments: sure,
+            },
+            maybe: SegmentBitmaps {
+                stride,
+                segments: maybe,
+            },
+        }
+    }
 }
 
 /// A segment's answer for a window, as positions in that segment: `sure` are in the window,
@@ -69,6 +98,11 @@ impl WindowRows {
             sure: RoaringBitmap::new(),
             maybe,
         }
+    }
+
+    fn union(&mut self, other: WindowRows) {
+        self.sure |= other.sure;
+        self.maybe |= other.maybe;
     }
 
     /// `unsure`: nothing is sure.
@@ -95,26 +129,36 @@ pub struct PartAnswer {
     pub touched: RoaringBitmap,
 }
 
-impl TimeWindow<'_> {
-    /// The answer of a segment with `count` layers and `len` rows. `layer(layer, act, prop)`
-    /// answers one layer of [`layer_plan`], `None` when a part of it has no index: then every
-    /// row is checked.
+impl TimeWindow {
+    /// The answer of a segment of `len` rows over the selected `layers`.
+    /// `layer(layer, act, prop)` answers one layer, `None` when a part of it has no index:
+    /// then every row is checked. Node history always reads the static layer's properties.
+    /// Nothing is sure when the window is empty or no layer is selected.
     pub fn segment_rows(
         &self,
         nodes: bool,
-        count: usize,
         len: u32,
-        layer: impl Fn(usize, bool, bool) -> Option<WindowRows>,
+        layers: impl IntoIterator<Item = LayerId>,
+        layer: impl Fn(LayerId, bool, bool) -> Option<WindowRows>,
     ) -> WindowRows {
-        let unsure = self.start == self.end || self.layers.is_none();
-        layer_plan(self.layers, count, nodes)
-            .try_fold(WindowRows::default(), |mut rows, (id, act, prop)| {
-                let found = layer(id, act, prop)?;
-                rows.sure |= found.sure;
-                rows.maybe |= found.maybe;
-                Some(rows)
-            })
-            .map_or_else(|| WindowRows::all(len), |rows| rows.settle(unsure))
+        let mut selected = false;
+        let mut has_static = false;
+        let answer = || {
+            let mut rows = WindowRows::default();
+            for id in layers {
+                selected = true;
+                has_static |= id == STATIC_GRAPH_LAYER_ID;
+                rows.union(layer(id, true, nodes)?);
+            }
+            if nodes && !has_static {
+                rows.union(layer(STATIC_GRAPH_LAYER_ID, false, true)?);
+            }
+            Some(rows)
+        };
+        match answer() {
+            Some(rows) => rows.settle(self.start == self.end || !selected),
+            None => WindowRows::all(len),
+        }
     }
 
     /// One layer's answer from its `parts` (`None`: a part without an index) and its rows in
@@ -225,48 +269,6 @@ pub fn combine_layer(
     let mut rows = LayerRows::new(persistent, heads);
     parts.into_iter().for_each(|part| rows.add(part));
     rows.finish()
-}
-
-/// Union of [`combine_layer`] answers over the layers of [`layer_plan`].
-/// `unsure` (`start == end` or no layers): nothing is sure.
-pub fn combine_layers(layers: impl IntoIterator<Item = WindowRows>, unsure: bool) -> WindowRows {
-    let rows = layers
-        .into_iter()
-        .fold(WindowRows::default(), |mut rows, layer| {
-            rows.sure |= layer.sure;
-            rows.maybe |= layer.maybe;
-            rows
-        });
-    rows.settle(unsure)
-}
-
-/// `(layer, use ACT, use PROP)` for a node or edge segment of a graph with `count` layers.
-pub fn layer_plan(
-    layers: &LayerIds,
-    count: usize,
-    nodes: bool,
-) -> impl Iterator<Item = (usize, bool, bool)> + '_ {
-    // node history always reads static layer 0; `All` edge layers start at 1
-    let all = matches!(layers, LayerIds::All);
-    (0..count)
-        .map(move |layer| {
-            let picked = layers.contains(&LayerId(layer));
-            if nodes {
-                (layer, picked, picked || layer == 0)
-            } else {
-                (layer, picked && !(all && layer == 0), false)
-            }
-        })
-        .filter(|(_, act, prop)| *act || *prop)
-}
-
-/// `sure_*` are in the window, nothing outside `sure_* ∪ maybe_*` is; the two are disjoint.
-#[derive(Debug, Clone, Default)]
-pub struct WindowCandidates {
-    pub sure_nodes: SegmentBitmaps,
-    pub maybe_nodes: SegmentBitmaps,
-    pub sure_edges: SegmentBitmaps,
-    pub maybe_edges: SegmentBitmaps,
 }
 
 #[cfg(test)]

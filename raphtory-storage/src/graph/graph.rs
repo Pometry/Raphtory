@@ -24,7 +24,7 @@ use std::{collections::HashSet, fmt::Debug, iter, sync::Arc};
 use storage::{
     api::{
         nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
-        time_index::WindowCandidates,
+        time_index::{TimeWindow, WindowBitmaps},
     },
     error::StorageError,
     pages::SegmentCounts,
@@ -187,25 +187,23 @@ impl GraphStorage {
         )
     }
 
-    /// Time-index candidates for `[start, end)` over `layers`; `None` means scan.
-    pub fn window_candidates(
-        &self,
-        persistent: bool,
-        start: i64,
-        end: i64,
-        layers: &LayerIds,
-    ) -> Option<WindowCandidates> {
-        let storage = self.temporal_graph().storage();
-        let (nodes, edges) = (storage.nodes(), storage.edges());
-        storage.extension().window_candidates(
-            nodes.segments_iter(),
-            nodes.max_segment_len(),
-            edges.segments().iter().map(|(_, segment)| segment.as_ref()),
-            edges.max_page_len(),
-            persistent,
-            start,
-            end,
-            layers,
+    /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
+    /// Only graphs on disk answer until memory windows are benchmarked (M3.2).
+    pub fn window_nodes(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
+        self.temporal_graph().disk_storage_path()?;
+        Some(
+            self.nodes()
+                .window_rows(window, || self.layer_ids_iter(layers)),
+        )
+    }
+
+    /// The edges in `window` over `layers`, answered by each segment; `None` means scan.
+    /// Only graphs on disk answer until memory windows are benchmarked (M3.2).
+    pub fn window_edges(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
+        self.temporal_graph().disk_storage_path()?;
+        Some(
+            self.edges()
+                .window_rows(window, || self.layer_ids_iter(layers)),
         )
     }
 

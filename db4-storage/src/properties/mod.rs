@@ -373,9 +373,7 @@ impl Properties {
     }
 
     /// The reverse time index of events, `(time, position, edge and deletion flag)` in order.
-    pub fn reverse_tindex_events(
-        &self,
-    ) -> impl Iterator<Item = (EventTime, LocalPOS, EDID)> + '_ {
+    pub fn reverse_tindex_events(&self) -> impl Iterator<Item = (EventTime, LocalPOS, EDID)> + '_ {
         assert!(!self.unsorted, "reverse time index read during a bulk load");
         self.event_positions
             .iter()
@@ -610,16 +608,24 @@ mod tests {
         }
         bulk.get_mut_entry(1, pos(1))
             .deletion_timestamp(EventTime(0, 0), None, WriteMode::Bulk);
-        online
-            .get_mut_entry(1, pos(1))
-            .deletion_timestamp(EventTime(0, 0), None, WriteMode::Online);
+        online.get_mut_entry(1, pos(1)).deletion_timestamp(
+            EventTime(0, 0),
+            None,
+            WriteMode::Online,
+        );
 
         assert!(bulk.needs_sort());
         bulk.sort_deferred();
         assert!(!bulk.needs_sort());
 
         // both positions updated at t = 3 are kept
-        let expected = vec![(pos(1), 0), (pos(0), 1), (pos(1), 2), (pos(0), 3), (pos(1), 3)];
+        let expected = vec![
+            (pos(1), 0),
+            (pos(0), 1),
+            (pos(1), 2),
+            (pos(0), 3),
+            (pos(1), 3),
+        ];
         assert_eq!(events(&online), expected);
         assert_eq!(events(&bulk), expected);
         assert_eq!(bulk.additions(0), online.additions(0));

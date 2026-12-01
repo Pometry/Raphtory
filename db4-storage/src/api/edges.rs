@@ -179,7 +179,8 @@ pub trait LockedESegment: Send + Sync + std::fmt::Debug {
     fn num_edges(&self) -> u32;
 
     /// Positions of this snapshot's edges in `window`.
-    fn window_rows(&self, window: &TimeWindow) -> WindowRows;
+    fn window_rows(&self, window: &TimeWindow, layers: impl Iterator<Item = LayerId>)
+    -> WindowRows;
 }
 
 pub trait EdgeEntryOps<'a>: Send + Sync {
