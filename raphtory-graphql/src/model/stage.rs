@@ -17,6 +17,7 @@ use raphtory::{
     io::parquet_loaders::{load_edges_from_parquet, load_nodes_from_parquet},
     prelude::StageOps,
 };
+use raphtory_api::core::storage::graph_folder::GraphPaths;
 use raphtory_storage::stage::Stage;
 use std::{
     path::PathBuf,
@@ -292,8 +293,12 @@ impl GqlStagedGraph {
             return Err(GqlStageError::NotDiskBacked)?;
         }
 
+        let work_dir = data.work_dir().clone();
         let graph = blocking_write(move || -> Result<_, GqlStageError> {
+            let picked = work_dir.pick_version(source.folder().graph_folder().root());
+            picked.map_err(GraphError::from)?;
             let stage = source.graph().stage()?;
+
             let staged_graph = StagedGraph {
                 source,
                 stage,

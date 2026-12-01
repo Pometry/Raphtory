@@ -40,6 +40,14 @@ pub const VECTORS_PATH: &str = "vectors";
 /// Temporary metadata file for atomic replacement.
 pub const DIRTY_PATH: &str = "dirty.json";
 
+/// Makes a rename or removal inside `dir` durable. Does nothing where a directory cannot be synced.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Raph {
     /// Points to a `data{id}` folder.
@@ -73,6 +81,7 @@ impl Raph {
         serde_json::to_writer(&mut tmp_file, self).map_err(std::io::Error::other)?;
         tmp_file.as_file().sync_all()?;
         tmp_file.persist(raph_path).map_err(io::Error::from)?;
+        sync_dir(parent_path)?;
 
         Ok(())
     }
@@ -664,6 +673,23 @@ impl GraphFolder {
         Ok(WriteableGraphFolder { path: self.root })
     }
 
+    /// Makes the next [`init_swap`](Self::init_swap) write `data{version}`, which must not exist.
+    /// An interrupted swap's folder is removed, as `init_swap` would clear it.
+    pub fn swap_at(&self, version: u32) -> Result<(), GraphFolderError> {
+        let data_path = self.root.join(Raph::from_version(version).path);
+        if data_path.exists() {
+            return Err(GraphFolderError::NonEmptyGraphFolder(data_path));
+        }
+        if let Some(interrupted) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
+            let interrupted = self.root.join(interrupted);
+            if interrupted.exists() {
+                fs::remove_dir_all(interrupted)?;
+            }
+        }
+        Raph::from_version(version).write(&self.root.join(DIRTY_PATH))?;
+        Ok(())
+    }
+
     /// Clears the folder of any contents.
     pub fn clear(&self) -> Result<(), GraphFolderError> {
         if self.is_zip() {
@@ -775,6 +801,7 @@ impl WriteableGraphFolder {
             self.root().join(DIRTY_PATH),
             self.root().join(ROOT_RAPH_PATH),
         )?;
+        sync_dir(self.root())?;
 
         if cleanup_old {
             let root = self.root();
@@ -803,6 +830,7 @@ impl WriteableGraphFolder {
         }
 
         fs::remove_file(dirty_path)?;
+        sync_dir(self.root())?;
 
         Ok(GraphFolder {
             root: self.path,

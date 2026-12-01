@@ -4,9 +4,20 @@ use raphtory::{
     serialise::{metadata::replace_graph_in_folder, StableDecode},
 };
 use raphtory_api::core::storage::graph_folder::{
-    GraphFolder, GraphFolderError, GraphPaths, Raph, DIRTY_PATH, ROOT_RAPH_PATH,
+    sync_dir, GraphFolder, GraphFolderError, GraphPaths, Raph, DIRTY_PATH, ROOT_RAPH_PATH,
 };
 use std::fs;
+
+#[test]
+fn graph_folder_sync_dir() {
+    let dir = tempfile::TempDir::new().unwrap();
+    Raph::from_version(0)
+        .write(&dir.path().join(ROOT_RAPH_PATH))
+        .unwrap();
+    sync_dir(dir.path()).unwrap();
+    #[cfg(unix)]
+    assert!(sync_dir(&dir.path().join("missing")).is_err());
+}
 
 #[test]
 fn zip_from_folder() {
@@ -159,6 +170,33 @@ fn finish_with_cleanup_removes_every_old_version() {
     folder.clone().init_swap().unwrap().finish(true).unwrap();
     assert_eq!(folder.all_versions().unwrap(), vec![3]);
     assert_eq!(folder.active_version().unwrap(), 3);
+}
+
+#[test]
+fn swap_at_numbers_the_next_swap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = GraphFolder::from(tmp.path());
+    folder.init().unwrap();
+
+    folder.swap_at(5).unwrap();
+    let writeable = folder.clone().init_swap().unwrap();
+    assert_eq!(writeable.relative_data_path().unwrap(), "data5");
+    assert_eq!(folder.all_versions().unwrap(), vec![0]);
+
+    // That swap is never finished: the next one takes its own number and clears it.
+    folder.swap_at(8).unwrap();
+    assert!(!tmp.path().join("data5").exists());
+    folder.clone().init_swap().unwrap().finish(false).unwrap();
+    assert_eq!(folder.all_versions().unwrap(), vec![0, 8]);
+    assert_eq!(folder.active_version().unwrap(), 8);
+
+    assert!(matches!(
+        folder.swap_at(8),
+        Err(GraphFolderError::NonEmptyGraphFolder(_))
+    ));
+    assert!(!tmp.path().join(DIRTY_PATH).exists());
+    let writeable = folder.clone().init_swap().unwrap();
+    assert_eq!(writeable.relative_data_path().unwrap(), "data9");
 }
 
 #[test]

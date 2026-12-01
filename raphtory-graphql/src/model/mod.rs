@@ -520,6 +520,8 @@ impl Mut {
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         require_graph_write(ctx, &data.auth_policy, &graph_path)?;
+        // a swap must not race a running stage of this graph
+        let _claim = data.claim_stage(&graph_path)?;
         data.set_active_version(&graph_path, version).await?;
         versions::record(ctx, &graph_path, version);
         Ok(true)

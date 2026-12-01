@@ -521,6 +521,14 @@ impl ValidWriteableGraphFolder {
             });
         }
 
+        let picked = work_dir_write_guard.dir.pick_version(graph_folder.root());
+        if picked.is_err() {
+            // A refused new graph must not leave its empty folder behind.
+            if let Some(created) = &valid_path.cleanup {
+                created.cleanup().with_path(graph_name)?;
+            }
+        }
+        picked.with_path(graph_name)?;
         let data_path = graph_folder.init_swap().with_path(graph_name)?;
 
         Ok(Self {

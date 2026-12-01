@@ -22,7 +22,7 @@ use crate::{
     paths::{
         get_relative_path, mark_dirty, validate_path_for_namespace_create, ExistingGraphFolder,
         InternalPathValidationError, PathValidationError, UnlockedGraphFolder, ValidGraphPaths,
-        ValidWriteableGraphFolder,
+        ValidPath, ValidWriteableGraphFolder,
     },
     rayon::{blocking_compute, blocking_flush, blocking_io},
     versions, GQLError,
@@ -42,15 +42,16 @@ use raphtory::{
     errors::GraphError,
     prelude::AdditionOps,
 };
-use raphtory_api::core::storage::graph_folder::GraphPaths;
+use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphFolderError, GraphPaths};
 use raphtory_storage::stage::StageError;
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    fmt::{self, Debug, Formatter},
     fs, io,
     io::{Read, Seek},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tracing::error;
@@ -170,13 +171,22 @@ impl ReadOnlyGraphs {
     }
 }
 
+/// Picks the version of the next data folder of the graph whose root folder it is given.
+pub type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
+
 /// The server working directory.
-#[derive(Debug)]
 pub struct WorkDir {
     /// Path to the working directory.
     path: PathBuf,
     /// Lock for filesystem operations.
     lock: Arc<RwLock<()>>,
+    version_picker: OnceLock<VersionPicker>,
+}
+
+impl Debug for WorkDir {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.path.fmt(f)
+    }
 }
 
 impl WorkDir {
@@ -184,7 +194,25 @@ impl WorkDir {
         Arc::new(Self {
             path: path.into(),
             lock: Arc::new(RwLock::new(())),
+            version_picker: OnceLock::new(),
         })
+    }
+
+    /// Lets `picker` number every new data folder of a graph, instead of the highest number on
+    /// disk plus one. A graph is not created, staged or overwritten when it fails. Set once.
+    pub fn set_version_picker(
+        &self,
+        picker: impl Fn(&Path) -> io::Result<u32> + Send + Sync + 'static,
+    ) {
+        let _ = self.version_picker.set(Box::new(picker));
+    }
+
+    /// Numbers the next swap of the graph at `root` when a picker is set.
+    pub(crate) fn pick_version(&self, root: &Path) -> Result<(), GraphFolderError> {
+        if let Some(picker) = self.version_picker.get() {
+            GraphFolder::from(root).swap_at(picker(root)?)?;
+        }
+        Ok(())
     }
 
     pub fn path(&self) -> &Path {
@@ -225,7 +253,7 @@ impl WorkDirReadGuard {
 #[derive(Debug, Clone)]
 pub struct WorkDirWriteGuard {
     _guard: Arc<OwnedRwLockWriteGuard<()>>,
-    dir: Arc<WorkDir>,
+    pub(crate) dir: Arc<WorkDir>,
 }
 
 impl WorkDirWriteGuard {
@@ -247,6 +275,12 @@ impl WorkDirWriteGuard {
         } else {
             ValidWriteableGraphFolder::try_new(self, path)
         }
+    }
+
+    /// Removes what a create or delete that a crash interrupted left along `path`, as the next
+    /// access to it would.
+    pub fn clear_interrupted(&self, path: &str) -> Result<(), PathValidationError> {
+        ValidPath::try_new(self.to_path_buf(), path).map(|_| ())
     }
 }
 
@@ -323,7 +357,7 @@ pub struct DataInner {
 }
 
 /// Held while a stage of a graph runs.
-pub(crate) type StageClaim = OwnedMutexGuard<()>;
+pub type StageClaim = OwnedMutexGuard<()>;
 
 impl Drop for DataInner {
     fn drop(&mut self) {
@@ -374,7 +408,7 @@ impl Data {
     }
 
     /// One stage per graph: a second stage would clear a running stage's folder.
-    pub(crate) fn claim_stage(&self, path: &str) -> Result<StageClaim, GraphError> {
+    pub fn claim_stage(&self, path: &str) -> Result<StageClaim, GraphError> {
         self.stage_lock(path)
             .try_lock_owned()
             .map_err(|_| StageError::InProgress.into())
@@ -917,11 +951,7 @@ impl Data {
 
     /// Serve `version` of the graph at `path`; any finished version on disk can be activated.
     /// A read-only graph's swap only moves the pointer and never waits for readers.
-    pub(crate) async fn set_active_version(
-        &self,
-        path: &str,
-        version: u32,
-    ) -> Result<(), GQLError> {
+    pub async fn set_active_version(&self, path: &str, version: u32) -> Result<(), GQLError> {
         let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, path)?.with_version(version)?;
         let path_owned = path.to_string();
@@ -1314,13 +1344,24 @@ pub(crate) mod data_tests {
         errors::GraphError,
         prelude::*,
     };
-    use raphtory_api::core::storage::graph_folder::{GraphFolderError, GraphPaths, ROOT_RAPH_PATH};
+    use raphtory_api::core::storage::graph_folder::{
+        GraphFolderError, GraphPaths, DIRTY_PATH, ROOT_RAPH_PATH,
+    };
     #[cfg(feature = "vectors")]
     use raphtory_vectors::{
         custom::serve_custom_embedding, storage::OpenAIEmbeddings, template::DocumentTemplate,
         vectorisable::Vectorisable,
     };
-    use std::{collections::HashMap, fs, path::Path, time::Duration};
+    use std::{
+        collections::HashMap,
+        fs, io,
+        path::Path,
+        sync::{
+            atomic::{AtomicBool, AtomicU32, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
     use tokio::time::{sleep, timeout};
 
     fn create_graph_folder(path: &Path) {
@@ -2343,6 +2384,39 @@ pub(crate) mod data_tests {
     }
 
     #[tokio::test]
+    async fn a_version_picker_numbers_a_new_graph_and_an_overwrite_or_refuses_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = read_only_data(tmp.path(), 8);
+        let (refused, next) = (Arc::new(AtomicBool::new(false)), AtomicU32::new(7));
+        let refusing = refused.clone();
+        data.work_dir().set_version_picker(move |_| {
+            if refusing.load(Ordering::Acquire) {
+                return Err(io::Error::other("no number for this graph"));
+            }
+            Ok(next.fetch_add(1, Ordering::AcqRel))
+        });
+        let root = tmp.path().join("g");
+        for version in [7, 8] {
+            let work_dir = data.work_dir().write().await;
+            let folder = work_dir.validate_path_for_insert("g", true).unwrap();
+            let inserted = data.insert_graph(folder, graph_with_nodes(10).into());
+            inserted.await.unwrap();
+            assert_eq!(root.all_versions().unwrap(), vec![version]);
+        }
+
+        refused.store(true, Ordering::Release);
+        for path in ["g", "new"] {
+            let work_dir = data.work_dir().write().await;
+            let error = work_dir.validate_path_for_insert(path, true);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("no number for this graph"), "{error}");
+        }
+        assert_eq!(root.all_versions().unwrap(), vec![8]);
+        assert!(!root.join(DIRTY_PATH).exists());
+        assert!(!tmp.path().join("new").exists());
+    }
+
+    #[tokio::test]
     async fn many_readers_many_versions_back_to_back_swaps() {
         const LAST: u32 = 11;
         const CAPACITY: usize = 4;
@@ -2446,6 +2520,17 @@ pub(crate) mod data_tests {
         let claim = data.claim_stage("ns/g").unwrap();
         let second = data.claim_stage("ns/g").unwrap_err();
         assert_eq!(second.to_string(), "stage already in progress");
+        let swapped = run_query(
+            &App::create_schema().data(data.clone()).finish().unwrap(),
+            r#"mutation { setActiveVersion(graphPath: "ns/g", version: 0) }"#,
+        )
+        .await;
+        assert!(
+            swapped.errors[0]
+                .message
+                .contains("stage already in progress"),
+            "{swapped:?}"
+        );
         // The stage mutation claims before it loads the source.
         let schema = App::create_schema()
             .extension(VersionsExtension)
