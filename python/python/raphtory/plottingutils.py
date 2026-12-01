@@ -13,8 +13,11 @@ def global_motif_heatplot(motifs, cmap="YlGnBu", **kwargs):
     Out-of-the-box plotting of global motif counts corresponding to the layout in Motifs in Temporal Networks (Paranjape et al)
 
     Args:
-        motifs(list | np.ndarray): 1 dimensional length-40 array of motifs, which should be the list of motifs returned from the `global_temporal_three_node_motifs` function in Raphtory.
-        **kwargs: arguments to
+        motifs(list | np.ndarray): 1 dimensional length-40 array of motifs, which should be the list of motifs returned from the `global_temporal_three_node_motif` function in Raphtory.
+        cmap(str): matplotlib colormap for the heatmap. Defaults to "YlGnBu".
+        **kwargs: arguments passed to `seaborn.heatmap`.
+
+    Requires seaborn and matplotlib, installed with `pip install raphtory[plot]`.
 
     Returns:
         matplotlib.axes.Axes: ax item containing the heatmap with motif labels on the axes.
@@ -96,9 +99,10 @@ def to_motif_matrix(motifs, data_type=int):
 
     Args:
         motifs(list | np.ndarray): 1 dimensional length-40 array of motifs.
+        data_type(type): numpy dtype of the returned array. Defaults to int.
 
     Returns:
-        np.ndarray: 6x6 array of motifs whose ijth element is M_ij in Motifs in Temporal Networks (Paranjape et al).
+        np.ndarray: 6x6 array of motifs whose ijth element is M_ij in Motifs in Temporal Networks (Paranjape et al). Each two-node cell sums the two motif counts that are the same motif with the nodes swapped.
     """
     mapper = {
         0: (5, 5),
@@ -145,13 +149,13 @@ def to_motif_matrix(motifs, data_type=int):
 
     motif_2d = np.zeros((6, 6), dtype=data_type)
     for i in range(40):
-        motif_2d[mapper[i]] = motifs[i]
+        motif_2d[mapper[i]] += motifs[i]
     return motif_2d
 
 
 def human_format(num):
     """
-    Converts a number over 1000 to a string with 1 d.p and the corresponding letter. e.g. with input 24134, 24.1k as a string would be returned. This is used in the motif plots to make annotated heatmap cells more concise.
+    Converts a number over 1000 to a string with 1 d.p and the corresponding letter. e.g. with input 24134, 24.1K as a string would be returned. This is used in the motif plots to make annotated heatmap cells more concise.
 
     Args:
         num(int): number to be abbreviated
@@ -194,7 +198,7 @@ def ccdf(observations, normalised=True):
 
     Args:
         observations(list): list of observations, should be numeric
-        normalised(bool,optional): Defaults to True. If true, y coordinates normalised such that y is the probability of finding a value greater than than or equal to x, if false y is the number of observations greater than or equal to x.
+        normalised(bool,optional): Defaults to True. If true, y coordinates normalised such that y is the probability of finding a value greater than or equal to x, if false y is the number of observations greater than or equal to x.
 
     Returns:
         Tuple[np.ndarray, np.ndarray]: x and y coordinates for the ccdf

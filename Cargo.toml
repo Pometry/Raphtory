@@ -2,7 +2,6 @@
 members = [
     "raphtory",
     "raphtory-benchmark",
-    "examples/rust",
     "examples/netflow",
     "examples/custom-gql-apis",
     "python",
@@ -193,7 +192,6 @@ datafusion-physical-plan = "55.2.0"
 datafusion-expr-common = "55.2.0"
 moka = { version = "0.12.15", features = ["future"] }
 indexmap = { version = "2.13.0", features = ["rayon"] }
-fake = { version = "5.1.0", features = ["chrono"] }
 strsim = { version = "0.11.1" }
 uuid = { version = "1.22.0", features = ["v4"] }
 bitvec = "1.0.1"
