@@ -104,10 +104,13 @@ pub(crate) fn node_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     ]
 }
 
-/// The schema of the batches [`encode_node_rows`] produces for `g`.
+/// The schema of the batches [`encode_node_rows`] produces for `g`; a hidden prop in view `g` gets
+/// no column.
 pub(crate) fn node_tprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
     derive_schema(
-        g.node_meta().temporal_prop_mapper(),
+        &g.node_meta()
+            .temporal_prop_mapper()
+            .deep_clone_ids(g.node_visible_temporal_prop_ids()),
         g.id_type(),
         node_tprop_fixed_fields,
     )
@@ -154,7 +157,9 @@ where
     );
     run_encode_indexed(
         g,
-        &g.node_meta().temporal_prop_mapper().deep_clone_ids(g.node_visible_temporal_prop_ids()),
+        &g.node_meta()
+            .temporal_prop_mapper()
+            .deep_clone_ids(g.node_visible_temporal_prop_ids()),
         nodes,
         sink_factory_fn,
         node_tprop_fixed_fields,
@@ -211,10 +216,13 @@ pub(crate) fn node_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     ]
 }
 
-/// The schema of the batches [`encode_node_metadata`] produces for `g`.
+/// The schema of the batches [`encode_node_metadata`] produces for `g`; a hidden prop in view `g` gets
+/// no column.
 pub(crate) fn node_cprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
     derive_schema(
-        g.node_meta().metadata_mapper(),
+        &g.node_meta()
+            .metadata_mapper()
+            .deep_clone_ids(g.node_visible_metadata_ids()),
         g.id_type(),
         node_cprop_fixed_fields,
     )
@@ -252,7 +260,9 @@ where
     let (cols, node_types, metadata_ids) = (cols.deref(), node_types.deref(), metadata_ids.deref());
     run_encode_indexed(
         g,
-        &g.node_meta().metadata_mapper().deep_clone_ids(g.node_visible_metadata_ids()),
+        &g.node_meta()
+            .metadata_mapper()
+            .deep_clone_ids(g.node_visible_metadata_ids()),
         nodes,
         sink_factory_fn,
         node_cprop_fixed_fields,

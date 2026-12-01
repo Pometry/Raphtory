@@ -354,7 +354,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         view: G,
         prop_id: usize,
     ) -> Option<(EventTime, LayerId, Prop)> {
-        node.filtered_tprops(view.layer_ids(), prop_id)
+        node.filtered_tprops_with_layer(view, prop_id)
             .filter_map(|(layer_id, prop)| prop.last().map(|(t, prop)| (t, layer_id, prop)))
             .max_by_key(|(t, _, _)| *t)
     }
@@ -590,7 +590,7 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
         w: Range<EventTime>,
     ) -> Option<(EventTime, LayerId, Prop)> {
         // a value set before the window is seen at the start of the window
-        node.filtered_tprops(view.layer_ids(), prop_id)
+        node.filtered_tprops_with_layer(view, prop_id)
             .filter_map(|(layer_id, prop)| {
                 prop.last_before(w.end).map(|(t, prop)| (t, layer_id, prop))
             })
@@ -607,7 +607,7 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)> {
         if w.contains(&t) {
-            node.filtered_tprops(view.layer_ids(), prop_id)
+            node.filtered_tprops(view, prop_id)
                 .filter_map(|prop| prop.last_before(t.next()))
                 .max_by_key(|(t, _)| *t)
                 .map(|(t, v)| (t.max(w.start), v))

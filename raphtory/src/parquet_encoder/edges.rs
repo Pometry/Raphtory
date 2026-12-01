@@ -94,10 +94,13 @@ pub(crate) fn edge_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     ]
 }
 
-/// The schema of the batches [`encode_edge_rows`] produces for `g`.
+/// The schema of the batches [`encode_edge_rows`] produces for `g`; a hidden prop in view `g` gets
+/// no column.
 pub(crate) fn edge_tprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
     derive_schema(
-        g.edge_meta().temporal_prop_mapper(),
+        &g.edge_meta()
+            .temporal_prop_mapper()
+            .deep_clone_ids(g.edge_visible_temporal_prop_ids()),
         g.id_type(),
         edge_tprop_fixed_fields,
     )
@@ -142,7 +145,9 @@ where
 {
     run_encode_indexed(
         g,
-        &g.edge_meta().temporal_prop_mapper().deep_clone_ids(g.edge_visible_temporal_prop_ids()),
+        &g.edge_meta()
+            .temporal_prop_mapper()
+            .deep_clone_ids(g.edge_visible_temporal_prop_ids()),
         rows,
         sink_factory_fn,
         edge_tprop_fixed_fields,
@@ -326,10 +331,13 @@ pub(crate) fn edge_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     ]
 }
 
-/// The schema of the batches [`encode_edge_metadata`] produces for `g`.
+/// The schema of the batches [`encode_edge_metadata`] produces for `g`; a hidden prop in view `g` gets
+/// no column.
 pub(crate) fn edge_cprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
     derive_schema(
-        g.edge_meta().metadata_mapper(),
+        &g.edge_meta()
+            .metadata_mapper()
+            .deep_clone_ids(g.edge_visible_metadata_ids()),
         g.id_type(),
         edge_cprop_fixed_fields,
     )
@@ -370,7 +378,9 @@ where
 {
     run_encode_indexed(
         g,
-        &g.edge_meta().metadata_mapper().deep_clone_ids(g.edge_visible_metadata_ids()),
+        &g.edge_meta()
+            .metadata_mapper()
+            .deep_clone_ids(g.edge_visible_metadata_ids()),
         rows,
         sink_factory_fn,
         edge_cprop_fixed_fields,

@@ -205,7 +205,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
         view: G,
         prop_id: usize,
     ) -> Option<(EventTime, LayerId, Prop)> {
-        node.filtered_tprops(view.layer_ids(), prop_id)
+        node.filtered_tprops_with_layer(view, prop_id)
             .filter_map(|(layer_id, prop)| prop.last().map(|(t, prop)| (t, layer_id, prop)))
             .max_by_key(|(t, _, _)| *t)
     }
@@ -348,7 +348,7 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<(EventTime, LayerId, Prop)> {
-        node.filtered_tprops(view.layer_ids(), prop_id)
+        node.filtered_tprops_with_layer(view, prop_id)
             .filter_map(|(layer_id, prop)| {
                 prop.last_window(w.clone())
                     .map(|(t, prop)| (t, layer_id, prop))

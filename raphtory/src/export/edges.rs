@@ -34,11 +34,7 @@ where
     let encoded = edge_tprop_schema(graph)?;
     let num_fixed =
         edge_tprop_fixed_fields(encoded.field_with_name(SRC_GID_COL)?.data_type()).len();
-    let visible = graph
-        .edge_visible_temporal_prop_ids()
-        .filter_map(|id| graph.edge_visible_temporal_prop_name(id))
-        .collect();
-    let columns = exported_columns_idx(&encoded, num_fixed, &EDGE_INTERNAL_COLS, &visible);
+    let columns = exported_columns_idx(&encoded, num_fixed, &EDGE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
     encode_edge_rows(
@@ -72,11 +68,7 @@ where
     let encoded = edge_cprop_schema(graph)?;
     let num_fixed =
         edge_cprop_fixed_fields(encoded.field_with_name(SRC_GID_COL)?.data_type()).len();
-    let visible = graph
-        .edge_visible_metadata_ids()
-        .filter_map(|id| graph.edge_visible_metadata_name(id))
-        .collect();
-    let columns = exported_columns_idx(&encoded, num_fixed, &EDGE_INTERNAL_COLS, &visible);
+    let columns = exported_columns_idx(&encoded, num_fixed, &EDGE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
     encode_edge_metadata(graph, lazy_chunks(edges.iter()), |_, chunk, _| {

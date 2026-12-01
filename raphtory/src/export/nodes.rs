@@ -78,11 +78,7 @@ where
 {
     let encoded = node_tprop_schema(graph)?;
     let num_fixed = node_tprop_fixed_fields(encoded.field(0).data_type()).len();
-    let visible = graph
-        .node_visible_temporal_prop_ids()
-        .filter_map(|id| graph.node_visible_temporal_prop_name(id))
-        .collect();
-    let columns = exported_columns_idx(&encoded, num_fixed, &NODE_INTERNAL_COLS, &visible);
+    let columns = exported_columns_idx(&encoded, num_fixed, &NODE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
     encode_node_rows(graph, chunks, latest_only, |_, chunk, _| {
@@ -138,11 +134,7 @@ where
 {
     let encoded = node_cprop_schema(graph)?;
     let num_fixed = node_cprop_fixed_fields(encoded.field(0).data_type()).len();
-    let visible = graph
-        .node_visible_metadata_ids()
-        .filter_map(|id| graph.node_visible_metadata_name(id))
-        .collect();
-    let columns = exported_columns_idx(&encoded, num_fixed, &NODE_INTERNAL_COLS, &visible);
+    let columns = exported_columns_idx(&encoded, num_fixed, &NODE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
     encode_node_metadata(graph, chunks, |_, chunk, _| Ok(collector.sink(chunk)))?;

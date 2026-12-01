@@ -55,15 +55,6 @@ pub trait NodeStorageOps<'a>: Copy + Sized + Send + Sync + 'a {
 
     fn temporal_prop_layer(self, layer_id: LayerId, prop_id: usize) -> storage::NodeTProps<'a>;
 
-    fn temporal_prop_iter(
-        self,
-        layer_ids: &'a LayerIds,
-        prop_id: usize,
-    ) -> impl Iterator<Item = (LayerId, storage::NodeTProps<'a>)> + 'a {
-        self.layer_ids_iter(layer_ids)
-            .map(move |id| (id, self.temporal_prop_layer(id, prop_id)))
-    }
-
     fn tprop(self, prop_id: usize) -> storage::NodeTProps<'a>;
 
     /// Number of layers in the underlying storage for this node.

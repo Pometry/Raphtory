@@ -20,9 +20,8 @@ use arrow::{
     datatypes::{DataType, Schema, SchemaBuilder, SchemaRef, TimeUnit},
 };
 use parking_lot::Mutex;
-use raphtory_api::core::storage::arc_str::ArcStr;
 use rayon::prelude::*;
-use std::{collections::HashSet, iter, sync::Arc, vec};
+use std::{iter, sync::Arc, vec};
 
 /// An Arrow table: a schema and the record batches that follow it.
 #[derive(Debug, Clone)]
@@ -65,21 +64,17 @@ fn without_string_views(data_type: &DataType) -> DataType {
 }
 
 /// The columns of the encoder schema `encoded` to export: its first `num_fixed` columns without
-/// the `internal` ones, followed by the properties named in `visible`.
+/// the `internal_excluded` ones, followed by all its property columns; `schema` should only contain
+/// property columns to export
 fn exported_columns_idx(
     encoded: &Schema,
     num_fixed: usize,
     internal_excluded: &[&str],
-    visible_props: &HashSet<ArcStr>,
 ) -> Vec<usize> {
     (0..encoded.fields().len())
         .filter(|&i| {
-            let name = encoded.field(i).name().as_str();
-            if i < num_fixed {
-                !internal_excluded.contains(&name)
-            } else {
-                visible_props.contains(name)
-            }
+            let is_property = i >= num_fixed;
+            is_property || !internal_excluded.contains(&encoded.field(i).name().as_str())
         })
         .collect()
 }

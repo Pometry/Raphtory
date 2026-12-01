@@ -9,7 +9,7 @@ use itertools::Itertools;
 use raphtory_api::core::{
     entities::{
         edges::edge_ref::EdgeRef, layers::Multiple, properties::meta::STATIC_GRAPH_LAYER_ID,
-        LayerIds, ELID, VID,
+        LayerId, LayerIds, ELID, VID,
     },
     storage::timeindex::{EventTime, TimeIndexOps},
     Direction,
@@ -325,9 +325,18 @@ pub trait FilteredNodeStorageOps<'a>: NodeStorageOps<'a> {
         view: G,
         prop_id: usize,
     ) -> impl Iterator<Item = storage::NodeTProps<'a>> + Send + Sync + 'a {
+        self.filtered_tprops_with_layer(view, prop_id)
+            .map(|(_, prop)| prop)
+    }
+
+    /// [`filtered_tprops`](Self::filtered_tprops), with the id of each layer.
+    fn filtered_tprops_with_layer<G: GraphView + 'a>(
+        self,
+        view: G,
+        prop_id: usize,
+    ) -> impl Iterator<Item = (LayerId, storage::NodeTProps<'a>)> + Send + Sync + 'a {
         self.tprop_iter_layers(view.layer_ids(), prop_id)
             .filter(move |(layer_id, _)| view.node_layer_has_temporal_prop(*layer_id, prop_id))
-            .map(|(_, prop)| prop)
     }
 }
 

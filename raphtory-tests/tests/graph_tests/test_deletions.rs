@@ -15,7 +15,10 @@ use raphtory_api::core::{
     entities::GID,
     storage::timeindex::{AsTime, EventTime},
 };
-use raphtory_storage::{core_ops::CoreGraphOps, mutation::addition_ops::{GraphMutationOps, InternalAdditionOps}};
+use raphtory_storage::{
+    core_ops::CoreGraphOps,
+    mutation::addition_ops::{GraphMutationOps, InternalAdditionOps},
+};
 use raphtory_tests::{
     test_storage,
     utils::{build_graph, build_graph_strat, GraphFixture},

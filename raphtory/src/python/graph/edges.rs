@@ -1,10 +1,7 @@
 use crate::{
     db::{
-        api::{
-            properties::internal::EdgePropertySchemaOps,
-            view::{
-                DynamicGraph, IntoDynBoxed, IntoDynHop, IntoDynamic, Select, StaticGraphViewOps,
-            },
+        api::view::{
+            DynamicGraph, IntoDynBoxed, IntoDynHop, IntoDynamic, Select, StaticGraphViewOps,
         },
         graph::{
             edge::EdgeView,
