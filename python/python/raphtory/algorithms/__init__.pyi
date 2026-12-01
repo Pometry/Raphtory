@@ -626,7 +626,7 @@ def local_temporal_three_node_motifs(
     graph: GraphView, delta: int, threads: Optional[int] = None
 ) -> OutputNodeState:
     """
-    Computes the number of each type of motif that each node participates in. See [`global_temporal_three_node_motif`](global_temporal_three_node_motif) for a summary of the motifs involved.
+    Computes the number of each type of motif that each node participates in. See `global_temporal_three_node_motif` for a summary of the motifs involved.
 
     Arguments:
         graph (GraphView): A directed raphtory graph

@@ -344,7 +344,7 @@ class DegreeView(object):
         """
 
 class NodeStateUsize(object):
-    """A computed state mapping each node to a `int` value."""
+    """A computed state holding one `int` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -537,7 +537,7 @@ class NodeStateUsize(object):
         """
 
 class NodeStateOptionUsize(object):
-    """A computed state mapping each node to a `Optional[int]` value."""
+    """A computed state holding one `Optional[int]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -716,7 +716,7 @@ class NodeStateOptionUsize(object):
         """
 
 class NodeStateU64(object):
-    """A computed state mapping each node to a `int` value."""
+    """A computed state holding one `int` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -901,7 +901,7 @@ class NodeStateU64(object):
         """
 
 class NodeStateOptionI64(object):
-    """A computed state mapping each node to a `Optional[int]` value."""
+    """A computed state holding one `Optional[int]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -1080,7 +1080,7 @@ class NodeStateOptionI64(object):
         """
 
 class NodeStateOptionEventTime(object):
-    """A computed state mapping each node to a `Optional[EventTime]` value."""
+    """A computed state holding one `Optional[EventTime]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -1259,7 +1259,7 @@ class NodeStateOptionEventTime(object):
         """
 
 class NodeStateOptionDateTime(object):
-    """A computed state mapping each node to a `Optional[datetime]` value."""
+    """A computed state holding one `Optional[datetime]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -1631,7 +1631,7 @@ class IdView(object):
         """
 
 class NodeStateGID(object):
-    """A computed state mapping each node to a `GID` value."""
+    """A computed state holding one `GID` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -3771,7 +3771,7 @@ class NameView(object):
         """
 
 class NodeStateString(object):
-    """A computed state mapping each node to a `str` value."""
+    """A computed state holding one `str` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -5481,7 +5481,7 @@ class NodeTypeView(object):
         """
 
 class NodeStateOptionStr(object):
-    """A computed state mapping each node to a `Optional[str]` value."""
+    """A computed state holding one `Optional[str]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -5660,7 +5660,7 @@ class NodeStateOptionStr(object):
         """
 
 class NodeStateListDateTime(object):
-    """A computed state mapping each node to a `list[datetime]` value."""
+    """A computed state holding one `list[datetime]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -5831,7 +5831,7 @@ class NodeStateListDateTime(object):
         """
 
 class NodeStateWeightedSP(object):
-    """A computed state mapping each node to a `Tuple[float, Nodes]` value."""
+    """A computed state holding one `Tuple[float, Nodes]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -5921,7 +5921,7 @@ class NodeStateWeightedSP(object):
         """
 
 class NodeStateF64(object):
-    """A computed state mapping each node to a `float` value."""
+    """A computed state holding one `float` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -6106,7 +6106,7 @@ class NodeStateF64(object):
         """
 
 class NodeStateOptionF64(object):
-    """A computed state mapping each node to a `Optional[float]` value."""
+    """A computed state holding one `Optional[float]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -6277,7 +6277,7 @@ class NodeStateOptionF64(object):
         """
 
 class NodeStateNodes(object):
-    """A computed state mapping each node to a `Nodes` value."""
+    """A computed state holding one `Nodes` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -6365,7 +6365,7 @@ class NodeStateNodes(object):
         """
 
 class NodeStateReachability(object):
-    """A computed state mapping each node to a `list[Tuple[int, str]]` value."""
+    """A computed state holding one `list[Tuple[int, str]]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -6455,7 +6455,7 @@ class NodeStateReachability(object):
         """
 
 class NodeStateListF64(object):
-    """A computed state mapping each node to a `list[float]` value."""
+    """A computed state holding one `list[float]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -6545,7 +6545,7 @@ class NodeStateListF64(object):
         """
 
 class NodeStateMotifs(object):
-    """A computed state mapping each node to a `list[int]` value."""
+    """A computed state holding one `list[int]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -6716,7 +6716,7 @@ class NodeStateMotifs(object):
         """
 
 class NodeStateHits(object):
-    """A computed state mapping each node to a `Tuple[float, float]` value."""
+    """A computed state holding one `Tuple[float, float]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -7045,7 +7045,7 @@ class NodeStateHistory(object):
         """
 
 class NodeStateHistoryTimestamp(object):
-    """A computed state mapping each node to a `HistoryTimestamp` value."""
+    """A computed state holding one `HistoryTimestamp` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -7135,7 +7135,7 @@ class NodeStateHistoryTimestamp(object):
         """
 
 class NodeStateHistoryDateTime(object):
-    """A computed state mapping each node to a `HistoryDateTime` value."""
+    """A computed state holding one `HistoryDateTime` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -7225,7 +7225,7 @@ class NodeStateHistoryDateTime(object):
         """
 
 class NodeStateHistoryEventId(object):
-    """A computed state mapping each node to a `HistoryEventId` value."""
+    """A computed state holding one `HistoryEventId` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -7315,7 +7315,7 @@ class NodeStateHistoryEventId(object):
         """
 
 class NodeStateIntervals(object):
-    """A computed state mapping each node to a `Intervals` value."""
+    """A computed state holding one `Intervals` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -7445,7 +7445,7 @@ class NodeStateIntervals(object):
         """
 
 class NodeStateSEIR(object):
-    """A computed state mapping each node to a `Infected` value."""
+    """A computed state holding one `Infected` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -7616,7 +7616,7 @@ class NodeStateSEIR(object):
         """
 
 class NodeLayout(object):
-    """A computed state mapping each node to a `list[float]` value."""
+    """A computed state holding one `list[float]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""
@@ -7706,7 +7706,7 @@ class NodeLayout(object):
         """
 
 class NodeStateF64String(object):
-    """A computed state mapping each node to a `Tuple[float, str]` value."""
+    """A computed state holding one `Tuple[float, str]` value per node."""
 
     def __eq__(self, value):
         """Return self==value."""

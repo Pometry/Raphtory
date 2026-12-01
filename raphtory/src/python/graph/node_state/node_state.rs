@@ -410,7 +410,7 @@ macro_rules! impl_lazy_node_state {
 #[macro_export]
 macro_rules! impl_node_state {
     ($name:ident<$value:ty>, $computed:literal, $py_value:literal) => {
-        #[doc = concat!("A computed state mapping each node to a `", $py_value, "` value.")]
+        #[doc = concat!("A computed state holding one `", $py_value, "` value per node.")]
         #[pyclass(module = "raphtory.node_state", frozen)]
         pub struct $name {
             inner: NodeState<'static, $value, DynamicGraph>,
