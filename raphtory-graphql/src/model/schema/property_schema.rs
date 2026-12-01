@@ -2,13 +2,19 @@ use crate::model::graph::property::GqlPropTypeOutput;
 use dynamic_graphql::SimpleObject;
 use raphtory_api::core::entities::properties::prop::PropType;
 
+/// One property or metadata key: its name, type and the values seen for it.
 #[derive(SimpleObject, Debug)]
 pub struct PropertySchema {
+    /// The property or metadata key.
     key: String,
     /// The type rendered as text — kept for existing consumers; prefer `dtype`.
     property_type: String,
     /// The structured property type.
     dtype: GqlPropTypeOutput,
+    /// The distinct latest values of each entity for this key, of any type,
+    /// rendered as text and sorted. Empty when there are more than 20 distinct
+    /// values, or when the graph (nodes) or layer (edges) has more than 1000
+    /// entities.
     variants: Vec<String>,
 }
 

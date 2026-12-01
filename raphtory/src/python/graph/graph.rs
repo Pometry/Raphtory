@@ -359,7 +359,7 @@ impl PyGraph {
     /// Adds a new node with the given id and properties to the graph.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the node.
+    ///    timestamp (UpdateTimeInput): The timestamp of the node.
     ///    id (str|int): The id of the node.
     ///    properties (PropInput, optional): The properties of the node.
     ///    node_type (str, optional): The optional string which will be used as a node type.
@@ -370,7 +370,7 @@ impl PyGraph {
     ///     MutableNode: The added node.
     ///
     /// Raises:
-    ///     GraphError: If the operation fails, or if a row names a node that is not in the graph. A failed load leaves the graph unchanged.
+    ///     GraphError: If the operation fails.
     #[pyo3(
         signature = (timestamp, id, properties = None, node_type = None, event_id = None, layer = None)
     )]
@@ -404,17 +404,18 @@ impl PyGraph {
     /// Creates a new node with the given id and properties to the graph. It fails if the node already exists.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the node.
+    ///    timestamp (UpdateTimeInput): The timestamp of the node.
     ///    id (str|int): The id of the node.
     ///    properties (PropInput, optional): The properties of the node.
     ///    node_type (str, optional): The optional string which will be used as a node type.
     ///    event_id (int, optional): The optional integer which will be used as an event id.
     ///    layer (str, optional): The optional string which will be used as a layer.
+    ///
     /// Returns:
     ///     MutableNode: The created node.
     ///
     /// Raises:
-    ///     GraphError: If the operation fails, or if a row names an edge, or an endpoint, that is not in the graph. A failed load leaves the graph unchanged.
+    ///     GraphError: If the node already exists or the operation fails.
     #[pyo3(signature = (timestamp, id, properties = None, node_type = None, event_id = None, layer = None))]
     pub fn create_node(
         &self,
@@ -446,7 +447,7 @@ impl PyGraph {
     /// Adds properties to the graph.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the temporal property.
+    ///    timestamp (UpdateTimeInput): The timestamp of the temporal property.
     ///    properties (PropInput): The temporal properties of the graph.
     ///    event_id (int, optional): The optional integer which will be used as an event id.
     ///
@@ -468,10 +469,10 @@ impl PyGraph {
         }
     }
 
-    /// Adds static properties to the graph.
+    /// Adds metadata to the graph.
     ///
     /// Arguments:
-    ///     metadata (PropInput): The static properties of the graph.
+    ///     metadata (PropInput): The metadata to add.
     ///
     /// Returns:
     ///     None: This function does not return a value, if the operation is successful.
@@ -482,10 +483,10 @@ impl PyGraph {
         self.graph.add_metadata(metadata)
     }
 
-    /// Updates static properties to the graph.
+    /// Updates metadata of the graph.
     ///
     /// Arguments:
-    ///     metadata (PropInput): The static properties of the graph.
+    ///     metadata (PropInput): The metadata to set.
     ///
     /// Returns:
     ///     None: This function does not return a value, if the operation is successful.
@@ -499,7 +500,7 @@ impl PyGraph {
     /// Adds a new edge with the given source and destination nodes and properties to the graph.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the edge.
+    ///    timestamp (UpdateTimeInput): The timestamp of the edge.
     ///    src (str|int): The id of the source node.
     ///    dst (str|int): The id of the destination node.
     ///    properties (PropInput, optional): The properties of the edge, as a dict of string and properties.
@@ -538,7 +539,7 @@ impl PyGraph {
     /// Deletes an edge given the timestamp, src and dst nodes and layer (optional).
     ///
     /// Arguments:
-    ///   timestamp (int): The timestamp of the edge.
+    ///   timestamp (UpdateTimeInput): The timestamp of the edge.
     ///   src (str | int): The id of the source node.
     ///   dst (str | int): The id of the destination node.
     ///   layer (str, optional): The layer of the edge.
@@ -637,8 +638,8 @@ impl PyGraph {
     ///     nodes (List[Node]): A vector of Node objects representing the nodes to be imported.
     ///     new_ids (List[str|int]): A list of node IDs to use for the imported nodes.
     ///     merge (bool): An optional boolean flag. Defaults to False.
-    ///                   If merge is True, the function will return an error if any of the imported nodes already exists in the graph.
-    ///                   If merge is False, the function merges the histories of the imported nodes and the existing nodes (in the graph).
+    ///                   If merge is False, the function will return an error if any of the imported nodes already exists in the graph.
+    ///                   If merge is True, the function merges the histories of the imported nodes and the existing nodes (in the graph).
     ///
     /// Returns:
     ///     None: This function does not return a value, if the operation is successful.
@@ -721,7 +722,7 @@ impl PyGraph {
     ///
     /// Arguments:
     ///     edges (List[Edge]): A list of Edge objects representing the edges to be imported.
-    ///     new_ids (List[Tuple[int, int]]): The IDs of the new edges. It's a vector of tuples of the source and destination node ids.
+    ///     new_ids (List[Tuple[GID, GID]]): The IDs of the new edges. It's a vector of tuples of the source and destination node ids.
     ///     merge (bool): An optional boolean flag. Defaults to False.
     ///                   If merge is False, the function will return an error if any of the imported edges already exists in the graph.
     ///                   If merge is True, the function merges the histories of the imported edges and the existing edges (in the graph).
@@ -749,7 +750,7 @@ impl PyGraph {
     ///   id (str|int): the node id
     ///
     /// Returns:
-    ///   MutableNode: The node object with the specified id, or None if the node does not exist
+    ///   Optional[MutableNode]: The node object with the specified id, or None if the node does not exist
     pub fn node(&self, id: PyNodeRef) -> Option<NodeView<'static, Graph>> {
         self.graph.node(id)
     }
@@ -762,7 +763,7 @@ impl PyGraph {
     ///     dst (str|int): the destination node id
     ///
     /// Returns:
-    ///     MutableEdge: the edge with the specified source and destination nodes, or None if the edge does not exist
+    ///     Optional[MutableEdge]: the edge with the specified source and destination nodes, or None if the edge does not exist
     #[pyo3(signature = (src, dst))]
     pub fn edge(&self, src: PyNodeRef, dst: PyNodeRef) -> Option<EdgeView<Graph>> {
         self.graph.edge(src, dst)

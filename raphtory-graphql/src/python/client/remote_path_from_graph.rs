@@ -27,7 +27,7 @@ use std::sync::Arc;
 /// Distinct from `RemotePathFromNode` because it is **nested** — the server
 /// type (`GqlPathFromGraph`) groups results per source node. `.id` returns
 /// `list[list[str]]`, `collect()` returns `list[list[RemoteNode]]`, and
-/// `count()` is the number of source paths.
+/// `len()` is the number of source paths.
 #[derive(Clone)]
 #[pyclass(
     name = "RemotePathFromGraph",
@@ -67,7 +67,7 @@ impl PyRemotePathFromGraph {
     }
 
     /// `path[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `PathFromGraph.__getitem__`). Node predicates, graph views (which
     /// narrow membership to the nodes present in the view), and combinations
     /// all apply. Lazy — no RPC.

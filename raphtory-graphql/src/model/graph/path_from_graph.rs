@@ -21,12 +21,10 @@ use raphtory::{
 };
 use raphtory_api::core::utils::time::IntoTime;
 
-/// Output-only scalars for the columnar nested terminals below. They carry a
-/// `[[..]]` result (one inner list per source node) in a SINGLE field so the
-/// whole thing is computed in one `blocking_compute`, instead of the
-/// `list { ids }` shape which resolves one `PathFromNode` object — and its own
-/// `blocking_compute` — per source. The derive macro can't register a nested
-/// list type directly, hence the custom scalar.
+// Output-only scalars for the columnar nested terminals below: one field, one
+// `blocking_compute`, instead of a `PathFromNode` object per source. The derive
+// macro can't register a nested list type directly, hence the custom scalar.
+/// A list of string lists, one inner list per source node.
 #[derive(Clone, Debug, Scalar)]
 #[graphql(name = "NestedStringList")]
 pub struct NestedStringList(pub Vec<Vec<String>>);
@@ -48,8 +46,7 @@ impl ScalarValue for NestedStringList {
     }
 }
 
-/// Like [`NestedStringList`] but for integer results (`[[Int]]`) — the
-/// columnar `degree`/`inDegree`/`outDegree` nested terminals.
+/// A list of integer lists, one inner list per source node.
 #[derive(Clone, Debug, Scalar)]
 #[graphql(name = "NestedIntList")]
 pub struct NestedIntList(pub Vec<Vec<i64>>);
@@ -111,7 +108,7 @@ impl GqlPathFromGraph {
     // LAYERS AND WINDOWS //
     ////////////////////////
 
-    /// Returns a view of PathFromGraph containing the specified layers, errors if any of the layers do not exist.
+    /// Returns a view of PathFromGraph containing the specified layers; layer names that do not exist are ignored.
     pub async fn layers(
         &self,
         #[graphql(desc = "Layer names to include.")] names: Vec<String>,
@@ -126,7 +123,7 @@ impl GqlPathFromGraph {
         Ok(blocking_compute(move || self_clone.update(self_clone.nn.default_layer())).await?)
     }
 
-    /// Return a view of PathFromGraph containing all layers except the specified excluded layers, errors if any of the layers do not exist.
+    /// Return a view of PathFromGraph containing all layers except the specified excluded layers; layer names that do not exist are ignored.
     pub async fn exclude_layers(
         &self,
         #[graphql(desc = "Layer names to exclude.")] names: Vec<String>,
@@ -138,12 +135,12 @@ impl GqlPathFromGraph {
         )
     }
 
-    /// Return a view of PathFromGraph containing the specified layer, errors if the layer does not exist.
+    /// Return a view of PathFromGraph containing the specified layer; a layer name that does not exist is ignored.
     pub async fn layer(&self, #[graphql(desc = "Layer name to include.")] name: String) -> Self {
         self.update(self.nn.valid_layers(name))
     }
 
-    /// Return a view of PathFromGraph containing all layers except the specified excluded layer, errors if the layer does not exist.
+    /// Return a view of PathFromGraph containing all layers except the specified excluded layer; a layer name that does not exist is ignored.
     pub async fn exclude_layer(
         &self,
         #[graphql(desc = "Layer name to exclude.")] name: String,
@@ -238,24 +235,27 @@ impl GqlPathFromGraph {
     //// TIME QUERIES //////
     ////////////////////////
 
-    /// Returns the earliest time that this PathFromGraph is valid or None if the PathFromGraph is valid for all times.
+    /// Returns the earliest time that this PathFromGraph is valid or null if the PathFromGraph is valid for all times.
     pub async fn start(&self) -> GqlEventTime {
         self.nn.start().into()
     }
 
-    /// Returns the latest time that this PathFromGraph is valid or None if the PathFromGraph is valid for all times.
+    /// Returns the latest time that this PathFromGraph is valid or null if the PathFromGraph is valid for all times.
     pub async fn end(&self) -> GqlEventTime {
         self.nn.end().into()
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
     pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.has_layer(name)).await?)
     }
@@ -270,7 +270,6 @@ impl GqlPathFromGraph {
     //// List ///////
     /////////////////
 
-    /// Number of source paths in this collection (one per source node).
     /// The property keys this collection reports: the first non-empty source's first member's registry
     /// view — the graph's registered property keys for the entity kind — or an
     /// empty list when there are no members. Mirrors the local collection
@@ -306,15 +305,16 @@ impl GqlPathFromGraph {
         .await?)
     }
 
+    /// Number of source paths in this collection (one per source node).
     pub async fn count(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.len()).await?)
     }
 
     /// Fetch one page of source paths up to a specified limit, optionally offset by a specified amount.
-    /// The page_index sets the number of pages to skip (defaults to 0).
+    /// `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 source paths, offset by 11 (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 source paths, offset by 11 (2 pages of 5 + 1),
     /// will be returned. Each entry is the per-source list of neighbour nodes.
     pub async fn page(
         &self,

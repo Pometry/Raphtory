@@ -65,7 +65,7 @@ impl PyRemotePathFromNode {
     }
 
     /// `path[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `PathFromNode.__getitem__`). Node predicates, graph views (which
     /// narrow membership to the nodes present in the view), and combinations
     /// all apply. Lazy — no RPC.

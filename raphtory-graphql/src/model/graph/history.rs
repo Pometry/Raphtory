@@ -42,13 +42,13 @@ impl<T: InternalHistoryOps + 'static> From<History<'_, T>> for GqlHistory {
 
 #[ResolvedObjectFields]
 impl GqlHistory {
-    /// Get the earliest time entry associated with this history or None if the history is empty.
+    /// Get the earliest time entry associated with this history or null if the history is empty.
     pub async fn earliest_time(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.history.earliest_time().into()).await?)
     }
 
-    /// Get the latest time entry associated with this history or None if the history is empty.
+    /// Get the latest time entry associated with this history or null if the history is empty.
     pub async fn latest_time(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.history.latest_time().into()).await?)
@@ -72,9 +72,9 @@ impl GqlHistory {
     }
 
     /// Fetch one page of EventTime entries with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page(
         &self,
@@ -103,9 +103,9 @@ impl GqlHistory {
     }
 
     /// Fetch one page of EventTime entries with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page_rev(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `pageRev(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page_rev(
         &self,
@@ -133,7 +133,7 @@ impl GqlHistory {
         .await?)
     }
 
-    /// Returns True if the history is empty.
+    /// Returns true if the history is empty.
     pub async fn is_empty(&self) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.history.is_empty()).await?)
@@ -156,8 +156,9 @@ impl GqlHistory {
     /// any entry at the timestamp matches.
     pub async fn contains(
         &self,
+        #[graphql(desc = "Timestamp to look for (milliseconds since the Unix epoch).")]
         timestamp: i64,
-        event_id: Option<usize>,
+        #[graphql(desc = "Optional event id the entry must also match.")] event_id: Option<usize>,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || match event_id {
@@ -238,7 +239,10 @@ impl GqlHistoryTimestamp {
     }
 
     /// Whether the given value is present among the timestamps.
-    pub async fn contains(&self, value: i64) -> Result<bool, GQLError> {
+    pub async fn contains(
+        &self,
+        #[graphql(desc = "Timestamp to look for (milliseconds since the Unix epoch).")] value: i64,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.history_t.iter().any(|v| v == value)).await?)
     }
@@ -258,9 +262,9 @@ impl GqlHistoryTimestamp {
     }
 
     /// Fetch one page of timestamps with a number of items up to a specified limit, optionally offset by a specified amount.
-    /// The page_index sets the number of pages to skip (defaults to 0).
+    /// `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page(
         &self,
@@ -288,9 +292,9 @@ impl GqlHistoryTimestamp {
     }
 
     /// Fetch one page of timestamps in reverse order with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page_rev(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `pageRev(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page_rev(
         &self,
@@ -329,8 +333,8 @@ pub struct GqlHistoryDateTime {
 #[ResolvedObjectFields]
 impl GqlHistoryDateTime {
     /// List all datetimes formatted as strings.
-    /// If filter_broken is set to True, time conversion errors will be ignored. If set to False, a TimeError
-    /// will be raised on time conversion error. Defaults to False.
+    /// If `filterBroken` is true, time conversion errors are ignored. If false, a time conversion
+    /// error is returned. Defaults to false.
     pub async fn list(
         &self,
         ctx: &Context<'_>,
@@ -368,8 +372,8 @@ impl GqlHistoryDateTime {
     }
 
     /// List all datetimes formatted as strings in reverse chronological order.
-    /// If filter_broken is set to True, time conversion errors will be ignored. If set to False, a TimeError
-    /// will be raised on time conversion error. Defaults to False.
+    /// If `filterBroken` is true, time conversion errors are ignored. If false, a time conversion
+    /// error is returned. Defaults to false.
     pub async fn list_rev(
         &self,
         ctx: &Context<'_>,
@@ -407,11 +411,11 @@ impl GqlHistoryDateTime {
     }
 
     /// Fetch one page of datetimes formatted as string with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
-    /// If filter_broken is set to True, time conversion errors will be ignored. If set to False, a TimeError
-    /// will be raised on time conversion error. Defaults to False.
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+    /// If `filterBroken` is true, time conversion errors are ignored. If false, a time conversion
+    /// error is returned. Defaults to false.
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page(
         &self,
@@ -461,11 +465,11 @@ impl GqlHistoryDateTime {
     }
 
     /// Fetch one page of datetimes formatted as string in reverse chronological order with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
-    /// If filter_broken is set to True, time conversion errors will be ignored. If set to False, a TimeError
-    /// will be raised on time conversion error. Defaults to False.
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
+    /// If `filterBroken` is true, time conversion errors are ignored. If false, a time conversion
+    /// error is returned. Defaults to false.
     ///
-    /// For example, if page_rev(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `pageRev(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page_rev(
         &self,
@@ -531,7 +535,10 @@ impl GqlHistoryEventId {
     }
 
     /// Whether the given value is present among the event ids.
-    pub async fn contains(&self, value: u64) -> Result<bool, GQLError> {
+    pub async fn contains(
+        &self,
+        #[graphql(desc = "Event id to look for.")] value: u64,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(
             blocking_compute(move || self_clone.history_s.iter().any(|v| v as u64 == value))
@@ -568,9 +575,9 @@ impl GqlHistoryEventId {
     }
 
     /// Fetch one page of event ids with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page(
         &self,
@@ -599,9 +606,9 @@ impl GqlHistoryEventId {
     }
 
     /// Fetch one page of event ids in reverse chronological order with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page_rev(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `pageRev(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page_rev(
         &self,
@@ -647,7 +654,10 @@ impl GqlIntervals {
     }
 
     /// Whether the given value is present among the intervals.
-    pub async fn contains(&self, value: i64) -> Result<bool, GQLError> {
+    pub async fn contains(
+        &self,
+        #[graphql(desc = "Interval to look for, in milliseconds.")] value: i64,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.intervals.iter().any(|v| v == value)).await?)
     }
@@ -667,9 +677,9 @@ impl GqlIntervals {
     }
 
     /// Fetch one page of intervals between consecutive timestamps with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page(
         &self,
@@ -697,9 +707,9 @@ impl GqlIntervals {
     }
 
     /// Fetch one page of intervals between consecutive timestamps in reverse order with a number of items up to a specified limit,
-    /// optionally offset by a specified amount. The page_index sets the number of pages to skip (defaults to 0).
+    /// optionally offset by a specified amount. `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page_rev(
         &self,
@@ -726,25 +736,25 @@ impl GqlIntervals {
         .await?)
     }
 
-    /// Compute the mean interval between consecutive timestamps. Returns None if fewer than 1 timestamp.
+    /// Compute the mean interval between consecutive timestamps. Returns null if there are fewer than 2 timestamps.
     pub async fn mean(&self) -> Result<Option<f64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.intervals.mean()).await?)
     }
 
-    /// Compute the median interval between consecutive timestamps. Returns None if fewer than 1 timestamp.
+    /// Compute the median interval between consecutive timestamps. Returns null if there are fewer than 2 timestamps.
     pub async fn median(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.intervals.median()).await?)
     }
 
-    /// Compute the maximum interval between consecutive timestamps. Returns None if fewer than 1 timestamp.
+    /// Compute the maximum interval between consecutive timestamps. Returns null if there are fewer than 2 timestamps.
     pub async fn max(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.intervals.max()).await?)
     }
 
-    /// Compute the minimum interval between consecutive timestamps. Returns None if fewer than 1 timestamp.
+    /// Compute the minimum interval between consecutive timestamps. Returns null if there are fewer than 2 timestamps.
     pub async fn min(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.intervals.min()).await?)

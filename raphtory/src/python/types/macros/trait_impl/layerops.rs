@@ -11,18 +11,20 @@ macro_rules! impl_layerops {
     ($obj:ty, $field:ident, $base_type:ty, $name:literal) => {
         #[pyo3::pymethods]
         impl $obj {
-            #[doc = concat!(r" Return a view of ", $name, " containing only the default edge layer")]
+            #[doc = concat!(r" Return a view of ", $name, " containing only the default edge layer.")]
+            ///
             /// Returns:
             #[doc = concat!("     ", $name, ": The layered view")]
             fn default_layer(&self) -> <$base_type as LayerOps<'static>>::LayeredViewType {
                 self.$field.default_layer()
             }
 
-            #[doc = concat!(" Return a view of ", $name, r#" containing the layer `"name"`"#)]
-            /// Errors if the layer does not exist
+            #[doc = concat!(" Return a view of ", $name, r#" containing the layer `"name"`."#)]
+            ///
+            /// Errors if the layer does not exist.
             ///
             /// Arguments:
-            ///     name (str): then name of the layer.
+            ///     name (str): the name of the layer.
             ///
             /// Returns:
             #[doc = concat!("     ", $name, ": The layered view")]
@@ -33,8 +35,9 @@ macro_rules! impl_layerops {
                 self.$field.layers(name)
             }
 
-            #[doc = concat!(" Return a view of ", $name, " containing all layers except the excluded `name`")]
-            /// Errors if any of the layers do not exist.
+            #[doc = concat!(" Return a view of ", $name, " containing all layers except the excluded `name`.")]
+            ///
+            /// Errors if the layer does not exist.
             ///
             /// Arguments:
             ///     name (str): layer name that is excluded for the new view
@@ -48,7 +51,10 @@ macro_rules! impl_layerops {
                 self.$field.exclude_layers(name)
             }
 
-            #[doc = concat!(" Return a view of ", $name, " containing all layers except the excluded `name`")]
+            #[doc = concat!(" Return a view of ", $name, " containing all layers except the excluded `name`.")]
+            ///
+            /// A name that is not a layer is ignored.
+            ///
             /// Arguments:
             ///     name (str): layer name that is excluded for the new view
             ///
@@ -61,13 +67,13 @@ macro_rules! impl_layerops {
                 self.$field.exclude_valid_layers(name)
             }
 
-            #[doc = concat!(" Check if ", $name, r#" has the layer `"name"`"#)]
+            #[doc = concat!(" Check if ", $name, r#" has the layer `"name"`."#)]
             ///
             /// Arguments:
             ///     name (str): the name of the layer to check
             ///
             /// Returns:
-            ///     bool:
+            ///     bool: `True` if the layer is present.
             fn has_layer(
                 &self,
                 name: &str,
@@ -75,7 +81,8 @@ macro_rules! impl_layerops {
                 self.$field.has_layer(name)
             }
 
-            #[doc = concat!(" Return a view of ", $name, " containing all layers `names`")]
+            #[doc = concat!(" Return a view of ", $name, " containing all layers `names`.")]
+            ///
             /// Errors if any of the layers do not exist.
             ///
             /// Arguments:
@@ -90,7 +97,8 @@ macro_rules! impl_layerops {
                 self.$field.layers(names)
             }
 
-            #[doc = concat!(" Return a view of ", $name, " containing all layers except the excluded `names`")]
+            #[doc = concat!(" Return a view of ", $name, " containing all layers except the excluded `names`.")]
+            ///
             /// Errors if any of the layers do not exist.
             ///
             /// Arguments:
@@ -105,7 +113,10 @@ macro_rules! impl_layerops {
                 self.$field.exclude_layers(names)
             }
 
-            #[doc = concat!(" Return a view of ", $name, " containing all layers except the excluded `names`")]
+            #[doc = concat!(" Return a view of ", $name, " containing all layers except the excluded `names`.")]
+            ///
+            /// Names that are not layers are ignored.
+            ///
             /// Arguments:
             ///     names (list[str]): list of layer names that are excluded for the new view
             ///
@@ -118,8 +129,9 @@ macro_rules! impl_layerops {
                 self.$field.exclude_valid_layers(names)
             }
 
-            #[doc = concat!(" Return a view of ", $name, " containing all layers `names`")]
-            /// Any layers that do not exist are ignored
+            #[doc = concat!(" Return a view of ", $name, " containing all layers `names`.")]
+            ///
+            /// Any layers that do not exist are ignored.
             ///
             /// Arguments:
             ///     names (list[str]): list of layer names for the new view

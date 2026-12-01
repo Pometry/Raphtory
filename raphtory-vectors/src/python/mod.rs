@@ -392,7 +392,7 @@ impl PyVectorisedGraph {
     /// Return an empty selection of entities.
     ///
     /// Returns:
-    ///     VectorSelection:
+    ///     VectorSelection: An empty selection.
     fn empty_selection(&self) -> DynamicVectorSelection {
         self.0.empty_selection()
     }

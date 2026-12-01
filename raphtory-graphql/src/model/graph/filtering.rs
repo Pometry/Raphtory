@@ -17,6 +17,7 @@ use raphtory_api::core::entities::properties::prop::{prop_hashable::HashableProp
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, ops::Deref, sync::Arc};
 
+/// A time window from `start` (inclusive) to `end` (exclusive).
 #[derive(InputObject, Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Window {

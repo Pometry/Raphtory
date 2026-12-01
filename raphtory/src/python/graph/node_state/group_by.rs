@@ -77,6 +77,7 @@ impl<
     }
 }
 
+/// Nodes grouped by their value in a node state. Each group is a (value, nodes) tuple.
 #[pyclass(name = "NodeGroups", module = "raphtory.node_state", frozen)]
 pub struct PyNodeGroups {
     inner: Box<dyn PyNodeGroupOps>,
@@ -110,7 +111,7 @@ impl PyNodeGroups {
     ///     index (int): the group index
     ///
     /// Returns:
-    ///     Tuple[Any, Nodes]: Nodes and corresponding value
+    ///     Tuple[Any, Nodes]: The group's value and its nodes
     fn group<'py>(
         &self,
         index: usize,
@@ -125,7 +126,7 @@ impl PyNodeGroups {
     ///     index (int): the group index
     ///
     /// Returns:
-    ///     Tuple[Any, GraphView]: The group as a subgraph and corresponding value
+    ///     Tuple[Any, GraphView]: The group's value and its subgraph
     fn group_subgraph<'py>(
         &self,
         index: usize,
