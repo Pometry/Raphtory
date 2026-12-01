@@ -188,7 +188,7 @@ impl WindowItem for NodeView<'static, DynamicGraph> {
     }
 }
 
-impl WindowItem for Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+impl WindowItem for Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>> {
     type Gql = GqlNodes;
     type Ctx = ();
     type Description = WindowSetDescription<Self>;
