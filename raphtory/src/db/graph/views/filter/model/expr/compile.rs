@@ -82,6 +82,7 @@ use raphtory_api::core::entities::{
     },
     GidRef, GidType, LayerIds,
 };
+use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
 use raphtory_core::entities::nodes::node_ref::NodeRef;
 use raphtory_storage::{
     core_ops::CoreGraphOps,
@@ -209,9 +210,8 @@ fn indexed_nodes(
     let candidates = graph
         .core_graph()
         .node_prop_candidates(prop_id, metadata, predicate, semantics)?;
-    // candidates are sorted and deduplicated
     Some(NodeList::List {
-        elems: Index::from_sorted(candidates.vids, false),
+        elems: Index::from_segmented(candidates.vids, false),
     })
 }
 
@@ -677,8 +677,9 @@ fn nodes_with_ids<'a>(
         .collect();
     vids.sort();
     vids.dedup();
+    let vids = vids.into_iter().map(|vid| vid.0);
     NodeList::List {
-        elems: Index::from_sorted(vids, false),
+        elems: Index::from_segmented(SegmentedBitset::from_sorted(graph.core_graph().node_stride(), vids), false),
     }
 }
 

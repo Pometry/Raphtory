@@ -60,9 +60,8 @@ pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(
         List::List { elems } => {
             let chunk_size = (elems.len() / rayon::current_num_threads().max(1)).max(1);
             let keys = match elems {
-                Index::Partial(index) => Either::Left(Either::Left(index.par_iter().copied())),
-                Index::Sorted { keys, .. } => Either::Left(Either::Right(keys.par_iter().copied())),
-                Index::Roaring { .. } => Either::Right(elems.clone().into_par_iter()),
+                Index::Partial(index) => Either::Left(index.par_iter().copied()),
+                Index::Segmented { .. } => Either::Right(elems.clone().into_par_iter()),
                 Index::Full(_) => unreachable!("matched by the first arm"),
             };
             let iter = keys

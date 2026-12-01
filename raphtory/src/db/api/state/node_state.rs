@@ -22,9 +22,11 @@ use crate::{
 use ahash::RandomState;
 use indexmap::IndexSet;
 use iter_enum::{DoubleEndedIterator, ExactSizeIterator, FusedIterator, Iterator};
-use itertools::Itertools;
 use ouroboros::self_referencing;
-use raphtory_api::core::storage::timeindex::EventTime;
+use raphtory_api::core::storage::{
+    segmented_bitset::{self, SegmentedBitset},
+    timeindex::EventTime,
+};
 use rayon::{
     iter::{
         plumbing::{bridge, Consumer, Producer, ProducerCallback, UnindexedConsumer},
@@ -32,7 +34,6 @@ use rayon::{
     },
     prelude::*,
 };
-use roaring::RoaringTreemap;
 use std::{
     collections::HashMap,
     fmt::{Debug, Formatter},
@@ -47,58 +48,12 @@ use storage::state::{StateIndex, StateIndexIter};
 pub enum Index<K> {
     Full(Arc<StateIndex<K>>),
     Partial(Arc<IndexSet<K, RandomState>>),
-    Sorted {
-        keys: Arc<[K]>,
+    /// Keys in ascending order, one bitmap per storage segment. `exact`: the producer proved
+    /// every key passes the filter it was built for.
+    Segmented {
+        keys: SegmentedBitset,
         exact: bool,
     },
-    /// Backed by roaring bitmap; in sorted order like `Sorted`.
-    Roaring {
-        keys: Arc<RoaringTreemap>,
-        exact: bool,
-    },
-}
-
-#[inline]
-fn roaring_key<K: Into<usize>>(key: K) -> u64 {
-    Into::<usize>::into(key) as u64
-}
-
-#[inline]
-fn from_roaring<K: From<usize>>(value: u64) -> K {
-    K::from(value as usize)
-}
-
-/// The key at position `i` of a [`Index::Roaring`] bitmap.
-#[inline]
-fn roaring_select<K: From<usize>>(keys: &RoaringTreemap, i: usize) -> Option<K> {
-    keys.select(i as u64).map(from_roaring)
-}
-
-/// Two-pointer intersection of ascending, deduplicated key slices.
-fn sorted_intersect<K: Copy + Into<usize>>(a: &[K], b: &[K]) -> Vec<K> {
-    let mut out = Vec::new();
-    let (mut i, mut j) = (0, 0);
-
-    while i < a.len() && j < b.len() {
-        let (ka, kb): (usize, usize) = (a[i].into(), b[j].into());
-
-        match ka.cmp(&kb) {
-            std::cmp::Ordering::Less => i += 1,
-            std::cmp::Ordering::Greater => j += 1,
-            std::cmp::Ordering::Equal => {
-                out.push(a[i]);
-                i += 1;
-                j += 1;
-            }
-        }
-    }
-
-    out
-}
-
-fn sorted_rank<K: Copy + Into<usize>>(keys: &[K], key: &K) -> Option<usize> {
-    let needle: usize = (*key).into();
-    keys.binary_search_by_key(&needle, |k| (*k).into()).ok()
 }
 
 impl<K> From<StateIndex<K>> for Index<K> {
@@ -124,11 +79,7 @@ impl<K> Clone for Index<K> {
         match self {
             Index::Full(index) => Index::Full(index.clone()),
             Index::Partial(index) => Index::Partial(index.clone()),
-            Index::Sorted { keys, exact } => Index::Sorted {
-                keys: keys.clone(),
-                exact: *exact,
-            },
-            Index::Roaring { keys, exact } => Index::Roaring {
+            Index::Segmented { keys, exact } => Index::Segmented {
                 keys: keys.clone(),
                 exact: *exact,
             },
@@ -191,10 +142,8 @@ pub struct IndexIter<'a, K> {
     /// For `Index::Full`, the chunks containing `start` and `end - 1`
     front_chunk: usize,
     back_chunk: usize,
-    /// For `Index::Roaring`, the bitmap walked from `start`
-    bitmap: Option<roaring::treemap::Iter<'a>>,
-    /// Whether the back of `bitmap` is at `end` yet; moved there on first use
-    bitmap_back_seeked: bool,
+    /// For `Index::Segmented`, the keys at `start..end`
+    bits: Option<segmented_bitset::Iter<'a>>,
 }
 
 /// The chunk containing flat position `pos` (`offsets[0] == 0`, so this never underflows)
@@ -212,17 +161,9 @@ impl<'a, K: Copy + Eq + Hash + Into<usize> + From<usize>> IndexIter<'a, K> {
             }
             _ => (0, 0),
         };
-        let (bitmap, bitmap_back_seeked) = match index {
-            Index::Roaring { keys, .. } => {
-                let mut bitmap = keys.iter();
-                if start > 0 && start < end {
-                    if let Some(first) = keys.select(start as u64) {
-                        bitmap.advance_to(first);
-                    }
-                }
-                (Some(bitmap), end >= keys.len() as usize)
-            }
-            _ => (None, true),
+        let bits = match index {
+            Index::Segmented { keys, .. } => Some(keys.range(start..end)),
+            _ => None,
         };
         Self {
             index,
@@ -230,8 +171,7 @@ impl<'a, K: Copy + Eq + Hash + Into<usize> + From<usize>> IndexIter<'a, K> {
             end,
             front_chunk,
             back_chunk,
-            bitmap,
-            bitmap_back_seeked,
+            bits,
         }
     }
 }
@@ -259,10 +199,7 @@ impl<'a, K: Copy + Eq + Hash + Into<usize> + From<usize>> Iterator for IndexIter
                 )
             }
             Index::Partial(set) => *set.get_index(pos).unwrap(),
-            Index::Sorted { keys, .. } => keys[pos],
-            Index::Roaring { .. } => {
-                from_roaring(self.bitmap.as_mut().and_then(Iterator::next).unwrap())
-            }
+            Index::Segmented { .. } => K::from(self.bits.as_mut().and_then(Iterator::next).unwrap()),
         })
     }
 
@@ -294,16 +231,8 @@ impl<'a, K: Copy + Eq + Hash + Into<usize> + From<usize>> DoubleEndedIterator fo
                 )
             }
             Index::Partial(set) => *set.get_index(pos).unwrap(),
-            Index::Sorted { keys, .. } => keys[pos],
-            Index::Roaring { keys, .. } => {
-                let bitmap = self.bitmap.as_mut().unwrap();
-                if !self.bitmap_back_seeked {
-                    self.bitmap_back_seeked = true;
-                    if let Some(last) = keys.select(pos as u64) {
-                        bitmap.advance_back_to(last);
-                    }
-                }
-                from_roaring(bitmap.next_back().unwrap())
+            Index::Segmented { .. } => {
+                K::from(self.bits.as_mut().and_then(DoubleEndedIterator::next_back).unwrap())
             }
         })
     }
@@ -350,33 +279,23 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
         Self::Partial(keys.into())
     }
 
-    /// Keys already in ascending `usize`-key order and deduplicated (e.g.
-    /// index-pushdown candidates). Unlike `FromIterator` (which preserves
-    /// insertion order in a hash set), positions are ranks in key order.
-    pub fn from_sorted(keys: Vec<K>, exact: bool) -> Self {
-        debug_assert!(
-            keys.windows(2)
-                .all(|w| Into::<usize>::into(w[0]) < Into::<usize>::into(w[1])),
-            "from_sorted requires ascending deduplicated keys"
-        );
-        Self::Sorted {
-            keys: keys.into(),
-            exact,
-        }
+    /// Keys from a segmented bitset, in ascending key order.
+    pub fn from_segmented(keys: SegmentedBitset, exact: bool) -> Self {
+        Self::Segmented { keys, exact }
     }
 
-    /// Keys as a bitmap, in ascending `usize`-key order
-    pub fn from_bitmap(keys: Arc<RoaringTreemap>, exact: bool) -> Self {
-        Self::Roaring { keys, exact }
+    /// The keys' bitset, when they are one.
+    pub fn segmented(&self) -> Option<&SegmentedBitset> {
+        match self {
+            Index::Segmented { keys, .. } => Some(keys),
+            _ => None,
+        }
     }
 
     /// True when this is a pushdown candidate list whose producer proved
     /// every key matches its filter.
     pub fn dynamically_exact(&self) -> bool {
-        matches!(
-            self,
-            Index::Sorted { exact: true, .. } | Index::Roaring { exact: true, .. }
-        )
+        matches!(self, Index::Segmented { exact: true, .. })
     }
 
     /// Drops any exactness claim, for when a filter that is *not* reflected in
@@ -385,8 +304,7 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
     /// the moment the caller's predicate grows past that filter.
     pub fn into_inexact(self) -> Self {
         match self {
-            Index::Sorted { keys, exact: true } => Index::Sorted { keys, exact: false },
-            Index::Roaring { keys, exact: true } => Index::Roaring { keys, exact: false },
+            Index::Segmented { keys, .. } => Index::Segmented { keys, exact: false },
             other => other,
         }
     }
@@ -396,10 +314,7 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
         match self {
             Index::Full(index) => Either::Left(Either::Left(index.iter())),
             Index::Partial(index) => Either::Left(Either::Right(index.iter().copied())),
-            Index::Sorted { keys, .. } => Either::Right(Either::Left(keys.iter().copied())),
-            Index::Roaring { keys, .. } => {
-                Either::Right(Either::Right(keys.iter().map(from_roaring)))
-            }
+            Index::Segmented { keys, .. } => Either::Right(keys.iter().map(K::from)),
         }
     }
 
@@ -412,11 +327,7 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
         match self {
             Index::Full(index) => index.resolve(*key),
             Index::Partial(index) => index.get_index_of(key),
-            Index::Sorted { keys, .. } => sorted_rank(keys, key),
-            Index::Roaring { keys, .. } => {
-                let key = roaring_key(*key);
-                keys.contains(key).then(|| keys.rank(key) as usize - 1)
-            }
+            Index::Segmented { keys, .. } => keys.rank((*key).into()),
         }
     }
 
@@ -425,8 +336,7 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
         match self {
             Index::Full(index) => index.global_index(i),
             Index::Partial(index) => index.get_index(i).copied(),
-            Index::Sorted { keys, .. } => keys.get(i).copied(),
-            Index::Roaring { keys, .. } => roaring_select(keys, i),
+            Index::Segmented { keys, .. } => keys.select(i).map(K::from),
         }
     }
 
@@ -435,8 +345,7 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
         match self {
             Index::Full(index) => index.len(),
             Index::Partial(index) => index.len(),
-            Index::Sorted { keys, .. } => keys.len(),
-            Index::Roaring { keys, .. } => keys.len() as usize,
+            Index::Segmented { keys, .. } => keys.len(),
         }
     }
 
@@ -449,8 +358,7 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
         match self {
             Index::Full(index) => index.resolve(*key).is_some(),
             Index::Partial(index) => index.contains(key),
-            Index::Sorted { keys, .. } => sorted_rank(keys, key).is_some(),
-            Index::Roaring { keys, .. } => keys.contains(roaring_key(*key)),
+            Index::Segmented { keys, .. } => keys.contains((*key).into()),
         }
     }
 
@@ -463,129 +371,50 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
             (Self::Full(_), Self::Partial(a)) => Self::Partial(a.clone()),
             (Self::Partial(a), Self::Full(_)) => Self::Partial(a.clone()),
             (Self::Partial(a), Self::Partial(b)) => a.intersection(b).copied().collect(),
-            (Self::Sorted { keys, exact }, Self::Full(_)) => Self::Sorted {
-                keys: keys.clone(),
-                exact: *exact,
-            },
-            (Self::Full(_), Self::Sorted { keys, exact }) => Self::Sorted {
-                keys: keys.clone(),
-                exact: *exact,
-            },
-            (Self::Sorted { keys: a, exact: ea }, Self::Sorted { keys: b, exact: eb }) => {
-                Self::Sorted {
-                    keys: sorted_intersect(a, b).into(),
+            (Self::Segmented { keys: a, exact: ea }, Self::Segmented { keys: b, exact: eb }) => {
+                Self::Segmented {
+                    keys: a.intersection(b),
                     exact: *ea && *eb,
                 }
             }
+            (segmented @ Self::Segmented { .. }, Self::Full(_))
+            | (Self::Full(_), segmented @ Self::Segmented { .. }) => segmented.clone(),
             // a hash-set side carries no exactness claim
-            (Self::Sorted { keys: a, .. }, Self::Partial(b)) => Self::Sorted {
-                keys: a
-                    .iter()
-                    .copied()
-                    .filter(|k| b.contains(k))
-                    .collect::<Vec<_>>()
-                    .into(),
+            (Self::Segmented { keys: a, .. }, Self::Partial(b)) => Self::Segmented {
+                keys: a.filter(|key| b.contains(&K::from(key))),
                 exact: false,
             },
             // keeps the left side's insertion order, so stays Partial
-            (Self::Partial(a), Self::Sorted { keys: b, .. }) => a
+            (Self::Partial(a), Self::Segmented { keys: b, .. }) => a
                 .iter()
                 .copied()
-                .filter(|k| sorted_rank(b, k).is_some())
+                .filter(|key| b.contains((*key).into()))
                 .collect(),
-            (Self::Roaring { keys: a, exact: ea }, Self::Roaring { keys: b, exact: eb }) => {
-                Self::Roaring {
-                    keys: Arc::new(a.as_ref() & b.as_ref()),
-                    exact: *ea && *eb,
-                }
-            }
-            (roaring @ Self::Roaring { .. }, Self::Full(_))
-            | (Self::Full(_), roaring @ Self::Roaring { .. }) => roaring.clone(),
-            (Self::Roaring { keys: a, exact: ea }, Self::Sorted { keys: b, exact: eb })
-            | (Self::Sorted { keys: b, exact: eb }, Self::Roaring { keys: a, exact: ea }) => {
-                Self::Sorted {
-                    keys: b
-                        .iter()
-                        .copied()
-                        .filter(|k| a.contains(roaring_key(*k)))
-                        .collect::<Vec<_>>()
-                        .into(),
-                    exact: *ea && *eb,
-                }
-            }
-            // a hash-set side carries no exactness claim
-            (Self::Roaring { keys: a, .. }, Self::Partial(b)) => Self::Sorted {
-                keys: a
-                    .iter()
-                    .map(from_roaring)
-                    .filter(|k| b.contains(k))
-                    .collect::<Vec<_>>()
-                    .into(),
-                exact: false,
-            },
-            (Self::Partial(a), Self::Roaring { keys: b, .. }) => a
-                .iter()
-                .copied()
-                .filter(|k| b.contains(roaring_key(*k)))
-                .collect(),
-            _ => self.clone(),
+            (Self::Full(_), Self::Full(_)) => self.clone(),
         }
     }
 
     pub fn union(&self, other: &Self) -> Self {
         match (self, other) {
-            (Self::Full(index), Self::Partial(_) | Self::Sorted { .. } | Self::Roaring { .. })
-            | (Self::Partial(_) | Self::Sorted { .. } | Self::Roaring { .. }, Self::Full(index)) => {
+            (Self::Full(index), Self::Partial(_) | Self::Segmented { .. })
+            | (Self::Partial(_) | Self::Segmented { .. }, Self::Full(index)) => {
                 Self::Full(index.clone())
             }
             (Self::Full(left), Self::Full(right)) => Self::Full(Arc::new(left.union(right))),
             (Self::Partial(left), Self::Partial(right)) => left.union(right).copied().collect(),
-            (Self::Sorted { keys: a, exact: ea }, Self::Sorted { keys: b, exact: eb }) => {
-                Self::Sorted {
-                    keys: a
-                        .iter()
-                        .copied()
-                        .merge_by(b.iter().copied(), |x, y| {
-                            Into::<usize>::into(*x) <= Into::<usize>::into(*y)
-                        })
-                        .dedup_by(|x, y| Into::<usize>::into(*x) == Into::<usize>::into(*y))
-                        .collect::<Vec<_>>()
-                        .into(),
+            (Self::Segmented { keys: a, exact: ea }, Self::Segmented { keys: b, exact: eb }) => {
+                Self::Segmented {
+                    keys: a.union(b),
                     exact: *ea && *eb,
                 }
             }
             // mixed orders have no common canonical form: collect to Partial
-            (Self::Sorted { keys: a, .. }, Self::Partial(b)) => {
-                a.iter().copied().chain(b.iter().copied()).collect()
+            (Self::Segmented { keys: a, .. }, Self::Partial(b)) => {
+                a.iter().map(K::from).chain(b.iter().copied()).collect()
             }
-            (Self::Partial(a), Self::Sorted { keys: b, .. }) => {
-                a.iter().copied().chain(b.iter().copied()).collect()
+            (Self::Partial(a), Self::Segmented { keys: b, .. }) => {
+                a.iter().copied().chain(b.iter().map(K::from)).collect()
             }
-            (Self::Roaring { keys: a, exact: ea }, Self::Roaring { keys: b, exact: eb }) => {
-                Self::Roaring {
-                    keys: Arc::new(a.as_ref() | b.as_ref()),
-                    exact: *ea && *eb,
-                }
-            }
-            (Self::Roaring { keys: a, exact: ea }, Self::Sorted { keys: b, exact: eb })
-            | (Self::Sorted { keys: b, exact: eb }, Self::Roaring { keys: a, exact: ea }) => {
-                let mut keys = a.as_ref().clone();
-                keys.extend(b.iter().map(|k| roaring_key(*k)));
-                Self::Roaring {
-                    keys: Arc::new(keys),
-                    exact: *ea && *eb,
-                }
-            }
-            (Self::Roaring { keys: a, .. }, Self::Partial(b)) => a
-                .iter()
-                .map(from_roaring)
-                .chain(b.iter().copied())
-                .collect(),
-            (Self::Partial(a), Self::Roaring { keys: b, .. }) => a
-                .iter()
-                .copied()
-                .chain(b.iter().map(from_roaring))
-                .collect(),
         }
     }
 
@@ -604,53 +433,15 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> Index<K> {
             // and nothing else is known to hold every key
             (Index::Full(_), _) => false,
             (Index::Partial(a), Index::Partial(b)) => a.is_subset(b.as_ref()),
-            (Index::Sorted { keys: a, .. }, Index::Partial(b)) => {
-                a.iter().all(|key| b.contains(key))
+            (Index::Segmented { keys: a, .. }, Index::Segmented { keys: b, .. }) => a.is_subset(b),
+            (Index::Segmented { keys: a, .. }, Index::Partial(b)) => {
+                a.iter().all(|key| b.contains(&K::from(key)))
             }
-            (Index::Partial(a), Index::Sorted { keys: b, .. }) => {
-                a.iter().all(|key| sorted_contains(b, *key))
-            }
-            (Index::Sorted { keys: a, .. }, Index::Sorted { keys: b, .. }) => {
-                sorted_is_subset(a, b)
-            }
-            (Index::Roaring { keys: a, .. }, Index::Roaring { keys: b, .. }) => a.is_subset(b),
-            (Index::Roaring { keys: a, .. }, Index::Sorted { keys: b, .. }) => a
-                .iter()
-                .all(|key| sorted_contains(b, from_roaring::<K>(key))),
-            (Index::Sorted { keys: a, .. }, Index::Roaring { keys: b, .. }) => {
-                a.iter().all(|key| b.contains(roaring_key(*key)))
-            }
-            (Index::Roaring { keys: a, .. }, Index::Partial(b)) => {
-                a.iter().all(|key| b.contains(&from_roaring::<K>(key)))
-            }
-            (Index::Partial(a), Index::Roaring { keys: b, .. }) => {
-                a.iter().all(|key| b.contains(roaring_key(*key)))
+            (Index::Partial(a), Index::Segmented { keys: b, .. }) => {
+                a.iter().all(|key| b.contains((*key).into()))
             }
         }
     }
-}
-
-/// Membership in a [`Index::Sorted`] key slice, which ascends by `usize` key.
-fn sorted_contains<K: Copy + Into<usize>>(keys: &[K], key: K) -> bool {
-    let key: usize = key.into();
-    keys.binary_search_by(|probe| Into::<usize>::into(*probe).cmp(&key))
-        .is_ok()
-}
-
-/// Whether every key of `a` is in `b`, both ascending by `usize` key: one pass
-/// over each rather than `a.len()` binary searches. Tolerates duplicates on
-/// either side, though [`Index::Sorted`] does not produce them.
-fn sorted_is_subset<K: Copy + Into<usize>>(a: &[K], b: &[K]) -> bool {
-    let mut j = 0usize;
-    for key in a.iter().map(|key| Into::<usize>::into(*key)) {
-        while j < b.len() && Into::<usize>::into(b[j]) < key {
-            j += 1;
-        }
-        if j == b.len() || Into::<usize>::into(b[j]) != key {
-            return false;
-        }
-    }
-    true
 }
 
 #[derive(Clone)]
@@ -698,212 +489,81 @@ impl<K: Eq + Hash + Copy> DoubleEndedIterator for PartialIndexIntoIter<K> {
 
 impl<K: Eq + Hash + Copy> ExactSizeIterator for PartialIndexIntoIter<K> {}
 
-#[derive(Clone)]
-pub struct SortedIndexIntoIter<K> {
-    range: Range<usize>,
-    index: Arc<[K]>,
-}
-
-impl<K: Copy> Iterator for SortedIndexIntoIter<K> {
-    type Item = K;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let i = self.range.next()?;
-        self.index.get(i).copied()
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.range.size_hint()
-    }
-
-    fn count(self) -> usize
-    where
-        Self: Sized,
-    {
-        self.range.count()
-    }
-
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        let i = self.range.nth(n)?;
-        self.index.get(i).copied()
-    }
-}
-
-impl<K: Copy> DoubleEndedIterator for SortedIndexIntoIter<K> {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let i = self.range.next_back()?;
-        self.index.get(i).copied()
-    }
-
-    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
-        let i = self.range.nth_back(n)?;
-        self.index.get(i).copied()
-    }
-}
-
-impl<K: Copy> ExactSizeIterator for SortedIndexIntoIter<K> {}
-
-/// Walks a [`Index::Roaring`] bitmap it owns with the bitmap's own iterator.
-/// `range` is the positions not yet yielded from either end.
+/// Walks a [`SegmentedBitset`] it owns.
 #[self_referencing]
-struct RoaringIter {
-    keys: Arc<RoaringTreemap>,
-    range: Range<usize>,
-    /// Whether the back of `iter` is at `range.end` yet; moved lazily, as front-only iteration
-    /// never needs it.
-    back_seeked: bool,
+struct SegmentedWalk {
+    keys: SegmentedBitset,
     #[borrows(keys)]
     #[covariant]
-    iter: roaring::treemap::Iter<'this>,
+    iter: segmented_bitset::Iter<'this>,
 }
 
-impl RoaringIter {
-    fn over(keys: Arc<RoaringTreemap>, range: Range<usize>) -> Self {
-        let (start, end) = (range.start, range.end);
-        RoaringIterBuilder {
-            back_seeked: end >= keys.len() as usize,
+impl SegmentedWalk {
+    fn over(keys: SegmentedBitset, positions: Range<usize>) -> Self {
+        SegmentedWalkBuilder {
             keys,
-            range,
-            iter_builder: |keys| {
-                let mut iter = keys.iter();
-                if start > 0 && start < end {
-                    if let Some(first) = keys.select(start as u64) {
-                        iter.advance_to(first);
-                    }
-                }
-                iter
-            },
+            iter_builder: |keys| keys.range(positions),
         }
         .build()
     }
 }
 
-impl Iterator for RoaringIter {
-    type Item = u64;
-
-    fn next(&mut self) -> Option<u64> {
-        self.with_mut(|walk| {
-            walk.range.next()?;
-            walk.iter.next()
-        })
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.borrow_range().size_hint()
-    }
-
-    /// Seeks instead of stepping through with `next`.
-    fn nth(&mut self, n: usize) -> Option<u64> {
-        if n == 0 {
-            return self.next();
-        }
-        self.with_mut(|walk| {
-            let at = walk.range.nth(n)?;
-            walk.iter.advance_to(walk.keys.select(at as u64)?);
-            walk.iter.next()
-        })
-    }
-}
-
-impl DoubleEndedIterator for RoaringIter {
-    fn next_back(&mut self) -> Option<u64> {
-        self.with_mut(|walk| {
-            if !*walk.back_seeked {
-                *walk.back_seeked = true;
-                let last = walk.range.end.checked_sub(1);
-                if let Some(last) = last.and_then(|last| walk.keys.select(last as u64)) {
-                    walk.iter.advance_back_to(last);
-                }
-            }
-            walk.range.next_back()?;
-            walk.iter.next_back()
-        })
-    }
-
-    fn nth_back(&mut self, n: usize) -> Option<u64> {
-        if n == 0 {
-            return self.next_back();
-        }
-        self.with_mut(|walk| {
-            *walk.back_seeked = true;
-            let at = walk.range.nth_back(n)?;
-            walk.iter.advance_back_to(walk.keys.select(at as u64)?);
-            walk.iter.next_back()
-        })
-    }
-}
-
-/// The keys of a [`Index::Roaring`] bitmap.
-pub struct RoaringIndexIntoIter<K> {
-    walk: RoaringIter,
+/// The keys of a [`Index::Segmented`].
+pub struct SegmentedIndexIntoIter<K> {
+    /// Boxed: it walks from both ends, which would make every [`IndexIntoIter`] large.
+    walk: Box<SegmentedWalk>,
     _key: PhantomData<K>,
 }
 
-impl<K> RoaringIndexIntoIter<K> {
-    fn new(keys: Arc<RoaringTreemap>) -> Self {
-        let len = keys.len() as usize;
+impl<K> SegmentedIndexIntoIter<K> {
+    fn new(keys: SegmentedBitset) -> Self {
+        let len = keys.len();
         Self {
-            walk: RoaringIter::over(keys, 0..len),
+            walk: Box::new(SegmentedWalk::over(keys, 0..len)),
             _key: PhantomData,
         }
     }
 }
 
-impl<K> Clone for RoaringIndexIntoIter<K> {
+impl<K> Clone for SegmentedIndexIntoIter<K> {
     fn clone(&self) -> Self {
         Self {
-            walk: RoaringIter::over(
+            walk: Box::new(SegmentedWalk::over(
                 self.walk.borrow_keys().clone(),
-                self.walk.borrow_range().clone(),
-            ),
+                self.walk.borrow_iter().positions(),
+            )),
             _key: PhantomData,
         }
     }
 }
 
-impl<K: From<usize>> Iterator for RoaringIndexIntoIter<K> {
+impl<K: From<usize>> Iterator for SegmentedIndexIntoIter<K> {
     type Item = K;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.walk.next().map(from_roaring)
+        self.walk.with_iter_mut(|iter| iter.next()).map(K::from)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.walk.size_hint()
-    }
-
-    fn count(self) -> usize
-    where
-        Self: Sized,
-    {
-        self.walk.borrow_range().len()
-    }
-
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.walk.nth(n).map(from_roaring)
+        self.walk.borrow_iter().size_hint()
     }
 }
 
-impl<K: From<usize>> DoubleEndedIterator for RoaringIndexIntoIter<K> {
+impl<K: From<usize>> DoubleEndedIterator for SegmentedIndexIntoIter<K> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.walk.next_back().map(from_roaring)
-    }
-
-    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
-        self.walk.nth_back(n).map(from_roaring)
+        self.walk.with_iter_mut(|iter| iter.next_back()).map(K::from)
     }
 }
 
-impl<K: From<usize>> ExactSizeIterator for RoaringIndexIntoIter<K> {}
+impl<K: From<usize>> ExactSizeIterator for SegmentedIndexIntoIter<K> {}
 
-impl<K: From<usize>> std::iter::FusedIterator for RoaringIndexIntoIter<K> {}
+impl<K: From<usize>> std::iter::FusedIterator for SegmentedIndexIntoIter<K> {}
 
 #[derive(Clone, Iterator, DoubleEndedIterator, ExactSizeIterator, FusedIterator)]
 pub enum IndexIntoIter<K> {
     Full(StateIndexIter<Arc<StateIndex<K>>, K>),
     Partial(PartialIndexIntoIter<K>),
-    Sorted(SortedIndexIntoIter<K>),
-    Roaring(RoaringIndexIntoIter<K>),
+    Segmented(SegmentedIndexIntoIter<K>),
 }
 
 impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> IntoIterator for Index<K> {
@@ -917,11 +577,9 @@ impl<K: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> IntoIterator
                 range: 0..index.len(),
                 index,
             }),
-            Index::Sorted { keys, .. } => IndexIntoIter::Sorted(SortedIndexIntoIter {
-                range: 0..keys.len(),
-                index: keys,
-            }),
-            Index::Roaring { keys, .. } => IndexIntoIter::Roaring(RoaringIndexIntoIter::new(keys)),
+            Index::Segmented { keys, .. } => {
+                IndexIntoIter::Segmented(SegmentedIndexIntoIter::new(keys))
+            }
         }
     }
 }

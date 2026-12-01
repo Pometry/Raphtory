@@ -22,6 +22,7 @@ use raphtory_api::{
                 tprop::TPropOps,
             },
         },
+        storage::segmented_bitset::SegmentedBitset,
     },
     iter::IntoDynBoxed,
 };
@@ -174,9 +175,9 @@ impl SelectedProps {
 /// `vids` must be a superset of the matching nodes (no false negatives) over
 /// the graph's whole history; when `exact` is false the caller must still
 /// verify each candidate against the actual predicate semantics.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct GlobalPropCandidates {
-    pub vids: Vec<VID>,
+    pub vids: SegmentedBitset,
     pub exact: bool,
 }
 

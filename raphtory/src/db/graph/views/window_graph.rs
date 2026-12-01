@@ -84,15 +84,14 @@ use raphtory_storage::{
         nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
     },
 };
-use rayon::prelude::*;
-use roaring::RoaringTreemap;
 use std::{
     fmt::{Debug, Formatter},
     iter,
     ops::Range,
     sync::{Arc, OnceLock},
 };
-use storage::api::time_index::{SegmentBitmaps, TimeWindow, WindowBitmaps};
+use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
+use storage::api::time_index::{TimeWindow, WindowBitmaps};
 
 /// A struct that represents a windowed view of a `Graph`.
 #[derive(Clone)]
@@ -115,19 +114,13 @@ pub struct WindowedGraph<G> {
 pub struct WindowMask {
     /// The mask is exactly the view's rows, so its other checks may be skipped.
     exact: bool,
-    /// Per segment, for checking one id at a time.
-    ids: SegmentBitmaps,
-    /// `ids` as one bitmap, for listing; built by the first listing and shared by it.
-    list: OnceLock<Arc<RoaringTreemap>>,
+    /// Per segment: checked one id at a time, and listed as they are.
+    ids: SegmentedBitset,
 }
 
 impl WindowMask {
-    fn new(exact: bool, ids: SegmentBitmaps) -> Self {
-        Self {
-            exact,
-            ids,
-            list: OnceLock::new(),
-        }
+    fn new(exact: bool, ids: SegmentedBitset) -> Self {
+        Self { exact, ids }
     }
 
     /// Exactly the view's rows; see [`WindowMask`].
@@ -139,8 +132,7 @@ impl WindowMask {
     where
         T: From<usize> + Copy + Eq + std::hash::Hash + Into<usize> + Send + Sync,
     {
-        let keys = self.list.get_or_init(|| Arc::new(self.ids.to_treemap()));
-        Index::from_bitmap(keys.clone(), self.exact)
+        Index::from_segmented(self.ids.clone(), self.exact)
     }
 
     /// The mask's nodes, exact only when the mask is.
@@ -1100,7 +1092,7 @@ fn verified_window<G: GraphView>(
     layer_ids: &LayerIds,
     candidates: WindowBitmaps,
     ids: Ids,
-) -> SegmentBitmaps {
+) -> SegmentedBitset {
     let scan = LayeredGraph::unmasked(
         WindowedGraph {
             graph,
@@ -1110,28 +1102,11 @@ fn verified_window<G: GraphView>(
         layer_ids.clone(),
     );
     match ids {
-        Ids::Nodes => verified(candidates, |vid| {
-            scan.filter_node(scan.core_node(VID(vid)).as_ref())
-        }),
-        Ids::Edges => verified(candidates, |eid| {
+        Ids::Nodes => {
+            candidates.verified(|vid| scan.filter_node(scan.core_node(VID(vid)).as_ref()))
+        }
+        Ids::Edges => candidates.verified(|eid| {
             scan.filter_edge(scan.core_edge(Either::Left(EID(eid))).as_ref())
         }),
     }
-}
-
-/// `sure` plus the ids of `maybe` that pass `check`, segment by segment in parallel.
-fn verified(candidates: WindowBitmaps, check: impl Fn(usize) -> bool + Sync) -> SegmentBitmaps {
-    let WindowBitmaps { mut sure, maybe } = candidates;
-    let stride = sure.stride;
-    // one answer per segment in both
-    debug_assert_eq!(sure.segments.len(), maybe.segments.len());
-    let segments = sure.segments.par_iter_mut().zip(&maybe.segments);
-    segments
-        .enumerate()
-        .filter(|(_, (_, maybe))| !maybe.is_empty())
-        .for_each(|(segment, (sure, maybe))| {
-            let start = segment * stride;
-            sure.extend(maybe.iter().filter(|pos| check(start + *pos as usize)));
-        });
-    sure
 }

@@ -13,6 +13,7 @@ use raphtory_storage::{
     core_ops::CoreGraphOps,
     graph::{graph::GraphStorage, nodes::node_entry::NodeStorageEntry},
 };
+use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
 use std::{hash::Hash, sync::Arc};
 use storage::{api::node_type_index::NodeTypeIndexOps, utils::Iter3};
 
@@ -104,8 +105,10 @@ impl<I> From<Index<I>> for List<I> {
 }
 
 /// The nodes of the given types in ascending order.
-fn node_type_vids(g: &GraphStorage, types: &[usize]) -> Vec<VID> {
-    g.node_type_index().entry(types).iter().collect()
+/// The nodes of `types`, as a node id set.
+fn node_type_vids(g: &GraphStorage, types: &[usize]) -> SegmentedBitset {
+    let vids = g.node_type_index().entry(types);
+    SegmentedBitset::from_sorted(g.node_stride(), vids.iter().map(|vid| vid.0))
 }
 
 fn has_node_type<I: Into<usize>>(g: &GraphStorage, types: &[usize], key: I) -> bool {
@@ -146,11 +149,8 @@ impl<I: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> List<I> {
             (List::List { elems }, List::NodeTypeIdx { types })
             | (List::NodeTypeIdx { types }, List::List { elems }) => List::List {
                 elems: match elems {
-                    Index::Sorted { .. } | Index::Roaring { .. } => Index::from_sorted(
-                        elems
-                            .iter()
-                            .filter(|k| has_node_type(g, types, *k))
-                            .collect(),
+                    Index::Segmented { keys, .. } => Index::from_segmented(
+                        keys.filter(|key| has_node_type(g, types, key)),
                         false,
                     ),
                     _ => elems
@@ -188,13 +188,7 @@ impl<I: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> List<I> {
             // TODO: this collects every node of `types`
             (List::NodeTypeIdx { types }, List::List { elems })
             | (List::List { elems }, List::NodeTypeIdx { types }) => {
-                let typed = Index::from_sorted(
-                    node_type_vids(g, types)
-                        .into_iter()
-                        .map(|vid| I::from(vid.0))
-                        .collect(),
-                    false,
-                );
+                let typed = Index::from_segmented(node_type_vids(g, types), false);
                 List::List {
                     elems: typed.union(elems),
                 }
@@ -292,7 +286,7 @@ impl List<VID> {
     pub fn into_index(self, g: &GraphStorage) -> Index<VID> {
         match self {
             List::All => Index::Full(Arc::new(g.node_state_index())),
-            List::NodeTypeIdx { types } => Index::from_sorted(node_type_vids(g, &types), false),
+            List::NodeTypeIdx { types } => Index::from_segmented(node_type_vids(g, &types), false),
             List::List { elems } => elems,
         }
     }

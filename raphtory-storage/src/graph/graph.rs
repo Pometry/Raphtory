@@ -134,6 +134,16 @@ impl GraphStorage {
         }
     }
 
+    /// Node ids per node segment: the stride of node id sets.
+    pub fn node_stride(&self) -> usize {
+        self.temporal_graph().storage().nodes().max_segment_len() as usize
+    }
+
+    /// Edge ids per edge segment: the stride of edge id sets.
+    pub fn edge_stride(&self) -> usize {
+        self.temporal_graph().storage().edges().max_page_len() as usize
+    }
+
     pub fn num_node_segments(&self) -> usize {
         match self {
             GraphStorage::Locked(storage) => storage.graph.storage().nodes().num_segments(),
@@ -195,10 +205,16 @@ impl GraphStorage {
             return None;
         }
         self.temporal_graph().disk_storage_path()?;
-        Some(
-            self.nodes()
-                .window_rows(window, || self.layer_ids_iter(layers)),
-        )
+        let layers = || self.layer_ids_iter(layers);
+        Some(match self {
+            // the snapshot this graph already holds
+            GraphStorage::Locked(storage) => storage.nodes.window_rows(window, layers),
+            // one segment locked at a time: holding them all would wait on a writer that
+            // holds one segment while it waits for another
+            GraphStorage::Unlocked(storage) => {
+                storage.storage().nodes().window_rows(window, layers)
+            }
+        })
     }
 
     /// The edges in `window` over `layers`, answered by each segment; `None` means scan.

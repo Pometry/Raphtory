@@ -33,6 +33,7 @@ use raphtory_storage::graph::{
     nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
 };
 use rayon::prelude::*;
+use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
 use roaring::RoaringTreemap;
 use std::{
     fmt::{Debug, Formatter},
@@ -43,7 +44,7 @@ use storage::EdgeEntryRef;
 #[derive(Clone)]
 pub struct CachedView<G> {
     pub(crate) graph: G,
-    pub(crate) global_nodes_mask: Arc<RoaringTreemap>,
+    pub(crate) global_nodes_mask: SegmentedBitset,
     pub(crate) layered_mask: Arc<[(RoaringTreemap, RoaringTreemap, Option<RoaringTreemap>)]>,
 }
 
@@ -136,13 +137,23 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
                     Some((global | other_global, union(per_layer, other_per_layer)))
                 },
             )?;
-        let global_nodes_mask = Arc::new(optimized(global_nodes_mask));
+        // layer views reuse `node_list` (the global mask), so it must hold every layer's nodes
+        debug_assert!(
+            layered_node_masks
+                .iter()
+                .all(|nodes| nodes.is_subset(&global_nodes_mask)),
+            "a layer shows a node the whole graph does not"
+        );
+        let global_nodes_mask = SegmentedBitset::from_sorted(
+            storage.node_stride(),
+            global_nodes_mask.iter().map(|id| id as usize),
+        );
 
         // Every surviving edge leaves a surviving node in one of the view's layers.
         let edges = storage.owned_edges();
         let nodes = storage.core_nodes();
         let (edges, nodes, layer_ids) = (&edges, &nodes, graph.layer_ids());
-        let candidates = Index::from_bitmap(global_nodes_mask.clone(), true)
+        let candidates = Index::from_segmented(global_nodes_mask.clone(), true)
             .into_par_iter()
             .flat_map_iter(|vid| {
                 nodes
@@ -199,14 +210,6 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
             return None;
         }
 
-        // layer views reuse `node_list` (the global mask), so it must hold every layer's nodes
-        debug_assert!(
-            layered_node_masks
-                .iter()
-                .all(|nodes| nodes.is_subset(&global_nodes_mask)),
-            "a layer shows a node the whole graph does not"
-        );
-
         let layered_mask = layered_node_masks
             .into_par_iter()
             .zip(layered_edge_masks)
@@ -253,7 +256,7 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for CachedView<G> {
     /// The global mask, shared rather than copied.
     fn node_list(&self) -> NodeList {
         NodeList::List {
-            elems: Index::from_bitmap(self.global_nodes_mask.clone(), true),
+            elems: Index::from_segmented(self.global_nodes_mask.clone(), true),
         }
     }
 
@@ -397,7 +400,7 @@ impl<'graph, G: GraphViewOps<'graph>> InternalNodeFilterOps for CachedView<G> {
                 .layered_mask
                 .get(STATIC_GRAPH_LAYER_ID.0)
                 .is_some_and(|(nodes, _, _)| nodes.contains(node.vid().as_u64())),
-            LayerIds::All => self.global_nodes_mask.contains(node.vid().as_u64()),
+            LayerIds::All => self.global_nodes_mask.contains(node.vid().index()),
             LayerIds::One(id) => self
                 .layered_mask
                 .get(id.0)

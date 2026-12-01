@@ -203,6 +203,19 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         &self.stats
     }
 
+    /// The nodes in `window` over the selected `layers`, from a snapshot of each segment
+    /// taken and released in turn: a writer holding one segment while it waits for another
+    /// is never waiting on this walk.
+    pub fn window_rows<L: Iterator<Item = LayerId>>(
+        &self,
+        window: &TimeWindow,
+        layers: impl Fn() -> L,
+    ) -> WindowBitmaps {
+        let rows = self.segments_iter();
+        let rows = rows.map(|segment| segment.locked().window_rows(window, layers()));
+        WindowBitmaps::from_segments(self.max_segment_len(), rows)
+    }
+
     pub fn segments_iter(&self) -> impl Iterator<Item = &NS> {
         let count = self.segments.count();
         (0..count).map(|id| {

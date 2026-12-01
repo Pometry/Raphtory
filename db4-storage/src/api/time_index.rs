@@ -1,47 +1,10 @@
 use crate::segments::{HasRow, SegmentContainer};
-use raphtory_api::core::entities::{LayerId, properties::meta::STATIC_GRAPH_LAYER_ID};
-use roaring::{RoaringBitmap, RoaringTreemap};
-
-/// Id set as per-segment bitmaps; segment `i` holds ids `i * stride..(i + 1) * stride`.
-#[derive(Debug, Clone, Default)]
-pub struct SegmentBitmaps {
-    pub stride: usize,
-    pub segments: Vec<RoaringBitmap>,
-}
-
-impl SegmentBitmaps {
-    pub fn contains(&self, id: usize) -> bool {
-        self.segments
-            .get(id / self.stride)
-            .is_some_and(|segment| segment.contains((id % self.stride) as u32))
-    }
-
-    pub fn len(&self) -> usize {
-        self.segments.iter().map(|s| s.len() as usize).sum()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.segments.iter().all(|s| s.is_empty())
-    }
-
-    /// The same ids as one bitmap over the whole id space.
-    pub fn to_treemap(&self) -> RoaringTreemap {
-        RoaringTreemap::from_sorted_iter(self.iter().map(|id| id as u64))
-            .expect("segment ids are ascending")
-    }
-
-    /// Ascending.
-    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        self.segments
-            .iter()
-            .enumerate()
-            .flat_map(move |(i, segment)| {
-                segment
-                    .iter()
-                    .map(move |pos| i * self.stride + pos as usize)
-            })
-    }
-}
+use raphtory_api::core::{
+    entities::{LayerId, properties::meta::STATIC_GRAPH_LAYER_ID},
+    storage::segmented_bitset::SegmentedBitset,
+};
+use rayon::prelude::*;
+use roaring::RoaringBitmap;
 
 /// A window `[start, end)` by timestamp.
 #[derive(Debug, Clone, Copy)]
@@ -53,27 +16,51 @@ pub struct TimeWindow {
 
 /// The ids in a window, as per-segment bitmaps: `sure` are in it, nothing outside
 /// `sure ∪ maybe` is, and the two are disjoint.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct WindowBitmaps {
-    pub sure: SegmentBitmaps,
-    pub maybe: SegmentBitmaps,
+    stride: usize,
+    /// One bitmap per segment in each.
+    sure: Vec<RoaringBitmap>,
+    maybe: Vec<RoaringBitmap>,
 }
 
 impl WindowBitmaps {
     /// Segment `i`'s answer is the `i`th of `rows`.
     pub fn from_segments(stride: u32, rows: impl Iterator<Item = WindowRows>) -> Self {
         let (sure, maybe) = rows.map(|rows| (rows.sure, rows.maybe)).unzip();
-        let stride = stride as usize;
         Self {
-            sure: SegmentBitmaps {
-                stride,
-                segments: sure,
-            },
-            maybe: SegmentBitmaps {
-                stride,
-                segments: maybe,
-            },
+            stride: stride as usize,
+            sure,
+            maybe,
         }
+    }
+
+    /// The ids in the window: `sure`, plus the ids of `maybe` that pass `check`, checked
+    /// segment by segment in parallel.
+    pub fn verified(self, check: impl Fn(usize) -> bool + Sync) -> SegmentedBitset {
+        let Self {
+            stride,
+            mut sure,
+            maybe,
+        } = self;
+        let segments = sure.par_iter_mut().zip(&maybe).enumerate();
+        segments
+            .filter(|(_, (_, maybe))| !maybe.is_empty())
+            .for_each(|(segment, (sure, maybe))| {
+                let start = segment * stride;
+                sure.extend(maybe.iter().filter(|pos| check(start + *pos as usize)));
+            });
+        SegmentedBitset::new(stride, sure)
+    }
+
+    /// The ids sure to be in the window.
+    pub fn sure(&self) -> SegmentedBitset {
+        SegmentedBitset::new(self.stride, self.sure.clone())
+    }
+
+    /// The ids to check.
+    pub fn maybe(&self) -> SegmentedBitset {
+        SegmentedBitset::new(self.stride, self.maybe.clone())
     }
 }
 
@@ -269,38 +256,31 @@ pub fn combine_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::{collection::vec, prelude::*};
+    use std::sync::Mutex;
 
-    fn bitmaps(stride: usize, segments: Vec<Vec<u32>>) -> SegmentBitmaps {
-        let segments = segments
-            .into_iter()
-            .map(|positions| positions.into_iter().map(|p| p % stride as u32).collect())
-            .collect();
-        SegmentBitmaps { stride, segments }
-    }
-
-    proptest! {
-        #[test]
-        fn treemap_holds_the_same_ids(
-            stride in 1usize..1 << 20,
-            segments in vec(vec(any::<u32>(), 0..40), 0..8),
-        ) {
-            let bitmaps = bitmaps(stride, segments);
-            let treemap = bitmaps.to_treemap();
-            let expected: Vec<u64> = bitmaps.iter().map(|id| id as u64).collect();
-            prop_assert_eq!(treemap.iter().collect::<Vec<_>>(), expected);
-            prop_assert_eq!(treemap.len() as usize, bitmaps.len());
+    fn rows(sure: &[u32], maybe: &[u32]) -> WindowRows {
+        WindowRows {
+            sure: sure.iter().copied().collect(),
+            maybe: maybe.iter().copied().collect(),
         }
     }
 
+    /// Sure ids are kept unchecked; only Maybe ids are checked, and those that pass join them.
     #[test]
-    fn treemap_holds_ids_past_u32() {
-        // segment 2 starts at 2^32
-        let bitmaps = bitmaps(1 << 31, vec![vec![0, 7], vec![], vec![1, 5]]);
-        let treemap = bitmaps.to_treemap();
-        assert_eq!(
-            treemap.iter().collect::<Vec<_>>(),
-            vec![0, 7, (1 << 32) + 1, (1 << 32) + 5]
-        );
+    fn verified_keeps_sure_ids_and_checks_only_maybe_ones() {
+        let answers = [rows(&[1], &[2, 3]), rows(&[], &[]), rows(&[0], &[1])];
+        let bitmaps = WindowBitmaps::from_segments(4, answers.into_iter());
+        assert_eq!(bitmaps.sure().iter().collect::<Vec<_>>(), [1, 8]);
+        assert_eq!(bitmaps.maybe().iter().collect::<Vec<_>>(), [2, 3, 9]);
+        let checked = Mutex::new(Vec::new());
+        let verified = bitmaps.verified(|id| {
+            checked.lock().unwrap().push(id);
+            id % 3 == 0
+        });
+        let mut checked = checked.into_inner().unwrap();
+        checked.sort();
+        assert_eq!(checked, [2, 3, 9]);
+        assert_eq!(verified.iter().collect::<Vec<_>>(), [1, 3, 8, 9]);
+        assert_eq!(verified.stride(), 4);
     }
 }
