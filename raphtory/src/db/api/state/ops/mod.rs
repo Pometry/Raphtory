@@ -70,7 +70,7 @@ pub struct NodeFilterResult {
     pub filtered: bool,
 }
 
-pub type DynNodeFilter = Arc<dyn NodeOp<Output = bool>>;
+pub type DynNodeFilter<'a> = Arc<dyn NodeOp<Output = bool> + 'a>;
 
 pub type DynNodeOp<O> = Arc<dyn NodeOp<Output = O>>;
 

@@ -10,7 +10,7 @@
 use super::{
     builder::{Chain, GraphLeaf},
     Agg, EdgeExpr, EdgeLeaf, ExplodedEdgeExpr, ExplodedEdgeLeaf, Expr, Field, FilterExpr, NodeExpr,
-    NodeLeaf, Qualifier, ViewOp,
+    NodeLeaf, Qualifier, Truthy, ViewOp,
 };
 use crate::{
     db::{
@@ -20,7 +20,7 @@ use crate::{
                 ops::{
                     filter::NodeExistsOp,
                     node::{Name, Type},
-                    Const, Degree, HistoryOp,
+                    Const, Degree, DynNodeFilter, HistoryOp,
                 },
                 Index, NodeOp,
             },
@@ -43,9 +43,9 @@ use crate::{
                     edge_expr::{
                         ops::{
                             AllOfEdgeOp, AnyOfEdgeOp, BinaryValueEdgeOp, EdgeEndpointNodeOp,
-                            EdgeExistsOp, EdgeMetaOp, EdgePropOp, IsActiveEdgePropOp,
-                            IsDeletedEdgePropOp, IsSelfLoopEdgePropOp, IsValidEdgePropOp,
-                            TemporalEdgePropOp, UnaryValueEdgeOp,
+                            EdgeExistsOp, EdgeMetaOp, EdgePropOp, ExplodedAnyOp,
+                            IsActiveEdgePropOp, IsDeletedEdgePropOp, IsSelfLoopEdgePropOp,
+                            IsValidEdgePropOp, TemporalEdgePropOp, UnaryValueEdgeOp,
                         },
                         EdgeOp,
                     },
@@ -77,6 +77,7 @@ use crate::{
     },
     errors::GraphError,
 };
+use either::Either;
 use raphtory_api::core::entities::{
     properties::{
         meta::NODE_ID_PROP_ID,
@@ -1602,33 +1603,141 @@ impl CreateFilter for FilterExpr {
         graph: G,
         select: S,
     ) -> Result<Self::PathFilter<'graph, G, S>, GraphError> {
-        fn split_node_and_edge_filters<'graph>(
-            graph: DynGraphArc<'graph>,
+        fn classify_expression(
+            graph: DynGraphArc,
+            expr: FilterExpr,
+        ) -> Result<Either<DynNodeFilter, DynEdgeFilter>, GraphError> {
+            Ok(match expr {
+                FilterExpr::Node(filter) => Either::Left(filter.node_test(graph)?),
+                FilterExpr::Edge(filter) => Either::Right(filter.edge_test(graph)?),
+                FilterExpr::ExplodedEdge(filter) => {
+                    let exploded_op = filter.edge_test(graph.clone())?;
+                    let filter = ExplodedAnyOp {
+                        view: graph.clone(),
+                        exploded_op,
+                    };
+                    Either::Right(Arc::new(filter))
+                }
+                expr @ FilterExpr::View(_) => {
+                    let edge_filter = expr.create_edge_filter(graph.clone())?;
+                    Either::Right(edge_filter)
+                }
+                FilterExpr::And(exprs) => {
+                    let (nested_node_filters, mut nested_edge_filters) =
+                        split_node_and_edge_filters(graph.clone(), exprs)?;
+
+                    if nested_edge_filters.is_empty() {
+                        let node_op = AllOfNodeOp {
+                            items: nested_node_filters,
+                        };
+                        Either::Left(Arc::new(node_op.map(|v| truthy(&v))))
+                    } else {
+                        if !nested_node_filters.is_empty() {
+                            let node_op = Arc::new(
+                                AllOfNodeOp {
+                                    items: nested_node_filters,
+                                }
+                                .map(Truthy::truthy),
+                            );
+                            nested_edge_filters.push(Arc::new(EdgeEndpointNodeOp {
+                                node_op,
+                                endpoint: Endpoint::Nbr,
+                            }));
+                        }
+                        let edge_op = AllOfEdgeOp {
+                            items: nested_edge_filters,
+                        }
+                        .map(Truthy::truthy);
+                        Either::Right(Arc::new(edge_op))
+                    }
+                }
+                FilterExpr::Or(exprs) => {
+                    let (nested_node_filters, mut nested_edge_filters) =
+                        split_node_and_edge_filters(graph.clone(), exprs)?;
+
+                    if nested_edge_filters.is_empty() {
+                        let node_op = AnyOfNodeOp {
+                            items: nested_node_filters,
+                        }
+                        .map(Truthy::truthy);
+                        Either::Left(Arc::new(node_op))
+                    } else {
+                        if !nested_node_filters.is_empty() {
+                            let node_op = Arc::new(
+                                AnyOfNodeOp {
+                                    items: nested_node_filters,
+                                }
+                                .map(Truthy::truthy),
+                            );
+                            nested_edge_filters.push(Arc::new(EdgeEndpointNodeOp {
+                                node_op,
+                                endpoint: Endpoint::Nbr,
+                            }));
+                        }
+                        let edge_op = AnyOfEdgeOp {
+                            items: nested_edge_filters,
+                        }
+                        .map(Truthy::truthy);
+                        Either::Right(Arc::new(edge_op))
+                    }
+                }
+                FilterExpr::Not(expr) => match *expr {
+                    FilterExpr::Node(expr) => {
+                        let node_op = NodeExpr::Not(Box::new(expr)).node_test(graph)?;
+                        Either::Left(node_op)
+                    }
+                    FilterExpr::Edge(expr) => {
+                        let edge_op = EdgeExpr::Not(Box::new(expr)).edge_test(graph)?;
+                        Either::Right(edge_op)
+                    }
+                    FilterExpr::ExplodedEdge(expr) => {
+                        let exploded_op =
+                            ExplodedEdgeExpr::Not(Box::new(expr)).edge_test(graph.clone())?;
+                        let filter = ExplodedAnyOp {
+                            view: graph,
+                            exploded_op,
+                        };
+                        Either::Right(Arc::new(filter))
+                    }
+                    expr @ FilterExpr::View(_) => {
+                        let edge_op = FilterExpr::Not(Box::new(expr)).create_edge_filter(graph)?;
+                        Either::Right(edge_op)
+                    }
+                    FilterExpr::And(exprs) => classify_expression(
+                        graph,
+                        FilterExpr::Or(exprs.into_iter().map(|v| v.negated()).collect()),
+                    )?,
+                    FilterExpr::Or(exprs) => classify_expression(
+                        graph,
+                        FilterExpr::And(exprs.into_iter().map(|v| v.negated()).collect()),
+                    )?,
+                    FilterExpr::Not(expr) => classify_expression(graph, *expr)?,
+                },
+            })
+        }
+
+        fn split_node_and_edge_filters(
+            graph: DynGraphArc,
             exprs: Vec<FilterExpr>,
-        ) -> Result<
-            (
-                Vec<Arc<dyn NodeOp<Output = Option<Prop>> + 'graph>>,
-                Vec<Arc<dyn EdgeOp<Output = Option<Prop>> + 'graph>>,
-            ),
-            GraphError,
-        > {
+        ) -> Result<(Vec<DynNodeFilter>, Vec<DynEdgeFilter>), GraphError> {
             let mut node_filters = Vec::new();
             let mut edge_filters = Vec::new();
             for expr in exprs {
-                if expr.has_view() || expr.tests_edges() {
-                    edge_filters.push(expr.edge_value(graph.clone())?);
-                } else {
-                    node_filters.push(expr.node_value(graph.clone())?);
+                match classify_expression(graph.clone(), expr)? {
+                    Either::Left(node_filter) => {
+                        node_filters.push(node_filter);
+                    }
+                    Either::Right(edge_filter) => {
+                        edge_filters.push(edge_filter);
+                    }
                 }
             }
             Ok((node_filters, edge_filters))
         }
 
         match self {
-            FilterExpr::Node(filter) => filter.create_path_filter(graph, select),
-            FilterExpr::Edge(filter) => filter.create_path_filter(graph, select),
-            FilterExpr::ExplodedEdge(filter) => filter.create_path_filter(graph, select),
             FilterExpr::View(views) => {
+                // view pushdown optimisation
                 let select =
                     views
                         .into_iter()
@@ -1701,60 +1810,21 @@ impl CreateFilter for FilterExpr {
                         })?;
                 Ok(select)
             }
-            FilterExpr::And(exprs) => {
-                let (node_filters, mut edge_filters) =
-                    split_node_and_edge_filters(graph.into_dyn_graph_arc(), exprs)?;
-                if !node_filters.is_empty() {
-                    let node_op = NodeOps::all_of(node_filters);
-                    edge_filters.push(Arc::new(EdgeEndpointNodeOp {
-                        node_op,
-                        endpoint: Endpoint::Nbr,
-                    }));
-                }
-                let select = if edge_filters.is_empty() {
-                    select.into_dyn_graph_arc()
-                } else {
-                    EdgeExprFilteredGraph::new(
+            expr => match classify_expression(graph.into_dyn_graph_arc(), expr)? {
+                Either::Left(node_op) => {
+                    let filtered = EdgeExprFilteredGraph::new(
                         select,
-                        EdgeOps::all_of(edge_filters).map(|v| truthy(&v)),
-                    )
-                    .into_dyn_graph_arc()
-                };
-                Ok(select)
-            }
-            FilterExpr::Or(exprs) => {
-                let (node_filters, mut edge_filters) =
-                    split_node_and_edge_filters(graph.into_dyn_graph_arc(), exprs)?;
-                if !node_filters.is_empty() {
-                    let node_op = NodeOps::any_of(node_filters);
-                    edge_filters.push(Arc::new(EdgeEndpointNodeOp {
-                        node_op,
-                        endpoint: Endpoint::Nbr,
-                    }));
+                        EdgeEndpointNodeOp {
+                            node_op,
+                            endpoint: Endpoint::Nbr,
+                        },
+                    );
+                    Ok(filtered.into_dyn_graph_arc())
                 }
-                let select = if edge_filters.is_empty() {
-                    select.into_dyn_graph_arc()
-                } else {
-                    EdgeExprFilteredGraph::new(
-                        select,
-                        EdgeOps::any_of(edge_filters).map(|v| truthy(&v)),
-                    )
-                    .into_dyn_graph_arc()
-                };
-                Ok(select)
-            }
-            expr @ FilterExpr::Not(_) => {
-                let edge_filter = if expr.tests_edges() {
-                    expr.create_edge_filter(graph)?
-                } else {
-                    let node_op = expr.create_node_filter(graph)?;
-                    Arc::new(EdgeEndpointNodeOp {
-                        node_op,
-                        endpoint: Endpoint::Nbr,
-                    })
-                };
-                Ok(EdgeExprFilteredGraph::new(select, edge_filter).into_dyn_graph_arc())
-            }
+                Either::Right(edge_op) => {
+                    Ok(EdgeExprFilteredGraph::new(select, edge_op).into_dyn_graph_arc())
+                }
+            },
         }
     }
 }

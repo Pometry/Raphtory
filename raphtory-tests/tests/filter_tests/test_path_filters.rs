@@ -17,6 +17,7 @@ fn test_graph() -> Graph {
         .unwrap();
     g.add_node(0, 100, [("p1", 100), ("p2", 101)], None, None)
         .unwrap();
+    g.add_node(10, 1, NO_PROPS, None, None).unwrap();
 
     g.add_edge(0, 0, 1, [("p1", 1), ("p2", 12)], Some("0"))
         .unwrap();
@@ -27,7 +28,7 @@ fn test_graph() -> Graph {
 }
 
 #[test]
-fn test_path_from_node() {
+fn test_path_from_node_property_filter() {
     let g = test_graph();
     let n = g.node(0).unwrap();
     let ids: Vec<_> = n
@@ -39,6 +40,30 @@ fn test_path_from_node() {
         .collect();
     // make sure we actually look at the correct endpoint
     assert!(ids.is_empty());
+
+    let ids: HashMap<_, _> = g
+        .window(0, 5)
+        .nodes()
+        .neighbours()
+        .select(NodeFilter.property("p1").eq(0))
+        .unwrap()
+        .id()
+        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .collect();
+
+    assert_eq!(
+        ids,
+        HashMap::from_iter([
+            (GID::U64(0), vec![]),
+            (GID::U64(1), vec![GID::U64(0)]),
+            (GID::U64(100), vec![])
+        ])
+    )
+}
+
+#[test]
+fn test_path_from_graph_property_filter() {
+    let g = test_graph();
 
     let ids: HashMap<_, _> = g
         .window(0, 5)
@@ -76,6 +101,11 @@ fn test_path_from_node_mixed_and() {
         .id()
         .collect();
     assert_eq!(ids, [1]);
+}
+
+#[test]
+fn test_path_from_graph_mixed_and() {
+    let g = test_graph();
 
     let ids: HashMap<_, _> = g
         .nodes()
@@ -117,6 +147,11 @@ fn test_path_from_node_mixed_or() {
         .id()
         .collect();
     assert_eq!(ids, [1, 100]);
+}
+
+#[test]
+fn test_path_from_graph_mixed_or() {
+    let g = test_graph();
 
     let ids: HashMap<_, _> = g
         .nodes()
@@ -156,7 +191,30 @@ fn test_path_from_node_window() {
 }
 
 #[test]
-fn test_view_with_and() {
+fn test_path_from_graph_window() {
+    let g = test_graph();
+
+    let ids: HashMap<_, _> = g
+        .nodes()
+        .out_neighbours()
+        .select(GraphFilter.window(0, 2))
+        .unwrap()
+        .id()
+        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .collect();
+
+    assert_eq!(
+        ids,
+        HashMap::from_iter([
+            (GID::U64(0), vec![GID::U64(1)]),
+            (GID::U64(1), vec![GID::U64(0)]),
+            (GID::U64(100), vec![])
+        ])
+    )
+}
+
+#[test]
+fn test_path_form_node_view_with_and() {
     let g = test_graph();
     let node0 = g.node(0).unwrap();
     let ids: Vec<_> = node0
@@ -171,6 +229,126 @@ fn test_view_with_and() {
         .collect();
     dbg!(&ids);
     assert!(ids.is_empty());
+}
+
+#[test]
+fn test_path_from_graph_view_with_and() {
+    let g = test_graph();
+
+    let ids: HashMap<_, _> = g
+        .nodes()
+        .out_neighbours()
+        .select(
+            GraphFilter
+                .window(0, 2)
+                .and(NodeFilter.property("p1").eq(100)),
+        )
+        .unwrap()
+        .id()
+        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .collect();
+
+    assert_eq!(
+        ids,
+        HashMap::from_iter([
+            (GID::U64(0), vec![]),
+            (GID::U64(1), vec![]),
+            (GID::U64(100), vec![])
+        ])
+    )
+}
+
+#[test]
+fn test_path_form_node_view_with_or() {
+    let g = test_graph();
+    let node0 = g.node(0).unwrap();
+    let ids: Vec<_> = node0
+        .out_neighbours()
+        .select(
+            GraphFilter
+                .window(0, 2)
+                .or(NodeFilter.property("p1").eq(100)),
+        )
+        .unwrap()
+        .id()
+        .collect();
+    assert_eq!(ids, vec![1, 100])
+}
+
+#[test]
+fn test_path_from_graph_view_with_or() {
+    let g = test_graph();
+
+    let ids: HashMap<_, _> = g
+        .nodes()
+        .out_neighbours()
+        .select(
+            GraphFilter
+                .window(0, 2)
+                .or(NodeFilter.property("p1").eq(100)),
+        )
+        .unwrap()
+        .id()
+        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .collect();
+
+    assert_eq!(
+        ids,
+        HashMap::from_iter([
+            (GID::U64(0), vec![GID::U64(1), GID::U64(100)]),
+            (GID::U64(1), vec![GID::U64(0)]),
+            (GID::U64(100), vec![])
+        ])
+    )
+}
+
+#[test]
+fn test_path_from_node_view_with_not() {
+    let g = test_graph();
+    let node0 = g.node(0).unwrap();
+    let ids: Vec<_> = node0
+        .out_neighbours()
+        .select(GraphFilter.window(0, 2).not())
+        .unwrap()
+        .id()
+        .collect();
+    assert_eq!(ids, vec![100])
+}
+
+#[test]
+fn test_path_from_graph_view_with_not() {
+    let g = test_graph();
+
+    let ids: HashMap<_, _> = g
+        .nodes()
+        .out_neighbours()
+        .select(GraphFilter.window(0, 2).not())
+        .unwrap()
+        .id()
+        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .collect();
+
+    assert_eq!(
+        ids,
+        HashMap::from_iter([
+            (GID::U64(0), vec![GID::U64(100)]),
+            (GID::U64(1), vec![]),
+            (GID::U64(100), vec![])
+        ])
+    )
+}
+
+#[test]
+fn test_nested_and() {
+    let g = test_graph();
+    let node0 = g.node(0).unwrap();
+    let ids: Vec<_> = node0.out_neighbours().select(
+        NodeFilter.property("p1").eq(1)
+            .and(EdgeFilter.property("p2").lt(100))
+            .or(EdgeFilter.property("p2").gt(5000)),
+    ).unwrap().id().collect();
+
+    assert_eq!(ids, vec![1])
 }
 
 #[test]
