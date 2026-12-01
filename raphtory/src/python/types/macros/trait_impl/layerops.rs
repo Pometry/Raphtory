@@ -73,7 +73,7 @@ macro_rules! impl_layerops {
             ///     name (str): the name of the layer to check
             ///
             /// Returns:
-            ///     bool:
+            ///     bool: `True` if the layer is present.
             fn has_layer(
                 &self,
                 name: &str,

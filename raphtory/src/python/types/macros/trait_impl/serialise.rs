@@ -15,7 +15,7 @@ macro_rules! impl_serialise {
             ///   path (str): The path to the directory or zip archive.
             ///
             /// Returns:
-            #[doc = concat!("   ", $name, ":")]
+            #[doc = concat!("   ", $name, ": The loaded graph.")]
             #[staticmethod]
             fn load_from_file(path: PathBuf) -> Result<$base_type, GraphError> {
                 <$base_type as $crate::serialise::StableDecode>::decode(&path)
@@ -51,7 +51,7 @@ macro_rules! impl_serialise {
             ///     bytes (bytes): The serialised bytes to decode
             ///
             /// Returns:
-            #[doc = concat!("   ", $name, ":")]
+            #[doc = concat!("   ", $name, ": The loaded graph.")]
             #[staticmethod]
             fn deserialise(bytes: &[u8]) -> Result<$base_type, GraphError> {
                 <$base_type as $crate::serialise::StableDecode>::decode_from_bytes(bytes)
@@ -60,7 +60,7 @@ macro_rules! impl_serialise {
             #[doc = concat!(" Serialise ", $name, " to bytes.")]
             ///
             /// Returns:
-            ///   bytes:
+            ///   bytes: The serialised graph.
             fn serialise<'py>(
                 &self,
                 py: Python<'py>,

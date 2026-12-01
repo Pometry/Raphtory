@@ -67,7 +67,7 @@ class VectorisedGraph(object):
         Return an empty selection of entities.
 
         Returns:
-            VectorSelection:
+            VectorSelection: An empty selection.
         """
 
     def entities_by_similarity(
@@ -144,7 +144,7 @@ class Document(object):
         The graph entity corresponding to the document.
 
         Returns:
-            Optional[Any]:
+            Optional[Any]: The node or edge the document was made from.
         """
 
 class Embedding(object):

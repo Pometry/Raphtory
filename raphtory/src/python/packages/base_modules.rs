@@ -100,7 +100,7 @@ pub fn add_raphtory_classes(m: &Bound<PyModule>) -> PyResult<()> {
     /// Return Raphtory version.
     ///
     /// Returns:
-    ///     str:
+    ///     str: The version string.
     pub(crate) fn version() -> String {
         String::from(crate::version())
     }

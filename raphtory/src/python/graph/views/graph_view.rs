@@ -312,7 +312,7 @@ impl PyGraphView {
     ///
     ///
     /// Returns:
-    ///     Metadata:
+    ///     Metadata: The metadata.
     #[getter]
     fn metadata(&self) -> Metadata<'static, DynamicGraph> {
         self.graph.metadata()

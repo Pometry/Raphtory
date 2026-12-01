@@ -194,7 +194,7 @@ impl PyNode {
     /// The metadata of the node
     ///
     /// Returns:
-    ///     Metadata:
+    ///     Metadata: The metadata.
     #[getter]
     pub fn metadata(&self) -> Metadata<'static, NodeView<'static, DynamicGraph>> {
         self.node.metadata()
@@ -256,7 +256,7 @@ impl PyNode {
     /// Check if the node is active (its history is not empty).
     ///
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if it has at least one update in the view.
     pub fn is_active(&self) -> bool {
         self.node.is_active()
     }
@@ -861,7 +861,7 @@ impl PyPathFromGraph {
     /// The node ids
     ///
     /// Returns:
-    ///     NestedGIDIterable:
+    ///     NestedGIDIterable: The id of each node.
     #[getter]
     fn id(&self) -> NestedGIDIterable {
         let path = self.path.clone();
@@ -871,7 +871,7 @@ impl PyPathFromGraph {
     /// The node names.
     ///
     /// Returns:
-    ///     NestedStringIterable:
+    ///     NestedStringIterable: The name of each node.
     #[getter]
     fn name(&self) -> NestedStringIterable {
         let path = self.path.clone();
@@ -881,7 +881,7 @@ impl PyPathFromGraph {
     /// The node types.
     ///
     /// Returns:
-    ///     NestedOptionArcStringIterable:
+    ///     NestedOptionArcStringIterable: The type of each node, `None` where it has none.
     #[getter]
     fn node_type(&self) -> NestedOptionArcStringIterable {
         let path = self.path.clone();
@@ -891,7 +891,7 @@ impl PyPathFromGraph {
     /// The node earliest times.
     ///
     /// Returns:
-    ///     NestedOptionEventTimeIterable:
+    ///     NestedOptionEventTimeIterable: The earliest time of each node.
     #[getter]
     fn earliest_time(&self) -> NestedOptionEventTimeIterable {
         let path = self.path.clone();
@@ -901,7 +901,7 @@ impl PyPathFromGraph {
     /// The node latest times.
     ///
     /// Returns:
-    ///     NestedOptionEventTimeIterable:
+    ///     NestedOptionEventTimeIterable: The latest time of each node.
     #[getter]
     fn latest_time(&self) -> NestedOptionEventTimeIterable {
         let path = self.path.clone();
@@ -934,7 +934,7 @@ impl PyPathFromGraph {
     /// Returns the number of edge updates for each node.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The number of edge updates of each node.
     fn edge_history_count(&self) -> NestedUsizeIterable {
         let path = self.path.clone();
         (move || path.edge_history_count().map(|(_, v)| v)).into()
@@ -943,7 +943,7 @@ impl PyPathFromGraph {
     /// Returns the node properties.
     ///
     /// Returns:
-    ///     PyNestedPropsIterable:
+    ///     PyNestedPropsIterable: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PyNestedPropsIterable {
         let path = self.path.clone();
@@ -953,7 +953,7 @@ impl PyPathFromGraph {
     /// Returns the node metadata.
     ///
     /// Returns:
-    ///     MetadataListList:
+    ///     MetadataListList: The metadata, with one value per entity for each key.
     #[getter]
     fn metadata(&self) -> MetadataListList {
         let path = self.path.clone();
@@ -963,7 +963,7 @@ impl PyPathFromGraph {
     /// Returns the node degrees.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The degree of each node.
     fn degree(&self) -> NestedUsizeIterable {
         let path = self.path.clone();
         (move || path.degree().map(|(_, v)| v)).into()
@@ -972,7 +972,7 @@ impl PyPathFromGraph {
     /// Returns the node in-degrees.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The in-degree of each node.
     fn in_degree(&self) -> NestedUsizeIterable {
         let path = self.path.clone();
         (move || path.in_degree().map(|(_, v)| v)).into()
@@ -981,7 +981,7 @@ impl PyPathFromGraph {
     /// Returns the node out-degrees.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The out-degree of each node.
     fn out_degree(&self) -> NestedUsizeIterable {
         let path = self.path.clone();
         (move || path.out_degree().map(|(_, v)| v)).into()
@@ -1074,7 +1074,7 @@ impl PyPathFromNode {
     /// The node IDs.
     ///
     /// Returns:
-    ///     GIDIterable:
+    ///     GIDIterable: The id of each node.
     #[getter]
     fn id(&self) -> GIDIterable {
         let path = self.path.clone();
@@ -1084,7 +1084,7 @@ impl PyPathFromNode {
     /// The node names.
     ///
     /// Returns:
-    ///     StringIterable:
+    ///     StringIterable: The name of each node.
     #[getter]
     fn name(&self) -> StringIterable {
         let path = self.path.clone();
@@ -1094,7 +1094,7 @@ impl PyPathFromNode {
     /// The node types.
     ///
     /// Returns:
-    ///     OptionArcStringIterable:
+    ///     OptionArcStringIterable: The type of each node, `None` where it has none.
     #[getter]
     fn node_type(&self) -> OptionArcStringIterable {
         let path = self.path.clone();
@@ -1104,7 +1104,7 @@ impl PyPathFromNode {
     /// Get the number of edge updates for each node.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The number of edge updates of each node.
     fn edge_history_count(&self) -> UsizeIterable {
         let path = self.path.clone();
         (move || path.edge_history_count()).into()
@@ -1142,7 +1142,7 @@ impl PyPathFromNode {
     /// The node properties.
     ///
     /// Returns:
-    ///     PropertiesView:
+    ///     PropertiesView: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PropertiesView {
         let path = self.path.clone();
@@ -1152,7 +1152,7 @@ impl PyPathFromNode {
     /// The node metadata.
     ///
     /// Returns:
-    ///     MetadataView:
+    ///     MetadataView: The metadata, with one value per entity for each key.
     #[getter]
     fn metadata(&self) -> MetadataView {
         let path = self.path.clone();
@@ -1162,7 +1162,7 @@ impl PyPathFromNode {
     /// The node in-degrees.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The in-degree of each node.
     fn in_degree(&self) -> UsizeIterable {
         let path = self.path.clone();
         (move || path.in_degree()).into()
@@ -1171,7 +1171,7 @@ impl PyPathFromNode {
     /// The node out-degrees.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The out-degree of each node.
     fn out_degree(&self) -> UsizeIterable {
         let path = self.path.clone();
         (move || path.out_degree()).into()
@@ -1180,7 +1180,7 @@ impl PyPathFromNode {
     /// The node degrees.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The degree of each node.
     fn degree(&self) -> UsizeIterable {
         let path = self.path.clone();
         (move || path.degree()).into()

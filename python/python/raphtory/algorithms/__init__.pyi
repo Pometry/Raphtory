@@ -963,7 +963,7 @@ class Infected(object):
         The timestamp at which the infected node started spreading the infection
 
         Returns:
-            int:
+            int: The timestamp.
         """
 
     @property
@@ -972,7 +972,7 @@ class Infected(object):
         The timestamp at which the node was infected
 
         Returns:
-            int:
+            int: The timestamp.
         """
 
     @property
@@ -981,5 +981,5 @@ class Infected(object):
         The timestamp at which the infected node stopped spreading the infection
 
         Returns:
-            int:
+            int: The timestamp.
         """

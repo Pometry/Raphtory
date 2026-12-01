@@ -47,7 +47,7 @@ impl PyGraphFilter {
     ///     end (TimeInput): End time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn window(&self, start: EventTime, end: EventTime) -> PyGraphFilter {
         Self(self.0.clone().window(start, end))
     }
@@ -58,7 +58,7 @@ impl PyGraphFilter {
     ///     time (TimeInput): Event time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn at(&self, time: EventTime) -> PyGraphFilter {
         Self(self.0.clone().at(time))
     }
@@ -69,7 +69,7 @@ impl PyGraphFilter {
     ///     time (TimeInput): Lower time bound.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn after(&self, time: EventTime) -> PyGraphFilter {
         Self(self.0.clone().after(time))
     }
@@ -80,7 +80,7 @@ impl PyGraphFilter {
     ///     time (TimeInput): Upper time bound.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn before(&self, time: EventTime) -> PyGraphFilter {
         Self(self.0.clone().before(time))
     }
@@ -88,7 +88,7 @@ impl PyGraphFilter {
     /// Evaluates filters against the latest available state of the graph.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn latest(&self) -> PyGraphFilter {
         Self(self.0.clone().latest())
     }
@@ -99,7 +99,7 @@ impl PyGraphFilter {
     ///     time (TimeInput): Snapshot time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn snapshot_at(&self, time: EventTime) -> PyGraphFilter {
         Self(self.0.clone().snapshot_at(time))
     }
@@ -107,7 +107,7 @@ impl PyGraphFilter {
     /// Evaluates filters against the most recent snapshot of the graph.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn snapshot_latest(&self) -> PyGraphFilter {
         Self(self.0.clone().snapshot_latest())
     }
@@ -118,7 +118,7 @@ impl PyGraphFilter {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn layer(&self, layer: String) -> PyGraphFilter {
         Self(self.0.clone().layers(layer))
     }
@@ -129,7 +129,7 @@ impl PyGraphFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn layers(&self, layers: FromIterable<String>) -> PyGraphFilter {
         Self(self.0.clone().layers(Vec::<String>::from(layers)))
     }
@@ -137,7 +137,7 @@ impl PyGraphFilter {
     /// Reads through a view of the default layer only.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn default_layer(&self) -> PyGraphFilter {
         Self(self.0.clone().default_layer())
     }
@@ -148,7 +148,7 @@ impl PyGraphFilter {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn exclude_layer(&self, layer: String) -> PyGraphFilter {
         Self(self.0.clone().exclude_layers(layer))
     }
@@ -159,7 +159,7 @@ impl PyGraphFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn exclude_layers(&self, layers: FromIterable<String>) -> PyGraphFilter {
         Self(self.0.clone().exclude_layers(Vec::<String>::from(layers)))
     }
@@ -172,7 +172,7 @@ impl PyGraphFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn valid_layers(&self, layers: FromIterable<String>) -> PyGraphFilter {
         Self(self.0.clone().valid_layers(Vec::<String>::from(layers)))
     }
@@ -185,7 +185,7 @@ impl PyGraphFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn exclude_valid_layers(&self, layers: FromIterable<String>) -> PyGraphFilter {
         Self(
             self.0
@@ -202,7 +202,7 @@ impl PyGraphFilter {
     ///     start (TimeInput): New start time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn shrink_start(&self, start: EventTime) -> PyGraphFilter {
         Self(self.0.clone().shrink_start(start))
     }
@@ -215,7 +215,7 @@ impl PyGraphFilter {
     ///     end (TimeInput): New end time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn shrink_end(&self, end: EventTime) -> PyGraphFilter {
         Self(self.0.clone().shrink_end(end))
     }
@@ -228,7 +228,7 @@ impl PyGraphFilter {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn exclude_nodes(&self, nodes: FromIterable<GID>) -> PyGraphFilter {
         Self(self.0.clone().exclude_nodes(nodes))
     }
@@ -241,7 +241,7 @@ impl PyGraphFilter {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn subgraph(&self, nodes: FromIterable<GID>) -> PyGraphFilter {
         Self(self.0.clone().subgraph(nodes))
     }
@@ -252,7 +252,7 @@ impl PyGraphFilter {
     ///     node_types (list[str]): Node types.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn subgraph_node_types(&self, node_types: FromIterable<String>) -> PyGraphFilter {
         Self(self.0.clone().subgraph_node_types(node_types))
     }
@@ -264,7 +264,7 @@ impl PyGraphFilter {
     /// leaves the view with its last valid edge.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     fn valid(&self) -> PyGraphFilter {
         Self(self.0.clone().valid())
     }
@@ -288,7 +288,7 @@ impl PyGraph {
     ///     end (TimeInput): End time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn window(start: EventTime, end: EventTime) -> PyGraphFilter {
         PyGraphFilter::root().window(start, end)
@@ -300,7 +300,7 @@ impl PyGraph {
     ///     time (TimeInput): Event time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn at(time: EventTime) -> PyGraphFilter {
         PyGraphFilter::root().at(time)
@@ -312,7 +312,7 @@ impl PyGraph {
     ///     time (TimeInput): Lower time bound.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn after(time: EventTime) -> PyGraphFilter {
         PyGraphFilter::root().after(time)
@@ -324,7 +324,7 @@ impl PyGraph {
     ///     time (TimeInput): Upper time bound.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn before(time: EventTime) -> PyGraphFilter {
         PyGraphFilter::root().before(time)
@@ -333,7 +333,7 @@ impl PyGraph {
     /// Evaluates filters against the latest available state of the graph.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn latest() -> PyGraphFilter {
         PyGraphFilter::root().latest()
@@ -345,7 +345,7 @@ impl PyGraph {
     ///     time (TimeInput): Snapshot time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn snapshot_at(time: EventTime) -> PyGraphFilter {
         PyGraphFilter::root().snapshot_at(time)
@@ -354,7 +354,7 @@ impl PyGraph {
     /// Evaluates filters against the most recent snapshot of the graph.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn snapshot_latest() -> PyGraphFilter {
         PyGraphFilter::root().snapshot_latest()
@@ -366,7 +366,7 @@ impl PyGraph {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn layer(layer: String) -> PyGraphFilter {
         PyGraphFilter::root().layer(layer)
@@ -378,7 +378,7 @@ impl PyGraph {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn layers(layers: FromIterable<String>) -> PyGraphFilter {
         PyGraphFilter::root().layers(layers)
@@ -387,7 +387,7 @@ impl PyGraph {
     /// Reads through a view of the default layer only.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn default_layer() -> PyGraphFilter {
         PyGraphFilter::root().default_layer()
@@ -399,7 +399,7 @@ impl PyGraph {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_layer(layer: String) -> PyGraphFilter {
         PyGraphFilter::root().exclude_layer(layer)
@@ -411,7 +411,7 @@ impl PyGraph {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_layers(layers: FromIterable<String>) -> PyGraphFilter {
         PyGraphFilter::root().exclude_layers(layers)
@@ -425,7 +425,7 @@ impl PyGraph {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn valid_layers(layers: FromIterable<String>) -> PyGraphFilter {
         PyGraphFilter::root().valid_layers(layers)
@@ -439,7 +439,7 @@ impl PyGraph {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_valid_layers(layers: FromIterable<String>) -> PyGraphFilter {
         PyGraphFilter::root().exclude_valid_layers(layers)
@@ -453,7 +453,7 @@ impl PyGraph {
     ///     start (TimeInput): New start time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn shrink_start(start: EventTime) -> PyGraphFilter {
         PyGraphFilter::root().shrink_start(start)
@@ -467,7 +467,7 @@ impl PyGraph {
     ///     end (TimeInput): New end time.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn shrink_end(end: EventTime) -> PyGraphFilter {
         PyGraphFilter::root().shrink_end(end)
@@ -481,7 +481,7 @@ impl PyGraph {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_nodes(nodes: FromIterable<GID>) -> PyGraphFilter {
         PyGraphFilter::root().exclude_nodes(nodes)
@@ -495,7 +495,7 @@ impl PyGraph {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn subgraph(nodes: FromIterable<GID>) -> PyGraphFilter {
         PyGraphFilter::root().subgraph(nodes)
@@ -507,7 +507,7 @@ impl PyGraph {
     ///     node_types (list[str]): Node types.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn subgraph_node_types(node_types: FromIterable<String>) -> PyGraphFilter {
         PyGraphFilter::root().subgraph_node_types(node_types)
@@ -520,7 +520,7 @@ impl PyGraph {
     /// leaves the view with its last valid edge.
     ///
     /// Returns:
-    ///     filter.GraphFilter:
+    ///     filter.GraphFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn valid() -> PyGraphFilter {
         PyGraphFilter::root().valid()

@@ -404,7 +404,7 @@ impl PyOptionalEventTime {
     /// Returns true if the OptionalEventTime doesn't contain an EventTime.
     ///
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if there is no EventTime.
     pub fn is_none(&self) -> bool {
         self.inner.is_none()
     }
@@ -412,7 +412,7 @@ impl PyOptionalEventTime {
     /// Returns true if the OptionalEventTime contains an EventTime.
     ///
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if there is an EventTime.
     pub fn is_some(&self) -> bool {
         self.inner.is_some()
     }
@@ -420,7 +420,7 @@ impl PyOptionalEventTime {
     /// Returns the contained EventTime if it exists, or else None.
     ///
     /// Returns:
-    ///     Optional[EventTime]:
+    ///     Optional[EventTime]: The EventTime, or `None` if there is none.
     pub fn get_event_time(&self) -> Option<EventTime> {
         self.inner
     }

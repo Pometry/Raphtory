@@ -2210,7 +2210,7 @@ class MetadataListList(object):
         Materialise as a dict mapping each key to a list of value lists.
 
         Returns:
-            dict[str, list]:
+            dict[str, list]: The entries as a dict, keyed by name.
         """
 
     def get(self, key: str) -> Optional[PyPropValueListList]:
@@ -2221,7 +2221,7 @@ class MetadataListList(object):
             key (str): metadata key.
 
         Returns:
-            Optional[PyPropValueListList]:
+            Optional[PyPropValueListList]: The value for the key, or `None` if the key is missing.
         """
 
     def items(self) -> list[tuple[str, PyPropValueListList]]:
@@ -2229,7 +2229,7 @@ class MetadataListList(object):
         Pairs of `(key, value list-of-lists)` for every metadata key.
 
         Returns:
-            list[tuple[str, PyPropValueListList]]:
+            list[tuple[str, PyPropValueListList]]: The `(key, value)` pairs.
         """
 
     def keys(self) -> list[str]:
@@ -2237,7 +2237,7 @@ class MetadataListList(object):
         Metadata keys present across the underlying entities.
 
         Returns:
-            list[str]:
+            list[str]: The keys.
         """
 
     def values(self) -> list[PyPropValueListList]:
@@ -2245,7 +2245,7 @@ class MetadataListList(object):
         Per-key list of value lists.
 
         Returns:
-            list[PyPropValueListList]:
+            list[PyPropValueListList]: The values, in key order.
         """
 
 class PyNestedPropsIterable(object):
@@ -2283,7 +2283,7 @@ class PyNestedPropsIterable(object):
         Convert properties view to a dict.
 
         Returns:
-            dict[str, List[List[PropValue]]]:
+            dict[str, List[List[PropValue]]]: The entries as a dict, keyed by name.
         """
 
     def get(self, key: str) -> Optional[PyPropValueListList]:
@@ -2294,7 +2294,7 @@ class PyNestedPropsIterable(object):
             key (str): the name of the property.
 
         Returns:
-            Optional[PyPropValueListList]:
+            Optional[PyPropValueListList]: The value for the key, or `None` if the key is missing.
         """
 
     def items(self) -> list[Tuple[str, PyPropValueListList]]:
@@ -2302,7 +2302,7 @@ class PyNestedPropsIterable(object):
         Get a list of key-value pairs.
 
         Returns:
-            list[Tuple[str, PyPropValueListList]]:
+            list[Tuple[str, PyPropValueListList]]: The `(key, value)` pairs.
         """
 
     def keys(self) -> list[str]:
@@ -2310,7 +2310,7 @@ class PyNestedPropsIterable(object):
         Get the names for all properties.
 
         Returns:
-            list[str]:
+            list[str]: The keys.
         """
 
     @property
@@ -2319,7 +2319,7 @@ class PyNestedPropsIterable(object):
         Get a view of the temporal properties only.
 
         Returns:
-            PyTemporalPropsListList:
+            PyTemporalPropsListList: The temporal properties.
         """
 
     def values(self) -> list[PyPropValueListList]:
@@ -2389,7 +2389,7 @@ class PyPropValueListList(object):
         Drop missing entries from each row.
 
         Returns:
-            PyPropValueListList:
+            PyPropValueListList: The rows without their `None` entries.
         """
 
     def flatten(self) -> PyPropValueList:
@@ -2397,7 +2397,7 @@ class PyPropValueListList(object):
         Flatten the nested iterable into a single list of values.
 
         Returns:
-            PyPropValueList:
+            PyPropValueList: The flattened values.
         """
 
     def max(self) -> PyPropValueList:
@@ -2478,7 +2478,7 @@ class PyTemporalPropsList(object):
             key (str): property key.
 
         Returns:
-            Optional[PyTemporalPropList]:
+            Optional[PyTemporalPropList]: The value for the key, or `None` if the key is missing.
         """
 
     def histories(self) -> dict[str, PyPropHistItemsList]:
@@ -2486,7 +2486,7 @@ class PyTemporalPropsList(object):
         Full update history of each property across the underlying entities.
 
         Returns:
-            dict[str, PyPropHistItemsList]:
+            dict[str, PyPropHistItemsList]: The update histories, keyed by property name.
         """
 
     def items(self) -> list[tuple[str, PyTemporalPropList]]:
@@ -2494,7 +2494,7 @@ class PyTemporalPropsList(object):
         Pairs of `(key, temporal property list)` for every property key.
 
         Returns:
-            list[tuple[str, PyTemporalPropList]]:
+            list[tuple[str, PyTemporalPropList]]: The `(key, value)` pairs.
         """
 
     def keys(self) -> list[str]:
@@ -2502,7 +2502,7 @@ class PyTemporalPropsList(object):
         Property keys present across the underlying entities.
 
         Returns:
-            list[str]:
+            list[str]: The keys.
         """
 
     def latest(self) -> dict[str, PyPropValueList]:
@@ -2510,7 +2510,7 @@ class PyTemporalPropsList(object):
         Latest value of each property across the underlying entities.
 
         Returns:
-            dict[str, PyPropValueList]:
+            dict[str, PyPropValueList]: The latest values, keyed by property name.
         """
 
     def values(self) -> list[PyTemporalPropList]:
@@ -2518,7 +2518,7 @@ class PyTemporalPropsList(object):
         Per-key list of temporal property views.
 
         Returns:
-            list[PyTemporalPropList]:
+            list[PyTemporalPropList]: The values, in key order.
         """
 
 class PyTemporalPropsListList(object):
@@ -2559,7 +2559,7 @@ class PyTemporalPropsListList(object):
             key (str): property key.
 
         Returns:
-            Optional[PyTemporalPropListList]:
+            Optional[PyTemporalPropListList]: The value for the key, or `None` if the key is missing.
         """
 
     def histories(self) -> dict[str, PyPropHistItemsListList]:
@@ -2567,7 +2567,7 @@ class PyTemporalPropsListList(object):
         Full update history of each property across the nested entities.
 
         Returns:
-            dict[str, PyPropHistItemsListList]:
+            dict[str, PyPropHistItemsListList]: The update histories, keyed by property name.
         """
 
     def items(self) -> list[tuple[str, PyTemporalPropListList]]:
@@ -2575,7 +2575,7 @@ class PyTemporalPropsListList(object):
         Pairs of `(key, nested temporal property list)` for every property key.
 
         Returns:
-            list[tuple[str, PyTemporalPropListList]]:
+            list[tuple[str, PyTemporalPropListList]]: The `(key, value)` pairs.
         """
 
     def keys(self) -> list[str]:
@@ -2583,7 +2583,7 @@ class PyTemporalPropsListList(object):
         Property keys present across the underlying entities.
 
         Returns:
-            list[str]:
+            list[str]: The keys.
         """
 
     def latest(self) -> dict[str, PyPropValueListList]:
@@ -2591,7 +2591,7 @@ class PyTemporalPropsListList(object):
         Latest value of each property across the nested entities.
 
         Returns:
-            dict[str, PyPropValueListList]:
+            dict[str, PyPropValueListList]: The latest values, keyed by property name.
         """
 
     def values(self) -> list[PyTemporalPropListList]:
@@ -2599,7 +2599,7 @@ class PyTemporalPropsListList(object):
         Per-key list of nested temporal property views.
 
         Returns:
-            list[PyTemporalPropListList]:
+            list[PyTemporalPropListList]: The values, in key order.
         """
 
 class PyPropHistValueList(object):
@@ -2661,7 +2661,7 @@ class PyPropHistValueList(object):
         Flatten the per-row history values into a single iterable of values.
 
         Returns:
-            PropIterable:
+            PropIterable: The flattened values.
         """
 
     def max(self) -> PyPropValueList:
@@ -2755,7 +2755,7 @@ class PyPropHistValueListList(object):
         Flatten the nested history-values list to a single history-values list.
 
         Returns:
-            PyPropHistValueList:
+            PyPropHistValueList: The flattened values.
         """
 
     def max(self) -> PyPropValueListList:
@@ -2836,7 +2836,7 @@ class PyTemporalPropList(object):
             t (TimeInput): the time at which to evaluate the property.
 
         Returns:
-            PyPropValueList:
+            PyPropValueList: The value at that time for each entity.
         """
 
     def collect(self) -> list[Optional[TemporalProperty]]:
@@ -2853,7 +2853,7 @@ class PyTemporalPropList(object):
         Update history (one history per underlying entity).
 
         Returns:
-            HistoryIterable:
+            HistoryIterable: The update history of each entity.
         """
 
     def items(self) -> PyPropHistItemsList:
@@ -2861,7 +2861,7 @@ class PyTemporalPropList(object):
         Per-entity list of `(time, value)` pairs across each entity's history.
 
         Returns:
-            PyPropHistItemsList:
+            PyPropHistItemsList: The `(time, value)` pairs.
         """
 
     def value(self) -> PyPropValueList:
@@ -2869,7 +2869,7 @@ class PyTemporalPropList(object):
         Latest value of each entity's property.
 
         Returns:
-            PyPropValueList:
+            PyPropValueList: The latest value for each entity.
         """
 
     def values(self) -> PyPropHistValueList:
@@ -2877,7 +2877,7 @@ class PyTemporalPropList(object):
         Per-entity list of property values across each entity's history.
 
         Returns:
-            PyPropHistValueList:
+            PyPropHistValueList: The values of each entity.
         """
 
 class PyTemporalPropListList(object):
@@ -2918,7 +2918,7 @@ class PyTemporalPropListList(object):
             t (TimeInput): the time at which to evaluate the property.
 
         Returns:
-            PyPropValueListList:
+            PyPropValueListList: The value at that time for each entity.
         """
 
     def collect(self) -> list[list[Optional[TemporalProperty]]]:
@@ -2934,7 +2934,7 @@ class PyTemporalPropListList(object):
         Flatten the nested temporal property list to a single list of temporal properties.
 
         Returns:
-            PyTemporalPropList:
+            PyTemporalPropList: The flattened values.
         """
 
     @property
@@ -2943,7 +2943,7 @@ class PyTemporalPropListList(object):
         Update history (per outer entity, per inner entity).
 
         Returns:
-            NestedHistoryIterable:
+            NestedHistoryIterable: The update history of each entity.
         """
 
     def items(self) -> PyPropHistItemsListList:
@@ -2951,7 +2951,7 @@ class PyTemporalPropListList(object):
         Nested list of `(time, value)` pairs across each inner entity's history.
 
         Returns:
-            PyPropHistItemsListList:
+            PyPropHistItemsListList: The `(time, value)` pairs.
         """
 
     def value(self) -> PyPropValueListList:
@@ -2959,7 +2959,7 @@ class PyTemporalPropListList(object):
         Latest value of each inner entity's property.
 
         Returns:
-            PyPropValueListList:
+            PyPropValueListList: The latest value for each entity.
         """
 
     def values(self) -> PyPropHistValueListList:
@@ -2967,7 +2967,7 @@ class PyTemporalPropListList(object):
         Nested list of property values across each inner entity's history.
 
         Returns:
-            PyPropHistValueListList:
+            PyPropHistValueListList: The values of each entity.
         """
 
 class PyPropHistItemsList(object):

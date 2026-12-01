@@ -112,7 +112,7 @@ class GraphView(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             GraphView:
+             GraphView: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> GraphView:
@@ -123,7 +123,7 @@ class GraphView(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             GraphView:
+             GraphView: A view at that time.
         """
 
     def before(self, end: TimeInput) -> GraphView:
@@ -134,7 +134,7 @@ class GraphView(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             GraphView:
+             GraphView: A view restricted to events before `end`.
         """
 
     def cache_view(self) -> GraphView:
@@ -357,7 +357,7 @@ class GraphView(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     def has_node(self, id: NodeInput) -> bool:
@@ -376,7 +376,7 @@ class GraphView(object):
          Create a view of the GraphView including all events at the latest time.
 
         Returns:
-             GraphView:
+             GraphView: A view at the latest time.
         """
 
     @property
@@ -451,7 +451,7 @@ class GraphView(object):
 
 
         Returns:
-            Metadata:
+            Metadata: The metadata.
         """
 
     def node(self, id: NodeInput) -> Optional[Node]:
@@ -525,7 +525,7 @@ class GraphView(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             GraphView:
+             GraphView: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> GraphView:
@@ -536,7 +536,7 @@ class GraphView(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             GraphView:
+             GraphView: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> GraphView:
@@ -549,7 +549,7 @@ class GraphView(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             GraphView:
+             GraphView: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> GraphView:
@@ -559,7 +559,7 @@ class GraphView(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             GraphView:
+             GraphView: A snapshot view at the latest time.
         """
 
     @property
@@ -732,7 +732,7 @@ class GraphView(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            GraphView:
+            GraphView: A view restricted to the window.
         """
 
     @property
@@ -741,7 +741,7 @@ class GraphView(object):
          Get the window size (difference between start and end) for this GraphView.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class Graph(GraphView):
@@ -941,7 +941,7 @@ class Graph(GraphView):
             bytes (bytes): The serialised bytes to decode
 
         Returns:
-           Graph:
+           Graph: The loaded graph.
         """
 
     def edge(self, src: str | int, dst: str | int) -> Optional[MutableEdge]:
@@ -1294,7 +1294,7 @@ class Graph(GraphView):
           path (str): The path to the directory or zip archive.
 
         Returns:
-           Graph:
+           Graph: The loaded graph.
         """
 
     def load_node_metadata(
@@ -1450,7 +1450,7 @@ class Graph(GraphView):
          Serialise Graph to bytes.
 
         Returns:
-          bytes:
+          bytes: The serialised graph.
         """
 
     def set_indexed_properties(
@@ -1702,7 +1702,7 @@ class PersistentGraph(GraphView):
             bytes (bytes): The serialised bytes to decode
 
         Returns:
-           PersistentGraph:
+           PersistentGraph: The loaded graph.
         """
 
     def edge(self, src: str | int, dst: str | int) -> Optional[MutableEdge]:
@@ -2073,7 +2073,7 @@ class PersistentGraph(GraphView):
           path (str): The path to the directory or zip archive.
 
         Returns:
-           PersistentGraph:
+           PersistentGraph: The loaded graph.
         """
 
     def load_graph_properties(
@@ -2258,7 +2258,7 @@ class PersistentGraph(GraphView):
          Serialise PersistentGraph to bytes.
 
         Returns:
-          bytes:
+          bytes: The serialised graph.
         """
 
     def set_indexed_properties(
@@ -2339,7 +2339,7 @@ class Node(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             Node:
+             Node: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> Node:
@@ -2350,7 +2350,7 @@ class Node(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             Node:
+             Node: A view at that time.
         """
 
     def before(self, end: TimeInput) -> Node:
@@ -2361,7 +2361,7 @@ class Node(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             Node:
+             Node: A view restricted to events before `end`.
         """
 
     def default_layer(self) -> Node:
@@ -2521,7 +2521,7 @@ class Node(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     @property
@@ -2579,7 +2579,7 @@ class Node(object):
         Check if the node is active (its history is not empty).
 
         Returns:
-            bool:
+            bool: `True` if it has at least one update in the view.
         """
 
     def latest(self) -> Node:
@@ -2587,7 +2587,7 @@ class Node(object):
          Create a view of the Node including all events at the latest time.
 
         Returns:
-             Node:
+             Node: A view at the latest time.
         """
 
     @property
@@ -2631,7 +2631,7 @@ class Node(object):
         The metadata of the node
 
         Returns:
-            Metadata:
+            Metadata: The metadata.
         """
 
     @property
@@ -2744,7 +2744,7 @@ class Node(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             Node:
+             Node: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> Node:
@@ -2755,7 +2755,7 @@ class Node(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             Node:
+             Node: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> Node:
@@ -2768,7 +2768,7 @@ class Node(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             Node:
+             Node: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> Node:
@@ -2778,7 +2778,7 @@ class Node(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             Node:
+             Node: A snapshot view at the latest time.
         """
 
     @property
@@ -2812,7 +2812,7 @@ class Node(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            Node:
+            Node: A view restricted to the window.
         """
 
     @property
@@ -2821,7 +2821,7 @@ class Node(object):
          Get the window size (difference between start and end) for this Node.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class Nodes(object):
@@ -2868,7 +2868,7 @@ class Nodes(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             Nodes:
+             Nodes: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> Nodes:
@@ -2879,7 +2879,7 @@ class Nodes(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             Nodes:
+             Nodes: A view at that time.
         """
 
     def before(self, end: TimeInput) -> Nodes:
@@ -2890,7 +2890,7 @@ class Nodes(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             Nodes:
+             Nodes: A view restricted to events before `end`.
         """
 
     def collect(self) -> list[Node]:
@@ -3057,7 +3057,7 @@ class Nodes(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     @property
@@ -3113,7 +3113,7 @@ class Nodes(object):
          Create a view of the Nodes including all events at the latest time.
 
         Returns:
-             Nodes:
+             Nodes: A view at the latest time.
         """
 
     @property
@@ -3269,7 +3269,7 @@ class Nodes(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             Nodes:
+             Nodes: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> Nodes:
@@ -3280,7 +3280,7 @@ class Nodes(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             Nodes:
+             Nodes: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> Nodes:
@@ -3293,7 +3293,7 @@ class Nodes(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             Nodes:
+             Nodes: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> Nodes:
@@ -3303,7 +3303,7 @@ class Nodes(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             Nodes:
+             Nodes: A snapshot view at the latest time.
         """
 
     def sorted(self, sort_bys: list[NodeSortBy]) -> Nodes:
@@ -3380,7 +3380,7 @@ class Nodes(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            Nodes:
+            Nodes: A view restricted to the window.
         """
 
     @property
@@ -3389,7 +3389,7 @@ class Nodes(object):
          Get the window size (difference between start and end) for this Nodes.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class PathFromNode(object):
@@ -3418,7 +3418,7 @@ class PathFromNode(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             PathFromNode:
+             PathFromNode: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> PathFromNode:
@@ -3429,7 +3429,7 @@ class PathFromNode(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             PathFromNode:
+             PathFromNode: A view at that time.
         """
 
     def before(self, end: TimeInput) -> PathFromNode:
@@ -3440,7 +3440,7 @@ class PathFromNode(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             PathFromNode:
+             PathFromNode: A view restricted to events before `end`.
         """
 
     def collect(self) -> list[Node]:
@@ -3472,7 +3472,7 @@ class PathFromNode(object):
         The node degrees.
 
         Returns:
-            UsizeIterable:
+            UsizeIterable: The degree of each node.
         """
 
     @property
@@ -3489,7 +3489,7 @@ class PathFromNode(object):
         Get the number of edge updates for each node.
 
         Returns:
-            UsizeIterable:
+            UsizeIterable: The number of edge updates of each node.
         """
 
     @property
@@ -3615,7 +3615,7 @@ class PathFromNode(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     @property
@@ -3624,7 +3624,7 @@ class PathFromNode(object):
         The node IDs.
 
         Returns:
-            GIDIterable:
+            GIDIterable: The id of each node.
         """
 
     def in_degree(self) -> UsizeIterable:
@@ -3632,7 +3632,7 @@ class PathFromNode(object):
         The node in-degrees.
 
         Returns:
-            UsizeIterable:
+            UsizeIterable: The in-degree of each node.
         """
 
     @property
@@ -3662,7 +3662,7 @@ class PathFromNode(object):
          Create a view of the PathFromNode including all events at the latest time.
 
         Returns:
-             PathFromNode:
+             PathFromNode: A view at the latest time.
         """
 
     @property
@@ -3706,7 +3706,7 @@ class PathFromNode(object):
         The node metadata.
 
         Returns:
-            MetadataView:
+            MetadataView: The metadata, with one value per entity for each key.
         """
 
     @property
@@ -3715,7 +3715,7 @@ class PathFromNode(object):
         The node names.
 
         Returns:
-            StringIterable:
+            StringIterable: The name of each node.
         """
 
     @property
@@ -3735,7 +3735,7 @@ class PathFromNode(object):
         The node types.
 
         Returns:
-            OptionArcStringIterable:
+            OptionArcStringIterable: The type of each node, `None` where it has none.
         """
 
     def out_degree(self) -> UsizeIterable:
@@ -3743,7 +3743,7 @@ class PathFromNode(object):
         The node out-degrees.
 
         Returns:
-            UsizeIterable:
+            UsizeIterable: The out-degree of each node.
         """
 
     @property
@@ -3774,7 +3774,7 @@ class PathFromNode(object):
         The node properties.
 
         Returns:
-            PropertiesView:
+            PropertiesView: The properties, with one value per entity for each key.
         """
 
     def rolling(
@@ -3818,7 +3818,7 @@ class PathFromNode(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             PathFromNode:
+             PathFromNode: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> PathFromNode:
@@ -3829,7 +3829,7 @@ class PathFromNode(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             PathFromNode:
+             PathFromNode: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> PathFromNode:
@@ -3842,7 +3842,7 @@ class PathFromNode(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             PathFromNode:
+             PathFromNode: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> PathFromNode:
@@ -3852,7 +3852,7 @@ class PathFromNode(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             PathFromNode:
+             PathFromNode: A snapshot view at the latest time.
         """
 
     @property
@@ -3897,7 +3897,7 @@ class PathFromNode(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            PathFromNode:
+            PathFromNode: A view restricted to the window.
         """
 
     @property
@@ -3906,7 +3906,7 @@ class PathFromNode(object):
          Get the window size (difference between start and end) for this PathFromNode.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class PathFromGraph(object):
@@ -3939,7 +3939,7 @@ class PathFromGraph(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> PathFromGraph:
@@ -3950,7 +3950,7 @@ class PathFromGraph(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: A view at that time.
         """
 
     def before(self, end: TimeInput) -> PathFromGraph:
@@ -3961,7 +3961,7 @@ class PathFromGraph(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: A view restricted to events before `end`.
         """
 
     def collect(self) -> list[list[Node]]:
@@ -3993,7 +3993,7 @@ class PathFromGraph(object):
         Returns the node degrees.
 
         Returns:
-            NestedUsizeIterable:
+            NestedUsizeIterable: The degree of each node.
         """
 
     @property
@@ -4002,7 +4002,7 @@ class PathFromGraph(object):
         The node earliest times.
 
         Returns:
-            NestedOptionEventTimeIterable:
+            NestedOptionEventTimeIterable: The earliest time of each node.
         """
 
     def edge_history_count(self) -> NestedUsizeIterable:
@@ -4010,7 +4010,7 @@ class PathFromGraph(object):
         Returns the number of edge updates for each node.
 
         Returns:
-            NestedUsizeIterable:
+            NestedUsizeIterable: The number of edge updates of each node.
         """
 
     @property
@@ -4136,7 +4136,7 @@ class PathFromGraph(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     @property
@@ -4154,7 +4154,7 @@ class PathFromGraph(object):
         The node ids
 
         Returns:
-            NestedGIDIterable:
+            NestedGIDIterable: The id of each node.
         """
 
     def in_degree(self) -> NestedUsizeIterable:
@@ -4162,7 +4162,7 @@ class PathFromGraph(object):
         Returns the node in-degrees.
 
         Returns:
-            NestedUsizeIterable:
+            NestedUsizeIterable: The in-degree of each node.
         """
 
     @property
@@ -4192,7 +4192,7 @@ class PathFromGraph(object):
          Create a view of the PathFromGraph including all events at the latest time.
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: A view at the latest time.
         """
 
     @property
@@ -4201,7 +4201,7 @@ class PathFromGraph(object):
         The node latest times.
 
         Returns:
-            NestedOptionEventTimeIterable:
+            NestedOptionEventTimeIterable: The latest time of each node.
         """
 
     def layer(self, name: str) -> PathFromGraph:
@@ -4236,7 +4236,7 @@ class PathFromGraph(object):
         Returns the node metadata.
 
         Returns:
-            MetadataListList:
+            MetadataListList: The metadata, with one value per entity for each key.
         """
 
     @property
@@ -4245,7 +4245,7 @@ class PathFromGraph(object):
         The node names.
 
         Returns:
-            NestedStringIterable:
+            NestedStringIterable: The name of each node.
         """
 
     @property
@@ -4265,7 +4265,7 @@ class PathFromGraph(object):
         The node types.
 
         Returns:
-            NestedOptionArcStringIterable:
+            NestedOptionArcStringIterable: The type of each node, `None` where it has none.
         """
 
     def out_degree(self) -> NestedUsizeIterable:
@@ -4273,7 +4273,7 @@ class PathFromGraph(object):
         Returns the node out-degrees.
 
         Returns:
-            NestedUsizeIterable:
+            NestedUsizeIterable: The out-degree of each node.
         """
 
     @property
@@ -4304,7 +4304,7 @@ class PathFromGraph(object):
         Returns the node properties.
 
         Returns:
-            PyNestedPropsIterable:
+            PyNestedPropsIterable: The properties, with one value per entity for each key.
         """
 
     def rolling(
@@ -4348,7 +4348,7 @@ class PathFromGraph(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             PathFromGraph:
+             PathFromGraph: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> PathFromGraph:
@@ -4359,7 +4359,7 @@ class PathFromGraph(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> PathFromGraph:
@@ -4372,7 +4372,7 @@ class PathFromGraph(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> PathFromGraph:
@@ -4382,7 +4382,7 @@ class PathFromGraph(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: A snapshot view at the latest time.
         """
 
     @property
@@ -4427,7 +4427,7 @@ class PathFromGraph(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            PathFromGraph:
+            PathFromGraph: A view restricted to the window.
         """
 
     @property
@@ -4436,7 +4436,7 @@ class PathFromGraph(object):
          Get the window size (difference between start and end) for this PathFromGraph.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class MutableNode(Node):
@@ -4543,7 +4543,7 @@ class Edge(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             Edge:
+             Edge: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> Edge:
@@ -4554,7 +4554,7 @@ class Edge(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             Edge:
+             Edge: A view at that time.
         """
 
     def before(self, end: TimeInput) -> Edge:
@@ -4565,7 +4565,7 @@ class Edge(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             Edge:
+             Edge: A view restricted to events before `end`.
         """
 
     def default_layer(self) -> Edge:
@@ -4591,7 +4591,7 @@ class Edge(object):
         Returns the destination node of the edge.
 
         Returns:
-             Node:
+             Node: The destination node of the edge(s).
         """
 
     @property
@@ -4694,7 +4694,7 @@ class Edge(object):
         Explodes returns an edge object for each update within the original edge.
 
         Returns:
-            Edges:
+            Edges: One edge per update.
         """
 
     def explode_layers(self) -> Edges:
@@ -4702,7 +4702,7 @@ class Edge(object):
         Explode layers returns an edge object for each layer within the original edge. These new edge object contains only updates from respective layers.
 
         Returns:
-            Edges:
+            Edges: One edge per layer.
         """
 
     def filter(self, filter: filter.FilterExpr | filter.Expr) -> Edge:
@@ -4731,7 +4731,7 @@ class Edge(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     @property
@@ -4756,21 +4756,21 @@ class Edge(object):
         """
         Check if the edge is currently active (has at least one update within this period).
         Returns:
-            bool:
+            bool: `True` if it has at least one update in the view.
         """
 
     def is_deleted(self) -> bool:
         """
         Check if the edge is currently deleted
         Returns:
-            bool:
+            bool: `True` if the edge is deleted.
         """
 
     def is_self_loop(self) -> bool:
         """
         Check if the edge is on the same node
         Returns:
-            bool:
+            bool: `True` if the source and destination are the same node.
         """
 
     def is_valid(self) -> bool:
@@ -4782,7 +4782,7 @@ class Edge(object):
             In the case of an event graph, an edge is valid if it has at least one addition event.
 
         Returns:
-            bool:
+            bool: `True` if the edge is valid.
         """
 
     def latest(self) -> Edge:
@@ -4790,7 +4790,7 @@ class Edge(object):
          Create a view of the Edge including all events at the latest time.
 
         Returns:
-             Edge:
+             Edge: A view at the latest time.
         """
 
     @property
@@ -4855,7 +4855,7 @@ class Edge(object):
         Gets the metadata of an edge
 
         Returns:
-            Metadata:
+            Metadata: The metadata.
         """
 
     @property
@@ -4864,7 +4864,7 @@ class Edge(object):
         Returns the node at the other end of the edge (same as `dst()` for out-edges and `src()` for in-edges)
 
         Returns:
-             Node:
+             Node: The node at the other end of the edge(s).
         """
 
     @property
@@ -4917,7 +4917,7 @@ class Edge(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             Edge:
+             Edge: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> Edge:
@@ -4928,7 +4928,7 @@ class Edge(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             Edge:
+             Edge: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> Edge:
@@ -4941,7 +4941,7 @@ class Edge(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             Edge:
+             Edge: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> Edge:
@@ -4951,7 +4951,7 @@ class Edge(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             Edge:
+             Edge: A snapshot view at the latest time.
         """
 
     @property
@@ -4960,7 +4960,7 @@ class Edge(object):
         Returns the source node of the edge.
 
         Returns:
-             Node:
+             Node: The source node of the edge(s).
         """
 
     @property
@@ -5006,7 +5006,7 @@ class Edge(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            Edge:
+            Edge: A view restricted to the window.
         """
 
     @property
@@ -5015,7 +5015,7 @@ class Edge(object):
          Get the window size (difference between start and end) for this Edge.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class Edges(object):
@@ -5044,7 +5044,7 @@ class Edges(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             Edges:
+             Edges: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> Edges:
@@ -5055,7 +5055,7 @@ class Edges(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             Edges:
+             Edges: A view at that time.
         """
 
     def before(self, end: TimeInput) -> Edges:
@@ -5066,7 +5066,7 @@ class Edges(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             Edges:
+             Edges: A view restricted to events before `end`.
         """
 
     def collect(self) -> list[Edge]:
@@ -5100,7 +5100,7 @@ class Edges(object):
         Returns the destination node of the edge.
 
         Returns:
-             PathFromNode:
+             PathFromNode: The destination node of the edge(s).
         """
 
     @property
@@ -5203,7 +5203,7 @@ class Edges(object):
         Explodes returns an edge object for each update within the original edge.
 
         Returns:
-            Edges:
+            Edges: One edge per update.
         """
 
     def explode_layers(self) -> Edges:
@@ -5211,7 +5211,7 @@ class Edges(object):
         Explode layers returns an edge object for each layer within the original edge. These new edge object contains only updates from respective layers.
 
         Returns:
-            Edges:
+            Edges: One edge per layer.
         """
 
     def filter(self, filter: filter.FilterExpr | filter.Expr) -> Edges:
@@ -5240,7 +5240,7 @@ class Edges(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     @property
@@ -5258,7 +5258,7 @@ class Edges(object):
         Returns all ids of the edges.
 
         Returns:
-            GIDGIDIterable:
+            GIDGIDIterable: The id of each node.
         """
 
     def is_active(self) -> BoolIterable:
@@ -5266,7 +5266,7 @@ class Edges(object):
         Check if the edges are active (there is at least one update during this time).
 
         Returns:
-            BoolIterable:
+            BoolIterable: One boolean per edge.
         """
 
     def is_deleted(self) -> BoolIterable:
@@ -5274,7 +5274,7 @@ class Edges(object):
         Check if the edges are deleted.
 
         Returns:
-            BoolIterable:
+            BoolIterable: One boolean per edge.
         """
 
     def is_self_loop(self) -> BoolIterable:
@@ -5282,7 +5282,7 @@ class Edges(object):
         Check if the edges are on the same node.
 
         Returns:
-            BoolIterable:
+            BoolIterable: One boolean per edge.
         """
 
     def is_valid(self) -> BoolIterable:
@@ -5294,7 +5294,7 @@ class Edges(object):
             In the case of an event graph, an edge is valid if it has at least one addition event.
 
         Returns:
-            BoolIterable:
+            BoolIterable: One boolean per edge.
         """
 
     def latest(self) -> Edges:
@@ -5302,7 +5302,7 @@ class Edges(object):
          Create a view of the Edges including all events at the latest time.
 
         Returns:
-             Edges:
+             Edges: A view at the latest time.
         """
 
     @property
@@ -5333,7 +5333,7 @@ class Edges(object):
         The layer name of each exploded edge (from `explode()` or `explode_layers()`).
 
         Returns:
-         ArcStringIterable:
+         ArcStringIterable: The layer name of each edge.
 
         Raises:
             GraphError: If the edge has not been exploded; use `layer_names` instead.
@@ -5345,7 +5345,7 @@ class Edges(object):
         Returns the names of the layers the edges belong to.
 
         Returns:
-          ArcStringVecIterable:
+          ArcStringVecIterable: The layer names of each edge.
         """
 
     def layers(self, names: list[str]) -> Edges:
@@ -5367,7 +5367,7 @@ class Edges(object):
         Returns all the metadata of the edges
 
         Returns:
-            MetadataView:
+            MetadataView: The metadata, with one value per entity for each key.
         """
 
     @property
@@ -5376,7 +5376,7 @@ class Edges(object):
         Returns the node at the other end of the edge (same as `dst()` for out-edges and `src()` for in-edges)
 
         Returns:
-             PathFromNode:
+             PathFromNode: The node at the other end of the edge(s).
         """
 
     @property
@@ -5385,7 +5385,7 @@ class Edges(object):
         Returns all properties of the edges
 
         Returns:
-            PropertiesView:
+            PropertiesView: The properties, with one value per entity for each key.
         """
 
     def rolling(
@@ -5429,7 +5429,7 @@ class Edges(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             Edges:
+             Edges: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> Edges:
@@ -5440,7 +5440,7 @@ class Edges(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             Edges:
+             Edges: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> Edges:
@@ -5453,7 +5453,7 @@ class Edges(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             Edges:
+             Edges: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> Edges:
@@ -5463,7 +5463,7 @@ class Edges(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             Edges:
+             Edges: A snapshot view at the latest time.
         """
 
     def sorted(self, sort_bys: list[EdgeSortBy]) -> Edges:
@@ -5484,7 +5484,7 @@ class Edges(object):
         Returns the source node of the edge.
 
         Returns:
-             PathFromNode:
+             PathFromNode: The source node of the edge(s).
         """
 
     @property
@@ -5552,7 +5552,7 @@ class Edges(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            Edges:
+            Edges: A view restricted to the window.
         """
 
     @property
@@ -5561,7 +5561,7 @@ class Edges(object):
          Get the window size (difference between start and end) for this Edges.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class NestedEdges(object):
@@ -5590,7 +5590,7 @@ class NestedEdges(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             NestedEdges:
+             NestedEdges: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> NestedEdges:
@@ -5601,7 +5601,7 @@ class NestedEdges(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             NestedEdges:
+             NestedEdges: A view at that time.
         """
 
     def before(self, end: TimeInput) -> NestedEdges:
@@ -5612,7 +5612,7 @@ class NestedEdges(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             NestedEdges:
+             NestedEdges: A view restricted to events before `end`.
         """
 
     def collect(self) -> list[list[Edge]]:
@@ -5646,7 +5646,7 @@ class NestedEdges(object):
         Returns the destination node of the edge.
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: The destination node of the edge(s).
         """
 
     @property
@@ -5749,7 +5749,7 @@ class NestedEdges(object):
         Explodes returns an edge object for each update within the original edge.
 
         Returns:
-            NestedEdges:
+            NestedEdges: One edge per update.
         """
 
     def explode_layers(self) -> NestedEdges:
@@ -5757,7 +5757,7 @@ class NestedEdges(object):
         Explode layers returns an edge object for each layer within the original edge. These new edge object contains only updates from respective layers.
 
         Returns:
-            NestedEdges:
+            NestedEdges: One edge per layer.
         """
 
     def filter(self, filter: filter.FilterExpr | filter.Expr) -> NestedEdges:
@@ -5786,7 +5786,7 @@ class NestedEdges(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     @property
@@ -5804,7 +5804,7 @@ class NestedEdges(object):
         Returns all ids of the edges.
 
         Returns:
-            NestedGIDGIDIterable:
+            NestedGIDGIDIterable: The id of each node.
         """
 
     def is_active(self) -> NestedBoolIterable:
@@ -5812,7 +5812,7 @@ class NestedEdges(object):
         Check if the edges are active (there is at least one update during this time).
 
         Returns:
-            NestedBoolIterable:
+            NestedBoolIterable: One boolean per edge.
         """
 
     def is_deleted(self) -> NestedBoolIterable:
@@ -5820,7 +5820,7 @@ class NestedEdges(object):
         Check if edges are deleted.
 
         Returns:
-            NestedBoolIterable:
+            NestedBoolIterable: One boolean per edge.
         """
 
     def is_self_loop(self) -> NestedBoolIterable:
@@ -5828,7 +5828,7 @@ class NestedEdges(object):
         Check if the edges are on the same node.
 
         Returns:
-            NestedBoolIterable:
+            NestedBoolIterable: One boolean per edge.
         """
 
     def is_valid(self) -> NestedBoolIterable:
@@ -5840,7 +5840,7 @@ class NestedEdges(object):
             In the case of an event graph, an edge is valid if it has at least one addition event.
 
         Returns:
-            NestedBoolIterable:
+            NestedBoolIterable: One boolean per edge.
         """
 
     def latest(self) -> NestedEdges:
@@ -5848,7 +5848,7 @@ class NestedEdges(object):
          Create a view of the NestedEdges including all events at the latest time.
 
         Returns:
-             NestedEdges:
+             NestedEdges: A view at the latest time.
         """
 
     @property
@@ -5879,7 +5879,7 @@ class NestedEdges(object):
         The layer name of each exploded edge (from `explode()` or `explode_layers()`).
 
         Returns:
-            NestedArcStringIterable:
+            NestedArcStringIterable: The layer name of each edge.
 
         Raises:
             GraphError: If the edge has not been exploded; use `layer_names` instead.
@@ -5891,7 +5891,7 @@ class NestedEdges(object):
         Returns the names of the layers the edges belong to.
 
         Returns:
-            NestedArcStringVecIterable:
+            NestedArcStringVecIterable: The layer names of each edge.
         """
 
     def layers(self, names: list[str]) -> NestedEdges:
@@ -5913,7 +5913,7 @@ class NestedEdges(object):
         Get a view of the metadata only.
 
         Returns:
-            MetadataListList:
+            MetadataListList: The metadata, with one value per entity for each key.
         """
 
     @property
@@ -5922,7 +5922,7 @@ class NestedEdges(object):
         Returns the node at the other end of the edge (same as `dst()` for out-edges and `src()` for in-edges)
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: The node at the other end of the edge(s).
         """
 
     @property
@@ -5931,7 +5931,7 @@ class NestedEdges(object):
         Returns all properties of the edges
 
         Returns:
-            PyNestedPropsIterable:
+            PyNestedPropsIterable: The properties, with one value per entity for each key.
         """
 
     def rolling(
@@ -5975,7 +5975,7 @@ class NestedEdges(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             NestedEdges:
+             NestedEdges: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> NestedEdges:
@@ -5986,7 +5986,7 @@ class NestedEdges(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             NestedEdges:
+             NestedEdges: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> NestedEdges:
@@ -5999,7 +5999,7 @@ class NestedEdges(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             NestedEdges:
+             NestedEdges: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> NestedEdges:
@@ -6009,7 +6009,7 @@ class NestedEdges(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             NestedEdges:
+             NestedEdges: A snapshot view at the latest time.
         """
 
     @property
@@ -6018,7 +6018,7 @@ class NestedEdges(object):
         Returns the source node of the edge.
 
         Returns:
-             PathFromGraph:
+             PathFromGraph: The source node of the edge(s).
         """
 
     @property
@@ -6064,7 +6064,7 @@ class NestedEdges(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            NestedEdges:
+            NestedEdges: A view restricted to the window.
         """
 
     @property
@@ -6073,7 +6073,7 @@ class NestedEdges(object):
          Get the window size (difference between start and end) for this NestedEdges.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class MutableEdge(Edge):
@@ -6362,7 +6362,7 @@ class Properties(object):
         Convert properties view to a dict.
 
         Returns:
-            dict[str, PropValue]:
+            dict[str, PropValue]: The entries as a dict, keyed by name.
         """
 
     def get(self, key: str) -> Optional[PropValue]:
@@ -6386,7 +6386,7 @@ class Properties(object):
             key (str): the name of the property.
 
         Returns:
-            PropType:
+            PropType: The type of the property's latest value.
         """
 
     def items(self) -> list[Tuple[str, PropValue]]:
@@ -6394,7 +6394,7 @@ class Properties(object):
         Get a list of key-value pairs
 
         Returns:
-            list[Tuple[str, PropValue]]:
+            list[Tuple[str, PropValue]]: The `(key, value)` pairs.
         """
 
     def keys(self) -> list[str]:
@@ -6402,7 +6402,7 @@ class Properties(object):
         Get the names for all properties
 
         Returns:
-            list[str]:
+            list[str]: The keys.
         """
 
     @property
@@ -6411,7 +6411,7 @@ class Properties(object):
         Get a view of the temporal properties only.
 
         Returns:
-           TemporalProperties:
+           TemporalProperties: The temporal properties.
         """
 
     def values(self, keys: Optional[list[str]] = None) -> list[PropValue]:
@@ -6423,7 +6423,7 @@ class Properties(object):
                 the given order. Defaults to every key, in `keys()` order.
 
         Returns:
-            list[PropValue]:
+            list[PropValue]: The values, in key order.
         """
 
 class PyPropValueList(object):
@@ -6581,7 +6581,7 @@ class PropType(object):
         Boolean type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6590,7 +6590,7 @@ class PropType(object):
         Datetime type (timezone-aware).
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6603,7 +6603,7 @@ class PropType(object):
             scale (int): the number of digits after the decimal point.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6612,7 +6612,7 @@ class PropType(object):
         32-bit float type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6621,7 +6621,7 @@ class PropType(object):
         64-bit float type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6630,7 +6630,7 @@ class PropType(object):
         Signed 32-bit integer type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6639,7 +6639,7 @@ class PropType(object):
         Signed 64-bit integer type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6651,7 +6651,7 @@ class PropType(object):
             p (PropType): element type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6663,7 +6663,7 @@ class PropType(object):
             hash_map (dict[str, PropType]): mapping from key name to value type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6672,7 +6672,7 @@ class PropType(object):
         Naive datetime type (timezone-unaware).
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6681,7 +6681,7 @@ class PropType(object):
         String type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6690,7 +6690,7 @@ class PropType(object):
         Unsigned 16-bit integer type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6699,7 +6699,7 @@ class PropType(object):
         Unsigned 32-bit integer type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6708,7 +6708,7 @@ class PropType(object):
         Unsigned 64-bit integer type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
     @staticmethod
@@ -6717,7 +6717,7 @@ class PropType(object):
         Unsigned 8-bit integer type.
 
         Returns:
-            PropType:
+            PropType: The property type.
         """
 
 class Metadata(object):
@@ -6761,7 +6761,7 @@ class Metadata(object):
         Convert the metadata to a Python dict.
 
         Returns:
-            dict[str, PropValue]:
+            dict[str, PropValue]: The entries as a dict, keyed by name.
         """
 
     def get(self, key: str) -> Optional[PropValue]:
@@ -6800,7 +6800,7 @@ class Metadata(object):
                 the given order. Defaults to every key, in `keys()` order.
 
         Returns:
-            list[PropValue]:
+            list[PropValue]: The values, in key order.
         """
 
 class MetadataView(object):
@@ -6839,7 +6839,7 @@ class MetadataView(object):
         list of values seen across the underlying entities.
 
         Returns:
-            dict[str, list]:
+            dict[str, list]: The entries as a dict, keyed by name.
         """
 
     def get(self, key: str) -> Optional[PyPropValueList]:
@@ -6850,7 +6850,7 @@ class MetadataView(object):
             key (str): metadata key.
 
         Returns:
-            Optional[PyPropValueList]:
+            Optional[PyPropValueList]: The value for the key, or `None` if the key is missing.
         """
 
     def items(self) -> list[tuple[str, PyPropValueList]]:
@@ -6858,7 +6858,7 @@ class MetadataView(object):
         Pairs of `(key, value list)` for every metadata key.
 
         Returns:
-            list[tuple[str, PyPropValueList]]:
+            list[tuple[str, PyPropValueList]]: The `(key, value)` pairs.
         """
 
     def keys(self) -> list[str]:
@@ -6866,7 +6866,7 @@ class MetadataView(object):
         Metadata keys present across the underlying entities.
 
         Returns:
-            list[str]:
+            list[str]: The keys.
         """
 
     def values(self) -> list[PyPropValueList]:
@@ -6874,7 +6874,7 @@ class MetadataView(object):
         Metadata values aligned with `keys()`.
 
         Returns:
-            list[PyPropValueList]:
+            list[PyPropValueList]: The values, in key order.
         """
 
 class TemporalProperties(object):
@@ -6937,7 +6937,7 @@ class TemporalProperties(object):
         List the property keys together with the corresponding values
 
         Returns:
-            List[Tuple[str, TemporalProperty]]:
+            List[Tuple[str, TemporalProperty]]: The `(key, value)` pairs.
         """
 
     def keys(self) -> list[str]:
@@ -6945,7 +6945,7 @@ class TemporalProperties(object):
         List the available property keys.
 
         Returns:
-            list[str]:
+            list[str]: The keys.
         """
 
     def latest(self) -> dict[str, PropValue]:
@@ -7006,7 +7006,7 @@ class PropertiesView(object):
         Convert properties view to a dict.
 
         Returns:
-            dict[str, List[PropValue]]:
+            dict[str, List[PropValue]]: The entries as a dict, keyed by name.
         """
 
     def get(self, key: str) -> PyPropValueList:
@@ -7017,7 +7017,7 @@ class PropertiesView(object):
             key (str): the name of the property.
 
         Returns:
-            PyPropValueList:
+            PyPropValueList: The values for the key.
         """
 
     def items(self) -> list[Tuple[str, List[PropValue]]]:
@@ -7025,7 +7025,7 @@ class PropertiesView(object):
         Get a list of key-value pairs.
 
         Returns:
-            list[Tuple[str, List[PropValue]]]:
+            list[Tuple[str, List[PropValue]]]: The `(key, value)` pairs.
         """
 
     def keys(self) -> list[str]:
@@ -7033,7 +7033,7 @@ class PropertiesView(object):
         Get the names for all properties.
 
         Returns:
-            list[str]:
+            list[str]: The keys.
         """
 
     @property
@@ -7042,7 +7042,7 @@ class PropertiesView(object):
         Get a view of the temporal properties only.
 
         Returns:
-            PyTemporalPropsList:
+            PyTemporalPropsList: The temporal properties.
         """
 
     def values(self) -> PyPropValueListList:
@@ -7050,7 +7050,7 @@ class PropertiesView(object):
         Get the values of the properties.
 
         Returns:
-            PyPropValueListList:
+            PyPropValueListList: The values, in key order.
         """
 
 class TemporalProperty(object):
@@ -7088,7 +7088,7 @@ class TemporalProperty(object):
             t (TimeInput): time
 
         Returns:
-            Optional[PropValue]:
+            Optional[PropValue]: The value at that time, or `None` if there is none.
         """
 
     def average(self) -> PropValue:
@@ -7113,7 +7113,7 @@ class TemporalProperty(object):
         Returns a history object which contains time entries for when the property was updated.
 
         Returns:
-            History:
+            History: The update history.
         """
 
     def items(self) -> List[Tuple[EventTime, PropValue]]:
@@ -7121,7 +7121,7 @@ class TemporalProperty(object):
         List update times and corresponding property values.
 
         Returns:
-            List[Tuple[EventTime, PropValue]]:
+            List[Tuple[EventTime, PropValue]]: The `(time, value)` pairs.
         """
 
     def max(self) -> Tuple[EventTime, PropValue]:
@@ -7166,7 +7166,7 @@ class TemporalProperty(object):
             latest_time (bool): If True, each run is reported at its last time, otherwise at its first time.
 
         Returns:
-            List[Tuple[EventTime, PropValue]]:
+            List[Tuple[EventTime, PropValue]]: The `(time, value)` pairs that remain.
         """
 
     def sum(self) -> PropValue:
@@ -7182,7 +7182,7 @@ class TemporalProperty(object):
         List of unique property values.
 
         Returns:
-            List[PropValue]:
+            List[PropValue]: The distinct values.
         """
 
     def value(self) -> Optional[PropValue]:
@@ -7190,7 +7190,7 @@ class TemporalProperty(object):
         Get the latest value of the property.
 
         Returns:
-            Optional[PropValue]:
+            Optional[PropValue]: The latest value, or `None` if there is none.
         """
 
     def values(self) -> NDArray:
@@ -7365,7 +7365,7 @@ class OptionalEventTime(object):
         Returns the contained EventTime if it exists, or else None.
 
         Returns:
-            Optional[EventTime]:
+            Optional[EventTime]: The EventTime, or `None` if there is none.
         """
 
     def is_none(self) -> bool:
@@ -7373,7 +7373,7 @@ class OptionalEventTime(object):
         Returns true if the OptionalEventTime doesn't contain an EventTime.
 
         Returns:
-            bool:
+            bool: `True` if there is no EventTime.
         """
 
     def is_some(self) -> bool:
@@ -7381,7 +7381,7 @@ class OptionalEventTime(object):
         Returns true if the OptionalEventTime contains an EventTime.
 
         Returns:
-            bool:
+            bool: `True` if there is an EventTime.
         """
 
     @property
@@ -7879,7 +7879,7 @@ class Prop(object):
             value (datetime): a UTC or naive datetime.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -7891,7 +7891,7 @@ class Prop(object):
             value (bool): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -7905,7 +7905,7 @@ class Prop(object):
                 precision — pass a string or `decimal.Decimal` for higher precision.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     def dtype(self) -> PropType:
@@ -7913,7 +7913,7 @@ class Prop(object):
         Returns the `PropType` of the wrapped value.
 
         Returns:
-            PropType:
+            PropType: The type of the wrapped value.
         """
 
     @staticmethod
@@ -7925,7 +7925,7 @@ class Prop(object):
             value (float): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -7937,7 +7937,7 @@ class Prop(object):
             value (float): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -7949,7 +7949,7 @@ class Prop(object):
             value (int): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -7961,7 +7961,7 @@ class Prop(object):
             value (int): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -7973,7 +7973,7 @@ class Prop(object):
             values (list): the values to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -7985,7 +7985,7 @@ class Prop(object):
             dict (dict[str, Any]): the map to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -7999,7 +7999,7 @@ class Prop(object):
             value (datetime): a naive datetime.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -8011,7 +8011,7 @@ class Prop(object):
             value (str): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -8023,7 +8023,7 @@ class Prop(object):
             value (int): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -8035,7 +8035,7 @@ class Prop(object):
             value (int): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -8047,7 +8047,7 @@ class Prop(object):
             value (int): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
     @staticmethod
@@ -8059,7 +8059,7 @@ class Prop(object):
             value (int): the value to wrap.
 
         Returns:
-            Prop:
+            Prop: The typed property value.
         """
 
 def version() -> str:
@@ -8067,7 +8067,7 @@ def version() -> str:
     Return Raphtory version.
 
     Returns:
-        str:
+        str: The version string.
     """
 
 class RdfView(object):
@@ -8085,7 +8085,7 @@ class RdfView(object):
             start (TimeInput): The start time of the window.
 
         Returns:
-             RdfView:
+             RdfView: A view restricted to events after `start`.
         """
 
     def at(self, time: TimeInput) -> RdfView:
@@ -8096,7 +8096,7 @@ class RdfView(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             RdfView:
+             RdfView: A view at that time.
         """
 
     def before(self, end: TimeInput) -> RdfView:
@@ -8107,7 +8107,7 @@ class RdfView(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-             RdfView:
+             RdfView: A view restricted to events before `end`.
         """
 
     def cache_view(self) -> RdfView:
@@ -8258,7 +8258,7 @@ class RdfView(object):
             name (str): the name of the layer to check
 
         Returns:
-            bool:
+            bool: `True` if the layer is present.
         """
 
     def latest(self) -> RdfView:
@@ -8266,7 +8266,7 @@ class RdfView(object):
          Create a view of the RdfView including all events at the latest time.
 
         Returns:
-             RdfView:
+             RdfView: A view at the latest time.
         """
 
     def layer(self, name: str) -> RdfView:
@@ -8336,7 +8336,7 @@ class RdfView(object):
         Arguments:
             end (TimeInput): the new end time of the window
         Returns:
-             RdfView:
+             RdfView: A view with the window end shrunk.
         """
 
     def shrink_start(self, start: TimeInput) -> RdfView:
@@ -8347,7 +8347,7 @@ class RdfView(object):
            start (TimeInput): the new start time of the window
 
         Returns:
-             RdfView:
+             RdfView: A view with the window start shrunk.
         """
 
     def snapshot_at(self, time: TimeInput) -> RdfView:
@@ -8360,7 +8360,7 @@ class RdfView(object):
             time (TimeInput): The time of the window.
 
         Returns:
-             RdfView:
+             RdfView: A snapshot view at that time.
         """
 
     def snapshot_latest(self) -> RdfView:
@@ -8370,7 +8370,7 @@ class RdfView(object):
         This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
 
         Returns:
-             RdfView:
+             RdfView: A snapshot view at the latest time.
         """
 
     def sparql(
@@ -8502,7 +8502,7 @@ class RdfView(object):
             end (TimeInput): The end time of the window.
 
         Returns:
-            RdfView:
+            RdfView: A view restricted to the window.
         """
 
     @property
@@ -8511,7 +8511,7 @@ class RdfView(object):
          Get the window size (difference between start and end) for this RdfView.
 
         Returns:
-            Optional[int]:
+            Optional[int]: The window size, or `None` if the view is not bounded on both sides.
         """
 
 class RdfGraph(RdfView):

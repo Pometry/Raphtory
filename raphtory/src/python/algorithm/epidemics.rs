@@ -37,7 +37,7 @@ impl PyInfected {
     /// The timestamp at which the node was infected
     ///
     /// Returns:
-    ///     int:
+    ///     int: The timestamp.
     #[getter]
     fn infected(&self) -> i64 {
         self.inner.infected
@@ -46,7 +46,7 @@ impl PyInfected {
     /// The timestamp at which the infected node started spreading the infection
     ///
     /// Returns:
-    ///     int:
+    ///     int: The timestamp.
     #[getter]
     fn active(&self) -> i64 {
         self.inner.active
@@ -55,7 +55,7 @@ impl PyInfected {
     /// The timestamp at which the infected node stopped spreading the infection
     ///
     /// Returns:
-    ///     int:
+    ///     int: The timestamp.
     #[getter]
     fn recovered(&self) -> i64 {
         self.inner.recovered

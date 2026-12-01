@@ -33,7 +33,7 @@ impl PyDocument {
     /// The graph entity corresponding to the document.
     ///
     /// Returns:
-    ///     Optional[Any]:
+    ///     Optional[Any]: The node or edge the document was made from.
     #[getter]
     fn entity(&self, py: Python) -> PyResult<Py<PyAny>> {
         match &self.0.entity {

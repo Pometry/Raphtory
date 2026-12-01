@@ -267,7 +267,7 @@ impl PyOutputNodeState {
     ///     id_column (str): column to which node IDs will be written. Defaults to "id".
     ///
     /// Returns:
-    ///     OutputNodeState:
+    ///     OutputNodeState: The node state read from the file.
     #[pyo3(signature = (file_path, id_column="id".to_string()))]
     #[allow(clippy::wrong_self_convention)]
     fn from_parquet(&self, file_path: String, id_column: String) -> PyResult<Self> {
@@ -288,7 +288,7 @@ impl PyOutputNodeState {
     ///     column_merge_priority_map (dict, optional): map of column names (str) to merge priority ("left", "right", or "exclude"). Defaults to None.
     ///
     /// Returns:
-    ///     OutputNodeState:
+    ///     OutputNodeState: The merged node state.
     #[pyo3(signature = (other, index_merge_priority="left".to_string(), default_column_merge_priority="left".to_string(), column_merge_priority_map=None::<HashMap<String, String>>))]
     fn merge<'py>(
         &self,

@@ -107,7 +107,7 @@ impl PyProperties {
     ///     key (str): the name of the property.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The type of the property's latest value.
     pub fn get_dtype_of(&self, key: &str) -> Option<PropType> {
         self.props.get(key).map(|p| p.dtype())
     }
@@ -149,7 +149,7 @@ impl PyProperties {
     /// Get the names for all properties
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     pub fn keys(&self) -> Vec<ArcStr> {
         self.props.iter_filtered().map(|(key, _)| key).collect()
     }
@@ -161,7 +161,7 @@ impl PyProperties {
     ///         the given order. Defaults to every key, in `keys()` order.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     list[PropValue]: The values, in key order.
     #[pyo3(signature = (keys = None))]
     pub fn values(&self, keys: Option<Vec<String>>) -> Vec<Prop> {
         match keys {
@@ -176,7 +176,7 @@ impl PyProperties {
     /// Get a list of key-value pairs
     ///
     /// Returns:
-    ///     list[Tuple[str, PropValue]]:
+    ///     list[Tuple[str, PropValue]]: The `(key, value)` pairs.
     pub fn items(&self) -> Vec<(ArcStr, Prop)> {
         self.props.as_vec()
     }
@@ -184,7 +184,7 @@ impl PyProperties {
     /// Get a view of the temporal properties only.
     ///
     /// Returns:
-    ///    TemporalProperties:
+    ///    TemporalProperties: The temporal properties.
     #[getter]
     pub fn temporal(&self) -> DynTemporalProperties {
         self.props.temporal()
@@ -193,7 +193,7 @@ impl PyProperties {
     /// Convert properties view to a dict.
     ///
     /// Returns:
-    ///     dict[str, PropValue]:
+    ///     dict[str, PropValue]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Prop> {
         self.props.as_map()
     }
@@ -316,7 +316,7 @@ impl PropertiesView {
     ///     key (str): the name of the property.
     ///
     /// Returns:
-    ///     PyPropValueList:
+    ///     PyPropValueList: The values for the key.
     pub fn get(&self, key: &str) -> Option<PyPropValueList> {
         self.__contains__(key).then(|| {
             let builder = self.builder.clone();
@@ -345,7 +345,7 @@ impl PropertiesView {
     /// Get the names for all properties.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     pub fn keys(&self) -> Vec<ArcStr> {
         self.iter()
             .next()
@@ -356,7 +356,7 @@ impl PropertiesView {
     /// Get the values of the properties.
     ///
     /// Returns:
-    ///     PyPropValueListList:
+    ///     PyPropValueListList: The values, in key order.
     pub fn values(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         let keys = Arc::new(self.keys());
@@ -378,7 +378,7 @@ impl PropertiesView {
     /// Get a list of key-value pairs.
     ///
     /// Returns:
-    ///     list[Tuple[str, List[PropValue]]]:
+    ///     list[Tuple[str, List[PropValue]]]: The `(key, value)` pairs.
     pub fn items(&self) -> Vec<(ArcStr, PyPropValueList)> {
         self.keys()
             .into_iter()
@@ -389,7 +389,7 @@ impl PropertiesView {
     /// Get a view of the temporal properties only.
     ///
     /// Returns:
-    ///     PyTemporalPropsList:
+    ///     PyTemporalPropsList: The temporal properties.
     #[getter]
     pub fn temporal(&self) -> PyTemporalPropsList {
         let builder = self.builder.clone();
@@ -399,7 +399,7 @@ impl PropertiesView {
     /// Convert properties view to a dict.
     ///
     /// Returns:
-    ///     dict[str, List[PropValue]]:
+    ///     dict[str, List[PropValue]]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Vec<Option<Prop>>> {
         self.items()
             .into_iter()
@@ -473,7 +473,7 @@ impl PyNestedPropsIterable {
     ///     key (str): the name of the property.
     ///
     /// Returns:
-    ///     Optional[PyPropValueListList]:
+    ///     Optional[PyPropValueListList]: The value for the key, or `None` if the key is missing.
     pub fn get(&self, key: &str) -> Option<PyPropValueListList> {
         self.__contains__(key).then(|| {
             let builder = self.builder.clone();
@@ -504,7 +504,7 @@ impl PyNestedPropsIterable {
     /// Get the names for all properties.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     pub fn keys(&self) -> Vec<ArcStr> {
         self.iter()
             .filter_map(|mut it| it.next())
@@ -531,7 +531,7 @@ impl PyNestedPropsIterable {
     /// Get a list of key-value pairs.
     ///
     /// Returns:
-    ///     list[Tuple[str, PyPropValueListList]]:
+    ///     list[Tuple[str, PyPropValueListList]]: The `(key, value)` pairs.
     pub fn items(&self) -> Vec<(ArcStr, PyPropValueListList)> {
         self.keys().into_iter().zip(self.values()).collect()
     }
@@ -539,7 +539,7 @@ impl PyNestedPropsIterable {
     /// Get a view of the temporal properties only.
     ///
     /// Returns:
-    ///     PyTemporalPropsListList:
+    ///     PyTemporalPropsListList: The temporal properties.
     #[getter]
     pub fn temporal(&self) -> PyTemporalPropsListList {
         let builder = self.builder.clone();
@@ -549,7 +549,7 @@ impl PyNestedPropsIterable {
     /// Convert properties view to a dict.
     ///
     /// Returns:
-    ///     dict[str, List[List[PropValue]]]:
+    ///     dict[str, List[List[PropValue]]]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Vec<Vec<Option<Prop>>>> {
         self.items()
             .into_iter()

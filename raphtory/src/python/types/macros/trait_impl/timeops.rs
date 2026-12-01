@@ -32,7 +32,7 @@ macro_rules! impl_timeops {
             #[doc = concat!(r" Get the window size (difference between start and end) for this ", $name, r".")]
             ///
             /// Returns:
-            ///     Optional[int]:
+            ///     Optional[int]: The window size, or `None` if the view is not bounded on both sides.
             #[getter]
             pub fn window_size(&self) -> Option<u64> {
                 self.$field.window_size()
@@ -114,7 +114,7 @@ macro_rules! impl_timeops {
             ///     end (TimeInput): The end time of the window.
             ///
             /// Returns:
-            #[doc = concat!("    ", $name, ":")]
+            #[doc = concat!("    ", $name, ": A view restricted to the window.")]
             pub fn window(
                 &self,
                 start: $crate::api::core::storage::timeindex::EventTime,
@@ -130,7 +130,7 @@ macro_rules! impl_timeops {
             ///     time (TimeInput): The time of the window.
             ///
             /// Returns:
-            #[doc = concat!(r"     ", $name, ":")]
+            #[doc = concat!(r"     ", $name, ": A view at that time.")]
             pub fn at(&self, time: $crate::api::core::storage::timeindex::EventTime) -> <$base_type as TimeOps<'static>>::WindowedViewType {
                 self.$field.at(time)
             }
@@ -138,7 +138,7 @@ macro_rules! impl_timeops {
             #[doc = concat!(r" Create a view of the ", $name, r" including all events at the latest time.")]
             ///
             /// Returns:
-            #[doc = concat!(r"     ", $name, ":")]
+            #[doc = concat!(r"     ", $name, ": A view at the latest time.")]
             pub fn latest(&self) -> <$base_type as TimeOps<'static>>::WindowedViewType {
                 self.$field.latest()
             }
@@ -151,7 +151,7 @@ macro_rules! impl_timeops {
             ///     time (TimeInput): The time of the window.
             ///
             /// Returns:
-            #[doc = concat!(r"     ", $name, ":")]
+            #[doc = concat!(r"     ", $name, ": A snapshot view at that time.")]
             pub fn snapshot_at(&self, time: $crate::api::core::storage::timeindex::EventTime) -> <$base_type as TimeOps<'static>>::WindowedViewType {
                 self.$field.snapshot_at(time)
             }
@@ -161,7 +161,7 @@ macro_rules! impl_timeops {
             /// This is equivalent to a no-op for `Graph` and `latest()` for `PersistentGraph`
             ///
             /// Returns:
-            #[doc = concat!(r"     ", $name, ":")]
+            #[doc = concat!(r"     ", $name, ": A snapshot view at the latest time.")]
             pub fn snapshot_latest(&self) -> <$base_type as TimeOps<'static>>::WindowedViewType {
                 self.$field.snapshot_latest()
             }
@@ -172,7 +172,7 @@ macro_rules! impl_timeops {
             ///     end (TimeInput): The end time of the window.
             ///
             /// Returns:
-            #[doc = concat!(r"     ", $name, ":")]
+            #[doc = concat!(r"     ", $name, ": A view restricted to events before `end`.")]
             pub fn before(&self, end: $crate::api::core::storage::timeindex::EventTime) -> <$base_type as TimeOps<'static>>::WindowedViewType {
                 self.$field.before(end)
             }
@@ -183,7 +183,7 @@ macro_rules! impl_timeops {
             ///     start (TimeInput): The start time of the window.
             ///
             /// Returns:
-            #[doc = concat!(r"     ", $name, ":")]
+            #[doc = concat!(r"     ", $name, ": A view restricted to events after `start`.")]
             pub fn after(&self, start: $crate::api::core::storage::timeindex::EventTime) -> <$base_type as TimeOps<'static>>::WindowedViewType {
                 self.$field.after(start)
             }
@@ -194,7 +194,7 @@ macro_rules! impl_timeops {
             ///    start (TimeInput): the new start time of the window
             ///
             /// Returns:
-            #[doc = concat!(r"     ", $name, ":")]
+            #[doc = concat!(r"     ", $name, ": A view with the window start shrunk.")]
             pub fn shrink_start(&self, start: $crate::api::core::storage::timeindex::EventTime) -> <$base_type as TimeOps<'static>>::WindowedViewType {
                 self.$field.shrink_start(start)
             }
@@ -204,7 +204,7 @@ macro_rules! impl_timeops {
             /// Arguments:
             ///     end (TimeInput): the new end time of the window
             /// Returns:
-            #[doc = concat!(r"     ", $name, ":")]
+            #[doc = concat!(r"     ", $name, ": A view with the window end shrunk.")]
             fn shrink_end(&self, end: $crate::api::core::storage::timeindex::EventTime) -> <$base_type as TimeOps<'static>>::WindowedViewType {
                     self.$field.shrink_end(end)
             }

@@ -1,5 +1,4 @@
 pub(crate) use crate::{
-    algorithms::dynamics::temporal::epidemics::Infected,
     api::core::storage::timeindex::EventTime,
     core::entities::nodes::node_ref::{AsNodeRef, NodeRef},
     db::{
@@ -507,7 +506,6 @@ impl_lazy_node_state_num!(
 impl_node_state_group_by_ops!(DegreeView, usize);
 impl_node_state_num!(NodeStateUsize<usize>, "NodeStateUsize", "int");
 impl_node_state_group_by_ops!(NodeStateUsize, usize);
-impl_node_state_num!(NodeStateU64<u64>, "NodeStateU64", "int");
 impl_lazy_node_state_ord!(
     /// A lazy view over the id of each node.
     IdView<ops::Id>,
@@ -573,63 +571,7 @@ impl_node_state_ord!(
 );
 impl_node_state_group_by_ops!(NodeStateOptionStr, Option<ArcStr>);
 impl_node_state_ord!(
-    NodeStateListDateTime<Vec<DateTime<Utc>>>,
-    "NodeStateListDateTime",
-    "list[datetime]"
-);
-impl_node_state_num!(NodeStateF64<f64>, "NodeStateF64", "float");
-impl_node_state_ord!(
     NodeStateOptionF64<Option<f64>>,
     "NodeStateOptionF64",
     "Optional[float]"
-);
-
-impl_node_state_ord!(NodeStateSEIR<Infected>, "NodeStateSEIR", "Infected");
-impl_node_state!(
-    NodeStateNodes<Nodes<'static, DynamicGraph>>,
-    "NodeStateNodes",
-    "Nodes"
-);
-impl_node_state!(
-    NodeStateReachability<Vec<(i64, String)>>,
-    "NodeStateReachability",
-    "list[Tuple[int, str]]"
-);
-impl_node_state_ord!(
-    NodeStateI64Tuple<(i64, i64)>,
-    "NodeStateI64Tuple",
-    "Tuple[int, int]"
-);
-impl_node_state_ord!(NodeStateMotifs<Vec<usize>>, "NodeStateMotifs", "list[int]");
-impl_node_state_ord!(
-    NodeStateHits<(f32, f32)>,
-    "NodeStateHits",
-    "Tuple[float, float]"
-);
-impl_node_state!(
-    NodeStateWeightedSP<(f64, Nodes<'static, DynamicGraph>)>,
-    "NodeStateWeightedSP",
-    "Tuple[float, Nodes]"
-);
-impl_node_state!(NodeLayout<[f32; 2]>, "NodeLayout", "list[float]");
-impl_node_state!(
-    NodeStateListF64<Vec<f64>>,
-    "NodeStateListF64",
-    "list[float]"
-);
-impl_node_state!(
-    NodeStateF64String<(f64, String)>,
-    "NodeStateF64String",
-    "Tuple[float, str]"
-);
-
-impl_node_state!(
-    NodeStateF64StringI64<(f64, String, i64)>,
-    "NodeStateF64StringI64",
-    "Tuple[float, str, int]"
-);
-impl_node_state!(
-    NodeStateF64F64StringI64<(f64, f64, String, i64)>,
-    "NodeStateF64F64StringI64",
-    "Tuple[float, float, str, int]"
 );

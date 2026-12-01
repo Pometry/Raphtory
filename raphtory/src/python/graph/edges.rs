@@ -151,7 +151,7 @@ impl PyEdges {
     /// Returns all properties of the edges
     ///
     /// Returns:
-    ///     PropertiesView:
+    ///     PropertiesView: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PropertiesView {
         let edges = self.edges.clone();
@@ -161,7 +161,7 @@ impl PyEdges {
     /// Returns all the metadata of the edges
     ///
     /// Returns:
-    ///     MetadataView:
+    ///     MetadataView: The metadata, with one value per entity for each key.
     #[getter]
     fn metadata(&self) -> MetadataView {
         let edges = self.edges.clone();
@@ -171,7 +171,7 @@ impl PyEdges {
     /// Returns all ids of the edges.
     ///
     /// Returns:
-    ///     GIDGIDIterable:
+    ///     GIDGIDIterable: The id of each node.
     #[getter]
     fn id(&self) -> GIDGIDIterable {
         let edges = self.edges.clone();
@@ -205,7 +205,7 @@ impl PyEdges {
     ///     In the case of an event graph, an edge is valid if it has at least one addition event.
     ///
     /// Returns:
-    ///     BoolIterable:
+    ///     BoolIterable: One boolean per edge.
     fn is_valid(&self) -> BoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_valid()).into()
@@ -214,7 +214,7 @@ impl PyEdges {
     /// Check if the edges are active (there is at least one update during this time).
     ///
     /// Returns:
-    ///     BoolIterable:
+    ///     BoolIterable: One boolean per edge.
     fn is_active(&self) -> BoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_active()).into()
@@ -223,7 +223,7 @@ impl PyEdges {
     /// Check if the edges are on the same node.
     ///
     /// Returns:
-    ///     BoolIterable:
+    ///     BoolIterable: One boolean per edge.
     fn is_self_loop(&self) -> BoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_self_loop()).into()
@@ -232,7 +232,7 @@ impl PyEdges {
     /// Check if the edges are deleted.
     ///
     /// Returns:
-    ///     BoolIterable:
+    ///     BoolIterable: One boolean per edge.
     fn is_deleted(&self) -> BoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_deleted()).into()
@@ -241,7 +241,7 @@ impl PyEdges {
     /// The layer name of each exploded edge (from `explode()` or `explode_layers()`).
     ///
     /// Returns:
-    ///  ArcStringIterable:
+    ///  ArcStringIterable: The layer name of each edge.
     ///
     /// Raises:
     ///     GraphError: If the edge has not been exploded; use `layer_names` instead.
@@ -259,7 +259,7 @@ impl PyEdges {
     /// Returns the names of the layers the edges belong to.
     ///
     /// Returns:
-    ///   ArcStringVecIterable:
+    ///   ArcStringVecIterable: The layer names of each edge.
     #[getter]
     fn layer_names(&self) -> ArcStringVecIterable {
         let edges = self.edges.clone();
@@ -483,7 +483,7 @@ impl PyNestedEdges {
     /// The layer name of each exploded edge (from `explode()` or `explode_layers()`).
     ///
     /// Returns:
-    ///     NestedArcStringIterable:
+    ///     NestedArcStringIterable: The layer name of each edge.
     ///
     /// Raises:
     ///     GraphError: If the edge has not been exploded; use `layer_names` instead.
@@ -511,7 +511,7 @@ impl PyNestedEdges {
     /// Returns the names of the layers the edges belong to.
     ///
     /// Returns:
-    ///     NestedArcStringVecIterable:
+    ///     NestedArcStringVecIterable: The layer names of each edge.
     #[getter]
     fn layer_names(&self) -> NestedArcStringVecIterable {
         let edges = self.edges.clone();
@@ -522,7 +522,7 @@ impl PyNestedEdges {
     /// Returns all properties of the edges
     ///
     /// Returns:
-    ///     PyNestedPropsIterable:
+    ///     PyNestedPropsIterable: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PyNestedPropsIterable {
         let edges = self.edges.clone();
@@ -532,7 +532,7 @@ impl PyNestedEdges {
     /// Get a view of the metadata only.
     ///
     /// Returns:
-    ///     MetadataListList:
+    ///     MetadataListList: The metadata, with one value per entity for each key.
     #[getter]
     pub fn metadata(&self) -> MetadataListList {
         let edges = self.edges.clone();
@@ -542,7 +542,7 @@ impl PyNestedEdges {
     /// Returns all ids of the edges.
     ///
     /// Returns:
-    ///     NestedGIDGIDIterable:
+    ///     NestedGIDGIDIterable: The id of each node.
     #[getter]
     fn id(&self) -> NestedGIDGIDIterable {
         let edges = self.edges.clone();
@@ -586,7 +586,7 @@ impl PyNestedEdges {
     ///     In the case of an event graph, an edge is valid if it has at least one addition event.
     ///
     /// Returns:
-    ///     NestedBoolIterable:
+    ///     NestedBoolIterable: One boolean per edge.
     fn is_valid(&self) -> NestedBoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_valid()).into()
@@ -595,7 +595,7 @@ impl PyNestedEdges {
     /// Check if the edges are active (there is at least one update during this time).
     ///
     /// Returns:
-    ///     NestedBoolIterable:
+    ///     NestedBoolIterable: One boolean per edge.
     fn is_active(&self) -> NestedBoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_active()).into()
@@ -604,7 +604,7 @@ impl PyNestedEdges {
     /// Check if the edges are on the same node.
     ///
     /// Returns:
-    ///     NestedBoolIterable:
+    ///     NestedBoolIterable: One boolean per edge.
     fn is_self_loop(&self) -> NestedBoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_self_loop()).into()
@@ -613,7 +613,7 @@ impl PyNestedEdges {
     /// Check if edges are deleted.
     ///
     /// Returns:
-    ///     NestedBoolIterable:
+    ///     NestedBoolIterable: One boolean per edge.
     fn is_deleted(&self) -> NestedBoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_deleted()).into()

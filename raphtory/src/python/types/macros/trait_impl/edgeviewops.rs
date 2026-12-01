@@ -20,7 +20,7 @@ macro_rules! impl_edgeviewops {
             /// Returns the source node of the edge.
             ///
             /// Returns:
-            #[doc = concat!("     ", $nodes, ":")]
+            #[doc = concat!("     ", $nodes, ": The source node of the edge(s).")]
             #[getter]
             fn src(&self) -> <$base_type as $crate::db::api::view::EdgeViewOps<'static>>::Nodes {
                 self.$field.src()
@@ -29,7 +29,7 @@ macro_rules! impl_edgeviewops {
             /// Returns the destination node of the edge.
             ///
             /// Returns:
-            #[doc = concat!("     ", $nodes, ":")]
+            #[doc = concat!("     ", $nodes, ": The destination node of the edge(s).")]
             #[getter]
             fn dst(&self) -> <$base_type as $crate::db::api::view::EdgeViewOps<'static>>::Nodes {
                 self.$field.dst()
@@ -38,7 +38,7 @@ macro_rules! impl_edgeviewops {
             /// Returns the node at the other end of the edge (same as `dst()` for out-edges and `src()` for in-edges)
             ///
             /// Returns:
-            #[doc = concat!("     ", $nodes, ":")]
+            #[doc = concat!("     ", $nodes, ": The node at the other end of the edge(s).")]
             #[getter]
             fn nbr(&self) -> <$base_type as $crate::db::api::view::EdgeViewOps<'static>>::Nodes {
                 self.$field.nbr()
@@ -47,7 +47,7 @@ macro_rules! impl_edgeviewops {
             /// Explodes returns an edge object for each update within the original edge.
             ///
             /// Returns:
-            #[doc = concat!("    ", $returns, ":")]
+            #[doc = concat!("    ", $returns, ": One edge per update.")]
             fn explode(
                 &self,
             ) -> <$base_type as $crate::db::api::view::EdgeViewOps<'static>>::Exploded {
@@ -57,7 +57,7 @@ macro_rules! impl_edgeviewops {
             /// Explode layers returns an edge object for each layer within the original edge. These new edge object contains only updates from respective layers.
             ///
             /// Returns:
-            #[doc = concat!("    ", $returns, ":")]
+            #[doc = concat!("    ", $returns, ": One edge per layer.")]
             fn explode_layers(
                 &self,
             ) -> <$base_type as $crate::db::api::view::EdgeViewOps<'static>>::Exploded {

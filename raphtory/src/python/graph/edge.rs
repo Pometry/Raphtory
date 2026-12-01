@@ -222,28 +222,28 @@ impl PyEdge {
     ///     In the case of an event graph, an edge is valid if it has at least one addition event.
     ///
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if the edge is valid.
     pub fn is_valid(&self) -> bool {
         self.edge.is_valid()
     }
 
     /// Check if the edge is currently active (has at least one update within this period).
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if it has at least one update in the view.
     pub fn is_active(&self) -> bool {
         self.edge.is_active()
     }
 
     /// Check if the edge is currently deleted
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if the edge is deleted.
     pub fn is_deleted(&self) -> bool {
         self.edge.is_deleted()
     }
 
     /// Check if the edge is on the same node
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if the source and destination are the same node.
     pub fn is_self_loop(&self) -> bool {
         self.edge.is_self_loop()
     }
@@ -260,7 +260,7 @@ impl PyEdge {
     /// Gets the metadata of an edge
     ///
     /// Returns:
-    ///     Metadata:
+    ///     Metadata: The metadata.
     #[getter]
     pub fn metadata(&self) -> Metadata<'static, EdgeView<DynamicGraph>> {
         self.edge.metadata()
