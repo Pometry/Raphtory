@@ -376,7 +376,7 @@ def temporally_reachable_nodes(
 
     This function starts at a set of seed nodes and follows all time respecting paths until either a) a maximum number of hops is reached, b) one of a set of
     stop nodes is reached, or c) no further time respecting edges exist. A time respecting path is a sequence of nodes v_1, v_2, ... , v_k such that there exists
-    a sequence of edges (v_i, v_i+1, t_i) with t_i <= t_i+1 for i = 1, ... , k - 1.
+    a sequence of edges (v_i, v_i+1, t_i) with `t_i <= t_i+1` for i = 1, ... , k - 1.
 
     Arguments:
         graph (GraphView): directed Raphtory graph
