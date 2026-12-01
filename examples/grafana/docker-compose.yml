@@ -14,7 +14,12 @@ services:
   raphtory:
     image: pometry/raphtory:latest
     depends_on: [ tempo ]
-    command: --tracing --otlp-agent-host=http://tempo --otlp-agent-port=4317 --otlp-tracing-service-name=raphtory --tracing-level=complete
+    command: server
+    environment:
+      - RAPHTORY_TRACING=true
+      - RAPHTORY_TRACING_LEVEL=COMPLETE
+      - RAPHTORY_OTLP_AGENT_HOST=http://tempo:4317
+      - RAPHTORY_OTLP_TRACING_SERVICE_NAME=raphtory
     ports:
       - "1736:1736"
     restart: unless-stopped

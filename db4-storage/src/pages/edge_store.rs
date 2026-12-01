@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use either::Either;
-use parking_lot::{RwLock, RwLockWriteGuard};
+use parking_lot::RwLock;
 use raphtory_api::{
     ArcRwLockWriteGuard,
     core::entities::{
@@ -490,12 +490,6 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         self.segments.iter().any(|(_, segment)| segment.is_dirty())
     }
 
-    /// Retrieve the segment for an edge given its EID
-    pub fn get_edge_segment(&self, eid: EID) -> Option<&Arc<ES>> {
-        let (segment_id, _) = resolve_pos(eid, self.max_page_len());
-        self.segments.get(segment_id)
-    }
-
     pub fn get_edge(&self, e_id: ELID) -> Option<(VID, VID)> {
         let layer = e_id.layer();
         let e_id = e_id.eid();
@@ -548,16 +542,6 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         let (chunk, _) = resolve_pos(e_id, self.max_page_len());
         let page = self.wait_for_segment(chunk); // segment for EID must already exist
         EdgeWriter::new(page.head_mut_arc(), page, &self.layer_counter)
-    }
-
-    pub fn try_get_writer<'a>(
-        &'a self,
-        e_id: EID,
-    ) -> Result<EdgeWriter<'a, RwLockWriteGuard<'a, MemEdgeSegment>, ES>, StorageError> {
-        let (segment_id, _) = resolve_pos(e_id, self.max_page_len());
-        let page = self.wait_for_segment(segment_id); // segment for EID must already exist
-        let writer = page.head_mut();
-        Ok(EdgeWriter::new(writer, page, &self.layer_counter))
     }
 
     /// Get a free writer for inserting a new edge.

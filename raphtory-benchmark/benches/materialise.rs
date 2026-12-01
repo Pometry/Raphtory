@@ -1,9 +1,8 @@
 use criterion::{criterion_group, criterion_main, Criterion};
-use raphtory::graph_loader::sx_superuser_graph::sx_superuser_graph;
-use raphtory_benchmark::common::bench_materialise;
+use raphtory_benchmark::{common::bench_materialise, sx_superuser::sx_superuser_graph};
 
 pub fn bench(c: &mut Criterion) {
-    let graph = sx_superuser_graph().unwrap();
+    let graph = sx_superuser_graph();
     bench_materialise("materialise", c, || graph.clone());
 }
 

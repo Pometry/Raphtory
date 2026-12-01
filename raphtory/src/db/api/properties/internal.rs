@@ -195,10 +195,6 @@ pub trait InternalTemporalPropertyViewOps {
     fn temporal_value_at(&self, id: usize, t: EventTime) -> Option<Prop>;
 }
 
-pub trait TemporalPropertiesRowView {
-    fn rows(&self) -> BoxedLIter<'_, (EventTime, Vec<(usize, Prop)>)>;
-}
-
 pub trait InternalMetadataOps: Send + Sync {
     /// Find id for property name (note this only checks the meta-data, not if the property actually exists for the entity)
     fn get_metadata_id(&self, name: &str) -> Option<usize>;

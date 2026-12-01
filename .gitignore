@@ -38,3 +38,4 @@ __pycache__/
 
 # Profiling
 profile.json
+/schema.graphql

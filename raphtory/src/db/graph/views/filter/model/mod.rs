@@ -83,23 +83,6 @@ pub fn resolved_prop_type(expr_pt: PropType, op_pt: PropType) -> PropType {
     unify_types(&expr_pt, &op_pt, &mut unified).unwrap_or(expr_pt)
 }
 
-/// Reject a constant compared against an expression whose type it can never
-/// equal.
-///
-/// Constants are never converted: a numeric constant compares by value with
-/// any numeric expression (`degree() > 2.5` keeps the `.5`), a string constant
-/// never compares with a number, and so on. A missing constant (`None`) and an
-/// unresolved expression type both pass.
-pub fn validate_const_comparable(
-    lhs_pt: &PropType,
-    value: Option<&Prop>,
-) -> Result<(), GraphError> {
-    match value {
-        Some(v) if !lhs_pt.is_comparable_with(&v.dtype()) => Err(const_mismatch_error(v, lhs_pt)),
-        _ => Ok(()),
-    }
-}
-
 /// A constant compared with an expression whose type it can never equal.
 pub fn const_mismatch_error(value: &Prop, expected: &PropType) -> GraphError {
     GraphError::InvalidFilter(format!(

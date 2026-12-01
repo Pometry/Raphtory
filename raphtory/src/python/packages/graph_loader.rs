@@ -1,8 +1,7 @@
 //! `GraphLoader` provides some default implementations for loading a pre-built graph.
-//! This base class is used to load in-built graphs such as the LOTR, reddit and StackOverflow.
+//! This base class is used to load in-built graphs such as LOTR and Zachary's karate club.
 use crate::python::graph::graph::PyGraph;
 use pyo3::prelude::*;
-use std::path::PathBuf;
 
 /// Load the Lord of the Rings dataset into a graph.
 /// The dataset is available at https://raw.githubusercontent.com/Raphtory/Data/main/lotr.csv
@@ -11,12 +10,11 @@ use std::path::PathBuf;
 ///
 /// * src_id: The ID of the source character
 /// * dst_id: The ID of the destination character
-/// * time: The time of the interaction (in page)
+/// * time: The time of the interaction
 ///
 /// Dataset statistics:
-///    * Number of nodes (subreddits) 139
-///    * Number of edges (hyperlink between subreddits) 701
-///
+///    * Number of nodes (characters) 139
+///    * Number of edges (interactions between characters) 701
 ///
 /// Returns:
 ///     Graph: A Graph containing the LOTR dataset
@@ -25,103 +23,22 @@ pub fn lotr_graph() -> PyResult<Py<PyGraph>> {
     PyGraph::py_from_db_graph(crate::graph_loader::lotr_graph::lotr_graph())
 }
 
-/// Same as `lotr_graph()` but with additional properties race and gender for some of the nodes
+/// Same as `lotr_graph()` but with `race` and `gender` node metadata for the characters
+/// listed in https://raw.githubusercontent.com/Raphtory/Data/main/lotr_properties.csv
 ///
 /// Returns:
-///     Graph:
+///     Graph: A Graph containing the LOTR dataset with node metadata
 #[pyfunction]
 pub fn lotr_graph_with_props() -> PyResult<Py<PyGraph>> {
     PyGraph::py_from_db_graph(crate::graph_loader::lotr_graph::lotr_graph_with_props())
-}
-
-/// Load (a subset of) Reddit hyperlinks dataset into a graph.
-/// The dataset is available at http://snap.stanford.edu/data/soc-redditHyperlinks-title.tsv
-/// The hyperlink network represents the directed connections between two subreddits (a subreddit
-/// is a community_detection on Reddit). We also provide subreddit embeddings. The network is extracted
-/// from publicly available Reddit data of 2.5 years from Jan 2014 to April 2017.
-/// *NOTE: It may take a while to download the dataset*
-///
-/// Dataset statistics:
-///   * Number of nodes (subreddits) 35,776
-///   * Number of edges (hyperlink between subreddits) 137,821
-///   * Timespan Jan 2014 - April 2017
-///
-/// Source:
-///     * S. Kumar, W.L. Hamilton, J. Leskovec, D. Jurafsky. Community Interaction and Conflict
-///       on the Web. World Wide Web Conference, 2018.
-///
-/// Properties:
-///
-///  * SOURCE_SUBREDDIT: the subreddit where the link originates
-///  * TARGET_SUBREDDIT: the subreddit where the link ends
-///  * POST_ID: the post in the source subreddit that starts the link
-///  * TIMESTAMP: time of the post
-///  * POST_LABEL: label indicating if the source post is explicitly negative towards the target
-///    post. The value is -1 if the source is negative towards the target, and 1 if it is neutral or
-///    positive. The label is created using crowd-sourcing and training a text based classifier, and
-///    is better than simple sentiment analysis of the posts. Please see the reference paper for details.
-///  * POST_PROPERTIES: a vector representing the text properties of the source post, listed as a
-///    list of comma separated numbers. This can be found on the source website
-///
-/// Arguments:
-///     timeout_seconds (int): The number of seconds to wait for the dataset to download. Defaults to 600.
-///
-/// Returns:
-///     Graph: A Graph containing the Reddit hyperlinks dataset
-///
-/// Raises:
-///     GraphError: If the dataset cannot be downloaded or read.
-#[pyfunction]
-#[pyo3(signature = (timeout_seconds=600))]
-pub fn reddit_hyperlink_graph(timeout_seconds: u64) -> PyResult<Py<PyGraph>> {
-    PyGraph::py_from_db_graph(crate::graph_loader::reddit_hyperlinks::reddit_graph(
-        timeout_seconds,
-        false,
-    )?)
-}
-
-#[pyfunction]
-#[pyo3(signature = (file_path))]
-/// Returns the Reddit hyperlink graph example.
-///
-/// Arguments:
-///     file_path (str):
-///
-/// Returns:
-///     Graph:
-///
-/// Raises:
-///     GraphError: If the file cannot be read.
-pub fn reddit_hyperlink_graph_local(file_path: &str) -> PyResult<Py<PyGraph>> {
-    let file_path_buf = PathBuf::from(file_path);
-    PyGraph::py_from_db_graph(
-        crate::graph_loader::reddit_hyperlinks::generate_reddit_graph(file_path_buf)?,
-    )
-}
-
-#[pyfunction]
-#[pyo3(signature = (path=None,subset=None))]
-/// Returns the stablecoin graph example.
-///
-/// Arguments:
-///     path (str):
-///     subset (bool):
-///
-/// Returns:
-///     Graph:
-pub fn stable_coin_graph(path: Option<String>, subset: Option<bool>) -> PyResult<Py<PyGraph>> {
-    PyGraph::py_from_db_graph(crate::graph_loader::stable_coins::stable_coin_graph(
-        path,
-        subset.unwrap_or(false),
-    )?)
 }
 
 /// `karate_club_graph` constructs a karate club graph.
 ///
 /// This function uses the Zachary's karate club dataset to create
 /// a graph object. Nodes represent members of the club, and edges
-/// represent relationships between them. Node properties indicate
-/// the club to which each member belongs.
+/// represent relationships between them. The `club` node metadata holds the club
+/// each member joined after the split, either "Mr. Hi" or "Officer".
 ///
 /// Background:
 ///     These are data collected from the members of a university karate club by Wayne
@@ -135,7 +52,7 @@ pub fn stable_coin_graph(path: Option<String>, subset: Option<bool>) -> PyResult
 ///   Zachary W. (1977). An information flow model for conflict and fission in small groups. Journal of Anthropological Research, 33, 452-473.
 ///
 /// Returns:
-///     Graph:
+///     Graph: A Graph containing the karate club network
 #[pyfunction]
 #[pyo3(signature = ())]
 pub fn karate_club_graph() -> PyResult<Py<PyGraph>> {

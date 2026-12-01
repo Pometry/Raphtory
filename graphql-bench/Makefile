@@ -17,9 +17,11 @@ RAPHTORY_IP=$(shell terraform output raphtory_ip | jq -r '.')
 BUILD_LOG ?= build.log
 SERVER_LOG ?= server.log
 K6_LOG ?= k6.log.gz
+# Prints the GraphQL schema the bench client is generated from
+SCHEMA_CMD ?= raphtory schema
 
 build:
-	@{ pnpm install --no-frozen-lockfile && pnpm build ; } > $(BUILD_LOG) 2>&1 \
+	@{ $(SCHEMA_CMD) > schema.graphql && pnpm install --no-frozen-lockfile && pnpm build ; } > $(BUILD_LOG) 2>&1 \
 		|| { echo ">>> build failed:"; cat $(BUILD_LOG); exit 1; }
 
 # Purely informational, so nothing in here is allowed to fail.
