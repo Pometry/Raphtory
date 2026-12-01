@@ -194,12 +194,18 @@ impl MetaGraph {
     }
 
     /// Returns the timestamp for the creation of the graph.
+    ///
+    /// Fails with an error if the file system cannot report it, for example when the
+    /// graph's folder is no longer on disk.
     pub async fn created(&self) -> Result<i64, GQLError> {
         Ok(self.folder.created().await?)
     }
 
     /// Time (epoch millis) the graph's metadata file was last accessed, as the
     /// file system records it.
+    ///
+    /// Fails with an error if the file system cannot report it, for example when the
+    /// graph's folder is no longer on disk.
     pub async fn last_opened(&self) -> Result<i64, GQLError> {
         Ok(self.folder.last_opened().await?)
     }
@@ -207,6 +213,9 @@ impl MetaGraph {
     /// Time (epoch millis) the graph was last written to disk: the modification
     /// time of its metadata file. Updates not yet written to disk (for example
     /// before a `flush`) do not change it.
+    ///
+    /// Fails with an error if the file system cannot report it, for example when the
+    /// graph's folder is no longer on disk.
     pub async fn last_updated(&self) -> Result<i64, GQLError> {
         Ok(self.folder.last_updated().await?)
     }
