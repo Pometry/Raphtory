@@ -17,7 +17,7 @@ pub struct ReadLockedGraph {
     /// Presence bitsets, read-locked only on first use.
     node_presence: Arc<OnceLock<ReadLockedMetaPresence>>,
     edge_presence: Arc<OnceLock<ReadLockedMetaPresence>>,
-    graph: Arc<TemporalGraph>,
+    pub graph: Arc<TemporalGraph>,
 }
 
 impl ReadLockedGraph {
