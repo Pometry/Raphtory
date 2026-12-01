@@ -12,7 +12,6 @@ pub use node::*;
 pub use properties::*;
 use raphtory_api::core::entities::{properties::prop::PropType, VID};
 use raphtory_storage::graph::graph::GraphStorage;
-use serde::{Deserialize, Serialize};
 use std::{fmt::Debug, marker::PhantomData, ops::Deref, sync::Arc};
 
 pub trait NodeOp: Send + Sync {
@@ -65,13 +64,7 @@ pub trait ArrowNodeOp: NodeOp {
     }
 }
 
-#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
-pub struct NodeFilterResult {
-    pub filtered: bool,
-}
-
 pub type DynNodeFilter = Arc<dyn NodeOp<Output = bool>>;
-
 pub type DynNodeOp<O> = Arc<dyn NodeOp<Output = O>>;
 
 pub trait NodeFilterOp: NodeOp<Output = bool> + Clone {

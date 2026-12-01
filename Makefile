@@ -19,10 +19,10 @@ python-tidy: stubs python-fmt test-graphql-schema
 check-pr: tidy test-all
 
 gen-graphql-schema:
-	raphtory schema > raphtory-graphql/schema.graphql
+	raphtory schema > schema.graphql
 
-test-graphql-schema: install-node-tools
-	npx graphql-schema-linter --rules fields-have-descriptions,types-have-descriptions raphtory-graphql/schema.graphql
+test-graphql-schema: install-node-tools gen-graphql-schema
+	npx graphql-schema-linter --rules fields-have-descriptions,types-have-descriptions schema.graphql
 
 # Utilities
 activate-storage:
@@ -248,9 +248,8 @@ docker-run-pyraphtory-amd64:
 		$(if $(CACHE_CAPACITY),--cache-capacity=$(CACHE_CAPACITY)) \
 		$(if $(CACHE_TTI_SECONDS),--cache-tti-seconds=$(CACHE_TTI_SECONDS)) \
 		$(if $(LOG_LEVEL),--log-level=$(LOG_LEVEL)) \
-		$(if $(TRACING),--tracing) \
+		$(if $(TRACING),--tracing=true) \
 		$(if $(OTLP_AGENT_HOST),--otlp-agent-host=$(OTLP_AGENT_HOST)) \
-		$(if $(OTLP_AGENT_PORT),--otlp-agent-port=$(OTLP_AGENT_PORT)) \
 		$(if $(OTLP_TRACING_SERVICE_NAME),--otlp-tracing-service-name=$(OTLP_TRACING_SERVICE_NAME))
 
 docker-run-pyraphtory-arm64:
@@ -262,9 +261,8 @@ docker-run-pyraphtory-arm64:
 		$(if $(CACHE_CAPACITY),--cache-capacity=$(CACHE_CAPACITY)) \
 		$(if $(CACHE_TTI_SECONDS),--cache-tti-seconds=$(CACHE_TTI_SECONDS)) \
 		$(if $(LOG_LEVEL),--log-level=$(LOG_LEVEL)) \
-		$(if $(TRACING),--tracing) \
+		$(if $(TRACING),--tracing=true) \
 		$(if $(OTLP_AGENT_HOST),--otlp-agent-host=$(OTLP_AGENT_HOST)) \
-		$(if $(OTLP_AGENT_PORT),--otlp-agent-port=$(OTLP_AGENT_PORT)) \
 		$(if $(OTLP_TRACING_SERVICE_NAME),--otlp-tracing-service-name=$(OTLP_TRACING_SERVICE_NAME))
 
 # Docker run targets for raphtory
@@ -272,26 +270,26 @@ docker-run-raphtory-amd64:
 	docker run --rm -p $(PORT):$(PORT) \
 		-v $(WORKING_DIR):/tmp/graphs \
 		$(IMAGE_NAME_AMD64) \
+		server \
 		$(if $(WORKING_DIR),--working-dir=$(WORKING_DIR)) \
 		$(if $(PORT),--port=$(PORT)) \
 		$(if $(CACHE_CAPACITY),--cache-capacity=$(CACHE_CAPACITY)) \
 		$(if $(CACHE_TTI_SECONDS),--cache-tti-seconds=$(CACHE_TTI_SECONDS)) \
 		$(if $(LOG_LEVEL),--log-level=$(LOG_LEVEL)) \
-		$(if $(TRACING),--tracing) \
+		$(if $(TRACING),--tracing=true) \
 		$(if $(OTLP_AGENT_HOST),--otlp-agent-host=$(OTLP_AGENT_HOST)) \
-		$(if $(OTLP_AGENT_PORT),--otlp-agent-port=$(OTLP_AGENT_PORT)) \
 		$(if $(OTLP_TRACING_SERVICE_NAME),--otlp-tracing-service-name=$(OTLP_TRACING_SERVICE_NAME))
 
 docker-run-raphtory-arm64:
 	docker run --rm -p $(PORT):$(PORT) \
 		-v $(WORKING_DIR):/tmp/graphs \
 		$(IMAGE_NAME_ARM64) \
+		server \
 		$(if $(WORKING_DIR),--working-dir=$(WORKING_DIR)) \
 		$(if $(PORT),--port=$(PORT)) \
 		$(if $(CACHE_CAPACITY),--cache-capacity=$(CACHE_CAPACITY)) \
 		$(if $(CACHE_TTI_SECONDS),--cache-tti-seconds=$(CACHE_TTI_SECONDS)) \
 		$(if $(LOG_LEVEL),--log-level=$(LOG_LEVEL)) \
-		$(if $(TRACING),--tracing) \
+		$(if $(TRACING),--tracing=true) \
 		$(if $(OTLP_AGENT_HOST),--otlp-agent-host=$(OTLP_AGENT_HOST)) \
-		$(if $(OTLP_AGENT_PORT),--otlp-agent-port=$(OTLP_AGENT_PORT)) \
 		$(if $(OTLP_TRACING_SERVICE_NAME),--otlp-tracing-service-name=$(OTLP_TRACING_SERVICE_NAME))

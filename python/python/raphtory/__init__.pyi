@@ -77,7 +77,6 @@ __all__ = [
     "node_state",
     "filter",
     "iterables",
-    "nullmodels",
     "plottingutils",
 ]
 

@@ -21,17 +21,8 @@
 //! println!("The graph has {:?} nodes", graph.count_nodes());
 //! println!("The graph has {:?} edges", graph.count_edges());
 //! ```
-use crate::{graph_loader::fetch_file, io::csv_loader::CsvLoader, prelude::*};
-use serde::Deserialize;
-use std::path::PathBuf;
-use tracing::error;
-
-#[derive(Deserialize, std::fmt::Debug)]
-pub struct Lotr {
-    pub src_id: String,
-    pub dst_id: String,
-    pub time: i64,
-}
+use crate::{graph_loader::fetch_file, prelude::*};
+use std::{fs, path::PathBuf};
 
 /// Downloads the LOTR.csv file from Github
 /// and returns the path to the file
@@ -47,18 +38,8 @@ pub fn lotr_file() -> Result<PathBuf, Box<dyn std::error::Error>> {
     )
 }
 
-#[derive(Deserialize, std::fmt::Debug)]
-struct Character {
-    pub name: String,
-    pub race: String,
-    pub gender: String,
-}
-
-/// Downloads the LOTR.csv file from Github
+/// Downloads the lotr_properties.csv file from Github
 /// and returns the path to the file
-///
-/// Returns:
-/// - A PathBuf to the LOTR.csv file
 fn lotr_properties_file() -> Result<PathBuf, Box<dyn std::error::Error>> {
     fetch_file(
         "lotr_properties.csv",
@@ -68,54 +49,49 @@ fn lotr_properties_file() -> Result<PathBuf, Box<dyn std::error::Error>> {
     )
 }
 
+/// Reads the rows of a three-column CSV file without a header
+fn read_rows(path: PathBuf) -> Vec<[String; 3]> {
+    fs::read_to_string(path)
+        .expect("Failed to read CSV data file")
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split(',').map(|c| c.trim().to_string());
+            Some([cols.next()?, cols.next()?, cols.next()?])
+        })
+        .collect()
+}
+
 /// Constructs a graph from the LOTR dataset
 /// Including all edges, nodes and timestamps
-///
-/// # Arguments
-///
-/// - shards: The number of shards to use for the graph
 ///
 /// Returns:
 /// - A Graph containing the LOTR dataset
 pub fn lotr_graph() -> Graph {
     let g = Graph::new();
-    CsvLoader::new(lotr_file().unwrap())
-        .load_into_graph(&g, |lotr: Lotr, g: &Graph| {
-            let src_id = lotr.src_id;
-            let dst_id = lotr.dst_id;
-            let time = lotr.time;
-
-            g.add_node(time, src_id.clone(), NO_PROPS, None, None)
-                .map_err(|err| error!("{:?}", err))
-                .ok();
-            g.add_node(time, dst_id.clone(), NO_PROPS, None, None)
-                .map_err(|err| error!("{:?}", err))
-                .ok();
-            g.add_edge(time, src_id.clone(), dst_id.clone(), NO_PROPS, None)?;
-            Ok(())
-        })
-        .expect("Failed to load graph from CSV data files");
+    for [src, dst, time] in read_rows(lotr_file().unwrap()) {
+        let time: i64 = time.parse().expect("Invalid time in lotr.csv");
+        g.add_node(time, src.as_str(), NO_PROPS, None, None)
+            .unwrap();
+        g.add_node(time, dst.as_str(), NO_PROPS, None, None)
+            .unwrap();
+        g.add_edge(time, src.as_str(), dst.as_str(), NO_PROPS, None)
+            .unwrap();
+    }
     g
 }
 
 /// Constructs a graph from the LOTR dataset
-/// Including all edges, nodes, and timestamps with some node types
-///
-/// # Arguments
-///
-/// - shards: The number of shards to use for the graph
+/// with `race` and `gender` node metadata for some of the characters
 ///
 /// Returns:
 /// - A Graph containing the LOTR dataset
 pub fn lotr_graph_with_props() -> Graph {
     let g = lotr_graph();
-    CsvLoader::new(lotr_properties_file().unwrap())
-        .load_into_graph(&g, |char: Character, g: &Graph| {
-            if let Some(node) = g.node(char.name) {
-                let _ = node.add_metadata([("race", char.race), ("gender", char.gender)]);
-            }
-            Ok(())
-        })
-        .expect("Failed to load graph from CSV data files");
+    for [name, race, gender] in read_rows(lotr_properties_file().unwrap()) {
+        if let Some(node) = g.node(name) {
+            node.add_metadata([("race", race), ("gender", gender)])
+                .unwrap();
+        }
+    }
     g
 }

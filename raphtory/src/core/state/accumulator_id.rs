@@ -6,8 +6,6 @@ pub struct AccId<A, IN, OUT, ACC: Accumulator<A, IN, OUT>> {
     _a: std::marker::PhantomData<(A, IN, OUT, ACC)>,
 }
 
-pub type AccId1<A, ACC> = AccId<A, A, A, ACC>;
-
 impl<A, IN, OUT, ACC: Accumulator<A, IN, OUT>> Copy for AccId<A, IN, OUT, ACC> {}
 
 impl<A, IN, OUT, ACC: Accumulator<A, IN, OUT>> AccId<A, IN, OUT, ACC> {

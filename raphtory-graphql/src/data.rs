@@ -135,14 +135,6 @@ impl DeletionError {
     }
 }
 
-#[derive(thiserror::Error, Debug)]
-pub enum MoveError {
-    #[error("Failed to move graph: {0}")]
-    Insertion(#[from] InsertionError),
-    #[error("Failed to move graph: {0}")]
-    Deletion(#[from] DeletionError),
-}
-
 /// Which graphs are served read-only.
 #[derive(Debug, Clone)]
 pub(crate) enum ReadOnlyGraphs {
