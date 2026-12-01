@@ -27,12 +27,10 @@ impl EventTimeIterable {
     }
 
     /// Change this Iterable of EventTime into an Iterable of corresponding UTC DateTimes.
+    /// Out-of-range timestamps raise RuntimeError when the result is iterated or collected.
     ///
     /// Returns:
     ///     ResultUtcDateTimeIterable: Iterable of UTC datetimes for each EventTime.
-    ///
-    /// Raises:
-    ///     TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
     #[getter]
     fn dt(&self) -> ResultUtcDateTimeIterable {
         let builder = self.builder.clone();
@@ -64,12 +62,10 @@ impl NestedEventTimeIterable {
     }
 
     /// Change this nested Iterable of EventTime into a nested Iterable of corresponding UTC DateTimes.
+    /// Out-of-range timestamps raise RuntimeError when the result is iterated or collected.
     ///
     /// Returns:
     ///     NestedResultUtcDateTimeIterable: Nested iterable of UTC datetimes for each EventTime.
-    ///
-    /// Raises:
-    ///     TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
     #[getter]
     fn dt(&self) -> NestedResultUtcDateTimeIterable {
         let builder = self.builder.clone();
@@ -101,12 +97,10 @@ impl OptionEventTimeIterable {
     }
 
     /// Change this Iterable of Optional[EventTime] into an Iterable of corresponding UTC DateTimes.
+    /// Out-of-range timestamps raise RuntimeError when the result is iterated or collected.
     ///
     /// Returns:
     ///     ResultOptionUtcDateTimeIterable: Iterable of UTC datetimes for each EventTime, if available.
-    ///
-    /// Raises:
-    ///     TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
     #[getter]
     fn dt(&self) -> ResultOptionUtcDateTimeIterable {
         let builder = self.builder.clone();
@@ -138,12 +132,10 @@ impl NestedOptionEventTimeIterable {
     }
 
     /// Change this nested Iterable of Optional[EventTime] into a nested Iterable of corresponding UTC DateTimes.
+    /// Out-of-range timestamps raise RuntimeError when the result is iterated or collected.
     ///
     /// Returns:
     ///     NestedResultOptionUtcDateTimeIterable: Nested iterable of UTC datetimes for each EventTime, if available.
-    ///
-    /// Raises:
-    ///     TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
     #[getter]
     fn dt(&self) -> NestedResultOptionUtcDateTimeIterable {
         let builder = self.builder.clone();

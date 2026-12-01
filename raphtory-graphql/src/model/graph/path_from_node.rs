@@ -57,7 +57,7 @@ impl GqlPathFromNode {
     // LAYERS AND WINDOWS //
     ////////////////////////
 
-    /// Returns a view of PathFromNode containing the specified layer, errors if the layer does not exist.
+    /// Returns a view of PathFromNode containing the specified layers; layer names that do not exist are ignored.
     pub async fn layers(
         &self,
         #[graphql(desc = "Layer names to include.")] names: Vec<String>,
@@ -72,7 +72,7 @@ impl GqlPathFromNode {
         Ok(blocking_compute(move || self_clone.update(self_clone.nn.default_layer())).await?)
     }
 
-    /// Return a view of PathFromNode containing all layers except the specified excluded layers, errors if any of the layers do not exist.
+    /// Return a view of PathFromNode containing all layers except the specified excluded layers; layer names that do not exist are ignored.
     pub async fn exclude_layers(
         &self,
         #[graphql(desc = "Layer names to exclude.")] names: Vec<String>,
@@ -84,12 +84,12 @@ impl GqlPathFromNode {
         )
     }
 
-    /// Return a view of PathFromNode containing the layer specified layer, errors if the layer does not exist.
+    /// Return a view of PathFromNode containing the specified layer; a layer name that does not exist is ignored.
     pub async fn layer(&self, #[graphql(desc = "Layer name to include.")] name: String) -> Self {
         self.update(self.nn.valid_layers(name))
     }
 
-    /// Return a view of PathFromNode containing all layers except the specified excluded layers, errors if any of the layers do not exist.
+    /// Return a view of PathFromNode containing all layers except the specified excluded layer; a layer name that does not exist is ignored.
     pub async fn exclude_layer(
         &self,
         #[graphql(desc = "Layer name to exclude.")] name: String,
@@ -101,10 +101,10 @@ impl GqlPathFromNode {
     ///
     /// A rolling window is a window that moves forward by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
     /// e.g. "1 month and 1 day" will align at the start of the day.
-    /// Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
+    /// Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
     /// the start of the first window and/or after the end of the last window (i.e. not included in any window).
     pub async fn rolling(
         &self,
@@ -117,7 +117,7 @@ impl GqlPathFromNode {
         )]
         step: Option<WindowDuration>,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlPathFromNodeWindowSet, GQLError> {
@@ -135,7 +135,7 @@ impl GqlPathFromNode {
     ///
     /// An expanding window is a window that grows by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
     /// e.g. "1 month and 1 day" will align at the start of the day.
     pub async fn expanding(
@@ -145,7 +145,7 @@ impl GqlPathFromNode {
         )]
         step: WindowDuration,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlPathFromNodeWindowSet, GQLError> {
@@ -245,24 +245,27 @@ impl GqlPathFromNode {
     //// TIME QUERIES //////
     ////////////////////////
 
-    /// Returns the earliest time that this PathFromNode is valid or None if the PathFromNode is valid for all times.
+    /// Returns the earliest time that this PathFromNode is valid or null if the PathFromNode is valid for all times.
     pub async fn start(&self) -> GqlEventTime {
         self.nn.start().into()
     }
 
-    /// Returns the latest time that this PathFromNode is valid or None if the PathFromNode is valid for all times.
+    /// Returns the latest time that this PathFromNode is valid or null if the PathFromNode is valid for all times.
     pub async fn end(&self) -> GqlEventTime {
         self.nn.end().into()
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
     pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.has_layer(name)).await?)
     }
@@ -389,7 +392,6 @@ impl GqlPathFromNode {
     //// List ///////
     /////////////////
 
-    /// Number of neighbour nodes reachable from the source in this view.
     /// The property keys this collection reports: the first member's registry
     /// view — the graph's registered property keys for the entity kind — or an
     /// empty list when there are no members. Mirrors the local collection
@@ -425,15 +427,16 @@ impl GqlPathFromNode {
         .await?)
     }
 
+    /// Number of neighbour nodes reachable from the source in this view.
     pub async fn count(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.len()).await?)
     }
 
     /// Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-    /// The page_index sets the number of pages to skip (defaults to 0).
+    /// `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page(
         &self,

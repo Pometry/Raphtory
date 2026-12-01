@@ -41,6 +41,7 @@ pub enum GqlStageError {
     Graph(#[from] GraphError),
 }
 
+/// A graph being staged: loads add to a staged copy, applied together on `finish`.
 #[derive(ResolvedObject, Clone)]
 #[graphql(name = "StagedGraph")]
 pub struct GqlStagedGraph {
@@ -51,6 +52,7 @@ pub struct GqlStagedGraph {
 
 #[ResolvedObjectFields]
 impl GqlStagedGraph {
+    /// Version number of the staged graph.
     pub async fn version(&self) -> Result<u32, GQLError> {
         let guard = self.graph.lock();
         let graph = guard.as_ref().ok_or(GqlStageError::AlreadyFinished)?;
@@ -58,34 +60,37 @@ impl GqlStagedGraph {
         Ok(graph.version().map_err(GqlStageError::Graph)?)
     }
 
+    /// Adds nodes from parquet data to the staged graph. Returns true on success;
+    /// after a failed load, every later load in this stage fails too.
     #[allow(clippy::too_many_arguments)]
     pub async fn load_nodes(
         &self,
         ctx: &Context<'_>,
-        #[graphql(desc = "Path to the parquet directory.")] data_path: String,
+        #[graphql(
+            desc = "Path on the server to a parquet file or directory; must be under `parquet.allowed_paths`."
+        )]
+        data_path: String,
         #[graphql(desc = "The column name for the timestamps.")] time: String,
         #[graphql(desc = "The column name for the node IDs.")] id: String,
         #[graphql(
-            desc = "A value to use as the node type for all nodes. Cannot be used in combination with node_type_col."
+            desc = "A value to use as the node type for all nodes. Cannot be used in combination with `nodeTypeCol`."
         )]
         node_type: Option<String>,
         #[graphql(
-            desc = "The node type column name in a dataframe. Cannot be used in combination with node_type."
+            desc = "The node type column name. Cannot be used in combination with `nodeType`."
         )]
         node_type_col: Option<String>,
         #[graphql(desc = "List of node property column names.")] properties: Option<Vec<String>>,
         #[graphql(desc = "List of node metadata column names.")] metadata: Option<Vec<String>>,
-        #[graphql(
-            desc = "A JSON-formatted dict of {'column_name': column_type} to cast columns to. Defaults to None."
-        )]
+        #[graphql(desc = "A JSON object of `{\"column_name\": column_type}` to cast columns to.")]
         schema: Option<String>,
         #[graphql(desc = "The column name for the secondary index.")] event_id: Option<String>,
         #[graphql(
-            desc = "A value to use as the layer for all nodes. Cannot be used in combination with layer_col."
+            desc = "A value to use as the layer for all nodes. Cannot be used in combination with `layerCol`."
         )]
         layer: Option<String>,
         #[graphql(
-            desc = "The node layer column name in a dataframe. Cannot be used in combination with layer."
+            desc = "The node layer column name. Cannot be used in combination with `layer`."
         )]
         layer_col: Option<String>,
     ) -> Result<bool, GQLError> {
@@ -149,30 +154,30 @@ impl GqlStagedGraph {
         Ok(true)
     }
 
+    /// Adds edges from parquet data to the staged graph. Returns true on success;
+    /// after a failed load, every later load in this stage fails too.
     #[allow(clippy::too_many_arguments)]
     pub async fn load_edges(
         &self,
         ctx: &Context<'_>,
-        #[graphql(desc = "Path to the parquet directory.")] data_path: String,
+        #[graphql(
+            desc = "Path on the server to a parquet file or directory; must be under `parquet.allowed_paths`."
+        )]
+        data_path: String,
         #[graphql(desc = "The column name for the update timestamps.")] time: String,
         #[graphql(desc = "The column name for the source node IDs.")] src: String,
         #[graphql(desc = "The column name for the destination node IDs.")] dst: String,
-        #[graphql(desc = "List of edge property column names. Defaults to None.")]
-        properties: Option<Vec<String>>,
-        #[graphql(desc = "List of edge metadata column names. Defaults to None.")] metadata: Option<
-            Vec<String>,
-        >,
-        #[graphql(
-            desc = "A JSON-formatted dict of {'column_name': column_type} to cast columns to. Defaults to None."
-        )]
+        #[graphql(desc = "List of edge property column names.")] properties: Option<Vec<String>>,
+        #[graphql(desc = "List of edge metadata column names.")] metadata: Option<Vec<String>>,
+        #[graphql(desc = "A JSON object of `{\"column_name\": column_type}` to cast columns to.")]
         schema: Option<String>,
         #[graphql(desc = "The column name for the secondary index.")] event_id: Option<String>,
         #[graphql(
-            desc = "A value to use as the layer for all edges. Cannot be used in combination with layer_col. Defaults to None."
+            desc = "A value to use as the layer for all edges. Cannot be used in combination with `layerCol`."
         )]
         layer: Option<String>,
         #[graphql(
-            desc = "The edge layer column name in a dataframe. Cannot be used in combination with layer. Defaults to None."
+            desc = "The edge layer column name. Cannot be used in combination with `layer`."
         )]
         layer_col: Option<String>,
     ) -> Result<bool, GQLError> {
@@ -237,7 +242,8 @@ impl GqlStagedGraph {
     }
 
     /// Promote the staged snapshot and reload the graph in the server cache.
-    /// If any load in this stage failed, the stage is discarded instead.
+    /// Returns true on success. If any load in this stage failed, the stage is
+    /// discarded instead and this fails with an error.
     pub async fn finish(&self, ctx: &Context<'_>) -> Result<bool, GQLError> {
         let graph = self
             .graph

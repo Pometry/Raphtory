@@ -37,6 +37,7 @@ pub(crate) use crate::{
 pub(super) type HistoryIntervals<G> =
     ArrowMap<Map<HistoryOp<'static, G>, PyIntervals>, IntervalsStruct>;
 impl_lazy_node_state!(
+    /// A lazy view over the intervals between consecutive history timestamps of each node.
     IntervalsView<HistoryIntervals<DynamicGraph>>,
     "NodeStateIntervals",
     "Intervals"
@@ -107,6 +108,7 @@ impl IntervalsView {
 // types needed for LazyNodeStates generated above.
 type IntervalsFloat<G> = ArrowMap<Map<HistoryIntervals<G>, Option<f64>>, AvgIntervalStruct>;
 impl_lazy_node_state_ord!(
+    /// A lazy view over a float interval statistic (in milliseconds) of each node, such as the mean.
     IntervalsFloatView<IntervalsFloat<DynamicGraph>>,
     "NodeStateOptionF64",
     "Optional[float]"
@@ -114,6 +116,7 @@ impl_lazy_node_state_ord!(
 
 type IntervalsI64<G> = ArrowMap<Map<HistoryIntervals<G>, Option<i64>>, IntervalStruct>;
 impl_lazy_node_state_ord!(
+    /// A lazy view over an integer interval statistic (in milliseconds) of each node, such as the median, minimum or maximum.
     IntervalsIntegerView<IntervalsI64<DynamicGraph>>,
     "NodeStateOptionI64",
     "Optional[int]"

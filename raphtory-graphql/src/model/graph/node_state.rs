@@ -565,7 +565,7 @@ impl GqlNodeState {
     /// `nodes` / `rows` / `columns` on it stay row-aligned with each other.
     /// Pages past the end are empty rather than an error.
     ///
-    /// For example, if page(limit: 5, offset: 1, page_index: 2) is called, a page with 5 items,
+    /// For example, if `page(limit: 5, offset: 1, pageIndex: 2)` is called, a page with 5 items,
     /// offset by 11 items (2 pages of 5 + 1), will be returned.
     pub async fn page(
         &self,

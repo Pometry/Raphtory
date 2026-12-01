@@ -21,6 +21,11 @@ use raphtory_api::{
 };
 use std::sync::Arc;
 
+/// A handle to a node of a graph on a Raphtory GraphQL server.
+///
+/// Obtained from `RemoteGraph.node()`, `RemoteGraph.add_node()` or
+/// `RemoteGraph.create_node()`. View methods are lazy and send no request;
+/// property reads, terminals and updates each send a request to the server.
 #[derive(Clone)]
 #[pyclass(name = "RemoteNode", module = "raphtory.graphql", from_py_object)]
 pub struct PyRemoteNode {
@@ -63,14 +68,17 @@ impl PyRemoteNode {
         Ok(PyRemoteNode::new(self.node.filter(tree)?))
     }
 
-    /// Set the type on the node. This only works if the type has not been previously set, otherwise will
-    /// throw an error
+    /// Set the type on the node. Setting the type it already has succeeds; setting a
+    /// different type once one is set raises an error.
     ///
     /// Arguments:
     ///   new_type (str): The new type to be set
     ///
     /// Returns:
     ///   None:
+    ///
+    /// Raises:
+    ///   Exception: if the node already has a different type.
     pub fn set_node_type(&self, new_type: &str) -> Result<(), ClientError> {
         let node = Arc::clone(&self.node);
         let new_type = new_type.to_string();
@@ -194,8 +202,8 @@ impl PyRemoteNode {
         execute_async_task(move || async move { node.name().await })
     }
 
-    /// Earliest event time on this node under the current view. `None` if the
-    /// node has no events. Property — attribute access fires one RPC.
+    /// Earliest event time on this node under the current view. Empty
+    /// `OptionalEventTime` if the node has no events. Property — attribute access fires one RPC.
     ///
     /// Returns:
     ///     OptionalEventTime: the earliest event time on the node, or empty if it has no
@@ -237,7 +245,7 @@ impl PyRemoteNode {
         Ok(execute_async_task(move || async move { node.end().await })?.into())
     }
 
-    /// The node's id (as a string, even if the graph uses integer GIDs).
+    /// The node's id.
     /// Property — attribute access fires one RPC.
     ///
     /// Returns:
@@ -303,7 +311,7 @@ impl PyRemoteNode {
 
     /// This node's neighbours (both directions). Lazy — no RPC. Returns a
     /// `RemotePathFromNode` (not `RemoteNodes`) — see that type for the
-    /// available methods; `sorted` and `default_layer` are not available.
+    /// available methods; `sorted` is not available.
     ///
     /// Returns:
     ///     RemotePathFromNode: the neighbouring nodes.
@@ -333,7 +341,8 @@ impl PyRemoteNode {
     }
 
     /// The in-component of this node — nodes that can reach this node via
-    /// incoming edges (ancestors, not including self). Lazy — no RPC.
+    /// incoming edges (ancestors). Includes this node only if it lies on a
+    /// cycle. Lazy — no RPC.
     ///
     /// Returns:
     ///     RemoteNodes: the nodes that can reach this node.
@@ -343,7 +352,8 @@ impl PyRemoteNode {
     }
 
     /// The out-component of this node — nodes reachable from this node via
-    /// outgoing edges (descendants, not including self). Lazy — no RPC.
+    /// outgoing edges (descendants). Includes this node only if it lies on a
+    /// cycle. Lazy — no RPC.
     ///
     /// Returns:
     ///     RemoteNodes: the nodes reachable from this node.
@@ -380,7 +390,7 @@ impl PyRemoteNode {
     }
 
     /// The event history of this node — a `RemoteHistory` container with
-    /// terminals like `count()`, `collect()`, `earliest_time()`, and the
+    /// terminals like `len()`, `collect()`, `earliest_time()`, and the
     /// `.t` / `.dt` / `.event_id` / `.intervals` sub-container accessors.
     /// Lazy — no RPC.
     ///

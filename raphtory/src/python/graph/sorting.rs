@@ -12,8 +12,10 @@ use pyo3::{pyclass, pymethods};
 #[pyclass(name = "SortByTime", module = "raphtory", eq, eq_int, from_py_object)]
 #[derive(PartialEq, Eq)]
 pub enum PySortByTime {
+    /// Sort by the time of the last event of each node or edge.
     #[pyo3(name = "LATEST")]
     Latest,
+    /// Sort by the time of the first event of each node or edge.
     #[pyo3(name = "EARLIEST")]
     Earliest,
 }

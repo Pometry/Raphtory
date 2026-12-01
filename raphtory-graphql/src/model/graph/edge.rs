@@ -66,7 +66,7 @@ impl GqlEdge {
 
     /// Returns a view of Edge containing all layers in the list of names.
     ///
-    /// Errors if any of the layers do not exist.
+    /// Layer names that do not exist are ignored.
     pub async fn layers(
         &self,
         #[graphql(desc = "Layer names to include.")] names: Vec<String>,
@@ -77,7 +77,7 @@ impl GqlEdge {
 
     /// Returns a view of Edge containing all layers except the excluded list of names.
     ///
-    /// Errors if any of the layers do not exist.
+    /// Layer names that do not exist are ignored.
     pub async fn exclude_layers(
         &self,
         #[graphql(desc = "Layer names to exclude.")] names: Vec<String>,
@@ -88,14 +88,14 @@ impl GqlEdge {
 
     /// Returns a view of Edge containing the specified layer.
     ///
-    /// Errors if any of the layers do not exist.
+    /// Layer names that do not exist are ignored.
     pub async fn layer(&self, #[graphql(desc = "Layer name to include.")] name: String) -> GqlEdge {
         self.ee.valid_layers(name).into()
     }
 
     /// Returns a view of Edge containing all layers except the excluded layer specified.
     ///
-    /// Errors if any of the layers do not exist.
+    /// Layer names that do not exist are ignored.
     pub async fn exclude_layer(
         &self,
         #[graphql(desc = "Layer name to exclude.")] name: String,
@@ -107,10 +107,10 @@ impl GqlEdge {
     ///
     /// A rolling window is a window that moves forward by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
     /// e.g. "1 month and 1 day" will align at the start of the day.
-    /// Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
+    /// Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
     /// the start of the first window and/or after the end of the last window (i.e. not included in any window).
     pub async fn rolling(
         &self,
@@ -123,7 +123,7 @@ impl GqlEdge {
         )]
         step: Option<WindowDuration>,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlEdgeWindowSet, GQLError> {
@@ -141,7 +141,7 @@ impl GqlEdge {
     ///
     /// An expanding window is a window that grows by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
     /// e.g. "1 month and 1 day" will align at the start of the day.
     pub async fn expanding(
@@ -151,7 +151,7 @@ impl GqlEdge {
         )]
         step: WindowDuration,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlEdgeWindowSet, GQLError> {
@@ -275,24 +275,27 @@ impl GqlEdge {
         Ok(self.ee.time()?.into())
     }
 
-    /// Returns the start time for rolling and expanding windows for this edge. Returns none if no window is applied.
+    /// Returns the start time for rolling and expanding windows for this edge. The timestamp is null if no window is applied.
     pub async fn start(&self) -> GqlEventTime {
         self.ee.start().into()
     }
 
-    /// Returns the end time of the window. Returns none if no window is applied.
+    /// Returns the end time of the window. The timestamp is null if no window is applied.
     pub async fn end(&self) -> GqlEventTime {
         self.ee.end().into()
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
     pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.ee.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.ee.has_layer(name)).await?)
     }
