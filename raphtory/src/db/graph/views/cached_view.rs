@@ -33,7 +33,7 @@ use raphtory_storage::graph::{
     nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
 };
 use rayon::prelude::*;
-use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
+use raphtory_api::core::storage::segmented_bitset::{SegmentedBitset, SegmentedBitsetMut};
 use roaring::RoaringTreemap;
 use std::{
     fmt::{Debug, Formatter},
@@ -45,8 +45,11 @@ use storage::EdgeEntryRef;
 pub struct CachedView<G> {
     pub(crate) graph: G,
     pub(crate) global_nodes_mask: SegmentedBitset,
-    pub(crate) layered_mask: Arc<[(RoaringTreemap, RoaringTreemap, Option<RoaringTreemap>)]>,
+    pub(crate) layered_mask: Arc<[LayerMasks]>,
 }
+
+/// One layer's nodes and edges, and its exploded edges by event id when they are filtered.
+pub(crate) type LayerMasks = (SegmentedBitset, SegmentedBitset, Option<RoaringTreemap>);
 
 impl<G> Static for CachedView<G> {}
 
@@ -103,27 +106,31 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
             }
             layered_graphs[id.0] = Some(LayeredGraph::new(graph.clone(), LayerIds::One(id)));
         }
-        let empty = || vec![RoaringTreemap::new(); layered_graphs.len()];
-
         // One snapshot for both passes, so the edges are those of the nodes just scanned.
         let storage = graph.core_graph().lock();
+        let (node_stride, edge_stride) = (storage.node_stride(), storage.edge_stride());
+        let layers = layered_graphs.len();
+        let nodes = || SegmentedBitsetMut::with_stride(node_stride);
+        let node_masks = || vec![nodes(); layers];
+        let edge_masks = || vec![SegmentedBitsetMut::with_stride(edge_stride); layers];
+        let event_masks = || vec![RoaringTreemap::new(); layers];
         let (global_nodes_mask, layered_node_masks) = graph
             .node_list()
             .nodes_par_iter(&storage)
             .try_fold(
-                || (RoaringTreemap::new(), empty()),
+                || (nodes(), node_masks()),
                 |(mut global, mut per_layer), vid| {
                     if cancel() {
                         return None;
                     }
                     if let Some(node) = storage.try_core_node(vid) {
-                        let (node, id) = (node.as_ref(), vid.as_u64());
+                        let (node, id) = (node.as_ref(), vid.index());
                         // a layer only shows nodes the whole graph shows
                         if graph.filter_node(node) {
-                            push(&mut global, id);
+                            global.insert(id);
                             for (nodes, layer) in per_layer.iter_mut().zip(&layered_graphs) {
                                 if layer.as_ref().is_some_and(|layer| layer.filter_node(node)) {
-                                    push(nodes, id);
+                                    nodes.insert(id);
                                 }
                             }
                         }
@@ -132,9 +139,10 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
                 },
             )
             .try_reduce(
-                || (RoaringTreemap::new(), empty()),
-                |(global, per_layer), (other_global, other_per_layer)| {
-                    Some((global | other_global, union(per_layer, other_per_layer)))
+                || (nodes(), node_masks()),
+                |(mut global, per_layer), (other_global, other_per_layer)| {
+                    global.union_with(&other_global);
+                    Some((global, union(per_layer, other_per_layer)))
                 },
             )?;
         // layer views reuse `node_list` (the global mask), so it must hold every layer's nodes
@@ -144,10 +152,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
                 .all(|nodes| nodes.is_subset(&global_nodes_mask)),
             "a layer shows a node the whole graph does not"
         );
-        let global_nodes_mask = SegmentedBitset::from_sorted(
-            storage.node_stride(),
-            global_nodes_mask.iter().map(|id| id as usize),
-        );
+        let global_nodes_mask = optimized(global_nodes_mask);
 
         // Every surviving edge leaves a surviving node in one of the view's layers.
         let edges = storage.owned_edges();
@@ -166,12 +171,12 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
         let exploded = graph.internal_exploded_edge_filtered();
         let (layered_edge_masks, exploded_masks) = candidates
             .try_fold(
-                || (empty(), empty()),
+                || (edge_masks(), event_masks()),
                 |(mut masks, mut exploded_masks), edge| {
                     if cancel() {
                         return None;
                     }
-                    let (src, dst) = (edge.src().as_u64(), edge.dst().as_u64());
+                    let (src, dst) = (edge.src().index(), edge.dst().index());
                     for id in edge.layer_ids_iter(layer_ids).map(|id| id.0) {
                         let Some(Some(layer_g)) = layered_graphs.get(id) else {
                             // this layer is filtered out in this graph view
@@ -182,7 +187,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
                             && nodes.contains(dst)
                             && layer_g.filter_edge_except_nodes(edge)
                         {
-                            push(&mut masks[id], edge.eid().as_u64());
+                            masks[id].insert(edge.eid().0);
                             if exploded {
                                 // event ids are not in storage order
                                 exploded_masks[id].extend(
@@ -198,12 +203,13 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
                 },
             )
             .try_reduce(
-                || (empty(), empty()),
+                || (edge_masks(), event_masks()),
                 |(masks, exploded_masks), (other_masks, other_exploded_masks)| {
-                    Some((
-                        union(masks, other_masks),
-                        union(exploded_masks, other_exploded_masks),
-                    ))
+                    let mut exploded_masks = exploded_masks;
+                    for (mask, other) in exploded_masks.iter_mut().zip(other_exploded_masks) {
+                        *mask |= other;
+                    }
+                    Some((union(masks, other_masks), exploded_masks))
                 },
             )?;
         if cancel() {
@@ -218,7 +224,11 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
             .map(|(id, ((nodes, edges), exploded_mask))| {
                 // the static layer and missing layers get an empty exploded filter
                 let named = id != STATIC_GRAPH_LAYER_ID.0 && layered_graphs[id].is_some();
-                let exploded_filter = (!named || exploded).then(|| optimized(exploded_mask));
+                let exploded_filter = (!named || exploded).then(|| {
+                    let mut events = exploded_mask;
+                    events.optimize();
+                    events
+                });
                 (optimized(nodes), optimized(edges), exploded_filter)
             })
             .collect::<Vec<_>>()
@@ -233,21 +243,19 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
 }
 
 /// Run-length encode where that is smaller: masks of mostly visible ids shrink a lot.
-fn optimized(mut mask: RoaringTreemap) -> RoaringTreemap {
-    mask.optimize();
-    mask
-}
-
-/// Ids arriving in ascending storage order will almost always append.
-fn push(mask: &mut RoaringTreemap, id: u64) {
-    if mask.try_push(id).is_err() {
-        mask.insert(id);
+fn optimized(mut mask: SegmentedBitsetMut) -> SegmentedBitset {
+    for segment in mask.segments_mut() {
+        segment.optimize();
     }
+    mask.freeze()
 }
 
-fn union(mut masks: Vec<RoaringTreemap>, others: Vec<RoaringTreemap>) -> Vec<RoaringTreemap> {
-    for (mask, other) in masks.iter_mut().zip(others) {
-        *mask |= other;
+fn union(
+    mut masks: Vec<SegmentedBitsetMut>,
+    others: Vec<SegmentedBitsetMut>,
+) -> Vec<SegmentedBitsetMut> {
+    for (mask, other) in masks.iter_mut().zip(&others) {
+        mask.union_with(other);
     }
     masks
 }
@@ -314,7 +322,7 @@ impl<'graph, G: GraphViewOps<'graph>> InternalEdgeLayerFilterOps for CachedView<
     fn internal_filter_edge_layer(&self, edge: EdgeEntryRef, layer: LayerId) -> bool {
         self.layered_mask
             .get(layer.0)
-            .is_some_and(|(_, edge_filter, _)| edge_filter.contains(edge.eid().as_u64()))
+            .is_some_and(|(_, edge_filter, _)| edge_filter.contains(edge.eid().0))
     }
 
     fn node_filter_includes_edge_layer_filter(&self) -> bool {
@@ -342,10 +350,7 @@ impl<'graph, G: GraphViewOps<'graph>> InternalEdgeFilterOps for CachedView<G> {
 
     #[inline]
     fn internal_filter_edge(&self, edge: EdgeEntryRef, layer_ids: &LayerIds) -> bool {
-        let filter_fn =
-            |(_, edges, _): &(RoaringTreemap, RoaringTreemap, Option<RoaringTreemap>)| {
-                edges.contains(edge.eid().as_u64())
-            };
+        let filter_fn = |(_, edges, _): &LayerMasks| edges.contains(edge.eid().0);
         match layer_ids {
             LayerIds::None => false,
             LayerIds::All => self.layered_mask.iter().any(filter_fn),
@@ -399,17 +404,17 @@ impl<'graph, G: GraphViewOps<'graph>> InternalNodeFilterOps for CachedView<G> {
             LayerIds::None => self
                 .layered_mask
                 .get(STATIC_GRAPH_LAYER_ID.0)
-                .is_some_and(|(nodes, _, _)| nodes.contains(node.vid().as_u64())),
+                .is_some_and(|(nodes, _, _)| nodes.contains(node.vid().index())),
             LayerIds::All => self.global_nodes_mask.contains(node.vid().index()),
             LayerIds::One(id) => self
                 .layered_mask
                 .get(id.0)
-                .map(|(nodes, _, _)| nodes.contains(node.vid().as_u64()))
+                .map(|(nodes, _, _)| nodes.contains(node.vid().index()))
                 .unwrap_or(false),
             LayerIds::Multiple(multiple) => multiple.iter().any(|id| {
                 self.layered_mask
                     .get(id.0)
-                    .map(|(nodes, _, _)| nodes.contains(node.vid().as_u64()))
+                    .map(|(nodes, _, _)| nodes.contains(node.vid().index()))
                     .unwrap_or(false)
             }),
         }

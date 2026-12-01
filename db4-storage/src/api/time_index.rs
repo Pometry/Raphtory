@@ -1,7 +1,7 @@
 use crate::segments::{HasRow, SegmentContainer};
 use raphtory_api::core::{
     entities::{LayerId, properties::meta::STATIC_GRAPH_LAYER_ID},
-    storage::segmented_bitset::SegmentedBitset,
+    storage::segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
 };
 use rayon::prelude::*;
 use roaring::RoaringBitmap;
@@ -18,49 +18,45 @@ pub struct TimeWindow {
 /// `sure ∪ maybe` is, and the two are disjoint.
 #[derive(Debug, Clone)]
 pub struct WindowBitmaps {
-    stride: usize,
-    /// One bitmap per segment in each.
-    sure: Vec<RoaringBitmap>,
-    maybe: Vec<RoaringBitmap>,
+    sure: SegmentedBitsetMut,
+    maybe: SegmentedBitsetMut,
 }
 
 impl WindowBitmaps {
     /// Segment `i`'s answer is the `i`th of `rows`.
     pub fn from_segments(stride: u32, rows: impl Iterator<Item = WindowRows>) -> Self {
         let (sure, maybe) = rows.map(|rows| (rows.sure, rows.maybe)).unzip();
+        let stride = stride as usize;
         Self {
-            stride: stride as usize,
-            sure,
-            maybe,
+            sure: SegmentedBitsetMut::from_segments(stride, sure),
+            maybe: SegmentedBitsetMut::from_segments(stride, maybe),
         }
     }
 
     /// The ids in the window: `sure`, plus the ids of `maybe` that pass `check`, checked
     /// segment by segment in parallel.
     pub fn verified(self, check: impl Fn(usize) -> bool + Sync) -> SegmentedBitset {
-        let Self {
-            stride,
-            mut sure,
-            maybe,
-        } = self;
-        let segments = sure.par_iter_mut().zip(&maybe).enumerate();
+        let Self { mut sure, maybe } = self;
+        let stride = sure.stride();
+        let segments = sure.segments_mut().par_iter_mut().zip(maybe.segments());
         segments
+            .enumerate()
             .filter(|(_, (_, maybe))| !maybe.is_empty())
             .for_each(|(segment, (sure, maybe))| {
                 let start = segment * stride;
                 sure.extend(maybe.iter().filter(|pos| check(start + *pos as usize)));
             });
-        SegmentedBitset::new(stride, sure)
+        sure.freeze()
     }
 
     /// The ids sure to be in the window.
-    pub fn sure(&self) -> SegmentedBitset {
-        SegmentedBitset::new(self.stride, self.sure.clone())
+    pub fn sure(&self) -> &SegmentedBitsetMut {
+        &self.sure
     }
 
     /// The ids to check.
-    pub fn maybe(&self) -> SegmentedBitset {
-        SegmentedBitset::new(self.stride, self.maybe.clone())
+    pub fn maybe(&self) -> &SegmentedBitsetMut {
+        &self.maybe
     }
 }
 
@@ -270,8 +266,9 @@ mod tests {
     fn verified_keeps_sure_ids_and_checks_only_maybe_ones() {
         let answers = [rows(&[1], &[2, 3]), rows(&[], &[]), rows(&[0], &[1])];
         let bitmaps = WindowBitmaps::from_segments(4, answers.into_iter());
-        assert_eq!(bitmaps.sure().iter().collect::<Vec<_>>(), [1, 8]);
-        assert_eq!(bitmaps.maybe().iter().collect::<Vec<_>>(), [2, 3, 9]);
+        let ids = |set: &SegmentedBitsetMut| set.clone().freeze().iter().collect::<Vec<_>>();
+        assert_eq!(ids(bitmaps.sure()), [1, 8]);
+        assert_eq!(ids(bitmaps.maybe()), [2, 3, 9]);
         let checked = Mutex::new(Vec::new());
         let verified = bitmaps.verified(|id| {
             checked.lock().unwrap().push(id);

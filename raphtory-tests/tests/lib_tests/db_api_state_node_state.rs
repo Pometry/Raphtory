@@ -48,13 +48,13 @@ mod index_subset_test {
         Index::Full(Arc::new(StateIndex::new([len], len as u32)))
     }
 
-    proptest! {
-        /// Every representation pairing must agree with `BTreeSet::is_subset`.
-        #[test]
-        fn agrees_with_a_set_reference(
+    /// Every representation pairing must agree with `BTreeSet::is_subset`.
+    #[test]
+    fn agrees_with_a_set_reference() {
+        proptest!(|(
             a in proptest::collection::vec(0usize..12, 0..8),
             b in proptest::collection::vec(0usize..12, 0..8),
-        ) {
+        )| {
             let want = BTreeSet::from_iter(a.iter().copied())
                 .is_subset(&BTreeSet::from_iter(b.iter().copied()));
             prop_assert_eq!(partial(&a).is_subset(&partial(&b)), want, "partial/partial");
@@ -64,14 +64,16 @@ mod index_subset_test {
                 prop_assert_eq!(x.is_subset(&partial(&b)), want, "segmented/partial {}", stride);
                 prop_assert_eq!(partial(&a).is_subset(&y), want, "partial/segmented {}", stride);
             }
-        }
+        });
+    }
 
-        #[test]
-        fn segmented_owned_iteration_agrees_with_a_list(
+    #[test]
+    fn segmented_owned_iteration_agrees_with_a_list() {
+        proptest!(|(
             a in proptest::collection::vec(0usize..300_000, 0..60),
             steps in proptest::collection::vec((any::<bool>(), 0usize..8), 0..30),
             stride in prop::sample::select(vec![1usize, 1_000, 1 << 20]),
-        ) {
+        )| {
             let IndexIntoIter::Segmented(mut iter) = segmented(&a, stride).into_iter() else {
                 unreachable!("a segmented index walks as a bitset")
             };
@@ -88,16 +90,18 @@ mod index_subset_test {
                 prop_assert_eq!(iter.clone().rev().collect::<Vec<_>>(), reference.clone().rev().collect::<Vec<_>>());
             }
             prop_assert_eq!(iter.collect::<Vec<_>>(), reference.collect::<Vec<_>>());
-        }
+        });
+    }
 
-        /// A segmented index behaves like the sorted set of its keys.
-        #[test]
-        fn segmented_agrees_with_a_model(
+    /// A segmented index behaves like the sorted set of its keys.
+    #[test]
+    fn segmented_agrees_with_a_model() {
+        proptest!(|(
             a in proptest::collection::vec(0usize..40, 0..20),
             b in proptest::collection::vec(0usize..40, 0..20),
             probe in 0usize..45,
             stride in prop::sample::select(STRIDES.to_vec()),
-        ) {
+        )| {
             let s = segmented(&a, stride);
             let want = model(&a);
             let keys = |index: &Index<VID>| index.iter().collect::<Vec<_>>();
@@ -134,7 +138,7 @@ mod index_subset_test {
                 prop_assert_eq!(s.intersection(&other).dynamically_exact(), meet_exact, "exactness of segmented ∩ {}", name);
                 prop_assert_eq!(s.union(&other).dynamically_exact(), join_exact, "exactness of segmented ∪ {}", name);
             }
-        }
+        });
     }
 
     /// Many segments, with gaps so positions and keys differ.
@@ -223,12 +227,12 @@ mod index_par_iter_test {
         ]
     }
 
-    proptest! {
-        #[test]
-        fn matches_sequential_iter(
+    #[test]
+    fn matches_sequential_iter() {
+        proptest!(|(
             chunk_sizes in prop::collection::vec(0usize..8, 0..10),
             max_len in 1usize..4,
-        ) {
+        )| {
             for index in indexes(&chunk_sizes, 8) {
                 let expected: Vec<usize> = index.iter().collect();
 
@@ -248,6 +252,6 @@ mod index_par_iter_test {
                     index.clone().into_par_iter().rev().with_max_len(max_len).collect();
                 prop_assert_eq!(split_rev, expected.iter().rev().copied().collect::<Vec<_>>());
             }
-        }
+        });
     }
 }
