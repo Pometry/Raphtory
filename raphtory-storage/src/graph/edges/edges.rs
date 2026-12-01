@@ -80,7 +80,7 @@ impl<'a> EdgesStorageRef<'a> {
     pub fn window_rows<L: Iterator<Item = LayerId>>(
         self,
         window: &TimeWindow,
-        layers: impl Fn() -> L,
+        layers: impl Fn() -> L + Sync,
     ) -> WindowBitmaps {
         match self {
             EdgesStorageRef::Mem(storage) => storage.window_rows(window, layers),

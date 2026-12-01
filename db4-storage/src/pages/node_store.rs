@@ -4,7 +4,7 @@ use crate::{
     api::{
         node_type_index::NodeTypeIndexOps,
         nodes::{LockedNSSegment, NodeEntryOps, NodeSegmentOps},
-        time_index::{TimeWindow, WindowBitmaps},
+        time_index::{TimeWindow, WindowBitmaps, WindowRows},
     },
     error::StorageError,
     pages::{
@@ -166,10 +166,9 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     pub fn window_rows<L: Iterator<Item = LayerId>>(
         &self,
         window: &TimeWindow,
-        layers: impl Fn() -> L,
+        layers: impl Fn() -> L + Sync,
     ) -> WindowBitmaps {
-        // sequential: a segment's answer is cheap next to waking the pool for it
-        let rows = self.segments.iter();
+        let rows = self.segments.par_iter();
         let rows = rows.map(|segment| segment.window_rows(window, layers()));
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
@@ -209,10 +208,14 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     pub fn window_rows<L: Iterator<Item = LayerId>>(
         &self,
         window: &TimeWindow,
-        layers: impl Fn() -> L,
+        layers: impl Fn() -> L + Sync,
     ) -> WindowBitmaps {
-        let rows = self.segments_iter();
-        let rows = rows.map(|segment| segment.locked().window_rows(window, layers()));
+        let rows = (0..self.segments.count()).into_par_iter().map(|id| {
+            let segment = self.segments.get(id);
+            segment.map_or_else(WindowRows::default, |segment| {
+                segment.locked().window_rows(window, layers())
+            })
+        });
         WindowBitmaps::from_segments(self.max_segment_len(), rows)
     }
 

@@ -24,7 +24,7 @@ pub struct WindowBitmaps {
 
 impl WindowBitmaps {
     /// Segment `i`'s answer is the `i`th of `rows`.
-    pub fn from_segments(stride: u32, rows: impl Iterator<Item = WindowRows>) -> Self {
+    pub fn from_segments(stride: u32, rows: impl IndexedParallelIterator<Item = WindowRows>) -> Self {
         let (sure, maybe) = rows.map(|rows| (rows.sure, rows.maybe)).unzip();
         let stride = stride as usize;
         Self {
@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn verified_keeps_sure_ids_and_checks_only_maybe_ones() {
         let answers = [rows(&[1], &[2, 3]), rows(&[], &[]), rows(&[0], &[1])];
-        let bitmaps = WindowBitmaps::from_segments(4, answers.into_iter());
+        let bitmaps = WindowBitmaps::from_segments(4, answers.into_par_iter());
         let ids = |set: &SegmentedBitsetMut| set.clone().freeze().iter().collect::<Vec<_>>();
         assert_eq!(ids(bitmaps.sure()), [1, 8]);
         assert_eq!(ids(bitmaps.maybe()), [2, 3, 9]);

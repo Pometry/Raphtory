@@ -71,10 +71,9 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn window_rows<L: Iterator<Item = LayerId>>(
         &self,
         window: &TimeWindow,
-        layers: impl Fn() -> L,
+        layers: impl Fn() -> L + Sync,
     ) -> WindowBitmaps {
-        // sequential: a segment's answer is cheap next to waking the pool for it
-        let rows = self.segments.iter();
+        let rows = self.segments.par_iter();
         let rows = rows.map(|segment| segment.window_rows(window, layers()));
         WindowBitmaps::from_segments(self.storage.max_page_len(), rows)
     }
@@ -197,10 +196,9 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn window_rows<L: Iterator<Item = LayerId>>(
         &self,
         window: &TimeWindow,
-        layers: impl Fn() -> L,
+        layers: impl Fn() -> L + Sync,
     ) -> WindowBitmaps {
-        // sequential: a segment's answer is cheap next to waking the pool for it
-        let rows = (0..self.segments.count()).map(|id| {
+        let rows = (0..self.segments.count()).into_par_iter().map(|id| {
             let segment = self.segments.get(id);
             segment.map_or_else(WindowRows::default, |segment| {
                 segment.locked().window_rows(window, layers())
