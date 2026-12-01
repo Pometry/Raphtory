@@ -21,7 +21,7 @@ The tests the shapes are made of:
     person   node type == "person"            a, b
     heavy    edge's latest w > 3              a→b, c→c
     update   an update with w > 3             a→b@6, b→c@3, c→c@8
-    window   the window [2, 9)
+    window   the window [2, 7)
     work     the layer "work"
     abc      the subgraph of a, b and c
 
@@ -71,7 +71,7 @@ def update():
 
 
 def window():
-    return GraphView.window(2, 9)
+    return GraphView.window(2, 7)
 
 
 def work():
@@ -220,8 +220,8 @@ BLOCKS = {
         "in_degree": lambda: Node.in_degree() > 1,
         "out_degree": lambda: Node.out_degree() > 1,
         "is_active": lambda: Node.is_active(),
-        "windowed property": lambda: Node.window(2, 9).property("score") > 15,
-        "windowed exists": lambda: Node.window(2, 9).exists(),
+        "windowed property": lambda: Node.window(2, 7).property("score") > 15,
+        "windowed exists": lambda: Node.window(2, 7).exists(),
         "layered degree": lambda: Node.layer("work").degree() > 0,
     },
     "edge test": {
@@ -233,8 +233,8 @@ BLOCKS = {
         "is_deleted": lambda: Edge.is_deleted(),
         "is_valid": lambda: Edge.is_valid(),
         "is_self_loop": lambda: Edge.is_self_loop(),
-        "windowed property": lambda: Edge.window(2, 9).property("w") > 3,
-        "windowed exists": lambda: Edge.window(2, 9).exists(),
+        "windowed property": lambda: Edge.window(2, 7).property("w") > 3,
+        "windowed exists": lambda: Edge.window(2, 7).exists(),
     },
     "update test": {
         "property": lambda: ExplodedEdge.property("w") > 3,
@@ -246,7 +246,7 @@ BLOCKS = {
         "windowed exists": lambda: ExplodedEdge.window(0, 5).exists(),
     },
     "time view": {
-        "window": lambda: GraphView.window(2, 9),
+        "window": lambda: GraphView.window(2, 7),
         "at": lambda: GraphView.at(6),
         "before": lambda: GraphView.before(5),
         "after": lambda: GraphView.after(5),

@@ -336,12 +336,12 @@ KEPT = {
     "score": ("a b", "a b", "ab", "ab@1 ab@6"),
     "heavy": ("a b c e", None, "ab cc", "ab@6 bc@3 cc@8"),
     "update": ("a b c e", None, "ab bc cc", "ab@6 bc@3 cc@8"),
-    "window": ("a b c d e", "a b c d e", "ab ad bc cc", "ab@6 ad@2 bc@3 cc@8"),
+    "window": ("a b c d", "a b c d", "ab ad bc", "ab@6 ad@2 bc@3"),
     "abc": ("a b c", "a b c", "ab bc cc", "ab@1 ab@6 bc@10 bc@3 cc@8"),
     "~score": ("c e", "c d e", "cc", "cc@8"),
     "~heavy": ("a b c d e", None, "ad bc", "ab@1 ad@2 bc@10"),
     "~update": ("a b c d e", None, "ab ad bc", "ab@1 ad@2 bc@10"),
-    "~window": ("a b c", "a b c", "ab bc", "ab@1 bc@10"),
+    "~window": ("a b c e", "a b c e", "ab bc cc", "ab@1 bc@10 cc@8"),
     "score & person": ("a b", "a b", "ab", "ab@1 ab@6"),
     "score | person": ("a b", "a b", "ab", "ab@1 ab@6"),
     "score & heavy": ("a b", None, "ab", "ab@6"),
@@ -350,25 +350,25 @@ KEPT = {
     "heavy & update": ("a b c e", None, "ab cc", "ab@6 bc@3 cc@8"),
     "heavy | update": ("a b c e", None, "ab bc cc", "ab@6 bc@3 cc@8"),
     "score & window": ("a b", "a b", "ab", "ab@6"),
-    "score | window": (None, "a b c d e", "ab ad bc cc", "ab@1 ab@6 ad@2 bc@3 cc@8"),
-    "window & work": ("a b c e", "a b c e", "ab bc", "ab@6 bc@3"),
-    "window | work": (None, "a b c d e", "ab ad bc cc", "ab@6 ad@2 bc@3 cc@8"),
+    "score | window": (None, "a b c d", "ab ad bc", "ab@1 ab@6 ad@2 bc@3"),
+    "window & work": ("a b c", "a b c", "ab bc", "ab@6 bc@3"),
+    "window | work": (None, "a b c d e", "ab ad bc", "ab@6 ad@2 bc@3"),
     "heavy | window": (None, None, "ab ad bc cc", "ab@6 ad@2 bc@3 cc@8"),
     "abc | window": (
         None,
-        "a b c d e",
+        "a b c d",
         "ab ad bc cc",
         "ab@1 ab@6 ad@2 bc@10 bc@3 cc@8",
     ),
     "~(score & person)": ("c e", "c d e", "cc", "cc@8"),
-    "~(score | window)": ("c", "c", "", ""),
+    "~(score | window)": ("c e", "c e", "cc", "cc@8"),
     "~score | ~window": (None, "a b c d e", "ab bc cc", "ab@1 bc@10 cc@8"),
-    "~score & ~window": ("c", "c", "", ""),
-    "~(heavy | window)": ("a b c", None, "bc", "bc@10"),
+    "~score & ~window": ("c e", "c e", "cc", "cc@8"),
+    "~(heavy | window)": ("a b c e", None, "bc", "bc@10"),
     "score & (person | window)": (None, "a b", "ab", "ab@1 ab@6"),
     "score | (person & window)": (None, "a b", "ab", "ab@1 ab@6"),
     "~(score & (person | heavy))": ("c e", None, "cc", "cc@8"),
-    "(score | window) & heavy": (None, None, "ab cc", "ab@6 bc@3 cc@8"),
+    "(score | window) & heavy": (None, None, "ab", "ab@6 bc@3"),
     "score & ~(person | window)": ("", "", "", ""),
     "(window | work) & score": (None, "a b", "ab", "ab@6"),
     "~(score | (person & heavy))": ("c e", None, "cc", "cc@8"),
@@ -553,14 +553,14 @@ def test_a_filtered_graph_keeps_the_edges_a_selection_keeps():
 
 @with_variants(build)
 def test_a_view_and_a_view_is_one_view_on_filter_and_two_tests_on_a_collection():
-    """window(2, 9) & latest() is the view of their overlap, which is empty; on a
+    """window(2, 7) & latest() is the view of their overlap, which is empty; on a
     collection each is a test of existence, and every node that exists at the latest
     time and in the window passes both."""
 
     def check(graph):
-        both = GraphView.window(2, 9) & GraphView.latest()
+        both = window() & GraphView.latest()
         assert node_names(graph.filter(both).nodes) == []
-        expected = ["b", "c"] if isinstance(graph, Graph) else ["a", "b", "c", "d", "e"]
+        expected = ["b", "c"] if isinstance(graph, Graph) else ["a", "b", "c", "d"]
         assert node_names(graph.nodes[both]) == expected
 
     return check
@@ -660,9 +660,51 @@ def test_a_negated_view_on_a_collection_asks_the_graph_the_negation_keeps():
         negated = node_names(graph.nodes[~(score() | window())])
         distributed = node_names(graph.nodes[~score() & ~window()])
         if isinstance(graph, Graph):
-            assert negated == distributed == ["c"]
+            assert negated == distributed == ["c", "e"]
         else:
             assert negated == ["c", "e"]
             assert distributed == ["c", "d", "e"]
+
+    return check
+
+
+@with_variants(build)
+def test_a_negated_view_asks_what_exists_outside_it():
+    """`nodes[~window]` keeps the nodes that exist outside the window, and
+    `nodes[~Node.window(2, 7).exists()]` the nodes that do not exist inside it. a, b
+    and c have updates on both sides, d only inside and e only outside. On the
+    persistent graph d still exists after the window."""
+
+    def check(graph):
+        in_window = Node.window(2, 7).exists()
+        every = ["a", "b", "c", "d", "e"]
+        outside = ["a", "b", "c", "e"] if isinstance(graph, Graph) else every
+        assert node_names(graph.nodes[~window()]) == outside
+        assert node_names(graph.nodes[~in_window]) == ["e"]
+
+    return check
+
+
+@with_variants(build)
+def test_each_reading_of_a_refused_negation_has_an_accepted_form():
+    """`~(window | work)`, `~(window & work)` and `~(score & window)` are refused.
+    Negating each view asks what exists outside it, and negating a test of existence
+    asks what does not exist inside it. e has no layer, so it exists on work."""
+
+    def check(graph):
+        in_window = Node.window(2, 7).exists()
+        on_work = Node.layer("work").exists()
+        every = ["a", "b", "c", "d", "e"]
+        outside = ["a", "b", "c", "e"] if isinstance(graph, Graph) else every
+
+        assert node_names(graph.nodes[~window() & ~work()]) == outside
+        assert node_names(graph.filter(~window() & ~work()).nodes) == outside
+        assert node_names(graph.nodes[~(in_window | on_work)]) == []
+
+        assert node_names(graph.nodes[~window() | ~work()]) == every
+        assert node_names(graph.nodes[~(in_window & on_work)]) == ["d", "e"]
+
+        assert node_names(graph.nodes[~score() | ~window()]) == every
+        assert node_names(graph.nodes[~(score() & in_window)]) == ["c", "d", "e"]
 
     return check
