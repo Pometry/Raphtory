@@ -1856,9 +1856,14 @@ impl FilterExpr {
                     expression.node_value(graph.clone())
                 })?)
             }
-            FilterExpr::Not(inner) if inner.has_view() => Arc::new(
-                NodeExistsOp::new(self.clone().create_graph_filter(graph)?).map(exists_value),
-            ),
+            FilterExpr::Not(inner) if inner.has_view() => {
+                if inner.tests_edges() {
+                    return Err(GraphError::NotNodeFilter);
+                }
+                Arc::new(
+                    NodeExistsOp::new(self.clone().create_graph_filter(graph)?).map(exists_value),
+                )
+            }
             FilterExpr::Not(inner) => NodeOps::unary(
                 inner.node_value(graph)?,
                 (),
