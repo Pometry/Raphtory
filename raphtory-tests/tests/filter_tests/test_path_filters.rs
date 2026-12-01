@@ -3,7 +3,8 @@ use raphtory::{
     db::{
         api::view::Select,
         graph::views::filter::model::{
-            graph_filter::GraphFilter, ComposableFilter, PropertyExprFactory, ViewWrapOps,
+            graph_filter::GraphFilter, ComposableFilter, ExplodedEdgeFilter, PropertyExprFactory,
+            ViewWrapOps,
         },
     },
     prelude::*,
@@ -23,6 +24,8 @@ fn test_graph() -> Graph {
         .unwrap();
     g.add_edge(1, 1, 0, [("p1", 10), ("p2", 21)], None).unwrap();
     g.add_edge(100, 0, 100, [("p1", 100), ("p2", 1100)], None)
+        .unwrap();
+    g.add_edge(101, 0, 100, [("p1", 101), ("p2", 1101)], None)
         .unwrap();
     g
 }
@@ -342,11 +345,18 @@ fn test_path_from_graph_view_with_not() {
 fn test_nested_and() {
     let g = test_graph();
     let node0 = g.node(0).unwrap();
-    let ids: Vec<_> = node0.out_neighbours().select(
-        NodeFilter.property("p1").eq(1)
-            .and(EdgeFilter.property("p2").lt(100))
-            .or(EdgeFilter.property("p2").gt(5000)),
-    ).unwrap().id().collect();
+    let ids: Vec<_> = node0
+        .out_neighbours()
+        .select(
+            NodeFilter
+                .property("p1")
+                .eq(1)
+                .and(EdgeFilter.property("p2").lt(100))
+                .or(EdgeFilter.property("p2").gt(5000)),
+        )
+        .unwrap()
+        .id()
+        .collect();
 
     assert_eq!(ids, vec![1])
 }
@@ -370,4 +380,37 @@ fn test_type_filter() {
         .id()
         .collect();
     assert_eq!(ids, [1]);
+}
+
+#[test]
+fn test_exploded_filter() {
+    let g = test_graph();
+    let node0 = g.node(0).unwrap();
+    let ids: Vec<_> = node0
+        .neighbours()
+        .select(
+            GraphFilter
+                .default_layer()
+                .and(ExplodedEdgeFilter.property("p1").gt(100)),
+        )
+        .unwrap()
+        .id()
+        .collect();
+    assert_eq!(ids, [100]);
+
+    let ids: Vec<_> = node0
+        .neighbours()
+        .select(ExplodedEdgeFilter.property("p1").gt(100))
+        .unwrap()
+        .id()
+        .collect();
+    assert_eq!(ids, [100]);
+
+    let ids: Vec<_> = node0
+        .neighbours()
+        .select(ExplodedEdgeFilter.property("p1").gt(101))
+        .unwrap()
+        .id()
+        .collect();
+    assert!(ids.is_empty());
 }
