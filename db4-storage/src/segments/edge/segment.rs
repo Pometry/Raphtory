@@ -1,6 +1,9 @@
 use crate::{
     LocalPOS,
-    api::edges::{EdgeSegmentOps, LockedESegment},
+    api::{
+        edges::{EdgeSegmentOps, LockedESegment},
+        time_index::{TimeWindow, WindowRows},
+    },
     error::StorageError,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
     properties::{PropMutEntry, WriteMode},
@@ -119,6 +122,10 @@ impl MemEdgeSegment {
             });
         }
         &mut self.layers[layer_id]
+    }
+
+    pub fn num_layers(&self) -> usize {
+        self.layers.len()
     }
 
     pub fn get_layer(&self, layer_id: LayerId) -> Option<&SegmentContainer<EdgeEntry>> {
@@ -479,6 +486,13 @@ impl LockedESegment for ArcLockedSegmentView {
     fn num_edges(&self) -> u32 {
         self.num_edges
     }
+
+    fn window_rows(&self, window: &TimeWindow) -> WindowRows {
+        let layers: &[SegmentContainer<EdgeEntry>] = self.inner.deref().as_ref();
+        window.segment_rows(false, layers.len(), self.num_edges, |layer, updates, _| {
+            window.layer_rows(std::iter::empty(), layers.get(layer), updates, updates)
+        })
+    }
 }
 
 impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSegmentView<P> {
@@ -715,6 +729,44 @@ mod test {
             .collect();
         assert_eq!(additions, vec![(1, LocalPOS(4)), (2, LocalPOS(1))]);
         assert_eq!(deletions, vec![(3, LocalPOS(4))]);
+    }
+
+    /// A memory segment answers a window from its reverse time indexes, additions and
+    /// deletions alike: positions updated inside are sure, at a bound time maybe.
+    #[test]
+    fn memory_segment_answers_a_window() {
+        use crate::api::time_index::{TimeWindow, WindowRows};
+        use raphtory_api::core::entities::LayerIds;
+        use roaring::RoaringBitmap;
+
+        let mut segment = create_test_segment();
+        let layer = LayerId(1);
+        let none = std::iter::empty::<(usize, Prop)>;
+        segment.insert_edge_internal(1, LocalPOS(4), VID(0), VID(1), layer, none());
+        segment.insert_edge_internal(3, LocalPOS(1), VID(2), VID(3), layer, none());
+        segment.insert_edge_internal(6, LocalPOS(6), VID(4), VID(5), layer, none());
+        segment.insert_edge_internal(2, LocalPOS(2), VID(6), VID(7), layer, none());
+        segment.delete_edge_internal(4, LocalPOS(4), VID(0), VID(1), layer);
+        let locked = ArcLockedSegmentView {
+            inner: Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
+            num_edges: 7,
+        };
+        let rows = |persistent, layers: &LayerIds| {
+            locked.window_rows(&TimeWindow {
+                persistent,
+                start: 2,
+                end: 6,
+                layers,
+            })
+        };
+        let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
+        let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
+            sure: set(sure),
+            maybe: set(maybe),
+        };
+        assert_eq!(rows(false, &LayerIds::All), expected(&[1, 4], &[2, 6]));
+        assert_eq!(rows(false, &LayerIds::One(LayerId(0))), expected(&[], &[]));
+        assert_eq!(rows(true, &LayerIds::All), expected(&[], &[1, 2, 4, 6]));
     }
 
     #[test]

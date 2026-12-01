@@ -1,4 +1,10 @@
-use crate::{LocalPOS, error::StorageError, segments::edge::segment::MemEdgeSegment, wal::LSN};
+use crate::{
+    LocalPOS,
+    api::time_index::{TimeWindow, WindowRows},
+    error::StorageError,
+    segments::edge::segment::MemEdgeSegment,
+    wal::LSN,
+};
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use raphtory_api::{
     ArcRwLockReadGuard, ArcRwLockWriteGuard,
@@ -171,6 +177,9 @@ pub trait LockedESegment: Send + Sync + std::fmt::Debug {
     ) -> impl ParallelIterator<Item = Self::EntryRef<'a>> + Sync + 'a;
 
     fn num_edges(&self) -> u32;
+
+    /// Positions of this snapshot's edges in `window`.
+    fn window_rows(&self, window: &TimeWindow) -> WindowRows;
 }
 
 pub trait EdgeEntryOps<'a>: Send + Sync {

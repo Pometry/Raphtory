@@ -1,5 +1,6 @@
 use crate::{
     LocalPOS,
+    api::time_index::{TimeWindow, WindowRows},
     error::StorageError,
     generic_time_ops::LayerIter,
     pages::node_store::increment_and_clamp,
@@ -308,6 +309,9 @@ pub trait LockedNSSegment: Debug + Send + Sync {
         Self: 'a;
 
     fn num_nodes(&self) -> u32;
+
+    /// Positions of this snapshot's nodes in `window`.
+    fn window_rows(&self, window: &TimeWindow) -> WindowRows;
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a>;
 

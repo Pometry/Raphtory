@@ -1,6 +1,9 @@
 use crate::{
     LocalPOS,
-    api::nodes::{LockedNSSegment, NodeSegmentOps},
+    api::{
+        nodes::{LockedNSSegment, NodeSegmentOps},
+        time_index::{TimeWindow, WindowRows},
+    },
     error::StorageError,
     loop_lock_write, loop_lock_write_arc,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
@@ -137,6 +140,10 @@ impl MemNodeSegment {
 
     pub fn node_meta(&self) -> &Arc<Meta> {
         self.layers[0].meta()
+    }
+
+    pub fn num_layers(&self) -> usize {
+        self.layers.len()
     }
 
     pub fn get_layer(&self, layer_id: LayerId) -> Option<&SegmentContainer<AdjEntry>> {
@@ -487,6 +494,13 @@ impl LockedNSSegment for ArcLockedSegmentView {
         self.num_nodes
     }
 
+    fn window_rows(&self, window: &TimeWindow) -> WindowRows {
+        let layers: &[SegmentContainer<AdjEntry>] = self.inner.deref().as_ref();
+        window.segment_rows(true, layers.len(), self.num_nodes, |layer, act, prop| {
+            window.layer_rows(std::iter::empty(), layers.get(layer), prop, act)
+        })
+    }
+
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a> {
         let pos = pos.into();
         MemNodeRef::new(pos, &self.inner)
@@ -741,6 +755,54 @@ mod test {
             .collect();
         assert_eq!(props, vec![(1, LocalPOS(5)), (2, LocalPOS(2))]);
         assert_eq!(events, vec![(3, LocalPOS(7)), (4, LocalPOS(3))]);
+    }
+
+    /// A memory segment answers a window from its reverse time indexes: positions updated
+    /// inside are sure, at a bound time maybe, outside absent.
+    #[test]
+    fn memory_segment_answers_a_window() {
+        use super::{ArcLockedSegmentView, MemNodeSegment};
+        use crate::{
+            api::{
+                nodes::LockedNSSegment,
+                time_index::{TimeWindow, WindowRows},
+            },
+            properties::WriteMode,
+        };
+        use raphtory_api::core::entities::{LayerId, LayerIds};
+        use roaring::RoaringBitmap;
+
+        let meta = Arc::new(Meta::default());
+        let mut segment = MemNodeSegment::new(0, 10, meta, Default::default());
+        let none = std::iter::empty::<(usize, Prop)>;
+        segment.add_props(1, LocalPOS(5), LayerId(0), none());
+        segment.add_props(2, LocalPOS(4), LayerId(0), none());
+        segment.add_props(3, LocalPOS(2), LayerId(0), none());
+        segment.add_props(6, LocalPOS(6), LayerId(0), none());
+        let edge = |id| EID(id).with_layer(LayerId(1));
+        segment.add_outbound_edge(Some(5), LocalPOS(7), VID(1), edge(0), WriteMode::Online);
+        segment.add_inbound_edge(Some(7), LocalPOS(3), VID(1), edge(1), WriteMode::Online);
+        let locked = ArcLockedSegmentView::new(
+            Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
+            8,
+        );
+        let rows = |persistent, layers: &LayerIds| {
+            locked.window_rows(&TimeWindow {
+                persistent,
+                start: 2,
+                end: 6,
+                layers,
+            })
+        };
+        let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
+        let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
+            sure: set(sure),
+            maybe: set(maybe),
+        };
+        assert_eq!(rows(false, &LayerIds::All), expected(&[2, 7], &[4, 6]));
+        // layer 1 holds the edge events
+        assert_eq!(rows(false, &LayerIds::One(LayerId(0))), expected(&[2], &[4, 6]));
+        assert_eq!(rows(true, &LayerIds::All), expected(&[], &[2, 4, 5, 6, 7]));
     }
 
     #[test]
