@@ -226,6 +226,31 @@ fn exists_without_a_view_is_existence_in_the_graph_it_is_applied_to() {
 /// A window on a node collection keeps every node, so `exists()` with no
 /// view is what drops the nodes with nothing in the window: a→b @7 is the only
 /// event in [5, 10), so c goes.
+fn edge_names<'graph, G: GraphViewOps<'graph>>(edges: Edges<'graph, G>) -> Vec<(String, String)> {
+    edges
+        .iter()
+        .map(|e| (e.src().name(), e.dst().name()))
+        .collect()
+}
+
+/// a→b passes `~(update & heavy)` through its update at 1, where w is 1: the
+/// `not` reaches the update test and asks each update, as on a filtered graph.
+#[test]
+fn a_negated_mix_of_an_update_test_and_an_edge_test_asks_each_update() {
+    let g = graph();
+    let update = || ExplodedEdgeFilter.property("w").gt(3i64);
+    let heavy = || EdgeFilter.property("w").gt(3i64);
+    let expected = [("a".to_string(), "b".to_string()), ("b".into(), "c".into())];
+    let negated = update().and(heavy()).not();
+    assert_eq!(
+        edge_names(g.edges().select(negated.clone()).unwrap()),
+        expected
+    );
+    assert_eq!(edge_names(g.filter(negated).unwrap().edges()), expected);
+    let distributed = update().not().or(heavy().not());
+    assert_eq!(edge_names(g.edges().select(distributed).unwrap()), expected);
+}
+
 #[test]
 fn exists_without_a_view_on_a_windowed_node_collection_is_existence_in_the_window() {
     let g = graph();
