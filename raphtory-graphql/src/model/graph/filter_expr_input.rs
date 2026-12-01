@@ -1499,12 +1499,14 @@ pub enum GqlFilter {
     View(Vec<GqlViewOp>),
     /// Every expression holds, each read on the same graph.
     And(Vec<GqlFilter>),
-    /// Any expression holds. Node expressions combine on nodes and edge
-    /// expressions on edges; an expression of the other kind leaves that side
-    /// unconstrained. No view expressions.
+    /// Any expression holds: the union of the graphs each expression keeps. A
+    /// node expression keeps the matching nodes and the edges between them; an
+    /// edge expression keeps every node and the matching edges. A view combines
+    /// only with other views here.
     Or(Vec<GqlFilter>),
     /// The filter that keeps what the inner one drops: a negated node filter
-    /// keeps the nodes that fail it and the edges between them. No views.
+    /// keeps the nodes that fail it and the edges between them. A view here
+    /// combines only with other views.
     Not(Wrapped<GqlFilter>),
 }
 

@@ -90,11 +90,7 @@ use raphtory_storage::{
     core_ops::CoreGraphOps,
     graph::graph::{NodePropPredicate, NodePropSemantics},
 };
-use std::{
-    collections::HashSet,
-    fmt::Debug,
-    sync::{Arc, LazyLock},
-};
+use std::{collections::HashSet, fmt::Debug, sync::Arc};
 // ── leaves ───────────────────────────────────────────────────────────────────
 
 /// The terms an entity offers. Implemented by the leaf enum of each entity.
@@ -452,9 +448,6 @@ fn edge_metadata_op<'g>(
     Ok(Arc::new(EdgeMetaOp { graph, prop_id }))
 }
 
-/// The type key an untyped node carries, built once rather than per node.
-static UNTYPED: LazyLock<Prop> = LazyLock::new(|| Prop::str("_default"));
-
 impl Leaf for NodeLeaf {
     type Ops = NodeOps;
 
@@ -471,11 +464,8 @@ impl Leaf for NodeLeaf {
                     id_type: graph.id_type(),
                 }),
                 Field::Name => Arc::new(Name.map(|a| Some(a.into_prop()))),
-                // Untyped nodes carry the storage's default type key, so a type
-                // test sees the same key the node-type mask is built over.
-                Field::NodeType => Arc::new(
-                    Type.map(|a| Some(a.map_or_else(|| UNTYPED.clone(), |b| b.into_prop()))),
-                ),
+                // An untyped node has no type, as `node_type` reads on the node.
+                Field::NodeType => Arc::new(Type.map(|a| a.map(|b| b.into_prop()))),
             },
             // A degree read through a view that can hide the node is 0 there.
             NodeLeaf::Degree { views, direction } => {
@@ -511,7 +501,7 @@ impl Leaf for NodeLeaf {
                 })
             }
             NodeLeaf::Exists { views } => {
-                Arc::new(NodeExistsOp::new(view_expr(graph, views)?).map(exists_value))
+                Arc::new(NodeExistsOp::new(apply_views(graph, views)?).map(exists_value))
             }
             NodeLeaf::Opaque(value) => value.op.clone(),
         })
@@ -600,12 +590,13 @@ impl Leaf for NodeLeaf {
         }
     }
 
-    /// Every node has a type (an unset one reads as `"_default"`), a degree
-    /// and an answer to whether it is active and whether it exists.
+    /// Every node has an id, a name, a degree and an answer to whether it is
+    /// active and whether it exists; a node type, like a property, can be
+    /// missing.
     fn nullable(&self) -> bool {
         match self {
             NodeLeaf::Field {
-                field: Field::NodeType,
+                field: Field::Id | Field::Name,
                 ..
             }
             | NodeLeaf::Degree { .. }
@@ -746,7 +737,7 @@ impl EdgeTerm<'_> {
                 graph: apply_views(graph, views)?,
             }),
             EdgeTerm::Exists(views) => {
-                Arc::new(EdgeExistsOp::new(view_expr(graph, views)?).map(exists_value))
+                Arc::new(EdgeExistsOp::new(apply_views(graph, views)?).map(exists_value))
             }
             EdgeTerm::IsValid(views) => Arc::new(IsValidEdgePropOp {
                 graph: apply_views(graph, views)?,
@@ -789,11 +780,14 @@ impl EdgeTerm<'_> {
         }
     }
 
+    /// Every edge has both ends, so an endpoint term is missing only when the
+    /// node term it reads is.
     fn nullable(&self) -> bool {
-        matches!(
-            self,
-            EdgeTerm::Property { .. } | EdgeTerm::Metadata { .. } | EdgeTerm::Endpoint(..)
-        )
+        match self {
+            EdgeTerm::Property { .. } | EdgeTerm::Metadata { .. } => true,
+            EdgeTerm::Endpoint(inner, _) => inner.nullable(),
+            _ => false,
+        }
     }
 }
 
@@ -1434,23 +1428,24 @@ impl<L: Leaf> Expr<L> {
 
 // ── filters ──────────────────────────────────────────────────────────────────
 
-/// The edge test a node predicate is: both ends pass it.
-pub(crate) fn both_ends(nodes: NodeExpr) -> EdgeExpr {
-    Expr::And(vec![
-        Expr::Term(EdgeLeaf::Src(Box::new(nodes.clone()))),
-        Expr::Term(EdgeLeaf::Dst(Box::new(nodes))),
-    ])
-}
-
-/// The boolean value of each edge a node predicate is: both ends pass it. A
-/// constant predicate is refused, as it is on its own; the check must see the
-/// node predicate itself, since wrapped in `src`/`dst` it is a term.
+/// The boolean value of each edge a node predicate is: both ends pass it. The
+/// predicate is compiled once, as a filter, so a refusal names the predicate
+/// as it does on its own rather than the `and` of the ends.
 fn both_ends_value<'g>(
     nodes: &NodeExpr,
     graph: DynGraphArc<'g>,
 ) -> Result<Arc<<EdgeOps as OpFamily>::Value<'g>>, GraphError> {
-    nodes.refuse_constant()?;
-    both_ends(nodes.clone()).filter_value(graph)
+    let node_op = nodes.filter_value(graph)?;
+    let end = |endpoint| -> Arc<<EdgeOps as OpFamily>::Value<'g>> {
+        Arc::new(EdgeEndpointNodeOp {
+            node_op: node_op.clone(),
+            endpoint,
+        })
+    };
+    Ok(EdgeOps::all_of(vec![
+        end(Endpoint::Src),
+        end(Endpoint::Dst),
+    ]))
 }
 
 /// The boolean value of an existence test.
@@ -1495,7 +1490,9 @@ impl CreateFilter for FilterExpr {
     /// `or(not(x), not(y))`, `not(or(x, y))` is `and(not(x), not(y))` and
     /// `not(not(x))` is `x`. An `and`, `or` or `not` of time and layer views
     /// alone is the one view it resolves to (see [`ResolvedView`]); a view
-    /// under `or` or `not` beside a predicate is refused.
+    /// under `or` beside a predicate is refused, so `not(and(x, view))` is
+    /// refused as the `or` it distributes to, where `not(or(x, view))` is
+    /// `and(not(x), not(view))` and keeps what both keep.
     fn create_graph_filter<'graph, G: GraphView + 'graph>(
         self,
         graph: G,
@@ -1542,7 +1539,6 @@ impl CreateFilter for FilterExpr {
                 if let Some(node) = inner.node_only()? {
                     return NodeLeaf::graph_filter(&Expr::Not(Box::new(node)), graph);
                 }
-                inner.no_view_below_top_level()?;
                 // Every arm recurses only into a smaller expression than this
                 // `not`, so the recursion ends.
                 let not_each = |expressions: Vec<FilterExpr>| {

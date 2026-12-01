@@ -13,7 +13,7 @@ use raphtory::{algorithms::bipartite::max_weight_matching::Matching, db::api::vi
 pub struct GqlMotifCounts {
     /// The delta these counts were computed for.
     pub(crate) delta: i64,
-    /// The 40 motif counts, positionally ordered (see the core docs).
+    /// The 40 motif counts in fixed order: 24 star, 8 two-node, then 8 triangle motifs.
     pub(crate) counts: Vec<usize>,
 }
 

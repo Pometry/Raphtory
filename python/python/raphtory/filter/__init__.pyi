@@ -10,7 +10,7 @@ from __future__ import annotations
 ###############################################################################
 
 from typing import *
-from raphtory import GraphView, Nodes, Metadata, Prop, filter
+from raphtory import GraphView, Metadata, Prop, filter
 from raphtory.algorithms import *
 from raphtory.vectors import *
 from raphtory.node_state import *
@@ -129,7 +129,7 @@ class Expr(object):
         `(filter.Node.property("p").temporal() > 4).all()`.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def any(self) -> filter.Expr:
@@ -139,7 +139,7 @@ class Expr(object):
         `(filter.Node.property("p").temporal() > 4).any()`.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def avg(self) -> filter.Expr:
@@ -147,7 +147,7 @@ class Expr(object):
         Averages the elements when the value is numeric and list-like.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
     def contains(self, other: str | filter.Expr) -> filter.Expr:
@@ -158,7 +158,7 @@ class Expr(object):
             other (str | filter.Expr): The substring, or an expression giving it.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def earliest(self) -> filter.Expr:
@@ -167,7 +167,7 @@ class Expr(object):
         list-valued property that is the whole first list.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
     def ends_with(self, other: str | filter.Expr) -> filter.Expr:
@@ -178,7 +178,7 @@ class Expr(object):
             other (str | filter.Expr): The suffix, or an expression giving it.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def eq(self, other: Prop | filter.Expr) -> filter.Expr:
@@ -190,7 +190,7 @@ class Expr(object):
             other (Prop | filter.Expr): The value or expression to compare with.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def first(self) -> filter.Expr:
@@ -200,7 +200,7 @@ class Expr(object):
         the first update instead.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
     def fuzzy_search(
@@ -215,7 +215,7 @@ class Expr(object):
             prefix_match (bool): Whether a prefix match within the distance also passes.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def ge(self, other: Prop | filter.Expr) -> filter.Expr:
@@ -226,7 +226,7 @@ class Expr(object):
             other (Prop | filter.Expr): The value or expression to compare with.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def gt(self, other: Prop | filter.Expr) -> filter.Expr:
@@ -237,7 +237,7 @@ class Expr(object):
             other (Prop | filter.Expr): The value or expression to compare with.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_in(self, values: list[Prop]) -> filter.Expr:
@@ -248,7 +248,7 @@ class Expr(object):
             values (list[Prop]): Values to match against.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_none(self) -> filter.Expr:
@@ -256,7 +256,7 @@ class Expr(object):
         Checks whether the value is missing.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_not_in(self, values: list[Prop]) -> filter.Expr:
@@ -267,7 +267,7 @@ class Expr(object):
             values (list[Prop]): Values to exclude.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_some(self) -> filter.Expr:
@@ -275,7 +275,7 @@ class Expr(object):
         Checks whether the value is present.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def last(self) -> filter.Expr:
@@ -285,7 +285,7 @@ class Expr(object):
         the last update instead.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
     def latest(self) -> filter.Expr:
@@ -294,7 +294,7 @@ class Expr(object):
         list-valued property that is the whole last list.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
     def le(self, other: Prop | filter.Expr) -> filter.Expr:
@@ -305,7 +305,7 @@ class Expr(object):
             other (Prop | filter.Expr): The value or expression to compare with.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def len(self) -> filter.Expr:
@@ -313,7 +313,7 @@ class Expr(object):
         Selects the number of elements of each innermost list.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
     def lt(self, other: Prop | filter.Expr) -> filter.Expr:
@@ -324,7 +324,7 @@ class Expr(object):
             other (Prop | filter.Expr): The value or expression to compare with.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def max(self) -> filter.Expr:
@@ -332,7 +332,7 @@ class Expr(object):
         Selects the maximum element when the value is list-like.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
     def min(self) -> filter.Expr:
@@ -340,7 +340,7 @@ class Expr(object):
         Selects the minimum element when the value is list-like.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
     def ne(self, other: Prop | filter.Expr) -> filter.Expr:
@@ -351,7 +351,7 @@ class Expr(object):
             other (Prop | filter.Expr): The value or expression to compare with.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def not_contains(self, other: str | filter.Expr) -> filter.Expr:
@@ -362,7 +362,7 @@ class Expr(object):
             other (str | filter.Expr): The substring, or an expression giving it.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def starts_with(self, other: str | filter.Expr) -> filter.Expr:
@@ -373,7 +373,7 @@ class Expr(object):
             other (str | filter.Expr): The prefix, or an expression giving it.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def sum(self) -> filter.Expr:
@@ -381,7 +381,7 @@ class Expr(object):
         Sums the elements when the value is numeric and list-like.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The derived value, to compare with a value.
         """
 
 class PropertyExpr(Expr):
@@ -397,7 +397,7 @@ class PropertyExpr(Expr):
         comparison tests element by element, for `any()` / `all()` to collapse.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The property's history, to aggregate or to qualify with `any()` or `all()`.
         """
 
 class Node(object):
@@ -418,7 +418,7 @@ class Node(object):
             time (TimeInput): Lower time bound.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -430,7 +430,7 @@ class Node(object):
             time (TimeInput): Event time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -442,7 +442,7 @@ class Node(object):
             time (TimeInput): Upper time bound.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -455,7 +455,7 @@ class Node(object):
             col (str): Name of the boolean column on `state` whose values determine inclusion.
 
         Returns:
-            filter.FilterExpr:
+            filter.FilterExpr: The node filter.
         """
 
     @staticmethod
@@ -464,7 +464,7 @@ class Node(object):
         Reads through a view of the default layer only.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -473,7 +473,7 @@ class Node(object):
         Selects total node degree for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     @staticmethod
@@ -485,7 +485,7 @@ class Node(object):
             layer (str): Layer name.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -497,7 +497,7 @@ class Node(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -511,7 +511,7 @@ class Node(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -525,16 +525,16 @@ class Node(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
     def exists() -> filter.Expr:
         """
-        Matches nodes that exist in the views written before it.
+        Matches nodes that exist in the graph the filter is applied to.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -543,7 +543,7 @@ class Node(object):
         Selects the node ID field for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     @staticmethod
@@ -552,7 +552,7 @@ class Node(object):
         Selects incoming node degree for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     @staticmethod
@@ -561,7 +561,7 @@ class Node(object):
         Matches nodes that have at least one event in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -572,7 +572,7 @@ class Node(object):
         node's own last value, use `snapshot_latest()`.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -584,7 +584,7 @@ class Node(object):
             layer (str): Layer name.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -596,7 +596,7 @@ class Node(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -610,7 +610,7 @@ class Node(object):
             name (str): Metadata key.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The metadata field, to compare with a value.
         """
 
     @staticmethod
@@ -619,7 +619,7 @@ class Node(object):
         Selects the node name field for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     @staticmethod
@@ -629,7 +629,7 @@ class Node(object):
         type has none: `is_none()` matches it, and a value comparison does not.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     @staticmethod
@@ -638,7 +638,7 @@ class Node(object):
         Selects outgoing node degree for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     @staticmethod
@@ -652,7 +652,7 @@ class Node(object):
             name (str): Property key.
 
         Returns:
-            filter.PropertyExpr:
+            filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
         """
 
     @staticmethod
@@ -666,7 +666,7 @@ class Node(object):
             end (TimeInput): New end time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -680,7 +680,7 @@ class Node(object):
             start (TimeInput): New start time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -692,7 +692,7 @@ class Node(object):
             time (TimeInput): Snapshot time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -701,7 +701,7 @@ class Node(object):
         Evaluates filters against the most recent snapshot of the graph.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -715,7 +715,7 @@ class Node(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -727,7 +727,7 @@ class Node(object):
             node_types (list[str]): Node types.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -736,10 +736,11 @@ class Node(object):
         Reads through a view of the edges that are valid in the current view.
 
         On a persistent graph an edge is valid when its last update is an addition;
-        on an event graph when it has at least one addition. Nodes are untouched.
+        on an event graph when it has at least one addition. A node with no update of its own
+        leaves the view with its last valid edge.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -753,7 +754,7 @@ class Node(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -768,7 +769,7 @@ class Node(object):
             end (TimeInput): End time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
 class NodeFilter(object):
@@ -791,7 +792,7 @@ class NodeFilter(object):
             time (TimeInput): Lower time bound.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def at(self, time: TimeInput) -> filter.NodeFilter:
@@ -802,7 +803,7 @@ class NodeFilter(object):
             time (TimeInput): Event time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def before(self, time: TimeInput) -> filter.NodeFilter:
@@ -813,7 +814,7 @@ class NodeFilter(object):
             time (TimeInput): Upper time bound.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def by_state_column(self, state: OutputNodeState, col: str) -> filter.FilterExpr:
@@ -825,7 +826,7 @@ class NodeFilter(object):
             col (str): Name of the boolean column on `state` whose values determine inclusion.
 
         Returns:
-            filter.FilterExpr:
+            filter.FilterExpr: The node filter.
         """
 
     def default_layer(self) -> filter.NodeFilter:
@@ -833,7 +834,7 @@ class NodeFilter(object):
         Reads through a view of the default layer only.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def degree(self) -> filter.Expr:
@@ -841,7 +842,7 @@ class NodeFilter(object):
         Selects total node degree for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     def exclude_layer(self, layer: str) -> filter.NodeFilter:
@@ -852,7 +853,7 @@ class NodeFilter(object):
             layer (str): Layer name.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_layers(self, layers: list[str]) -> filter.NodeFilter:
@@ -863,7 +864,7 @@ class NodeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_nodes(self, nodes: list[str | int]) -> filter.NodeFilter:
@@ -876,7 +877,7 @@ class NodeFilter(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_valid_layers(self, layers: list[str]) -> filter.NodeFilter:
@@ -889,7 +890,7 @@ class NodeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def exists(self) -> filter.Expr:
@@ -897,7 +898,7 @@ class NodeFilter(object):
         Matches nodes that exist in the views written before it.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def id(self) -> filter.Expr:
@@ -905,7 +906,7 @@ class NodeFilter(object):
         Selects the node ID field for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     def in_degree(self) -> filter.Expr:
@@ -913,7 +914,7 @@ class NodeFilter(object):
         Selects incoming node degree for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     def is_active(self) -> filter.Expr:
@@ -921,7 +922,7 @@ class NodeFilter(object):
         Matches nodes that have at least one event in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def latest(self) -> filter.NodeFilter:
@@ -931,7 +932,7 @@ class NodeFilter(object):
         node's own last value, use `snapshot_latest()`.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def layer(self, layer: str) -> filter.NodeFilter:
@@ -942,7 +943,7 @@ class NodeFilter(object):
             layer (str): Layer name.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def layers(self, layers: list[str]) -> filter.NodeFilter:
@@ -953,7 +954,7 @@ class NodeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def metadata(self, name: str) -> filter.Expr:
@@ -966,7 +967,7 @@ class NodeFilter(object):
             name (str): Metadata key.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The metadata field, to compare with a value.
         """
 
     def name(self) -> filter.Expr:
@@ -974,7 +975,7 @@ class NodeFilter(object):
         Selects the node name field for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     def node_type(self) -> filter.Expr:
@@ -983,7 +984,7 @@ class NodeFilter(object):
         type has none: `is_none()` matches it, and a value comparison does not.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     def out_degree(self) -> filter.Expr:
@@ -991,7 +992,7 @@ class NodeFilter(object):
         Selects outgoing node degree for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     def property(self, name: str) -> filter.PropertyExpr:
@@ -1004,7 +1005,7 @@ class NodeFilter(object):
             name (str): Property key.
 
         Returns:
-            filter.PropertyExpr:
+            filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
         """
 
     def shrink_end(self, end: TimeInput) -> filter.NodeFilter:
@@ -1017,7 +1018,7 @@ class NodeFilter(object):
             end (TimeInput): New end time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def shrink_start(self, start: TimeInput) -> filter.NodeFilter:
@@ -1030,7 +1031,7 @@ class NodeFilter(object):
             start (TimeInput): New start time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def snapshot_at(self, time: TimeInput) -> filter.NodeFilter:
@@ -1041,7 +1042,7 @@ class NodeFilter(object):
             time (TimeInput): Snapshot time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def snapshot_latest(self) -> filter.NodeFilter:
@@ -1049,7 +1050,7 @@ class NodeFilter(object):
         Evaluates filters against the most recent snapshot of the graph.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def subgraph(self, nodes: list[str | int]) -> filter.NodeFilter:
@@ -1062,7 +1063,7 @@ class NodeFilter(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def subgraph_node_types(self, node_types: list[str]) -> filter.NodeFilter:
@@ -1073,7 +1074,7 @@ class NodeFilter(object):
             node_types (list[str]): Node types.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def valid(self) -> filter.NodeFilter:
@@ -1081,10 +1082,11 @@ class NodeFilter(object):
         Reads through a view of the edges that are valid in the current view.
 
         On a persistent graph an edge is valid when its last update is an addition;
-        on an event graph when it has at least one addition. Nodes are untouched.
+        on an event graph when it has at least one addition. A node with no update of its own
+        leaves the view with its last valid edge.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def valid_layers(self, layers: list[str]) -> filter.NodeFilter:
@@ -1097,7 +1099,7 @@ class NodeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
     def window(self, start: TimeInput, end: TimeInput) -> filter.NodeFilter:
@@ -1111,7 +1113,7 @@ class NodeFilter(object):
             end (TimeInput): End time.
 
         Returns:
-            filter.NodeFilter:
+            filter.NodeFilter: The filter builder, scoped to that view.
         """
 
 class Edge(object):
@@ -1132,7 +1134,7 @@ class Edge(object):
             time (TimeInput): Lower time bound.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1144,7 +1146,7 @@ class Edge(object):
             time (TimeInput): Event time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1156,7 +1158,7 @@ class Edge(object):
             time (TimeInput): Upper time bound.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1165,7 +1167,7 @@ class Edge(object):
         Reads through a view of the default layer only.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1174,7 +1176,7 @@ class Edge(object):
         Selects the edge **destination endpoint** for filtering.
 
         Returns:
-            filter.EdgeEndpoint:
+            filter.EdgeEndpoint: A builder for filters on that endpoint node.
         """
 
     @staticmethod
@@ -1186,7 +1188,7 @@ class Edge(object):
             layer (str): Layer name.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1198,7 +1200,7 @@ class Edge(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1212,7 +1214,7 @@ class Edge(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1226,16 +1228,16 @@ class Edge(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
     def exists() -> filter.Expr:
         """
-        Matches edges that exist in the views written before it.
+        Matches edges that exist in the graph the filter is applied to.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1244,7 +1246,7 @@ class Edge(object):
         Matches edges that have at least one event in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1253,7 +1255,7 @@ class Edge(object):
         Matches edges that have been deleted.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1262,7 +1264,7 @@ class Edge(object):
         Matches edges that are self-loops (source == destination).
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1271,7 +1273,7 @@ class Edge(object):
         Matches edges that are structurally valid in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1282,7 +1284,7 @@ class Edge(object):
         value there. For each edge's own last value, use `snapshot_latest()`.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1294,7 +1296,7 @@ class Edge(object):
             layer (str): Layer name.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1306,7 +1308,7 @@ class Edge(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1318,7 +1320,7 @@ class Edge(object):
             name (str): Metadata key.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The metadata field, to compare with a value.
         """
 
     @staticmethod
@@ -1330,7 +1332,7 @@ class Edge(object):
             name (str): Property key.
 
         Returns:
-            filter.PropertyExpr:
+            filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
         """
 
     @staticmethod
@@ -1344,7 +1346,7 @@ class Edge(object):
             end (TimeInput): New end time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1358,7 +1360,7 @@ class Edge(object):
             start (TimeInput): New start time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1370,7 +1372,7 @@ class Edge(object):
             time (TimeInput): Snapshot time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1379,7 +1381,7 @@ class Edge(object):
         Evaluates edge predicates against the most recent snapshot of the graph.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1388,7 +1390,7 @@ class Edge(object):
         Selects the edge **source endpoint** for filtering.
 
         Returns:
-            filter.EdgeEndpoint:
+            filter.EdgeEndpoint: A builder for filters on that endpoint node.
         """
 
     @staticmethod
@@ -1402,7 +1404,7 @@ class Edge(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1414,7 +1416,7 @@ class Edge(object):
             node_types (list[str]): Node types.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1423,10 +1425,11 @@ class Edge(object):
         Reads through a view of the edges that are valid in the current view.
 
         On a persistent graph an edge is valid when its last update is an addition;
-        on an event graph when it has at least one addition. Nodes are untouched.
+        on an event graph when it has at least one addition. A node with no update of its own
+        leaves the view with its last valid edge.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1440,7 +1443,7 @@ class Edge(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1453,7 +1456,7 @@ class Edge(object):
             end (TimeInput): End time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
 class EdgeFilter(object):
@@ -1476,7 +1479,7 @@ class EdgeFilter(object):
             time (TimeInput): Lower time bound.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def at(self, time: TimeInput) -> filter.EdgeFilter:
@@ -1487,7 +1490,7 @@ class EdgeFilter(object):
             time (TimeInput): Event time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def before(self, time: TimeInput) -> filter.EdgeFilter:
@@ -1498,7 +1501,7 @@ class EdgeFilter(object):
             time (TimeInput): Upper time bound.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def default_layer(self) -> filter.EdgeFilter:
@@ -1506,7 +1509,7 @@ class EdgeFilter(object):
         Reads through a view of the default layer only.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def dst(self) -> filter.EdgeEndpoint:
@@ -1514,7 +1517,7 @@ class EdgeFilter(object):
         Selects the edge **destination endpoint** for filtering.
 
         Returns:
-            filter.EdgeEndpoint:
+            filter.EdgeEndpoint: A builder for filters on that endpoint node.
         """
 
     def exclude_layer(self, layer: str) -> filter.EdgeFilter:
@@ -1525,7 +1528,7 @@ class EdgeFilter(object):
             layer (str): Layer name.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_layers(self, layers: list[str]) -> filter.EdgeFilter:
@@ -1536,7 +1539,7 @@ class EdgeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_nodes(self, nodes: list[str | int]) -> filter.EdgeFilter:
@@ -1549,7 +1552,7 @@ class EdgeFilter(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_valid_layers(self, layers: list[str]) -> filter.EdgeFilter:
@@ -1562,7 +1565,7 @@ class EdgeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def exists(self) -> filter.Expr:
@@ -1570,7 +1573,7 @@ class EdgeFilter(object):
         Matches edges that exist in the views written before it.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_active(self) -> filter.Expr:
@@ -1578,7 +1581,7 @@ class EdgeFilter(object):
         Matches edges that have at least one event in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_deleted(self) -> filter.Expr:
@@ -1586,7 +1589,7 @@ class EdgeFilter(object):
         Matches edges that have been deleted.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_self_loop(self) -> filter.Expr:
@@ -1594,7 +1597,7 @@ class EdgeFilter(object):
         Matches edges that are self-loops (source == destination).
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_valid(self) -> filter.Expr:
@@ -1602,7 +1605,7 @@ class EdgeFilter(object):
         Matches edges that are structurally valid in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def latest(self) -> filter.EdgeFilter:
@@ -1612,7 +1615,7 @@ class EdgeFilter(object):
         value there. For each edge's own last value, use `snapshot_latest()`.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def layer(self, layer: str) -> filter.EdgeFilter:
@@ -1623,7 +1626,7 @@ class EdgeFilter(object):
             layer (str): Layer name.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def layers(self, layers: list[str]) -> filter.EdgeFilter:
@@ -1634,7 +1637,7 @@ class EdgeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def metadata(self, name: str) -> filter.Expr:
@@ -1645,7 +1648,7 @@ class EdgeFilter(object):
             name (str): Metadata key.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The metadata field, to compare with a value.
         """
 
     def property(self, name: str) -> filter.PropertyExpr:
@@ -1656,7 +1659,7 @@ class EdgeFilter(object):
             name (str): Property key.
 
         Returns:
-            filter.PropertyExpr:
+            filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
         """
 
     def shrink_end(self, end: TimeInput) -> filter.EdgeFilter:
@@ -1669,7 +1672,7 @@ class EdgeFilter(object):
             end (TimeInput): New end time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def shrink_start(self, start: TimeInput) -> filter.EdgeFilter:
@@ -1682,7 +1685,7 @@ class EdgeFilter(object):
             start (TimeInput): New start time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def snapshot_at(self, time: TimeInput) -> filter.EdgeFilter:
@@ -1693,7 +1696,7 @@ class EdgeFilter(object):
             time (TimeInput): Snapshot time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def snapshot_latest(self) -> filter.EdgeFilter:
@@ -1701,7 +1704,7 @@ class EdgeFilter(object):
         Evaluates edge predicates against the most recent snapshot of the graph.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def src(self) -> filter.EdgeEndpoint:
@@ -1709,7 +1712,7 @@ class EdgeFilter(object):
         Selects the edge **source endpoint** for filtering.
 
         Returns:
-            filter.EdgeEndpoint:
+            filter.EdgeEndpoint: A builder for filters on that endpoint node.
         """
 
     def subgraph(self, nodes: list[str | int]) -> filter.EdgeFilter:
@@ -1722,7 +1725,7 @@ class EdgeFilter(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def subgraph_node_types(self, node_types: list[str]) -> filter.EdgeFilter:
@@ -1733,7 +1736,7 @@ class EdgeFilter(object):
             node_types (list[str]): Node types.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def valid(self) -> filter.EdgeFilter:
@@ -1741,10 +1744,11 @@ class EdgeFilter(object):
         Reads through a view of the edges that are valid in the current view.
 
         On a persistent graph an edge is valid when its last update is an addition;
-        on an event graph when it has at least one addition. Nodes are untouched.
+        on an event graph when it has at least one addition. A node with no update of its own
+        leaves the view with its last valid edge.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def valid_layers(self, layers: list[str]) -> filter.EdgeFilter:
@@ -1757,7 +1761,7 @@ class EdgeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
     def window(self, start: TimeInput, end: TimeInput) -> filter.EdgeFilter:
@@ -1769,32 +1773,65 @@ class EdgeFilter(object):
             end (TimeInput): End time.
 
         Returns:
-            filter.EdgeFilter:
+            filter.EdgeFilter: The filter builder, scoped to that view.
         """
 
 class EdgeEndpoint(object):
     """
     Entry point for filtering an edge endpoint (source or destination).
 
-    An `EdgeEndpoint` is obtained from `Edge.src()` or `Edge.dst()` and allows
-    you to filter on endpoint fields (id, name, type) as well as endpoint
-    properties and metadata.
+    An `EdgeEndpoint` is obtained from `Edge.src()` or `Edge.dst()` and offers
+    the node terms of `Node`, read on the node at that end of the edge: fields
+    (id, name, type), degrees, activity, existence, properties and metadata.
 
     Examples:
         Edge.src().id() == 1
         Edge.dst().name().starts_with("user:")
         Edge.src().property("country") == "UK"
+        Edge.src().degree() > 1
     """
 
     def __repr__(self):
         """Return repr(self)."""
+
+    def degree(self) -> filter.Expr:
+        """
+        Selects the endpoint node's total degree for filtering.
+
+        Returns:
+            filter.Expr: The field, to compare with a value.
+        """
+
+    def exists(self) -> filter.Expr:
+        """
+        Matches edges whose endpoint node exists in the views written before it.
+
+        Returns:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
+        """
 
     def id(self) -> filter.Expr:
         """
         Selects the endpoint node ID field for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
+        """
+
+    def in_degree(self) -> filter.Expr:
+        """
+        Selects the endpoint node's incoming degree for filtering.
+
+        Returns:
+            filter.Expr: The field, to compare with a value.
+        """
+
+    def is_active(self) -> filter.Expr:
+        """
+        Matches edges whose endpoint node has at least one event in the current view.
+
+        Returns:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def metadata(self, name: str) -> filter.Expr:
@@ -1805,7 +1842,7 @@ class EdgeEndpoint(object):
             name (str): Metadata key.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The metadata field, to compare with a value.
         """
 
     def name(self) -> filter.Expr:
@@ -1813,7 +1850,7 @@ class EdgeEndpoint(object):
         Selects the endpoint node name field for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
         """
 
     def node_type(self) -> filter.Expr:
@@ -1821,7 +1858,15 @@ class EdgeEndpoint(object):
         Selects the endpoint node type field for filtering.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The field, to compare with a value.
+        """
+
+    def out_degree(self) -> filter.Expr:
+        """
+        Selects the endpoint node's outgoing degree for filtering.
+
+        Returns:
+            filter.Expr: The field, to compare with a value.
         """
 
     def property(self, name: str) -> filter.PropertyExpr:
@@ -1832,7 +1877,7 @@ class EdgeEndpoint(object):
             name (str): Property key.
 
         Returns:
-            filter.PropertyExpr:
+            filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
         """
 
 class ExplodedEdge(object):
@@ -1852,7 +1897,7 @@ class ExplodedEdge(object):
             time (TimeInput): Lower time bound.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1864,7 +1909,7 @@ class ExplodedEdge(object):
             time (TimeInput): Event time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1876,7 +1921,7 @@ class ExplodedEdge(object):
             time (TimeInput): Upper time bound.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1885,7 +1930,7 @@ class ExplodedEdge(object):
         Reads through a view of the default layer only.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1897,7 +1942,7 @@ class ExplodedEdge(object):
             layer (str): Layer name.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1909,7 +1954,7 @@ class ExplodedEdge(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1923,7 +1968,7 @@ class ExplodedEdge(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -1937,16 +1982,16 @@ class ExplodedEdge(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
     def exists() -> filter.Expr:
         """
-        Matches exploded edges that exist in the views written before it.
+        Matches exploded edges that exist in the graph the filter is applied to.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1955,7 +2000,7 @@ class ExplodedEdge(object):
         Matches exploded edges that have at least one event in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1964,7 +2009,7 @@ class ExplodedEdge(object):
         Matches exploded edges that have been deleted.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1973,7 +2018,7 @@ class ExplodedEdge(object):
         Matches exploded edges that are self-loops (source == destination).
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1982,7 +2027,7 @@ class ExplodedEdge(object):
         Matches exploded edges that are structurally valid in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     @staticmethod
@@ -1993,7 +2038,7 @@ class ExplodedEdge(object):
         no value there. For each edge's own last value, use `snapshot_latest()`.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2005,7 +2050,7 @@ class ExplodedEdge(object):
             layer (str): Layer name.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2017,7 +2062,7 @@ class ExplodedEdge(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2031,7 +2076,7 @@ class ExplodedEdge(object):
             name (str): Metadata key.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The metadata field, to compare with a value.
         """
 
     @staticmethod
@@ -2045,7 +2090,7 @@ class ExplodedEdge(object):
             name (str): Property key.
 
         Returns:
-            filter.PropertyExpr:
+            filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
         """
 
     @staticmethod
@@ -2059,7 +2104,7 @@ class ExplodedEdge(object):
             end (TimeInput): New end time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2073,7 +2118,7 @@ class ExplodedEdge(object):
             start (TimeInput): New start time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2085,7 +2130,7 @@ class ExplodedEdge(object):
             time (TimeInput): Snapshot time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2094,7 +2139,7 @@ class ExplodedEdge(object):
         Evaluates exploded edge predicates against the most recent snapshot of the graph.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2108,7 +2153,7 @@ class ExplodedEdge(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2120,7 +2165,7 @@ class ExplodedEdge(object):
             node_types (list[str]): Node types.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2129,10 +2174,11 @@ class ExplodedEdge(object):
         Reads through a view of the edges that are valid in the current view.
 
         On a persistent graph an edge is valid when its last update is an addition;
-        on an event graph when it has at least one addition. Nodes are untouched.
+        on an event graph when it has at least one addition. A node with no update of its own
+        leaves the view with its last valid edge.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2146,7 +2192,7 @@ class ExplodedEdge(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2161,7 +2207,7 @@ class ExplodedEdge(object):
             end (TimeInput): End time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
 class ExplodedEdgeFilter(object):
@@ -2185,7 +2231,7 @@ class ExplodedEdgeFilter(object):
             time (TimeInput): Lower time bound.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def at(self, time: TimeInput) -> filter.ExplodedEdgeFilter:
@@ -2196,7 +2242,7 @@ class ExplodedEdgeFilter(object):
             time (TimeInput): Event time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def before(self, time: TimeInput) -> filter.ExplodedEdgeFilter:
@@ -2207,7 +2253,7 @@ class ExplodedEdgeFilter(object):
             time (TimeInput): Upper time bound.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def default_layer(self) -> filter.ExplodedEdgeFilter:
@@ -2215,7 +2261,7 @@ class ExplodedEdgeFilter(object):
         Reads through a view of the default layer only.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_layer(self, layer: str) -> filter.ExplodedEdgeFilter:
@@ -2226,7 +2272,7 @@ class ExplodedEdgeFilter(object):
             layer (str): Layer name.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_layers(self, layers: list[str]) -> filter.ExplodedEdgeFilter:
@@ -2237,7 +2283,7 @@ class ExplodedEdgeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_nodes(self, nodes: list[str | int]) -> filter.ExplodedEdgeFilter:
@@ -2250,7 +2296,7 @@ class ExplodedEdgeFilter(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def exclude_valid_layers(self, layers: list[str]) -> filter.ExplodedEdgeFilter:
@@ -2263,7 +2309,7 @@ class ExplodedEdgeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def exists(self) -> filter.Expr:
@@ -2271,7 +2317,7 @@ class ExplodedEdgeFilter(object):
         Matches exploded edges that exist in the views written before it.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_active(self) -> filter.Expr:
@@ -2279,7 +2325,7 @@ class ExplodedEdgeFilter(object):
         Matches exploded edges that have at least one event in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_deleted(self) -> filter.Expr:
@@ -2287,7 +2333,7 @@ class ExplodedEdgeFilter(object):
         Matches exploded edges that have been deleted.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_self_loop(self) -> filter.Expr:
@@ -2295,7 +2341,7 @@ class ExplodedEdgeFilter(object):
         Matches exploded edges that are self-loops (source == destination).
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def is_valid(self) -> filter.Expr:
@@ -2303,7 +2349,7 @@ class ExplodedEdgeFilter(object):
         Matches exploded edges that are structurally valid in the current view.
 
         Returns:
-            filter.Expr:
+            filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
         """
 
     def latest(self) -> filter.ExplodedEdgeFilter:
@@ -2313,7 +2359,7 @@ class ExplodedEdgeFilter(object):
         no value there. For each edge's own last value, use `snapshot_latest()`.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def layer(self, layer: str) -> filter.ExplodedEdgeFilter:
@@ -2324,7 +2370,7 @@ class ExplodedEdgeFilter(object):
             layer (str): Layer name.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def layers(self, layers: list[str]) -> filter.ExplodedEdgeFilter:
@@ -2335,7 +2381,7 @@ class ExplodedEdgeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def metadata(self, name: str) -> filter.Expr:
@@ -2348,7 +2394,7 @@ class ExplodedEdgeFilter(object):
             name (str): Metadata key.
 
         Returns:
-            filter.Expr:
+            filter.Expr: The metadata field, to compare with a value.
         """
 
     def property(self, name: str) -> filter.PropertyExpr:
@@ -2361,7 +2407,7 @@ class ExplodedEdgeFilter(object):
             name (str): Property key.
 
         Returns:
-            filter.PropertyExpr:
+            filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
         """
 
     def shrink_end(self, end: TimeInput) -> filter.ExplodedEdgeFilter:
@@ -2374,7 +2420,7 @@ class ExplodedEdgeFilter(object):
             end (TimeInput): New end time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def shrink_start(self, start: TimeInput) -> filter.ExplodedEdgeFilter:
@@ -2387,7 +2433,7 @@ class ExplodedEdgeFilter(object):
             start (TimeInput): New start time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def snapshot_at(self, time: TimeInput) -> filter.ExplodedEdgeFilter:
@@ -2398,7 +2444,7 @@ class ExplodedEdgeFilter(object):
             time (TimeInput): Snapshot time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def snapshot_latest(self) -> filter.ExplodedEdgeFilter:
@@ -2406,7 +2452,7 @@ class ExplodedEdgeFilter(object):
         Evaluates exploded edge predicates against the most recent snapshot of the graph.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def subgraph(self, nodes: list[str | int]) -> filter.ExplodedEdgeFilter:
@@ -2419,7 +2465,7 @@ class ExplodedEdgeFilter(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def subgraph_node_types(self, node_types: list[str]) -> filter.ExplodedEdgeFilter:
@@ -2430,7 +2476,7 @@ class ExplodedEdgeFilter(object):
             node_types (list[str]): Node types.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def valid(self) -> filter.ExplodedEdgeFilter:
@@ -2438,10 +2484,11 @@ class ExplodedEdgeFilter(object):
         Reads through a view of the edges that are valid in the current view.
 
         On a persistent graph an edge is valid when its last update is an addition;
-        on an event graph when it has at least one addition. Nodes are untouched.
+        on an event graph when it has at least one addition. A node with no update of its own
+        leaves the view with its last valid edge.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def valid_layers(self, layers: list[str]) -> filter.ExplodedEdgeFilter:
@@ -2454,7 +2501,7 @@ class ExplodedEdgeFilter(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
     def window(self, start: TimeInput, end: TimeInput) -> filter.ExplodedEdgeFilter:
@@ -2468,7 +2515,7 @@ class ExplodedEdgeFilter(object):
             end (TimeInput): End time.
 
         Returns:
-            filter.ExplodedEdgeFilter:
+            filter.ExplodedEdgeFilter: The filter builder, scoped to that view.
         """
 
 class Graph(object):
@@ -2488,7 +2535,7 @@ class Graph(object):
             time (TimeInput): Lower time bound.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2500,7 +2547,7 @@ class Graph(object):
             time (TimeInput): Event time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2512,7 +2559,7 @@ class Graph(object):
             time (TimeInput): Upper time bound.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2521,7 +2568,7 @@ class Graph(object):
         Reads through a view of the default layer only.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2533,7 +2580,7 @@ class Graph(object):
             layer (str): Layer name.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2545,7 +2592,7 @@ class Graph(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2559,7 +2606,7 @@ class Graph(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2573,7 +2620,7 @@ class Graph(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2582,7 +2629,7 @@ class Graph(object):
         Evaluates filters against the latest available state of the graph.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2594,7 +2641,7 @@ class Graph(object):
             layer (str): Layer name.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2606,7 +2653,7 @@ class Graph(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2620,7 +2667,7 @@ class Graph(object):
             end (TimeInput): New end time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2634,7 +2681,7 @@ class Graph(object):
             start (TimeInput): New start time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2646,7 +2693,7 @@ class Graph(object):
             time (TimeInput): Snapshot time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2655,7 +2702,7 @@ class Graph(object):
         Evaluates filters against the most recent snapshot of the graph.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2669,7 +2716,7 @@ class Graph(object):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2681,7 +2728,7 @@ class Graph(object):
             node_types (list[str]): Node types.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2690,10 +2737,11 @@ class Graph(object):
         Reads through a view of the edges that are valid in the current view.
 
         On a persistent graph an edge is valid when its last update is an addition;
-        on an event graph when it has at least one addition. Nodes are untouched.
+        on an event graph when it has at least one addition. A node with no update of its own
+        leaves the view with its last valid edge.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2707,7 +2755,7 @@ class Graph(object):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     @staticmethod
@@ -2722,7 +2770,7 @@ class Graph(object):
             end (TimeInput): End time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
 class GraphFilter(FilterExpr):
@@ -2746,7 +2794,7 @@ class GraphFilter(FilterExpr):
             time (TimeInput): Lower time bound.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def at(self, time: TimeInput) -> filter.GraphFilter:
@@ -2757,7 +2805,7 @@ class GraphFilter(FilterExpr):
             time (TimeInput): Event time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def before(self, time: TimeInput) -> filter.GraphFilter:
@@ -2768,7 +2816,7 @@ class GraphFilter(FilterExpr):
             time (TimeInput): Upper time bound.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def default_layer(self) -> filter.GraphFilter:
@@ -2776,7 +2824,7 @@ class GraphFilter(FilterExpr):
         Reads through a view of the default layer only.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def exclude_layer(self, layer: str) -> filter.GraphFilter:
@@ -2787,7 +2835,7 @@ class GraphFilter(FilterExpr):
             layer (str): Layer name.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def exclude_layers(self, layers: list[str]) -> filter.GraphFilter:
@@ -2798,7 +2846,7 @@ class GraphFilter(FilterExpr):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def exclude_nodes(self, nodes: list[str | int]) -> filter.GraphFilter:
@@ -2811,7 +2859,7 @@ class GraphFilter(FilterExpr):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def exclude_valid_layers(self, layers: list[str]) -> filter.GraphFilter:
@@ -2824,7 +2872,7 @@ class GraphFilter(FilterExpr):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def latest(self) -> filter.GraphFilter:
@@ -2832,7 +2880,7 @@ class GraphFilter(FilterExpr):
         Evaluates filters against the latest available state of the graph.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def layer(self, layer: str) -> filter.GraphFilter:
@@ -2843,7 +2891,7 @@ class GraphFilter(FilterExpr):
             layer (str): Layer name.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def layers(self, layers: list[str]) -> filter.GraphFilter:
@@ -2854,7 +2902,7 @@ class GraphFilter(FilterExpr):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def shrink_end(self, end: TimeInput) -> filter.GraphFilter:
@@ -2867,7 +2915,7 @@ class GraphFilter(FilterExpr):
             end (TimeInput): New end time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def shrink_start(self, start: TimeInput) -> filter.GraphFilter:
@@ -2880,7 +2928,7 @@ class GraphFilter(FilterExpr):
             start (TimeInput): New start time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def snapshot_at(self, time: TimeInput) -> filter.GraphFilter:
@@ -2891,7 +2939,7 @@ class GraphFilter(FilterExpr):
             time (TimeInput): Snapshot time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def snapshot_latest(self) -> filter.GraphFilter:
@@ -2899,7 +2947,7 @@ class GraphFilter(FilterExpr):
         Evaluates filters against the most recent snapshot of the graph.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def subgraph(self, nodes: list[str | int]) -> filter.GraphFilter:
@@ -2912,7 +2960,7 @@ class GraphFilter(FilterExpr):
             nodes (list[str | int]): Node ids or names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def subgraph_node_types(self, node_types: list[str]) -> filter.GraphFilter:
@@ -2923,7 +2971,7 @@ class GraphFilter(FilterExpr):
             node_types (list[str]): Node types.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def valid(self) -> filter.GraphFilter:
@@ -2931,10 +2979,11 @@ class GraphFilter(FilterExpr):
         Reads through a view of the edges that are valid in the current view.
 
         On a persistent graph an edge is valid when its last update is an addition;
-        on an event graph when it has at least one addition. Nodes are untouched.
+        on an event graph when it has at least one addition. A node with no update of its own
+        leaves the view with its last valid edge.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def valid_layers(self, layers: list[str]) -> filter.GraphFilter:
@@ -2947,7 +2996,7 @@ class GraphFilter(FilterExpr):
             layers (list[str]): Layer names.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """
 
     def window(self, start: TimeInput, end: TimeInput) -> filter.GraphFilter:
@@ -2961,5 +3010,5 @@ class GraphFilter(FilterExpr):
             end (TimeInput): End time.
 
         Returns:
-            filter.GraphFilter:
+            filter.GraphFilter: The filter builder, scoped to that view.
         """

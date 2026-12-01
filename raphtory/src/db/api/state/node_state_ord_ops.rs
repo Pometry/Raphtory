@@ -103,10 +103,7 @@ where
     /// Returns a tuple of the min result with its key
     fn min_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)>;
 
-    /// Min result.
-    ///
-    /// Returns:
-    ///     PropValue:
+    /// The minimum value, or `None` if empty.
     fn min(&'a self) -> Option<Self::Value> {
         self.min_item().map(|(_, v)| v)
     }
@@ -121,8 +118,7 @@ where
     /// Returns a tuple of the median result with its key
     fn median_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)>;
 
-    /// Returns:
-    ///     PropValue:
+    /// The median value, or `None` if empty.
     fn median(&'a self) -> Option<Self::Value> {
         self.median_item().map(|(_, v)| v)
     }
@@ -170,10 +166,7 @@ pub trait AsOrderedNodeStateOps<'a, 'graph: 'a>: NodeStateOps<'a, 'graph> {
     /// Returns a tuple of the min result with its key
     fn min_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)>;
 
-    /// Min result.
-    ///
-    /// Returns:
-    ///     PropValue:
+    /// The minimum value, or `None` if empty.
     fn min(&'a self) -> Option<Self::Value> {
         self.min_item().map(|(_, v)| v)
     }
@@ -188,8 +181,7 @@ pub trait AsOrderedNodeStateOps<'a, 'graph: 'a>: NodeStateOps<'a, 'graph> {
     /// Returns a tuple of the median result with its key
     fn median_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)>;
 
-    /// Returns:
-    ///     PropValue:
+    /// The median value, or `None` if empty.
     fn median(&'a self) -> Option<Self::Value> {
         self.median_item().map(|(_, v)| v)
     }

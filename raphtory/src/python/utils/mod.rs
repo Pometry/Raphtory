@@ -123,6 +123,9 @@ where
     }
 }
 
+/// A sequence of windowed views of a source view, as returned by `rolling()` and `expanding()`.
+///
+/// Iterating yields one view per window, as `window()` would return it.
 #[pyclass(name = "WindowSet", module = "raphtory", frozen)]
 pub struct PyWindowSet {
     window_set: Box<dyn WindowSetOps + Send + Sync>,
@@ -169,7 +172,7 @@ impl PyWindowSet {
     ///     center (bool): If True time indexes are centered. Defaults to False.
     ///
     /// Returns:
-    ///     Iterable: The time index.
+    ///     Iterable: One time per window: a datetime if the window or step is a duration string, else an int.
     #[pyo3(signature = (center=false))]
     fn time_index(&self, center: bool) -> PyGenericIterable {
         self.window_set.time_index(center)

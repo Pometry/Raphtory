@@ -74,6 +74,9 @@ impl ResultUtcDateTimeIterable {
     ///
     /// Returns:
     ///     list[datetime]: one datetime per element.
+    ///
+    /// Raises:
+    ///     RuntimeError: if an element is a timestamp outside the range `datetime` supports.
     fn collect(&self) -> PyResult<Vec<DateTime<Utc>>> {
         self.iter()
             .map(|result| result.map_err(PyErr::from))
@@ -164,6 +167,9 @@ impl NestedResultUtcDateTimeIterable {
     ///
     /// Returns:
     ///     list[list[datetime]]: one inner list per outer element.
+    ///
+    /// Raises:
+    ///     RuntimeError: if an element is a timestamp outside the range `datetime` supports.
     fn collect(&self) -> PyResult<Vec<Vec<DateTime<Utc>>>> {
         self.iter()
             .map(|inner_iter| {
@@ -243,6 +249,9 @@ impl ResultOptionUtcDateTimeIterable {
     ///
     /// Returns:
     ///     list[Optional[datetime]]: one entry per element (None where absent).
+    ///
+    /// Raises:
+    ///     RuntimeError: if an element is a timestamp outside the range `datetime` supports.
     fn collect(&self) -> PyResult<Vec<Option<DateTime<Utc>>>> {
         self.iter()
             .map(|result| result.map_err(PyErr::from))
@@ -333,6 +342,9 @@ impl NestedResultOptionUtcDateTimeIterable {
     ///
     /// Returns:
     ///     list[list[Optional[datetime]]]: one inner list per outer element (entries are None where absent).
+    ///
+    /// Raises:
+    ///     RuntimeError: if an element is a timestamp outside the range `datetime` supports.
     fn collect(&self) -> PyResult<Vec<Vec<Option<DateTime<Utc>>>>> {
         self.iter()
             .map(|inner_iter| {

@@ -20,8 +20,9 @@ RUN cargo build --profile=${RAPHTORY_PROFILE} -p raphtory-server
 
 FROM debian:trixie-slim
 ARG RAPHTORY_PROFILE
-COPY --from=builder /app/target/${RAPHTORY_PROFILE}/raphtory-server /raphtory-graphql
+COPY --from=builder /app/target/${RAPHTORY_PROFILE}/raphtory-server /raphtory-server
 WORKDIR /var/lib/raphtory
 VOLUME [ "/var/lib/raphtory" ]
 
-ENTRYPOINT ["/raphtory-graphql"]
+ENTRYPOINT ["/raphtory-server"]
+CMD ["server"]

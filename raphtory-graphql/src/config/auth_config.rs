@@ -6,9 +6,6 @@ use spki::SubjectPublicKeyInfoRef;
 use std::fmt::Debug;
 
 pub const DEFAULT_REQUIRE_AUTH_FOR_READS: bool = true;
-pub const PUBLIC_KEY_DECODING_ERR_MSG: &str =
-    "Could not decode public key. Provide a base64-encoded DER (X.509 SPKI) public key \
-     for Ed25519 or RSA (2048-4096 bit).";
 
 /// Describes one family of asymmetric public-key algorithms that Raphtory can validate JWTs with.
 ///

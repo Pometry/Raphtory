@@ -391,10 +391,6 @@ impl GraphStorage {
         }
     }
 
-    pub fn unfiltered_layer_ids(&self) -> impl Iterator<Item = LayerId> {
-        (1..=self.unfiltered_num_layers()).map(LayerId)
-    }
-
     pub fn node_meta(&self) -> &Meta {
         match self {
             GraphStorage::Locked(storage) => storage.graph.node_meta(),

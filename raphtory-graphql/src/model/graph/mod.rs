@@ -39,12 +39,13 @@ pub mod document;
 #[cfg(feature = "rdf")]
 pub mod rdf_graph;
 
+/// How a graph interprets its updates over time.
 #[derive(Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[graphql(name = "GraphType")]
 pub enum GqlGraphType {
-    /// Persistent.
+    /// Values carry forward until overwritten or deleted.
     Persistent,
-    /// Event.
+    /// Every update is a point-in-time event.
     Event,
 }
 
@@ -76,13 +77,14 @@ impl FromStr for GqlGraphType {
     }
 }
 
+/// A window or step size. Set exactly one of `duration` or `epoch`.
 #[derive(OneOfInput, Clone)]
 pub enum WindowDuration {
-    /// Duration of window period.
-    ///
-    /// Choose from:
+    /// A calendar duration as text, e.g. `"1 day"` or `"2 hours and 30 minutes"`.
+    /// Valid units are year(s), month(s), week(s), day(s), hour(s), minute(s),
+    /// second(s) and millisecond(s).
     Duration(String),
-    /// Time.
+    /// A fixed number of milliseconds.
     Epoch(u64),
 }
 
@@ -101,14 +103,23 @@ impl TryFrom<WindowDuration> for Interval {
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
 #[graphql(name = "AlignmentUnit")]
 pub enum GqlAlignmentUnit {
+    /// No alignment.
     Unaligned, // note that there is no functional difference between millisecond and unaligned for the time being
+    /// Align to the millisecond.
     Millisecond,
+    /// Align to the start of a second.
     Second,
+    /// Align to the start of a minute.
     Minute,
+    /// Align to the start of an hour.
     Hour,
+    /// Align to the start of a day.
     Day,
+    /// Align to the start of a week.
     Week,
+    /// Align to the start of a month.
     Month,
+    /// Align to the start of a year.
     Year,
 }
 

@@ -23,7 +23,7 @@ use std::sync::Arc;
 ///
 /// Distinct from `RemoteEdges` because it is **nested** — the server type
 /// (`GqlNestedEdges`) groups results per source node. `collect()` returns
-/// `list[list[RemoteEdge]]`, and `count()` is the number of source edge
+/// `list[list[RemoteEdge]]`, and `len()` is the number of source edge
 /// collections. Edges are identified by `(src, dst)` pairs rather than a
 /// single string id; the `.id` accessor returns those pairs, nested per
 /// source node.
@@ -66,7 +66,7 @@ impl PyRemoteNestedEdges {
     }
 
     /// `edges[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `NestedEdges.__getitem__`). Edge predicates, node predicates, graph
     /// views and mixed combinations all apply. Lazy — no RPC.
     ///
@@ -253,9 +253,12 @@ impl PyRemoteNestedEdges {
         execute_async_task(move || async move { edges.is_active().await })
     }
 
-    /// Whether each edge is valid (not deleted) at the current time, grouped
-    /// per source node. Method — mirrors the local `NestedEdges.is_valid`.
-    /// Fires one RPC.
+    /// Whether each edge is valid at the current time, grouped per source
+    /// node. Method — mirrors the local `NestedEdges.is_valid`. Fires one RPC.
+    ///
+    /// On an event graph, an edge is valid if it has an addition in the view and
+    /// deleted if it has a deletion in the view, so both can be true. On a
+    /// persistent graph, valid means alive at the end of the view.
     ///
     /// Returns:
     ///   list[list[bool]]: one flag per edge, grouped per source node.
@@ -266,7 +269,7 @@ impl PyRemoteNestedEdges {
 
     /// Whether each edge has been deleted at the current time, grouped per
     /// source node. Method — mirrors the local `NestedEdges.is_deleted`. Fires
-    /// one RPC.
+    /// one RPC. See `is_valid`.
     ///
     /// Returns:
     ///   list[list[bool]]: one flag per edge, grouped per source node.

@@ -18,8 +18,9 @@ use raphtory_api::core::entities::properties::prop::PropType;
 use serde_json::Map;
 
 /// A single property schema entry — one key on a node/edge type, with its
-/// observed property type and (for string-valued properties) the set of
-/// distinct values seen.
+/// observed property type and the distinct latest values seen, of any type,
+/// as text (empty above 20 values, or when the graph (nodes) or layer (edges)
+/// has more than 1000 entities).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemotePropertySchema {
     pub key: String,

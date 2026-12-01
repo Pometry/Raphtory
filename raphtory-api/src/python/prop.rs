@@ -184,6 +184,8 @@ impl<'a, 'py: 'a> IntoPyObject<'py> for &'a Prop {
     }
 }
 
+/// A typed property value, built with the static constructors such as `Prop.u8()` or `Prop.decimal()`
+/// to fix the stored type instead of inferring it from the Python value.
 #[pyclass(name = "Prop", module = "raphtory", eq)]
 #[derive(PartialEq)]
 pub struct PyProp(pub Prop);
@@ -196,7 +198,7 @@ impl PyProp {
     ///     value (int): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn u8(value: u8) -> Self {
         PyProp(Prop::U8(value))
@@ -208,7 +210,7 @@ impl PyProp {
     ///     value (int): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn u16(value: u16) -> Self {
         PyProp(Prop::U16(value))
@@ -220,7 +222,7 @@ impl PyProp {
     ///     value (int): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn u32(value: u32) -> Self {
         PyProp(Prop::U32(value))
@@ -232,7 +234,7 @@ impl PyProp {
     ///     value (int): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn u64(value: u64) -> Self {
         PyProp(Prop::U64(value))
@@ -244,7 +246,7 @@ impl PyProp {
     ///     value (int): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn i32(value: i32) -> Self {
         PyProp(Prop::I32(value))
@@ -256,7 +258,7 @@ impl PyProp {
     ///     value (int): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn i64(value: i64) -> Self {
         PyProp(Prop::I64(value))
@@ -268,7 +270,7 @@ impl PyProp {
     ///     value (float): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn f32(value: f32) -> Self {
         PyProp(Prop::F32(value))
@@ -280,7 +282,7 @@ impl PyProp {
     ///     value (float): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn f64(value: f64) -> Self {
         PyProp(Prop::F64(value))
@@ -292,7 +294,7 @@ impl PyProp {
     ///     value (str): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn str(value: &str) -> Self {
         PyProp(Prop::str(value))
@@ -304,7 +306,7 @@ impl PyProp {
     ///     value (bool): the value to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn bool(value: bool) -> Self {
         PyProp(Prop::Bool(value))
@@ -316,7 +318,7 @@ impl PyProp {
     ///     values (list): the values to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn list(values: &Bound<'_, PyAny>) -> PyResult<Self> {
         let elems: Vec<Prop> = values.extract()?;
@@ -329,7 +331,7 @@ impl PyProp {
     ///     dict (dict[str, Any]): the map to wrap.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn map(dict: Bound<'_, PyDict>) -> PyResult<Self> {
         let mut map = PropMap::default();
@@ -340,15 +342,16 @@ impl PyProp {
         Ok(PyProp(Prop::Map(Arc::new(map))))
     }
 
-    /// Construct a `Prop` holding a timezone-aware datetime (stored as UTC).
-    /// Naive datetimes are accepted and interpreted as UTC, matching the
-    /// convention used elsewhere in Raphtory's time inputs.
+    /// Construct a `Prop` holding a timezone-aware UTC datetime.
+    ///
+    /// Accepts a datetime whose tzinfo is `datetime.timezone.utc`, or a naive datetime,
+    /// which is treated as UTC. Any other tzinfo raises `TypeError`.
     ///
     /// Arguments:
-    ///     value (datetime): a datetime. Naive datetimes are treated as UTC.
+    ///     value (datetime): a UTC or naive datetime.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn aware_datetime(value: &Bound<'_, PyAny>) -> PyResult<Self> {
         if let Ok(dt) = value.extract::<DateTime<Utc>>() {
@@ -364,17 +367,19 @@ impl PyProp {
 
     /// Construct a `Prop` holding a naive (timezone-unaware) datetime.
     ///
+    /// A datetime with a tzinfo raises `TypeError`.
+    ///
     /// Arguments:
-    ///     value (datetime): the value to wrap (any tz info is dropped).
+    ///     value (datetime): a naive datetime.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn naive_datetime(value: NaiveDateTime) -> Self {
         PyProp(Prop::NDTime(value))
     }
 
-    /// Construct a `Prop` holding an arbitrary-precision decimal.
+    /// Construct a `Prop` holding a decimal of up to 38 significant digits, with a scale of at most 38.
     ///
     /// Arguments:
     ///     value (Decimal | str | int | float): the value to wrap. Strings must
@@ -382,7 +387,7 @@ impl PyProp {
     ///         precision — pass a string or `decimal.Decimal` for higher precision.
     ///
     /// Returns:
-    ///     Prop:
+    ///     Prop: The typed property value.
     #[staticmethod]
     pub fn decimal(value: &Bound<'_, PyAny>) -> PyResult<Self> {
         let bd = if value.is_instance(get_decimal_cls(value.py())?)? {
@@ -414,7 +419,7 @@ impl PyProp {
     /// Returns the `PropType` of the wrapped value.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The type of the wrapped value.
     pub fn dtype(&self) -> PropType {
         self.0.dtype()
     }
@@ -521,7 +526,7 @@ impl PyPropType {
     /// Unsigned 8-bit integer type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn u8() -> PropType {
         PropType::U8
@@ -530,7 +535,7 @@ impl PyPropType {
     /// Unsigned 16-bit integer type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn u16() -> PropType {
         PropType::U16
@@ -539,7 +544,7 @@ impl PyPropType {
     /// Unsigned 32-bit integer type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn u32() -> PropType {
         PropType::U32
@@ -548,7 +553,7 @@ impl PyPropType {
     /// Unsigned 64-bit integer type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn u64() -> PropType {
         PropType::U64
@@ -557,7 +562,7 @@ impl PyPropType {
     /// Signed 32-bit integer type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn i32() -> PropType {
         PropType::I32
@@ -566,7 +571,7 @@ impl PyPropType {
     /// Signed 64-bit integer type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn i64() -> PropType {
         PropType::I64
@@ -575,7 +580,7 @@ impl PyPropType {
     /// 32-bit float type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn f32() -> PropType {
         PropType::F32
@@ -584,7 +589,7 @@ impl PyPropType {
     /// 64-bit float type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn f64() -> PropType {
         PropType::F64
@@ -593,7 +598,7 @@ impl PyPropType {
     /// String type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn str() -> PropType {
         PropType::Str
@@ -602,7 +607,7 @@ impl PyPropType {
     /// Boolean type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn bool() -> PropType {
         PropType::Bool
@@ -611,7 +616,7 @@ impl PyPropType {
     /// Naive datetime type (timezone-unaware).
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn naive_datetime() -> PropType {
         PropType::NDTime
@@ -620,20 +625,20 @@ impl PyPropType {
     /// Datetime type (timezone-aware).
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn datetime() -> PropType {
         PropType::DTime
     }
 
-    /// Arbitrary-precision decimal type with a fixed scale (number of digits
-    /// after the decimal point).
+    /// Decimal type of up to 38 significant digits with a fixed scale (number of digits
+    /// after the decimal point, at most 38).
     ///
     /// Arguments:
     ///     scale (int): the number of digits after the decimal point.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn decimal(scale: i64) -> PropType {
         PropType::Decimal { scale }
@@ -645,7 +650,7 @@ impl PyPropType {
     ///     p (PropType): element type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn list(p: PropType) -> PropType {
         PropType::List(Box::new(p))
@@ -657,7 +662,7 @@ impl PyPropType {
     ///     hash_map (dict[str, PropType]): mapping from key name to value type.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The property type.
     #[staticmethod]
     pub fn map(hash_map: HashMap<String, PropType>) -> PropType {
         PropType::Map(Arc::new(hash_map))

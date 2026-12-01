@@ -26,20 +26,6 @@ impl<CS: ComputeState + Send + Clone> MorcelComputeState<CS> {
         }
     }
 
-    pub fn read_vec<A, IN, OUT, ACC: Accumulator<A, IN, OUT>, G: StaticGraphViewOps>(
-        &self,
-        ss: usize,
-        agg_ref: &AccId<A, IN, OUT, ACC>,
-        g: &G,
-    ) -> Option<HashMap<usize, OUT>>
-    where
-        OUT: StateType,
-        A: 'static,
-    {
-        let cs = self.states.get(&agg_ref.id())?;
-        Some(cs.finalize::<A, IN, OUT, ACC, G>(ss, g))
-    }
-
     pub(crate) fn set_from_other<A, IN, OUT, ACC: Accumulator<A, IN, OUT>>(
         &mut self,
         other: &Self,

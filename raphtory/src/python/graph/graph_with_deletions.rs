@@ -52,7 +52,7 @@ use std::{
     sync::Arc,
 };
 
-/// A temporal graph that allows edges and nodes to be deleted.
+/// A temporal graph whose edges persist from their addition until they are deleted.
 ///
 /// Arguments:
 ///     path (str | PathLike, optional): The path for persisting the graph (only works with disk storage enabled). Defaults to None.
@@ -116,7 +116,7 @@ impl PyPersistentGraph {
     }
 }
 
-/// A temporal graph that allows edges and nodes to be deleted.
+/// A temporal graph whose edges persist from their addition until they are deleted.
 ///
 /// Arguments:
 ///     path (str | PathLike, optional): the path to persist the graph (only works with disk storage enabled)
@@ -300,18 +300,18 @@ impl PyPersistentGraph {
     /// Adds a new node with the given id and properties to the graph.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the node.
+    ///    timestamp (UpdateTimeInput): The timestamp of the node.
     ///    id (str | int): The id of the node.
     ///    properties (PropInput, optional): The properties of the node.
     ///    node_type (str, optional): The optional string which will be used as a node type.
     ///    event_id (int, optional): The optional integer which will be used as an event id.
-    ///    layer: (str, optional): The optional string which will be used as a layer.
+    ///    layer (str, optional): The optional string which will be used as a layer.
     ///
     /// Returns:
-    ///     None: This function does not return a value, if the operation is successful.
+    ///     MutableNode: The added node.
     ///
     /// Raises:
-    ///     GraphError: If the operation fails, or if a row names a node that is not in the graph. A failed load leaves the graph unchanged.
+    ///     GraphError: If the operation fails.
     #[pyo3(signature = (timestamp, id, properties = None, node_type = None, event_id = None, layer = None))]
     pub fn add_node(
         &self,
@@ -343,7 +343,7 @@ impl PyPersistentGraph {
     /// Creates a new node with the given id and properties to the graph. It fails if the node already exists.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the node.
+    ///    timestamp (UpdateTimeInput): The timestamp of the node.
     ///    id (str | int): The id of the node.
     ///    properties (PropInput, optional): The properties of the node.
     ///    node_type (str, optional): The optional string which will be used as a node type.
@@ -354,7 +354,7 @@ impl PyPersistentGraph {
     ///   MutableNode: the newly created node.
     ///
     /// Raises:
-    ///     GraphError: If the operation fails, or if a row names an edge, or an endpoint, that is not in the graph. A failed load leaves the graph unchanged.
+    ///     GraphError: If the node already exists or the operation fails.
     #[pyo3(signature = (timestamp, id, properties = None, node_type = None, event_id = None, layer = None))]
     pub fn create_node(
         &self,
@@ -386,8 +386,8 @@ impl PyPersistentGraph {
     /// Adds properties to the graph.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the temporal property.
-    ///    properties (dict): The temporal properties of the graph.
+    ///    timestamp (UpdateTimeInput): The timestamp of the temporal property.
+    ///    properties (PropInput): The temporal properties of the graph.
     ///    event_id (int, optional): The optional integer which will be used as an event id.
     ///
     /// Returns:
@@ -411,7 +411,7 @@ impl PyPersistentGraph {
     /// Adds metadata to the graph.
     ///
     /// Arguments:
-    ///     metadata (dict): The static properties of the graph.
+    ///     metadata (PropInput): The metadata to add.
     ///
     /// Returns:
     ///     None: This function does not return a value, if the operation is successful.
@@ -425,7 +425,7 @@ impl PyPersistentGraph {
     /// Updates metadata of the graph.
     ///
     /// Arguments:
-    ///     metadata (dict): The static properties of the graph.
+    ///     metadata (PropInput): The metadata to set.
     ///
     /// Returns:
     ///     None: This function does not return a value, if the operation is successful.
@@ -439,7 +439,7 @@ impl PyPersistentGraph {
     /// Adds a new edge with the given source and destination nodes and properties to the graph.
     ///
     /// Arguments:
-    ///     timestamp (int): The timestamp of the edge.
+    ///     timestamp (UpdateTimeInput): The timestamp of the edge.
     ///     src (str | int): The id of the source node.
     ///     dst (str | int): The id of the destination node.
     ///     properties (PropInput, optional): The properties of the edge, as a dict of string and properties.
@@ -447,7 +447,7 @@ impl PyPersistentGraph {
     ///     event_id (int, optional): The optional integer which will be used as an event id.
     ///
     /// Returns:
-    ///     None: This function does not return a value, if the operation is successful.
+    ///     MutableEdge: The added edge.
     ///
     /// Raises:
     ///     GraphError: If the operation fails.
@@ -478,7 +478,7 @@ impl PyPersistentGraph {
     /// Deletes an edge given the timestamp, src and dst nodes and layer (optional).
     ///
     /// Arguments:
-    ///   timestamp (int): The timestamp of the edge.
+    ///   timestamp (UpdateTimeInput): The timestamp of the edge.
     ///   src (str | int): The id of the source node.
     ///   dst (str | int): The id of the destination node.
     ///   layer (str, optional): The layer of the edge.

@@ -89,7 +89,7 @@ impl PyHistory {
         }
     }
 
-    /// Access history events as timestamps (milliseconds since Unix the epoch).
+    /// Access history events as timestamps (milliseconds since the Unix epoch).
     ///
     /// Returns:
     ///     HistoryTimestamp: Timestamp (as int) view of this history.
@@ -136,7 +136,7 @@ impl PyHistory {
     /// Get the earliest time entry.
     ///
     /// Returns:
-    ///     OptionalEventTime: Earliest time entry, or None if empty.
+    ///     OptionalEventTime: Earliest time entry, or an empty OptionalEventTime (falsy, equal to None) if empty.
     pub fn earliest_time(&self) -> PyOptionalEventTime {
         self.history.earliest_time().into()
     }
@@ -144,7 +144,7 @@ impl PyHistory {
     /// Get the latest time entry.
     ///
     /// Returns:
-    ///     OptionalEventTime: Latest time entry, or None if empty.
+    ///     OptionalEventTime: Latest time entry, or an empty OptionalEventTime (falsy, equal to None) if empty.
     pub fn latest_time(&self) -> PyOptionalEventTime {
         self.history.latest_time().into()
     }
@@ -459,7 +459,7 @@ impl PyHistoryDateTime {
     ///     list[datetime]: Collected UTC datetimes.
     ///
     /// Raises:
-    ///     TimeError: If a timestamp cannot be converted to a datetime.
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     pub fn collect(&self) -> PyResult<Vec<DateTime<Utc>>> {
         self.history_dt.collect().map_err(PyErr::from)
     }
@@ -470,7 +470,7 @@ impl PyHistoryDateTime {
     ///     list[datetime]: Collected UTC datetimes in reverse order.
     ///
     /// Raises:
-    ///     TimeError: If a timestamp cannot be converted to a datetime.
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     pub fn collect_rev(&self) -> PyResult<Vec<DateTime<Utc>>> {
         self.history_dt.collect_rev().map_err(PyErr::from)
     }
@@ -481,7 +481,7 @@ impl PyHistoryDateTime {
     ///     Iterator[datetime]: Iterator over UTC datetimes.
     ///
     /// Raises:
-    ///     TimeError: May be raised during iteration if a timestamp cannot be converted.
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     pub fn __iter__(&self) -> PyBorrowingIterator {
         py_borrowing_iter_result!(
             self.history_dt.clone(),
@@ -496,7 +496,7 @@ impl PyHistoryDateTime {
     ///     Iterator[datetime]: Iterator over UTC datetimes in reverse order.
     ///
     /// Raises:
-    ///     TimeError: May be raised during iteration if a timestamp cannot be converted.
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     pub fn __reversed__(&self) -> PyBorrowingIterator {
         py_borrowing_iter_result!(
             self.history_dt.clone(),
@@ -958,6 +958,7 @@ impl<'py, T: InternalHistoryOps + 'static> IntoPyObject<'py> for Intervals<T> {
 
 // Iterable types used by Edges, temporal props, ...
 py_iterable_base!(
+    /// A lazy iterable of History objects, one per entity.
     HistoryIterable,
     History<'static, Arc<dyn InternalHistoryOps>>
 );
@@ -1023,6 +1024,7 @@ impl HistoryIterable {
 }
 
 py_nested_iterable_base!(
+    /// A lazy nested iterable of History objects, one inner iterable per outer element.
     NestedHistoryIterable,
     History<'static, Arc<dyn InternalHistoryOps>>
 );
@@ -1092,6 +1094,7 @@ impl NestedHistoryIterable {
 }
 
 py_iterable_base!(
+    /// A lazy iterable of HistoryTimestamp objects, one per entity.
     HistoryTimestampIterable,
     HistoryTimestamp<Arc<dyn InternalHistoryOps>>
 );
@@ -1109,6 +1112,7 @@ impl HistoryTimestampIterable {
 }
 
 py_nested_iterable_base!(
+    /// A lazy nested iterable of HistoryTimestamp objects, one inner iterable per outer element.
     NestedHistoryTimestampIterable,
     HistoryTimestamp<Arc<dyn InternalHistoryOps>>
 );
@@ -1149,6 +1153,7 @@ impl NestedHistoryTimestampIterable {
 }
 
 py_iterable_base!(
+    /// A lazy iterable of HistoryDateTime objects, one per entity.
     HistoryDateTimeIterable,
     HistoryDateTime<Arc<dyn InternalHistoryOps>>
 );
@@ -1162,13 +1167,14 @@ impl HistoryDateTimeIterable {
     ///     list[list[datetime]]: UTC datetimes per history.
     ///
     /// Raises:
-    ///     TimeError: If a timestamp cannot be converted to a datetime.
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     pub fn collect(&self) -> Result<Vec<Vec<DateTime<Utc>>>, TimeError> {
         self.iter().map(|h| h.collect()).collect()
     }
 }
 
 py_nested_iterable_base!(
+    /// A lazy nested iterable of HistoryDateTime objects, one inner iterable per outer element.
     NestedHistoryDateTimeIterable,
     HistoryDateTime<Arc<dyn InternalHistoryOps>>
 );
@@ -1182,7 +1188,7 @@ impl NestedHistoryDateTimeIterable {
     ///     list[list[list[datetime]]]: UTC datetimes per nested history.
     ///
     /// Raises:
-    ///     TimeError: If a timestamp cannot be converted to a datetime.
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     pub fn collect(&self) -> Result<Vec<Vec<Vec<DateTime<Utc>>>>, TimeError> {
         self.iter()
             .map(|h| h.map(|h| h.collect()).collect())
@@ -1195,7 +1201,7 @@ impl NestedHistoryDateTimeIterable {
     ///     list[datetime]: List of UTC datetimes.
     ///
     /// Raises:
-    ///     TimeError: If a timestamp cannot be converted to a datetime.
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     pub fn flatten(&self) -> Result<Vec<DateTime<Utc>>, TimeError> {
         self.iter()
             .flat_map(|h_it| h_it.flat_map(|h| h.into_iter()))
@@ -1204,6 +1210,7 @@ impl NestedHistoryDateTimeIterable {
 }
 
 py_iterable_base!(
+    /// A lazy iterable of HistoryEventId objects, one per entity.
     HistoryEventIdIterable,
     HistoryEventId<Arc<dyn InternalHistoryOps>>
 );
@@ -1221,6 +1228,7 @@ impl HistoryEventIdIterable {
 }
 
 py_nested_iterable_base!(
+    /// A lazy nested iterable of HistoryEventId objects, one inner iterable per outer element.
     NestedHistoryEventIdIterable,
     HistoryEventId<Arc<dyn InternalHistoryOps>>
 );
@@ -1252,7 +1260,7 @@ impl NestedHistoryEventIdIterable {
     /// Flatten the nested iterable of history objects into a single list of all contained event ids.
     ///
     /// Returns:
-    ///     list[int]: List of timestamps in milliseconds.
+    ///     list[int]: List of event ids.
     pub fn flattened_list(&self) -> Vec<usize> {
         self.iter()
             .flat_map(|h_it| h_it.flat_map(|h| h.into_iter()))
@@ -1260,7 +1268,11 @@ impl NestedHistoryEventIdIterable {
     }
 }
 
-py_iterable_base!(IntervalsIterable, Intervals<Arc<dyn InternalHistoryOps>>);
+py_iterable_base!(
+    /// A lazy iterable of Intervals objects, one per entity.
+    IntervalsIterable,
+    Intervals<Arc<dyn InternalHistoryOps>>
+);
 py_iterable_base_methods!(IntervalsIterable, PyGenericIterator);
 
 #[pymethods]
@@ -1275,6 +1287,7 @@ impl IntervalsIterable {
 }
 
 py_nested_iterable_base!(
+    /// A lazy nested iterable of Intervals objects, one inner iterable per outer element.
     NestedIntervalsIterable,
     Intervals<Arc<dyn InternalHistoryOps>>
 );

@@ -33,7 +33,7 @@ impl PyDocument {
     /// The graph entity corresponding to the document.
     ///
     /// Returns:
-    ///     Optional[Any]:
+    ///     Optional[Any]: The node or edge the document was made from.
     #[getter]
     fn entity(&self, py: Python) -> PyResult<Py<PyAny>> {
         match &self.0.entity {
@@ -74,10 +74,10 @@ impl PyEmbedding {
         self.repr()
     }
 
-    /// Returns the embedding as a `pyarrow.Array` of floats.
+    /// Returns the embedding as an Arrow array of floats.
     ///
     /// Returns:
-    ///     pyarrow.Array:
+    ///     Any: an `arro3.core.Array`, which `pyarrow.array()` accepts.
     fn to_arrow(&self) -> PyArray {
         PyArray::from_array_ref(Arc::new(self.0.inner().clone()))
     }

@@ -26,7 +26,7 @@ use std::sync::Arc;
 /// [RemoteEdge.deletions][raphtory.graphql.RemoteEdge.deletions].
 ///
 /// Mirrors the shape of the local Python API's `History` type. Exposes scalar
-/// terminals (`count`, `is_empty`, `earliest_time`, `latest_time`), the
+/// terminals (`len()`, `is_empty`, `earliest_time`, `latest_time`), the
 /// `collect` / `collect_rev` / `page` / `page_rev` list terminals, and the
 /// `.t` / `.dt` / `.event_id` / `.intervals` sub-container accessors.
 #[derive(Clone)]
@@ -62,7 +62,7 @@ impl PyRemoteHistory {
         execute_async_task(move || async move { history.is_empty().await })
     }
 
-    /// Earliest event time in this history — `None` if empty. Fires one RPC.
+    /// Earliest event time in this history — empty `OptionalEventTime` if empty. Fires one RPC.
     ///
     /// Returns:
     ///   OptionalEventTime: the earliest event time, or empty.
@@ -71,7 +71,7 @@ impl PyRemoteHistory {
         Ok(execute_async_task(move || async move { history.earliest_time().await })?.into())
     }
 
-    /// Latest event time in this history — `None` if empty. Fires one RPC.
+    /// Latest event time in this history — empty `OptionalEventTime` if empty. Fires one RPC.
     ///
     /// Returns:
     ///   OptionalEventTime: the latest event time, or empty.
@@ -224,7 +224,7 @@ impl PyRemoteHistory {
         }
     }
 
-    /// Datetime view of this history (RFC 3339 strings), mirroring the
+    /// Datetime view of this history (UTC `datetime` objects), mirroring the
     /// local `History.dt`. Lazy — no RPC.
     ///
     /// Returns:
@@ -292,7 +292,7 @@ pub struct PyRemoteHistoryTimestamps {
 
 #[pymethods]
 impl PyRemoteHistoryTimestamps {
-    /// Fires one RPC.
+    /// All timestamps in ascending time order. Fires one RPC.
     ///
     /// Returns:
     ///     list[int]: all timestamps in ascending time order.
@@ -301,7 +301,7 @@ impl PyRemoteHistoryTimestamps {
         execute_async_task(move || async move { inner.collect().await })
     }
 
-    /// Fires one RPC.
+    /// All timestamps in descending time order. Fires one RPC.
     ///
     /// Returns:
     ///     list[int]: all timestamps in descending time order.
@@ -310,7 +310,7 @@ impl PyRemoteHistoryTimestamps {
         execute_async_task(move || async move { inner.collect_rev().await })
     }
 
-    /// Fires one RPC.
+    /// A page of timestamps in ascending time order. Fires one RPC.
     ///
     /// Arguments:
     ///     limit (int): maximum number of items on this page.
@@ -330,7 +330,7 @@ impl PyRemoteHistoryTimestamps {
         execute_async_task(move || async move { inner.page(limit, offset, page_index).await })
     }
 
-    /// Fires one RPC.
+    /// A page of timestamps in descending time order. Fires one RPC.
     ///
     /// Arguments:
     ///     limit (int): maximum number of items on this page.
@@ -409,7 +409,7 @@ pub struct PyRemoteHistoryEventIds {
 
 #[pymethods]
 impl PyRemoteHistoryEventIds {
-    /// Fires one RPC.
+    /// All event ids in ascending time order. Fires one RPC.
     ///
     /// Returns:
     ///     list[int]: all event ids in ascending time order.
@@ -418,7 +418,7 @@ impl PyRemoteHistoryEventIds {
         execute_async_task(move || async move { inner.collect().await })
     }
 
-    /// Fires one RPC.
+    /// All event ids in descending time order. Fires one RPC.
     ///
     /// Returns:
     ///     list[int]: all event ids in descending time order.
@@ -427,7 +427,7 @@ impl PyRemoteHistoryEventIds {
         execute_async_task(move || async move { inner.collect_rev().await })
     }
 
-    /// Fires one RPC.
+    /// A page of event ids in ascending time order. Fires one RPC.
     ///
     /// Arguments:
     ///     limit (int): maximum number of items on this page.
@@ -447,7 +447,7 @@ impl PyRemoteHistoryEventIds {
         execute_async_task(move || async move { inner.page(limit, offset, page_index).await })
     }
 
-    /// Fires one RPC.
+    /// A page of event ids in descending time order. Fires one RPC.
     ///
     /// Arguments:
     ///     limit (int): maximum number of items on this page.
@@ -527,7 +527,7 @@ pub struct PyRemoteHistoryDateTimes {
 
 #[pymethods]
 impl PyRemoteHistoryDateTimes {
-    /// Fires one RPC.
+    /// All datetimes (UTC) in ascending time order. Fires one RPC.
     ///
     /// Returns:
     ///     list[datetime]: all datetimes (UTC) in ascending time order.
@@ -536,7 +536,7 @@ impl PyRemoteHistoryDateTimes {
         execute_async_task(move || async move { inner.collect().await })
     }
 
-    /// Fires one RPC.
+    /// All datetimes (UTC) in descending time order. Fires one RPC.
     ///
     /// Returns:
     ///     list[datetime]: all datetimes (UTC) in descending time order.
@@ -545,7 +545,7 @@ impl PyRemoteHistoryDateTimes {
         execute_async_task(move || async move { inner.collect_rev().await })
     }
 
-    /// Fires one RPC.
+    /// A page of datetimes (UTC) in ascending time order. Fires one RPC.
     ///
     /// Arguments:
     ///     limit (int): maximum number of items on this page.
@@ -565,7 +565,7 @@ impl PyRemoteHistoryDateTimes {
         execute_async_task(move || async move { inner.page(limit, offset, page_index).await })
     }
 
-    /// Fires one RPC.
+    /// A page of datetimes (UTC) in descending time order. Fires one RPC.
     ///
     /// Arguments:
     ///     limit (int): maximum number of items on this page.
@@ -650,7 +650,7 @@ pub struct PyRemoteIntervals {
 
 #[pymethods]
 impl PyRemoteIntervals {
-    /// Fires one RPC.
+    /// All intervals in ascending time order. Fires one RPC.
     ///
     /// Returns:
     ///     list[int]: all intervals in ascending time order.
@@ -659,7 +659,7 @@ impl PyRemoteIntervals {
         execute_async_task(move || async move { inner.collect().await })
     }
 
-    /// Fires one RPC.
+    /// All intervals in descending time order. Fires one RPC.
     ///
     /// Returns:
     ///     list[int]: all intervals in descending time order.
@@ -668,7 +668,7 @@ impl PyRemoteIntervals {
         execute_async_task(move || async move { inner.collect_rev().await })
     }
 
-    /// Fires one RPC.
+    /// A page of intervals in ascending time order. Fires one RPC.
     ///
     /// Arguments:
     ///     limit (int): maximum number of items on this page.
@@ -688,7 +688,7 @@ impl PyRemoteIntervals {
         execute_async_task(move || async move { inner.page(limit, offset, page_index).await })
     }
 
-    /// Fires one RPC.
+    /// A page of intervals in descending time order. Fires one RPC.
     ///
     /// Arguments:
     ///     limit (int): maximum number of items on this page.

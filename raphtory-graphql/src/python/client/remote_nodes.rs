@@ -22,9 +22,8 @@ use std::sync::Arc;
 /// A handle to a remote collection of nodes.
 ///
 /// Returned by [RemoteGraph.nodes][raphtory.graphql.RemoteGraph.nodes] and by
-/// [RemoteNode.neighbours][raphtory.graphql.RemoteNode.neighbours] /
-/// [RemoteNode.in_neighbours][raphtory.graphql.RemoteNode.in_neighbours] /
-/// [RemoteNode.out_neighbours][raphtory.graphql.RemoteNode.out_neighbours].
+/// [RemoteNode.in_component][raphtory.graphql.RemoteNode.in_component] /
+/// [RemoteNode.out_component][raphtory.graphql.RemoteNode.out_component].
 #[derive(Clone)]
 #[pyclass(name = "RemoteNodes", module = "raphtory.graphql", from_py_object)]
 pub struct PyRemoteNodes {
@@ -58,7 +57,8 @@ impl PyRemoteNodes {
     /// (the same builder used by local graphs). Every node stays in the
     /// collection; the filter scopes what is reached through them (their
     /// `.neighbours`, `.edges`, properties) and carries through later
-    /// traversals. To keep only the matching nodes, use `.select(...)`.
+    /// traversals. To keep only the matching nodes, index with the filter:
+    /// `nodes[filter]`.
     /// Lazy — no RPC.
     ///
     /// Arguments:
@@ -76,7 +76,7 @@ impl PyRemoteNodes {
     }
 
     /// `nodes[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `Nodes.__getitem__`). Node predicates, graph views (which narrow
     /// membership to the nodes present in the view), and combinations all
     /// apply. Lazy — no RPC.

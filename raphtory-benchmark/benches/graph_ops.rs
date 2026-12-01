@@ -1,50 +1,15 @@
 use criterion::{criterion_group, criterion_main, Criterion};
-use raphtory::{
-    graph_loader::sx_superuser_graph::{sx_superuser_file, sx_superuser_graph, TEdge},
-    io::csv_loader::CsvLoader,
-    prelude::*,
+use raphtory_benchmark::{
+    common::run_graph_ops_benches,
+    sx_superuser::{layered_sx_superuser_graph, sx_superuser_graph},
 };
-use raphtory_api::core::utils::hashing::calculate_hash;
-use raphtory_benchmark::common::run_graph_ops_benches;
 
 pub fn graph(c: &mut Criterion) {
     let group_name = "analysis_graph";
-    let graph = sx_superuser_graph().unwrap();
-    let layered_graph = layered_sx_super_user_graph(Some(10)).unwrap();
+    let graph = sx_superuser_graph();
+    let layered_graph = layered_sx_superuser_graph(10);
 
     run_graph_ops_benches(c, group_name, graph, layered_graph);
-}
-
-/// Load the SX SuperUser dataset into a graph and return it
-///
-/// Returns:
-///
-/// - A Result containing the graph or an error, with edges randomly assigned to layers
-fn layered_sx_super_user_graph(
-    num_layers: Option<usize>,
-) -> Result<Graph, Box<dyn std::error::Error>> {
-    let graph = Graph::new();
-    CsvLoader::new(sx_superuser_file()?)
-        .set_delimiter(" ")
-        .load_into_graph(&graph, |edge: TEdge, g: &Graph| {
-            if let Some(layer) = num_layers
-                .map(|num_layers| calculate_hash(&(edge.src_id, edge.dst_id)) % num_layers as u64)
-                .map(|id| id.to_string())
-            {
-                g.add_edge(
-                    edge.time,
-                    edge.src_id,
-                    edge.dst_id,
-                    NO_PROPS,
-                    Some(layer.as_str()),
-                )?;
-            } else {
-                g.add_edge(edge.time, edge.src_id, edge.dst_id, NO_PROPS, None)?;
-            }
-            Ok(())
-        })?;
-
-    Ok(graph)
 }
 
 criterion_group!(benches, graph);
