@@ -414,3 +414,18 @@ fn test_exploded_filter() {
         .collect();
     assert!(ids.is_empty());
 }
+
+#[test]
+fn test_node_select_with_edge_filter_is_err() {
+    let g = test_graph();
+    assert!(g
+        .nodes()
+        .select(
+            EdgeFilter
+                .property("p1")
+                .gt(5)
+                .or(GraphFilter.window(0, 2))
+                .not()
+        )
+        .is_err())
+}
