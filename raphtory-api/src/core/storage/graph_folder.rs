@@ -470,8 +470,8 @@ pub trait GraphPaths {
                     continue;
                 };
 
-                if data_dir.starts_with(DATA_PATH) {
-                    versions.insert(parse_path_pointer(data_dir, DATA_PATH)?);
+                if let Ok(version) = parse_path_pointer(data_dir, DATA_PATH) {
+                    versions.insert(version);
                 }
             }
 
@@ -493,10 +493,12 @@ pub trait GraphPaths {
                     continue;
                 }
 
-                if let Some(name) = entry.file_name().to_str() {
-                    if name.starts_with(DATA_PATH) {
-                        versions.insert(parse_path_pointer(name, DATA_PATH)?);
-                    }
+                if let Some(Ok(version)) = entry
+                    .file_name()
+                    .to_str()
+                    .map(|name| parse_path_pointer(name, DATA_PATH))
+                {
+                    versions.insert(version);
                 }
             }
 
@@ -515,7 +517,13 @@ pub trait GraphPaths {
         if self.is_zip() {
             return Err(GraphFolderError::ZippedGraphCannotBeSwapped);
         }
+        self.check_version(version)?;
+        Raph::from_version(version).write(&self.root().join(ROOT_RAPH_PATH))?;
+        Ok(())
+    }
 
+    /// Fails unless `version` is a finished version of this graph.
+    fn check_version(&self, version: u32) -> Result<(), GraphFolderError> {
         if let Some(dirty_path) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
             let dirty_version = parse_path_pointer(&dirty_path, DATA_PATH)?;
             if version == dirty_version {
@@ -526,9 +534,6 @@ pub trait GraphPaths {
         if !self.all_versions()?.contains(&version) {
             return Err(GraphFolderError::VersionNotFound(version));
         }
-
-        Raph::from_version(version).write(&self.root().join(ROOT_RAPH_PATH))?;
-
         Ok(())
     }
 }
@@ -543,15 +548,35 @@ impl<P: AsRef<Path> + ?Sized> GraphPaths for P {
 pub struct GraphFolder {
     root: PathBuf,
     pub write_as_zip_format: bool,
+    /// Pins every data path to data{version}; None follows raph.json.
+    version: Option<u32>,
 }
 
 impl GraphPaths for GraphFolder {
     fn root(&self) -> &Path {
         &self.root
     }
+
+    fn relative_data_path(&self) -> Result<String, GraphFolderError> {
+        match self.version {
+            Some(version) => Ok(Raph::from_version(version).path),
+            None => self.root.relative_data_path(),
+        }
+    }
 }
 
 impl GraphFolder {
+    pub fn at_version(self, version: u32) -> Self {
+        Self {
+            version: Some(version),
+            ..self
+        }
+    }
+
+    pub fn version(&self) -> Option<u32> {
+        self.version
+    }
+
     pub fn new_as_zip(path: impl AsRef<Path>) -> Self {
         let folder: GraphFolder = path.into();
         Self {
@@ -577,6 +602,7 @@ impl GraphFolder {
         Ok(Self {
             root: root.to_path_buf(),
             write_as_zip_format: false,
+            version: None,
         })
     }
 
@@ -741,23 +767,21 @@ impl GraphPaths for WriteableGraphFolder {
 
 impl WriteableGraphFolder {
     /// Finalise an in-progress write by atomically renaming the `dirty` file to `raph`.
-    /// Removes the previous `data{id}` folder if `cleanup_old` is true.
+    /// Removes every other `data{id}` folder (all earlier versions) if `cleanup_old` is true.
     ///
     /// Returns an error if there is no write in progress.
     pub fn finish(self, cleanup_old: bool) -> Result<GraphFolder, GraphFolderError> {
-        let old_data_folder = read_path_pointer(self.root(), ROOT_RAPH_PATH, DATA_PATH)?;
-
         fs::rename(
             self.root().join(DIRTY_PATH),
             self.root().join(ROOT_RAPH_PATH),
         )?;
 
         if cleanup_old {
-            if let Some(old_data_folder) = old_data_folder {
-                let old_data_path = self.root().join(old_data_folder);
-
-                if old_data_path.is_dir() {
-                    fs::remove_dir_all(old_data_path)?;
+            let root = self.root();
+            let new = root.active_version()?;
+            for version in root.all_versions()? {
+                if version != new {
+                    fs::remove_dir_all(root.join(format!("{DATA_PATH}{version}")))?;
                 }
             }
         }
@@ -765,6 +789,7 @@ impl WriteableGraphFolder {
         Ok(GraphFolder {
             root: self.path,
             write_as_zip_format: false,
+            version: None,
         })
     }
 
@@ -782,6 +807,7 @@ impl WriteableGraphFolder {
         Ok(GraphFolder {
             root: self.path,
             write_as_zip_format: false,
+            version: None,
         })
     }
 
@@ -956,6 +982,7 @@ impl<P: AsRef<Path>> From<P> for GraphFolder {
         Self {
             root: path.to_path_buf(),
             write_as_zip_format: false,
+            version: None,
         }
     }
 }

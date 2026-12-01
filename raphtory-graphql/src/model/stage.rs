@@ -1,10 +1,11 @@
 use crate::{
-    data::{Data, ParquetPathError},
+    data::{Data, ParquetPathError, StageClaim},
     graph::GraphWithVectors,
     model::parse_json_schema,
     paths::ValidGraphPaths,
+    permissions::require_graph_write,
     rayon::{blocking_write, ComputeError},
-    GQLError,
+    versions, GQLError,
 };
 use async_graphql::Context;
 use dynamic_graphql::{ResolvedObject, ResolvedObjectFields, Result};
@@ -259,8 +260,13 @@ impl GqlStagedGraph {
 
         let set_active = self.set_active_on_finish;
         let data = ctx.data_unchecked::<Data>().clone();
+        let graph_path = graph.graph_path().to_string();
 
-        data.stage_finish(graph, set_active).await?;
+        let version = data.stage_finish(graph, set_active).await?;
+        // An inactive version is not served, so it is not reported.
+        if set_active {
+            versions::record(ctx, &graph_path, version);
+        }
 
         Ok(true)
     }
@@ -273,6 +279,11 @@ impl GqlStagedGraph {
         set_active_on_finish: bool,
     ) -> Result<Self, GQLError> {
         let data = ctx.data_unchecked::<Data>();
+        require_graph_write(ctx, &data.auth_policy, &graph_path)?;
+        // Claimed before the source loads, so a stage finishing meanwhile is never built on.
+        let claim = data
+            .claim_stage(&graph_path)
+            .map_err(GqlStageError::Graph)?;
         let source = data
             .get_graph_with_write_permission(ctx, &graph_path)
             .await?;
@@ -283,7 +294,11 @@ impl GqlStagedGraph {
 
         let graph = blocking_write(move || -> Result<_, GqlStageError> {
             let stage = source.graph().stage()?;
-            let staged_graph = StagedGraph { source, stage };
+            let staged_graph = StagedGraph {
+                source,
+                stage,
+                claim: Some(claim),
+            };
 
             Ok(Arc::new(Mutex::new(Some(staged_graph))))
         })
@@ -301,6 +316,8 @@ pub(crate) struct StagedGraph {
     /// Cache pin for the graph being staged.
     source: GraphWithVectors,
     stage: Stage<MaterializedGraph>,
+    // Last: dropped after the stage, so its writer is closed before another stage may clear the folder.
+    pub(crate) claim: Option<StageClaim>,
 }
 
 impl StagedGraph {

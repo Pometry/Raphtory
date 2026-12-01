@@ -248,12 +248,17 @@ impl GraphWithVectors {
         folder: &ExistingGraphFolder,
         #[cfg(feature = "vectors")] cache: &LazyDiskVectorCache,
         args: Args,
+        read_only: bool,
     ) -> Result<Self, GraphError> {
         let folder_clone = folder.clone();
         let graph_folder = folder.graph_folder();
         let graph = if graph_folder.read_graph_meta()?.meta.is_diskgraph {
             blocking_load(move || {
-                MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
+                if read_only {
+                    MaterializedGraph::load_read_only_with_config(folder_clone.graph_folder(), args)
+                } else {
+                    MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
+                }
             })
             .await?
         } else {

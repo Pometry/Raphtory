@@ -63,6 +63,14 @@ impl From<AuthPolicyError> for PermissionError {
 pub const CODE_ACCESS_DENIED: &str = "ACCESS_DENIED";
 pub const CODE_GRAPH_NOT_FOUND: &str = "GRAPH_NOT_FOUND";
 pub const CODE_AUTH_ERROR: &str = "AUTH_ERROR";
+/// `graph(version:)` or `setActiveVersion` named a version that is not on disk or not finished.
+pub const CODE_VERSION_NOT_FOUND: &str = "VERSION_NOT_FOUND";
+/// `graph(minVersion:)` is above the graph's active version.
+pub const CODE_VERSION_BEHIND: &str = "VERSION_BEHIND";
+/// `graph(version:, minVersion:)` asked for a version below `minVersion`.
+pub const CODE_VERSION_CONFLICT: &str = "VERSION_CONFLICT";
+/// `graph(version:)` named an old version of a writable graph.
+pub const CODE_VERSION_UNSUPPORTED: &str = "VERSION_UNSUPPORTED";
 
 /// Build an `async_graphql::Error` carrying a `code` in its extensions. The
 /// human-readable message is preserved unchanged; only the structured code is
@@ -190,12 +198,13 @@ pub(crate) async fn refine(
     ctx: &Context<'_>,
     policy: &Option<Arc<dyn AuthorizationPolicy>>,
     path: &str,
+    version: Option<u32>,
     graph_type: Option<GqlGraphType>,
     perm: GraphPermission,
 ) -> Result<MaybeCachedFilteredRead, GQLError> {
     match policy {
         Some(policy) => policy
-            .refine_permission(ctx, path, graph_type, perm)
+            .refine_permission(ctx, path, version, graph_type, perm)
             .await
             .map_err(|e| match e.into_read_error() {
                 Ok(read) => read,

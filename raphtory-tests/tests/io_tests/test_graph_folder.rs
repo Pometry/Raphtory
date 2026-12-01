@@ -1,7 +1,12 @@
-use raphtory::{db::graph::assertions::assert_graph_equal, prelude::*, serialise::StableDecode};
-use raphtory_api::core::storage::graph_folder::{
-    GraphFolder, GraphFolderError, GraphPaths, DIRTY_PATH, ROOT_RAPH_PATH,
+use raphtory::{
+    db::graph::assertions::assert_graph_equal,
+    prelude::*,
+    serialise::{metadata::replace_graph_in_folder, StableDecode},
 };
+use raphtory_api::core::storage::graph_folder::{
+    GraphFolder, GraphFolderError, GraphPaths, Raph, DIRTY_PATH, ROOT_RAPH_PATH,
+};
+use std::fs;
 
 #[test]
 fn zip_from_folder() {
@@ -144,6 +149,19 @@ fn init_write_renames_dirty_to_raph() {
 }
 
 #[test]
+fn finish_with_cleanup_removes_every_old_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = GraphFolder::from(tmp.path());
+    folder.init().unwrap();
+    for _ in 0..2 {
+        folder.clone().init_swap().unwrap().finish(false).unwrap();
+    }
+    folder.clone().init_swap().unwrap().finish(true).unwrap();
+    assert_eq!(folder.all_versions().unwrap(), vec![3]);
+    assert_eq!(folder.active_version().unwrap(), 3);
+}
+
+#[test]
 fn init_swap_creates_next_version() {
     let tmp = tempfile::tempdir().unwrap();
     let folder = GraphFolder::from(tmp.path());
@@ -172,4 +190,85 @@ fn init_swap_creates_next_version() {
     assert_eq!(folder.active_version().unwrap(), 1);
     assert_eq!(folder.all_versions().unwrap().contains(&0), true);
     assert_eq!(folder.all_versions().unwrap().contains(&1), true);
+}
+
+#[test]
+fn all_versions_skips_unparsable_data_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("g");
+    for dir in ["data0", "data1", "data2.partial", "dataX"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    Raph::from_version(0)
+        .write(&root.join(ROOT_RAPH_PATH))
+        .unwrap();
+    let zip_path = tmp.path().join("g.zip");
+    GraphFolder::from(&root)
+        .zip_from_folder(fs::File::create(&zip_path).unwrap())
+        .unwrap();
+    // A file is never a version, even with a version's name.
+    fs::write(root.join("data3"), "").unwrap();
+
+    let folder = GraphFolder::from(&root);
+    assert_eq!(folder.all_versions().unwrap(), [0, 1]);
+    folder.set_active_version(1).unwrap();
+    assert!(matches!(
+        folder.set_active_version(2),
+        Err(GraphFolderError::VersionNotFound(2))
+    ));
+
+    assert_eq!(
+        GraphFolder::new_as_zip(&zip_path).all_versions().unwrap(),
+        [0, 1]
+    );
+}
+
+fn graph_with_nodes(count: u64) -> Graph {
+    let graph = Graph::new();
+    for node in 0..count {
+        graph.add_node(0, node, NO_PROPS, None, None).unwrap();
+    }
+    graph
+}
+
+#[test]
+fn pinned_folder_resolves_to_its_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("g");
+    graph_with_nodes(10).encode(&root).unwrap();
+    let writeable = GraphFolder::from(&root).init_swap().unwrap();
+    replace_graph_in_folder(&writeable.data_path().unwrap(), graph_with_nodes(11)).unwrap();
+    writeable.finish(false).unwrap();
+
+    let pinned = GraphFolder::from(&root).at_version(0);
+    let data0 = root.join("data0");
+    assert_eq!(pinned.data_path().unwrap().as_ref(), data0);
+    assert!(pinned.graph_path().unwrap().starts_with(&data0));
+    assert!(pinned.vectors_path().unwrap().starts_with(&data0));
+    assert_eq!(pinned.read_graph_meta().unwrap().meta.node_count, 10);
+    assert_eq!(pinned.active_version().unwrap(), 0);
+    assert_eq!(Graph::decode(&pinned).unwrap().count_nodes(), 10);
+
+    let unpinned = GraphFolder::from(&root);
+    assert_eq!(unpinned.active_version().unwrap(), 1);
+    assert_eq!(pinned.root().active_version().unwrap(), 1);
+    assert_eq!(unpinned.read_graph_meta().unwrap().meta.node_count, 11);
+}
+
+#[test]
+fn check_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = GraphFolder::from(tmp.path());
+    folder.init().unwrap();
+    let _writeable = folder.clone().init_swap().unwrap();
+
+    folder.check_version(0).unwrap();
+    assert!(matches!(
+        folder.check_version(1),
+        Err(GraphFolderError::VersionInProgress(1))
+    ));
+    assert!(matches!(
+        folder.check_version(5),
+        Err(GraphFolderError::VersionNotFound(5))
+    ));
 }

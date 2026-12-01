@@ -151,6 +151,11 @@ where
     fn load_inner(path: impl AsRef<Path>, ext: EXT, read_only: bool) -> Result<Self, StorageError> {
         let graph_dir = GraphDir::from(path.as_ref());
         let storage = Layer::load(graph_dir.clone(), ext)?;
+        let storage = if read_only {
+            storage.into_read_only()
+        } else {
+            storage
+        };
         let id_type = storage.nodes().id_type();
 
         let gid_resolver_dir = graph_dir.gid_resolver();
