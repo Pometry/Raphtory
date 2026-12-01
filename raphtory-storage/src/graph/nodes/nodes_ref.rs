@@ -44,7 +44,7 @@ impl<'a> NodesStorageEntry<'a> {
     pub fn window_rows<L: Iterator<Item = LayerId>>(
         &self,
         window: &TimeWindow,
-        layers: impl Fn() -> L + Sync,
+        layers: impl Fn() -> L,
     ) -> WindowBitmaps {
         match self {
             NodesStorageEntry::Mem(store) => store.window_rows(window, layers),

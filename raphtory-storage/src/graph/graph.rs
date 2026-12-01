@@ -190,6 +190,10 @@ impl GraphStorage {
     /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
     /// Only graphs on disk answer until memory windows are benchmarked (M3.2).
     pub fn window_nodes(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
+        // no layers: the scan answers
+        if layers.is_none() {
+            return None;
+        }
         self.temporal_graph().disk_storage_path()?;
         Some(
             self.nodes()
@@ -200,6 +204,10 @@ impl GraphStorage {
     /// The edges in `window` over `layers`, answered by each segment; `None` means scan.
     /// Only graphs on disk answer until memory windows are benchmarked (M3.2).
     pub fn window_edges(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
+        // no layers: the scan answers
+        if layers.is_none() {
+            return None;
+        }
         self.temporal_graph().disk_storage_path()?;
         Some(
             self.edges()

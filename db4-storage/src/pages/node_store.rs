@@ -166,9 +166,10 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     pub fn window_rows<L: Iterator<Item = LayerId>>(
         &self,
         window: &TimeWindow,
-        layers: impl Fn() -> L + Sync,
+        layers: impl Fn() -> L,
     ) -> WindowBitmaps {
-        let rows = self.segments.par_iter();
+        // sequential: a segment's answer is cheap next to waking the pool for it
+        let rows = self.segments.iter();
         let rows = rows.map(|segment| segment.window_rows(window, layers()));
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }

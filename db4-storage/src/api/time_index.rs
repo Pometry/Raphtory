@@ -1,6 +1,5 @@
 use crate::segments::{HasRow, SegmentContainer};
 use raphtory_api::core::entities::{LayerId, properties::meta::STATIC_GRAPH_LAYER_ID};
-use rayon::prelude::*;
 use roaring::{RoaringBitmap, RoaringTreemap};
 
 /// Id set as per-segment bitmaps; segment `i` holds ids `i * stride..(i + 1) * stride`.
@@ -62,10 +61,7 @@ pub struct WindowBitmaps {
 
 impl WindowBitmaps {
     /// Segment `i`'s answer is the `i`th of `rows`.
-    pub fn from_segments(
-        stride: u32,
-        rows: impl IndexedParallelIterator<Item = WindowRows>,
-    ) -> Self {
+    pub fn from_segments(stride: u32, rows: impl Iterator<Item = WindowRows>) -> Self {
         let (sure, maybe) = rows.map(|rows| (rows.sure, rows.maybe)).unzip();
         let stride = stride as usize;
         Self {
@@ -133,7 +129,8 @@ impl TimeWindow {
     /// The answer of a segment of `len` rows over the selected `layers`.
     /// `layer(layer, act, prop)` answers one layer, `None` when a part of it has no index:
     /// then every row is checked. Node history always reads the static layer's properties.
-    /// Nothing is sure when the window is empty or no layer is selected.
+    /// Nothing is sure when the window is empty. A graph without edge layers selects none,
+    /// and its nodes are still answered from the static layer.
     pub fn segment_rows(
         &self,
         nodes: bool,
@@ -141,12 +138,10 @@ impl TimeWindow {
         layers: impl IntoIterator<Item = LayerId>,
         layer: impl Fn(LayerId, bool, bool) -> Option<WindowRows>,
     ) -> WindowRows {
-        let mut selected = false;
         let mut has_static = false;
         let answer = || {
             let mut rows = WindowRows::default();
             for id in layers {
-                selected = true;
                 has_static |= id == STATIC_GRAPH_LAYER_ID;
                 rows.union(layer(id, true, nodes)?);
             }
@@ -156,7 +151,7 @@ impl TimeWindow {
             Some(rows)
         };
         match answer() {
-            Some(rows) => rows.settle(self.start == self.end || !selected),
+            Some(rows) => rows.settle(self.start == self.end),
             None => WindowRows::all(len),
         }
     }

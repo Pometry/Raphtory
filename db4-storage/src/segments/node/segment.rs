@@ -805,8 +805,8 @@ mod test {
         // layer 1 holds the edge events; the static layer's properties are always read
         assert_eq!(rows(false, &[0]), expected(&[2], &[4, 6]));
         assert_eq!(rows(true, &[1]), expected(&[], &[2, 4, 5, 6, 7]));
-        // no layer selected: nothing is sure
-        assert_eq!(rows(false, &[]), expected(&[], &[2, 4, 6]));
+        // no layer selected, as in a graph without edge layers: the static layer answers
+        assert_eq!(rows(false, &[]), expected(&[2], &[4, 6]));
     }
 
     #[test]
