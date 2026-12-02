@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use arrow::array::AsArray;
     use raphtory::{
         algorithms::{
             metrics::balance::balance, pathing::dijkstra::dijkstra_single_source_shortest_paths,
@@ -12,6 +13,7 @@ mod tests {
             },
         },
         errors::GraphError,
+        export::{edge_metadata, edge_updates, node_metadata, node_updates, ArrowExportTable},
         prelude::*,
     };
     use raphtory_api::core::Direction;
@@ -60,6 +62,31 @@ mod tests {
         g.add_metadata([("secret", Prop::str("s3cr3t")), ("org", Prop::str("acme"))])
             .unwrap();
         g
+    }
+
+    fn column_names(table: &ArrowExportTable) -> Vec<&str> {
+        table
+            .schema
+            .fields()
+            .iter()
+            .map(|f| f.name().as_str())
+            .collect()
+    }
+
+    /// Returns the non-empty cells of the string column `name`.
+    fn strings(table: &ArrowExportTable, name: &str) -> Vec<String> {
+        table
+            .batches
+            .iter()
+            .flat_map(|batch| {
+                let column = batch.column_by_name(name).unwrap().as_string::<i32>();
+                column
+                    .iter()
+                    .flatten()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     #[test]
@@ -388,6 +415,62 @@ mod tests {
         let temporal = edge.properties().temporal();
         assert_eq!(temporal.get_by_id(amount).and_then(|p| p.latest()), None);
         assert_eq!(edge.metadata().get_by_id(reference), None);
+    }
+
+    /// The exported tables have no column for a hidden key, and the other columns keep their values.
+    #[test]
+    fn test_export_drops_hidden_keys() {
+        let g = make_graph();
+        // each hidden key is the first of its kind, so a column it kept would shift the others
+        let view = g.exclude_properties(
+            &PropertyRedaction::default()
+                .with_node_props(["salary"])
+                .with_node_meta(["ssn"])
+                .with_edge_props(["amount"])
+                .with_edge_meta(["ref"]),
+        );
+
+        let table = node_updates(&view.nodes(), false, false).unwrap();
+        assert_eq!(
+            column_names(&table),
+            [
+                "rap_node_gid",
+                "rap_node_type",
+                "rap_time",
+                "rap_secondary_index",
+                "rap_layer",
+                "region"
+            ]
+        );
+        assert_eq!(strings(&table, "region"), ["us-west"]);
+
+        let table = node_metadata(&view.nodes()).unwrap();
+        assert_eq!(
+            column_names(&table),
+            ["rap_node_gid", "rap_node_type", "dept"]
+        );
+        assert_eq!(strings(&table, "dept"), ["eng"]);
+
+        let table = edge_updates(&view.edges(), false, false).unwrap();
+        assert_eq!(
+            column_names(&table),
+            [
+                "rap_time",
+                "rap_secondary_index",
+                "rap_src_gid",
+                "rap_dst_gid",
+                "rap_layer",
+                "kind"
+            ]
+        );
+        assert_eq!(strings(&table, "kind"), ["transfer"]);
+
+        let table = edge_metadata(&view.edges()).unwrap();
+        assert_eq!(
+            column_names(&table),
+            ["rap_src_gid", "rap_dst_gid", "rap_layer", "channel"]
+        );
+        assert_eq!(strings(&table, "channel"), ["web"]);
     }
 
     #[test]
