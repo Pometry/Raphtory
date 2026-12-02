@@ -46,6 +46,11 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        // Later writes must not reuse an event id that came from the log.
+        self.graph()
+            .storage()
+            .set_max_event_id(t.1.saturating_add(1));
+
         // Insert node ids into resolver.
         if let Some(src_name) = src_name.as_ref() {
             self.graph().gid_resolver.set(src_name.as_ref(), src_id)?;
@@ -291,6 +296,11 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        // Later writes must not reuse an event id that came from the log.
+        self.graph()
+            .storage()
+            .set_max_event_id(t.1.saturating_add(1));
+
         // Insert node ids into resolver.
         if let Some(src_name) = src_name.as_ref() {
             self.graph().gid_resolver.set(src_name.as_ref(), src_id)?;
@@ -451,6 +461,11 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        // Later writes must not reuse an event id that came from the log.
+        self.graph()
+            .storage()
+            .set_max_event_id(t.1.saturating_add(1));
+
         // Insert node id into resolver.
         if let Some(ref name) = node_name {
             self.graph().gid_resolver.set(name.as_ref(), node_id)?;
@@ -632,6 +647,11 @@ where
         t: EventTime,
         props: Vec<(String, usize, Prop)>,
     ) -> Result<(), StorageError> {
+        // Later writes must not reuse an event id that came from the log.
+        self.graph()
+            .storage()
+            .set_max_event_id(t.1.saturating_add(1));
+
         let segment = self.graph().storage().graph_props().segment();
         let immut_lsn = segment.immut_lsn();
 
