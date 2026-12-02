@@ -450,56 +450,62 @@ def test_every_filter_is_in_the_tables():
         assert _refusal(row["edges[]"]) == _refusal(row["explode[]"]), name
 
 
+@pytest.mark.parametrize("name, site", product(FILTERS, SITES))
 @with_variants(build)
-def test_each_filter_is_accepted_or_refused_where_the_table_says():
+def test_each_filter_is_accepted_or_refused_where_the_table_says(name, site):
     def check(graph):
-        for name, make in FILTERS.items():
-            for site, refusal in _refusals(EXPECTED[name]).items():
-                if refusal is None:
-                    SITES[site](graph, make())
-                else:
-                    with pytest.raises(Exception, match=refusal.replace("|", r"\|")):
-                        SITES[site](graph, make())
+        refusal = _refusals(EXPECTED[name])[site]
+        if refusal is None:
+            SITES[site](graph, FILTERS[name]())
+        else:
+            with pytest.raises(Exception, match=refusal.replace("|", r"\|")):
+                SITES[site](graph, FILTERS[name]())
 
     return check
 
 
+@pytest.mark.parametrize(
+    "name, site",
+    [
+        (name, site)
+        for name, row in EXPECTED.items()
+        for site, cell in row.items()
+        if not isinstance(cell, Refusal)
+    ],
+)
 @with_variants(build, variants=["graph"])
-def test_each_accepted_filter_keeps_what_the_table_says():
+def test_each_accepted_filter_keeps_what_the_table_says(name, site):
     def check(graph):
-        for name, row in EXPECTED.items():
-            for site, cell in row.items():
-                if not isinstance(cell, Refusal):
-                    got = " ".join(SITES[site](graph, FILTERS[name]()))
-                    assert got == cell, f"{name} at {site}"
+        assert " ".join(SITES[site](graph, FILTERS[name]())) == EXPECTED[name][site]
 
     return check
 
 
+@pytest.mark.parametrize("row", COMBINATIONS, ids=", ".join)
 @with_variants(build)
-def test_every_part_combines_as_the_table_says():
+def test_every_part_combines_as_the_table_says(row):
+    form, *kinds = row
+
     def check(graph):
         wrong = []
-        for (form, *kinds), refusals in COMBINATIONS.items():
-            first, second = kinds if len(kinds) == 2 else (kinds[0], None)
-            pairs = product(
-                PARTS[first].items(),
-                PARTS[second].items() if second else [(None, None)],
-            )
-            for (name_a, a), (name_b, b) in pairs:
-                orders = [(a, b), (b, a)] if b else [(a, b)]
-                for left, right in orders:
-                    for site in SITES:
-                        refusal = refusals[site]
-                        try:
-                            SITES[site](graph, FORMS[form](left, right))
-                            got = None
-                        except Exception as error:
-                            got = str(error)
-                        if (got is None) != (refusal is None) or (
-                            refusal is not None and refusal not in got
-                        ):
-                            wrong.append((form, name_a, name_b, site, got))
+        first, second = kinds if len(kinds) == 2 else (kinds[0], None)
+        pairs = product(
+            PARTS[first].items(),
+            PARTS[second].items() if second else [(None, None)],
+        )
+        for (name_a, a), (name_b, b) in pairs:
+            orders = [(a, b), (b, a)] if b else [(a, b)]
+            for left, right in orders:
+                for site, refusal in COMBINATIONS[row].items():
+                    try:
+                        SITES[site](graph, FORMS[form](left, right))
+                        got = None
+                    except Exception as error:
+                        got = str(error)
+                    if (got is None) != (refusal is None) or (
+                        refusal is not None and refusal not in got
+                    ):
+                        wrong.append((name_a, name_b, site, got))
         assert not wrong, wrong[:10]
 
     return check
