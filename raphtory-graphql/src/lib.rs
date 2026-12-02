@@ -20,6 +20,7 @@ use crate::{
     permissions::{
         gql_error_with_code, PermissionError, CODE_ACCESS_DENIED, CODE_VERSION_BEHIND,
         CODE_VERSION_CONFLICT, CODE_VERSION_NOT_FOUND, CODE_VERSION_UNSUPPORTED,
+        CODE_WRITE_ELSEWHERE, CODE_WRITE_UNSUPPORTED,
     },
 };
 pub use raphtory::db::graph::views::{PropertyRedactedGraph, PropertyRedaction};
@@ -110,6 +111,10 @@ pub enum GQLError {
         version: u32,
         active: u32,
     },
+    #[error("graph {graph} does not take writes on this server now; another server does")]
+    WriteElsewhere { graph: String },
+    #[error("this write is not available for graph {graph}")]
+    WriteUnsupported { graph: String },
     /// A server-side I/O failure; never shown to the client.
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -140,7 +145,9 @@ impl GQLError {
             | GQLError::AccessFilterMisconfigured
             | GQLError::VersionBehind { .. }
             | GQLError::VersionConflict { .. }
-            | GQLError::VersionUnsupported { .. } => false,
+            | GQLError::VersionUnsupported { .. }
+            | GQLError::WriteElsewhere { .. }
+            | GQLError::WriteUnsupported { .. } => false,
             #[cfg(feature = "rdf")]
             GQLError::Sparql(_) => false,
         }
@@ -182,6 +189,12 @@ impl From<GQLError> for async_graphql::Error {
             }
             error @ GQLError::VersionUnsupported { .. } => {
                 gql_error_with_code(error.to_string(), CODE_VERSION_UNSUPPORTED)
+            }
+            error @ GQLError::WriteElsewhere { .. } => {
+                gql_error_with_code(error.to_string(), CODE_WRITE_ELSEWHERE)
+            }
+            error @ GQLError::WriteUnsupported { .. } => {
+                gql_error_with_code(error.to_string(), CODE_WRITE_UNSUPPORTED)
             }
             #[cfg(feature = "rdf")]
             GQLError::Sparql(error) => match error.code() {

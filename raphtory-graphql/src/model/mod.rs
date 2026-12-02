@@ -4,7 +4,7 @@
 use crate::{
     auth::Roles,
     auth_policy::AuthorizationPolicy,
-    data::Data,
+    data::{Data, GraphWrite},
     model::{
         graph::{
             collection::GqlCollection,
@@ -232,7 +232,9 @@ impl QueryRoot {
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
     ) -> Result<GqlMutableGraph, GQLError> {
         let data = ctx.data_unchecked::<Data>();
-        let graph = data.get_graph_with_write_permission(ctx, &path).await?;
+        let graph = data
+            .get_graph_with_write_permission(ctx, &path, GraphWrite::Update)
+            .await?;
         Ok(GqlMutableGraph::new(graph, data.mutation_notifier(&path)))
     }
 
@@ -520,6 +522,7 @@ impl Mut {
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         require_graph_write(ctx, &data.auth_policy, &graph_path)?;
+        data.check_write(&graph_path, GraphWrite::Other)?;
         // a swap must not race a running stage of this graph
         let _claim = data.claim_stage(&graph_path)?;
         data.set_active_version(&graph_path, version).await?;
@@ -579,6 +582,7 @@ impl Mut {
                 }
                 NamespacedItem::MetaGraph(g) => {
                     require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+                    data.check_write(g.local_path(), GraphWrite::Other)?;
                 }
             }
         }
@@ -638,7 +642,7 @@ impl Mut {
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let graph = data
-            .get_graph_with_write_permission(ctx, &graph_path)
+            .get_graph_with_write_permission(ctx, &graph_path, GraphWrite::Other)
             .await?;
         blocking_flush(move || {
             let res = graph.persist();

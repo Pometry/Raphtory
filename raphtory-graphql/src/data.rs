@@ -43,14 +43,14 @@ use raphtory::{
     prelude::AdditionOps,
 };
 use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphFolderError, GraphPaths};
-use raphtory_storage::stage::StageError;
+use raphtory_storage::{core_ops::CoreGraphOps, stage::StageError};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
     fmt::{self, Debug, Formatter},
     fs, io,
     io::{Read, Seek},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
@@ -174,6 +174,26 @@ impl ReadOnlyGraphs {
 /// Picks the version of the next data folder of the graph whose root folder it is given.
 pub type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
 
+/// What a request is about to do to a graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphWrite {
+    /// Add or change nodes, edges or properties.
+    Update,
+    /// Any other write: flush, export, stage, create, replace, move, delete, change the active version.
+    Other,
+}
+
+/// Why a write gate turned a write away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteRefused {
+    /// This server does not take the write now. Another server does.
+    Elsewhere,
+    /// This kind of write is not available for this graph.
+    Unsupported,
+}
+
+type WriteGate = Box<dyn Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync>;
+
 /// The server working directory.
 pub struct WorkDir {
     /// Path to the working directory.
@@ -181,6 +201,7 @@ pub struct WorkDir {
     /// Lock for filesystem operations.
     lock: Arc<RwLock<()>>,
     version_picker: OnceLock<VersionPicker>,
+    write_gate: OnceLock<WriteGate>,
 }
 
 impl Debug for WorkDir {
@@ -195,6 +216,7 @@ impl WorkDir {
             path: path.into(),
             lock: Arc::new(RwLock::new(())),
             version_picker: OnceLock::new(),
+            write_gate: OnceLock::new(),
         })
     }
 
@@ -205,6 +227,14 @@ impl WorkDir {
         picker: impl Fn(&Path) -> io::Result<u32> + Send + Sync + 'static,
     ) {
         let _ = self.version_picker.set(Box::new(picker));
+    }
+
+    /// Asks `gate` before every write to a graph, after the permission check. Set once.
+    pub fn set_write_gate(
+        &self,
+        gate: impl Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync + 'static,
+    ) {
+        let _ = self.write_gate.set(Box::new(gate));
     }
 
     /// Numbers the next swap of the graph at `root` when a picker is set.
@@ -350,6 +380,8 @@ pub struct DataInner {
     pub(crate) vector_cache: LazyDiskVectorCache,
     pub(crate) graph_args: Args,
     pub(crate) read_only: ReadOnlyGraphs,
+    /// Graphs served writable whatever `read_only` says.
+    writable: parking_lot::RwLock<HashSet<String>>,
     pub(crate) allowed_parquet_paths: Vec<PathBuf>,
     /// One stage per graph path; delete and overwrite wait for it.
     // shortcut: one small entry per path ever staged, never removed; prune if paths churn heavily.
@@ -387,6 +419,7 @@ impl Data {
                 vector_cache: LazyDiskVectorCache::new(work_dir.join(".vector-cache")),
                 graph_args,
                 read_only: ReadOnlyGraphs::from_config(cache_configs),
+                writable: Default::default(),
                 allowed_parquet_paths: configs.parquet.allowed_paths.clone(),
                 staging: Default::default(),
             }),
@@ -396,6 +429,40 @@ impl Data {
 
     pub fn work_dir(&self) -> &Arc<WorkDir> {
         &self.inner.work_dir
+    }
+
+    /// Serves the graph at `path` writable from its next open, whatever the read-only settings
+    /// say (`true`), or by those settings again (`false`). An open handle keeps its mode.
+    pub fn set_writable(&self, path: &str, writable: bool) {
+        let mut paths = self.inner.writable.write();
+        if writable {
+            paths.insert(path.to_owned());
+        } else {
+            paths.remove(path);
+        }
+    }
+
+    fn is_read_only(&self, path: &str) -> bool {
+        !self.inner.writable.read().contains(path) && self.inner.read_only.is_read_only(path)
+    }
+
+    /// Runs the write gate, if one is set.
+    pub(crate) fn check_write(&self, path: &str, write: GraphWrite) -> Result<(), GQLError> {
+        let Some(gate) = self.inner.work_dir.write_gate.get() else {
+            return Ok(());
+        };
+        // "g/", "g/." and "ns//h" open the same folders as "g" and "ns/h": the gate sees one name.
+        let names = Path::new(path).components().filter_map(|c| match c {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        });
+        gate(&names.collect::<Vec<_>>().join("/"), write).map_err(|refused| {
+            let graph = path.to_owned();
+            match refused {
+                WriteRefused::Elsewhere => GQLError::WriteElsewhere { graph },
+                WriteRefused::Unsupported => GQLError::WriteUnsupported { graph },
+            }
+        })
     }
 
     fn stage_lock(&self, path: &str) -> Arc<Mutex<()>> {
@@ -472,8 +539,8 @@ impl Data {
     ///
     /// # ⚠ Bypasses all permission checks — do not call from resolvers directly.
     /// Use `get_graph_with_read_permission`, `get_raw_graph_with_read_permission`, or
-    /// `get_graph_with_write_permission` instead.
-    async fn get_graph_unchecked(&self, path: &str) -> Result<GraphWithVectors, GQLError> {
+    /// `get_graph_with_write_permission` instead. Server plugins may call it for graphs they manage.
+    pub async fn get_graph_unchecked(&self, path: &str) -> Result<GraphWithVectors, GQLError> {
         // Fast path without the work_dir guard if the graph is in the cache.
         if let Some(graph) = self.inner.cache.get(path) {
             return Ok(graph);
@@ -527,7 +594,7 @@ impl Data {
             }
             active = graph.folder().version();
         }
-        if !self.inner.read_only.is_read_only(path) {
+        if !self.is_read_only(path) {
             return Err(GQLError::VersionUnsupported {
                 graph: path.into(),
                 version,
@@ -899,7 +966,7 @@ impl Data {
         let graph_path = graph.graph_path().to_string();
         let new_version = graph.version()?;
 
-        if !set_active || self.inner.read_only.is_read_only(&graph_path) {
+        if !set_active || self.is_read_only(&graph_path) {
             let new_graph = graph.finish().await??;
             // The writer's drop flushes: keep it off async workers.
             blocking_io(move || drop(new_graph)).await;
@@ -957,12 +1024,22 @@ impl Data {
         let path_owned = path.to_string();
         let data = self.clone();
 
-        if self.inner.read_only.is_read_only(path) {
+        if self.is_read_only(path) {
             let new = self.read_graph_from_disk(folder.clone()).await?;
             return self
                 .inner
                 .cache
-                .insert_or_replace_with(path, |_old| async move {
+                .insert_or_replace_with(path, |old| async move {
+                    // A handle opened before `set_writable(path, false)` may hold unsaved writes.
+                    let new = match old {
+                        Some(old) if !old.core_graph().is_immutable() => {
+                            drop(new);
+                            // shortcut: a write still running on `old` may land after the save; wait for its handles if needed
+                            blocking_io(move || old.persist()).await?;
+                            data.read_graph_from_disk(folder.clone()).await?
+                        }
+                        _ => new,
+                    };
                     blocking_io(move || folder.graph_folder().set_active_version(version)).await?;
                     data.notify_graph_mutated(&path_owned);
                     Ok::<_, GQLError>(new)
@@ -1009,7 +1086,7 @@ impl Data {
         &self,
         folder: ExistingGraphFolder,
     ) -> Result<GraphWithVectors, GraphError> {
-        let read_only = self.inner.read_only.is_read_only(folder.local_path());
+        let read_only = self.is_read_only(folder.local_path());
         self.open_folder(folder, read_only).await
     }
 
@@ -1044,7 +1121,7 @@ impl Data {
         graph: GraphWithVectors,
         folder: ExistingGraphFolder,
     ) -> Result<GraphWithVectors, GraphError> {
-        if !self.inner.read_only.is_read_only(folder.local_path()) {
+        if !self.is_read_only(folder.local_path()) {
             return Ok(graph);
         }
         // Reopening an in-memory graph would decode it again.
@@ -1205,8 +1282,10 @@ impl Data {
         &self,
         ctx: &Context<'_>,
         path: &str,
+        write: GraphWrite,
     ) -> Result<GraphWithVectors, GQLError> {
         require_graph_write(ctx, &self.auth_policy, path)?;
+        self.check_write(path, write)?;
         let graph = self.get_graph_unchecked(path).await?;
         versions::record(ctx, path, graph.folder().version());
         Ok(graph)
@@ -1321,17 +1400,22 @@ pub(crate) async fn apply_access_filter(
 
 #[cfg(test)]
 pub(crate) mod data_tests {
-    use super::InsertionError;
+    use super::{GraphWrite, InsertionError, WriteRefused};
     use crate::{
+        auth::Access,
         config::app_config::AppConfigBuilder,
         data::Data,
         model::App,
         paths::{ExistingGraphFolder, ValidGraphPaths},
         server::GraphServer,
-        test_support::{graph_with_nodes, hash_files, run_query, write_versions},
+        test_support::{
+            graph_with_nodes, hash_files, run_query, setup_with_graphs, write_versions,
+        },
         versions::VersionsExtension,
         GQLError,
     };
+    use async_graphql::{dynamic::Schema, UploadValue};
+    use dynamic_graphql::{Request, Variables};
     use itertools::Itertools;
     use raphtory::{
         db::api::{
@@ -2633,5 +2717,278 @@ pub(crate) mod data_tests {
         let active = data.get_graph_for_test("g").await.unwrap();
         assert_eq!(active.folder().version(), 1);
         assert!(active.vectors().is_none());
+    }
+
+    #[tokio::test]
+    async fn set_writable_flips_a_served_graph_from_its_next_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_graph_folder(&tmp.path().join("g"));
+        let data = read_only_data(tmp.path(), 8);
+        let version = data
+            .get_graph_for_test("g")
+            .await
+            .unwrap()
+            .folder()
+            .version();
+        let writable = |data: Data| async move {
+            let served = data.get_graph_for_test("g").await.unwrap();
+            let served = served.graph().clone().into_events().unwrap();
+            served.add_node(1, 3, NO_PROPS, None, None).is_ok()
+        };
+        assert!(!writable(data.clone()).await);
+
+        data.set_writable("g", true);
+        assert!(
+            !writable(data.clone()).await,
+            "an open handle keeps its mode"
+        );
+        data.set_active_version("g", version).await.unwrap();
+        assert!(writable(data.clone()).await);
+
+        data.set_writable("g", false);
+        data.set_active_version("g", version).await.unwrap();
+        assert!(!writable(data.clone()).await);
+        let served = data.get_graph_for_test("g").await.unwrap();
+        assert_eq!(
+            served.graph().count_nodes(),
+            1,
+            "the writable handle's write is kept"
+        );
+    }
+
+    type Rule = fn(&str, GraphWrite) -> Result<(), WriteRefused>;
+
+    /// Mutation root fields, each with a call and the path the gate is asked about (aliases included).
+    const MUTATIONS: &[(&str, &str, &str)] = &[
+        (
+            "newGraph",
+            r#"newGraph(path: "new", graphType: EVENT)"#,
+            "new",
+        ),
+        ("deleteGraph", r#"deleteGraph(path: "g/")"#, "g"),
+        (
+            "moveGraph",
+            r#"moveGraph(path: "g/", newPath: "moved")"#,
+            "g",
+        ),
+        (
+            "copyGraph",
+            r#"copyGraph(path: "g", newPath: "copy")"#,
+            "copy",
+        ),
+        (
+            "uploadGraph",
+            r#"uploadGraph(path: "up", graph: $file, overwrite: false)"#,
+            "up",
+        ),
+        (
+            "sendGraph",
+            r#"sendGraph(path: "sent", graph: "", overwrite: false)"#,
+            "sent",
+        ),
+        (
+            "stage",
+            r#"stage(graphPath: "g/.", setActive: true) { version }"#,
+            "g",
+        ),
+        (
+            "setActiveVersion",
+            r#"setActiveVersion(graphPath: "g/", version: 0)"#,
+            "g",
+        ),
+        (
+            "createNamespace",
+            r#"createNamespace(path: "newns")"#,
+            "newns",
+        ),
+        ("deleteNamespace", r#"deleteNamespace(path: "ns")"#, "ns"),
+        (
+            "createSubgraph",
+            r#"createSubgraph(parentPath: "g", nodes: ["a"], newPath: "sub", overwrite: false)"#,
+            "sub",
+        ),
+        ("flush", r#"flush(graphPath: "g/")"#, "g"),
+    ];
+
+    /// `MutableGraph` fields, each with a call made through `updateGraph(path: "g")`.
+    const UPDATES: &[(&str, &str)] = &[
+        ("graph", "graph { countNodes }"),
+        ("node", r#"node(name: "a") { success }"#),
+        ("addNode", r#"addNode(time: 1, name: "b") { success }"#),
+        (
+            "createNode",
+            r#"createNode(time: 1, name: "b") { success }"#,
+        ),
+        ("addNodes", r#"addNodes(nodes: [{name: "b"}])"#),
+        ("edge", r#"edge(src: "a", dst: "b") { success }"#),
+        (
+            "addEdge",
+            r#"addEdge(time: 1, src: "a", dst: "b") { success }"#,
+        ),
+        ("addEdges", r#"addEdges(edges: [{src: "a", dst: "b"}])"#),
+        (
+            "deleteEdge",
+            r#"deleteEdge(time: 1, src: "a", dst: "b") { success }"#,
+        ),
+        (
+            "addProperties",
+            r#"addProperties(t: 1, properties: [{key: "k", value: {i64: 1}}])"#,
+        ),
+        (
+            "addMetadata",
+            r#"addMetadata(properties: [{key: "k", value: {i64: 1}}])"#,
+        ),
+        (
+            "updateMetadata",
+            r#"updateMetadata(properties: [{key: "k", value: {i64: 1}}])"#,
+        ),
+        ("flush", "flush"),
+        ("buildPropertyIndex", "buildPropertyIndex"),
+        ("indexedProperties", "indexedProperties"),
+    ];
+
+    async fn run_with_upload(schema: &Schema, query: &str) -> serde_json::Value {
+        let mut request = Request::new(query).data(Access::Rw);
+        if query.contains("$file") {
+            let content = tempfile::tempfile().unwrap();
+            let file = UploadValue {
+                filename: "g".into(),
+                content_type: None,
+                content,
+            };
+            request = request.variables(Variables::from_json(serde_json::json!({ "file": null })));
+            request.set_upload("variables.file", file);
+        }
+        serde_json::to_value(schema.execute(request).await).unwrap()
+    }
+
+    async fn field_names(schema: &Schema, type_name: &str) -> Vec<String> {
+        let query = format!(r#"{{ __type(name: "{type_name}") {{ fields {{ name }} }} }}"#);
+        let response = run_with_upload(schema, &query).await;
+        let fields = response["data"]["__type"]["fields"].as_array().unwrap();
+        let names = fields
+            .iter()
+            .map(|f| f["name"].as_str().unwrap().to_owned());
+        names.sorted().collect()
+    }
+
+    #[tokio::test]
+    async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Graph::new();
+        g.add_node(0, "a", NO_PROPS, None, None).unwrap();
+        let graphs = [
+            ("g", g.into()),
+            ("dst", Graph::new().into()),
+            ("ns/h", Graph::new().into()),
+        ];
+        let setup = setup_with_graphs(&graphs, tmp.path()).await;
+        let (data, schema) = (setup.data, setup.schema);
+        let refuse_all: Rule = |_, write| {
+            Err(match write {
+                GraphWrite::Update => WriteRefused::Elsewhere,
+                GraphWrite::Other => WriteRefused::Unsupported,
+            })
+        };
+        let rule = Arc::new(parking_lot::Mutex::new(refuse_all));
+        let calls = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let (gate_rule, gate_calls) = (rule.clone(), calls.clone());
+        data.work_dir().set_write_gate(move |path, write| {
+            gate_calls.lock().push((path.to_owned(), write));
+            (gate_rule.lock())(path, write)
+        });
+        let take_calls = || std::mem::take(&mut *calls.lock());
+        let before = hash_files(tmp.path());
+
+        // A new field fails here until it is listed.
+        let listed = |names: Vec<&str>| names.into_iter().map(str::to_owned).sorted().collect_vec();
+        let mutations = MUTATIONS.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(field_names(&schema, "MutRoot").await, listed(mutations));
+        let updates = UPDATES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(field_names(&schema, "MutableGraph").await, listed(updates));
+
+        for (name, call, path) in MUTATIONS {
+            let operation = if call.contains("$file") {
+                "mutation($file: Upload!)"
+            } else {
+                "mutation"
+            };
+            let response = run_with_upload(&schema, &format!("{operation} {{ {call} }}")).await;
+            let code = &response["errors"][0]["extensions"]["code"];
+            assert_eq!(code, "WRITE_UNSUPPORTED", "{name}: {response}");
+            assert_eq!(
+                take_calls(),
+                vec![(path.to_string(), GraphWrite::Other)],
+                "{name}"
+            );
+        }
+        for (name, call) in UPDATES {
+            let query = format!(r#"{{ updateGraph(path: "g") {{ {call} }} }}"#);
+            let response = run_with_upload(&schema, &query).await;
+            let code = &response["errors"][0]["extensions"]["code"];
+            assert_eq!(code, "WRITE_ELSEWHERE", "{name}: {response}");
+            assert_eq!(
+                take_calls(),
+                vec![("g".to_owned(), GraphWrite::Update)],
+                "{name}"
+            );
+        }
+        let response =
+            run_with_upload(&schema, r#"{ graph(path: "g") { exportTo(path: "dst") } }"#).await;
+        assert_eq!(
+            response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
+            "{response}"
+        );
+        assert_eq!(take_calls(), vec![("dst".to_owned(), GraphWrite::Other)]);
+        assert_eq!(hash_files(tmp.path()), before);
+        assert_eq!(
+            data.get_graph_for_test("g")
+                .await
+                .unwrap()
+                .graph()
+                .count_nodes(),
+            1
+        );
+
+        // Updates pass while every other write is refused: the nested flush is asked too.
+        *rule.lock() = |_, write| match write {
+            GraphWrite::Update => Ok(()),
+            GraphWrite::Other => Err(WriteRefused::Unsupported),
+        };
+        let added = r#"{ updateGraph(path: "g") { addNode(time: 1, name: "b") { success } } }"#;
+        let response = run_with_upload(&schema, added).await;
+        assert_eq!(
+            response["data"]["updateGraph"]["addNode"]["success"], true,
+            "{response}"
+        );
+        assert_eq!(take_calls(), vec![("g".to_owned(), GraphWrite::Update)]);
+        let response = run_with_upload(&schema, r#"{ updateGraph(path: "g") { flush } }"#).await;
+        assert_eq!(
+            response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
+            "{response}"
+        );
+        let asked = take_calls();
+        assert_eq!(
+            asked,
+            [("g", GraphWrite::Update), ("g", GraphWrite::Other)].map(|(p, w)| (p.to_owned(), w))
+        );
+
+        // A namespace delete asks about every graph in it before anything is removed.
+        *rule.lock() = |path, _| match path {
+            "ns/h" => Err(WriteRefused::Unsupported),
+            _ => Ok(()),
+        };
+        let response =
+            run_with_upload(&schema, r#"mutation { deleteNamespace(path: "ns/") }"#).await;
+        assert_eq!(
+            response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
+            "{response}"
+        );
+        assert_eq!(
+            take_calls().last(),
+            Some(&("ns/h".to_owned(), GraphWrite::Other))
+        );
+        assert!(tmp.path().join("ns/h").exists());
+        assert!(data.get_graph_for_test("ns/h").await.is_ok());
     }
 }

@@ -1,5 +1,5 @@
 use crate::{
-    data::{Data, ParquetPathError, StageClaim},
+    data::{Data, GraphWrite, ParquetPathError, StageClaim},
     graph::GraphWithVectors,
     model::parse_json_schema,
     paths::ValidGraphPaths,
@@ -286,7 +286,7 @@ impl GqlStagedGraph {
             .claim_stage(&graph_path)
             .map_err(GqlStageError::Graph)?;
         let source = data
-            .get_graph_with_write_permission(ctx, &graph_path)
+            .get_graph_with_write_permission(ctx, &graph_path, GraphWrite::Other)
             .await?;
 
         if source.graph().disk_storage_path().is_none() {

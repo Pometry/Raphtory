@@ -1,5 +1,5 @@
 use crate::{
-    data::Data,
+    data::{Data, GraphWrite},
     graph::{GraphWithVectors, PluginData},
     model::{
         algorithms::GqlAlgorithms,
@@ -725,7 +725,7 @@ impl GqlGraph {
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let other_g = data
-            .get_graph_with_write_permission(ctx, path.as_ref())
+            .get_graph_with_write_permission(ctx, path.as_ref(), GraphWrite::Other)
             .await?;
         let g = self.graph.clone();
         // A write: on the compute pool a reader of `other_g` can pick this job up while it holds
