@@ -211,11 +211,11 @@ PLACE = {
 # Every test and view a filter can be built from, by kind.
 BLOCKS = {
     "node test": {
-        "property": lambda: Node.property("score") > 15,
+        "property": score,
         "metadata": lambda: Node.metadata("rank") == 1,
         "name": lambda: Node.name() == "a",
         "id": lambda: Node.id() == "a",
-        "node_type": lambda: Node.node_type() == "person",
+        "node_type": person,
         "degree": lambda: Node.degree() > 1,
         "in_degree": lambda: Node.in_degree() > 1,
         "out_degree": lambda: Node.out_degree() > 1,
@@ -225,7 +225,7 @@ BLOCKS = {
         "layered degree": lambda: Node.layer("work").degree() > 0,
     },
     "edge test": {
-        "property": lambda: Edge.property("w") > 3,
+        "property": heavy,
         "metadata": lambda: Edge.metadata("since") == 1,
         "src": lambda: Edge.src().name() == "a",
         "dst": lambda: Edge.dst().property("score") > 15,
@@ -237,7 +237,7 @@ BLOCKS = {
         "windowed exists": lambda: Edge.window(2, 7).exists(),
     },
     "update test": {
-        "property": lambda: ExplodedEdge.property("w") > 3,
+        "property": update,
         "metadata": lambda: ExplodedEdge.metadata("since") == 1,
         "is_active": lambda: ExplodedEdge.is_active(),
         "is_deleted": lambda: ExplodedEdge.is_deleted(),
@@ -246,7 +246,7 @@ BLOCKS = {
         "windowed exists": lambda: ExplodedEdge.window(0, 5).exists(),
     },
     "time view": {
-        "window": lambda: GraphView.window(2, 7),
+        "window": window,
         "at": lambda: GraphView.at(6),
         "before": lambda: GraphView.before(5),
         "after": lambda: GraphView.after(5),
@@ -257,7 +257,7 @@ BLOCKS = {
         "shrink_end": lambda: GraphView.shrink_end(9),
     },
     "layer view": {
-        "layer": lambda: GraphView.layer("work"),
+        "layer": work,
         "layers": lambda: GraphView.layers(["work", "friends"]),
         "exclude_layer": lambda: GraphView.exclude_layer("work"),
         "exclude_layers": lambda: GraphView.exclude_layers(["work"]),
@@ -268,7 +268,7 @@ BLOCKS = {
         ),
     },
     "other view": {
-        "subgraph": lambda: GraphView.subgraph(["a", "b", "c"]),
+        "subgraph": abc,
         "exclude_nodes": lambda: GraphView.exclude_nodes(["d"]),
         "subgraph_node_types": lambda: GraphView.subgraph_node_types(["person"]),
         "valid": lambda: GraphView.valid(),
