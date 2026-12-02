@@ -1,9 +1,9 @@
-"""How filters combine, at every place a filter is applied.
+"""How filters combine, at every site a filter is applied at.
 
-For each shape from `filter_matrix` at each site, this file checks whether it is
-accepted or refused and what an accepted shape keeps (`EXPECTED`), and that the
+For each filter from `filter_matrix` at each site, this file checks whether it is
+accepted or refused and what an accepted filter keeps (`EXPECTED`), and that the
 negation and distribution laws hold wherever both sides are accepted.
-`COMBINATIONS` gives the same answer for every kind of block, alone and in pairs,
+`COMBINATIONS` gives the same answer for every kind of part, alone and in pairs,
 so every test and view is checked at every site. The fixture is drawn in
 `filter_matrix`.
 """
@@ -14,11 +14,11 @@ import pytest
 from raphtory import Graph
 
 from filter_matrix import (
-    BLOCKS,
+    FILTERS,
     ON_EDGES,
     ON_FILTER,
     ON_NODES,
-    SHAPES,
+    PARTS,
     SITES,
     Edge,
     ExplodedEdge,
@@ -67,7 +67,7 @@ ACCEPTED = refused()
 
 
 def expected(filter_nodes, nodes, edges, updates):
-    """What a shape keeps on the event graph, or its refusal, at `filter(f).nodes`,
+    """What a filter keeps on the event graph, or its refusal, at `filter(f).nodes`,
     `nodes[f]`, `edges[f]` and `edges.explode()[f]`."""
     return {
         "filter.nodes": filter_nodes,
@@ -90,7 +90,7 @@ def _refusals(row):
     )
 
 
-# Each shape at four sites. The other sites accept or refuse it as the site of
+# Each filter at four sites. The other sites accept or refuse it as the site of
 # their group here does.
 # Node d exists only through a→d, so a filtered graph that hides a→d has no d.
 # An edge test on `explode()[]` is asked of each update.
@@ -251,8 +251,8 @@ EXPECTED = {
     ),
 }
 
-# How a pair of blocks `a` and `b` combine. Each key is a form and the kinds of
-# block it is filled with; the order of the two kinds does not matter.
+# How a pair of parts `a` and `b` combine. Each key is a form and the kinds of
+# part it is filled with; the order of the two kinds does not matter.
 FORMS = {
     "{a}": lambda a, b: a(),
     "~{a}": lambda a, b: ~a(),
@@ -262,7 +262,7 @@ FORMS = {
     "~({a} | {b})": lambda a, b: ~(a() | b()),
 }
 
-# Where each form is refused, for each kind of block it is filled with.
+# Where each form is refused, for each kind of part it is filled with.
 COMBINATIONS = {
     ("{a}", "node test"): ACCEPTED,
     ("{a}", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
@@ -435,25 +435,25 @@ def _apply(graph, site, expr):
         return REFUSED
 
 
-def test_every_shape_is_in_the_tables():
+def test_every_filter_is_in_the_tables():
     pairs = {(form, *kinds) for form, *kinds in COMBINATIONS}
     for form in FORMS:
         if "{b}" in form:
             assert all(
-                (form, *sorted((a, b), key=list(BLOCKS).index)) in pairs
-                for a, b in product(BLOCKS, repeat=2)
+                (form, *sorted((a, b), key=list(PARTS).index)) in pairs
+                for a, b in product(PARTS, repeat=2)
             ), form
         else:
-            assert all((form, kind) in pairs for kind in BLOCKS), form
-    assert set(EXPECTED) == set(SHAPES)
+            assert all((form, kind) in pairs for kind in PARTS), form
+    assert set(EXPECTED) == set(FILTERS)
     for name, row in EXPECTED.items():
         assert _refusal(row["edges[]"]) == _refusal(row["explode[]"]), name
 
 
 @with_variants(build)
-def test_each_shape_is_accepted_or_refused_where_the_table_says():
+def test_each_filter_is_accepted_or_refused_where_the_table_says():
     def check(graph):
-        for name, make in SHAPES.items():
+        for name, make in FILTERS.items():
             for site, refusal in _refusals(EXPECTED[name]).items():
                 if refusal is None:
                     SITES[site](graph, make())
@@ -465,26 +465,26 @@ def test_each_shape_is_accepted_or_refused_where_the_table_says():
 
 
 @with_variants(build, variants=["graph"])
-def test_each_accepted_shape_keeps_what_the_table_says():
+def test_each_accepted_filter_keeps_what_the_table_says():
     def check(graph):
         for name, row in EXPECTED.items():
             for site, cell in row.items():
                 if not isinstance(cell, Refusal):
-                    got = " ".join(SITES[site](graph, SHAPES[name]()))
+                    got = " ".join(SITES[site](graph, FILTERS[name]()))
                     assert got == cell, f"{name} at {site}"
 
     return check
 
 
 @with_variants(build)
-def test_every_block_combines_as_the_table_says():
+def test_every_part_combines_as_the_table_says():
     def check(graph):
         wrong = []
         for (form, *kinds), refusals in COMBINATIONS.items():
             first, second = kinds if len(kinds) == 2 else (kinds[0], None)
             pairs = product(
-                BLOCKS[first].items(),
-                BLOCKS[second].items() if second else [(None, None)],
+                PARTS[first].items(),
+                PARTS[second].items() if second else [(None, None)],
             )
             for (name_a, a), (name_b, b) in pairs:
                 orders = [(a, b), (b, a)] if b else [(a, b)]
@@ -573,7 +573,7 @@ def test_a_filtered_graph_keeps_the_edges_a_selection_keeps():
         every = dict(TESTS)
         if isinstance(graph, Graph):
             every["update"] = update
-        shapes = [
+        filters = [
             make
             for a, b in product(every.values(), repeat=2)
             for make in (
@@ -582,7 +582,7 @@ def test_a_filtered_graph_keeps_the_edges_a_selection_keeps():
                 lambda a=a: ~a(),
             )
         ]
-        for make in shapes:
+        for make in filters:
             selected = edge_names(graph.edges[make()])
             assert edge_names(graph.filter(make()).edges) == selected
             nested = sorted(

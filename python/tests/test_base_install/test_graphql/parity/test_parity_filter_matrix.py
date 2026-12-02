@@ -1,4 +1,4 @@
-"""Every filter shape from `filter_matrix`, at every site, gives the same answer
+"""Every named filter from `filter_matrix`, at every site, gives the same answer
 locally and through the server, or is refused on both with the same message."""
 
 from itertools import product
@@ -6,7 +6,7 @@ from itertools import product
 import pytest
 
 from _parity import GRAPH_TYPES, _run, canonical, graph_pair
-from filter_matrix import SHAPES, SITES, build
+from filter_matrix import FILTERS, SITES, build
 
 
 @pytest.fixture(scope="module", params=GRAPH_TYPES)
@@ -39,19 +39,19 @@ EXPLODE_IGNORES_THE_FILTER = {
 }
 
 
-def _case(shape, site):
+def _case(name, site):
     marks = []
-    if site == "edges.filter" and shape in EXPLODE_IGNORES_THE_FILTER:
+    if site == "edges.filter" and name in EXPLODE_IGNORES_THE_FILTER:
         marks.append(pytest.mark.xfail(strict=True, reason="#2952"))
-    return pytest.param(shape, site, marks=marks, id=f"{shape} @ {site}")
+    return pytest.param(name, site, marks=marks, id=f"{name} @ {site}")
 
 
 @pytest.mark.parametrize(
-    "shape, site", [_case(shape, site) for shape, site in product(SHAPES, SITES)]
+    "name, site", [_case(name, site) for name, site in product(FILTERS, SITES)]
 )
-def test_shape_parity(matrix_pair, shape, site):
+def test_filter_parity(matrix_pair, name, site):
     def apply(graph):
-        return SITES[site](graph, SHAPES[shape]())
+        return SITES[site](graph, FILTERS[name]())
 
     local, local_error = _run(apply, matrix_pair.local)
     remote, remote_error = _run(apply, matrix_pair.remote)

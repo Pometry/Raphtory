@@ -1,5 +1,5 @@
-"""Filter shapes and the places a filter is applied, shared by the local and the
-server tests of how filters combine.
+"""Named filters and the sites a filter is applied at, shared by the local and
+the server tests of how filters combine.
 
 The graph, on both graph kinds:
 
@@ -15,7 +15,7 @@ The graph, on both graph kinds:
 
 Node a has the metadata rank=1 and edge a→b the metadata since=1.
 
-The tests the shapes are made of:
+The tests and views the filters are made of:
 
     score    node score > 15                  a, b
     person   node type == "person"            a, b
@@ -25,7 +25,7 @@ The tests the shapes are made of:
     work     the layer "work"
     abc      the subgraph of a, b and c
 
-`BLOCKS` holds every test and view a filter can be built from, by kind.
+`PARTS` holds every test and view a filter can be built from, by kind.
 """
 
 from raphtory import filter
@@ -82,7 +82,7 @@ def abc():
     return GraphView.subgraph(["a", "b", "c"])
 
 
-SHAPES = {
+FILTERS = {
     "score": score,
     "heavy": heavy,
     "update": update,
@@ -195,7 +195,7 @@ ON_EDGES = {
 SITES = {**ON_FILTER, **ON_NODES, **ON_EDGES}
 
 # Every test and view a filter can be built from, by kind.
-BLOCKS = {
+PARTS = {
     "node test": {
         "property": score,
         "metadata": lambda: Node.metadata("rank") == 1,
