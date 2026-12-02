@@ -179,7 +179,8 @@ impl GraphStorage {
 
         let temporal_graph = TemporalGraph::load(staged_graph_path, extension)?;
 
-        // Moves the WAL position past the copied records so new writes get higher LSNs.
+        // There is nothing to recover because of the checkpoint, but the new WAL needs to point
+        // to the end of the WAL stream for future writes.
         temporal_graph.run_recovery()?;
         let graph = G::from_storage(src, GraphStorage::from(temporal_graph));
 
