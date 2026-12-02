@@ -1,12 +1,12 @@
 // internal macro for sum and mean methods
 macro_rules! _py_numeric_methods {
-    ($name:ident, $item:ty, $pyitem:ty) => {
+    ($name:ident, $item:ty, $pyitem:ty, $pytype:literal) => {
         #[pymethods]
         impl $name {
             /// Sum of all values in the iterable.
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    ", $pytype, ": The sum, or 0 if the iterable is empty.")]
             pub fn sum(&self) -> $pyitem {
                 let v: $item = self.iter().sum();
                 v.into()
@@ -15,7 +15,7 @@ macro_rules! _py_numeric_methods {
             /// Mean of all values in the iterable.
             ///
             /// Returns:
-            ///     float:
+            ///     float: The mean, or 0.0 if the iterable is empty.
             pub fn mean(&self) -> f64 {
                 use $crate::python::types::wrappers::iterables::MeanExt;
                 self.iter().mean()
@@ -26,13 +26,13 @@ macro_rules! _py_numeric_methods {
 
 // Internal macro defining max and min on ordered iterables
 macro_rules! _py_ord_max_min_methods {
-    ($name:ident, $pyitem:ty) => {
+    ($name:ident, $pyitem:ty, $pytype:literal) => {
         #[pymethods]
         impl $name {
             /// Maximum value in the iterable, or `None` if empty.
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    Optional[", $pytype, "]: The maximum value.")]
             pub fn max(&self) -> Option<$pyitem> {
                 self.iter().max().map(|v| v.into())
             }
@@ -40,7 +40,7 @@ macro_rules! _py_ord_max_min_methods {
             /// Minimum value in the iterable, or `None` if empty.
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    Optional[", $pytype, "]: The minimum value.")]
             pub fn min(&self) -> Option<$pyitem> {
                 self.iter().min().map(|v| v.into())
             }
@@ -50,20 +50,20 @@ macro_rules! _py_ord_max_min_methods {
 
 // Internal macro defining max and min on float iterables
 macro_rules! _py_float_max_min_methods {
-    ($name:ident, $pyitem:ty) => {
+    ($name:ident, $pyitem:ty, $pytype:literal) => {
         #[pymethods]
         impl $name {
             /// Maximum value in the iterable, or `None` if empty.
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    Optional[", $pytype, "]: The maximum value.")]
             pub fn max(&self) -> Option<$pyitem> {
                 self.iter().max_by(|a, b| a.total_cmp(b)).map(|v| v.into())
             }
             /// Minimum value in the iterable, or `None` if empty.
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    Optional[", $pytype, "]: The minimum value.")]
             pub fn min(&self) -> Option<$pyitem> {
                 self.iter().min_by(|a, b| a.total_cmp(b)).map(|v| v.into())
             }
@@ -93,13 +93,13 @@ macro_rules! py_iterable_base_methods {
 
 // internal macro for the collect method (as it is different for nested iterables)
 macro_rules! _py_iterable_collect_method {
-    ($name:ident, $pyitem:ty) => {
+    ($name:ident, $pyitem:ty, $pytype:literal) => {
         #[pymethods]
         impl $name {
             /// Materialise the iterable as a Python list.
             ///
             /// Returns:
-            ///     list:
+            #[doc = concat!("    list[", $pytype, "]: The values.")]
             pub fn collect(&self) -> Vec<$pyitem> {
                 self.iter().map(|v| v.into()).collect()
             }
@@ -117,10 +117,11 @@ macro_rules! _py_iterable_collect_method {
 /// * `item` - The type of `Item` for the wrapped iterator builder
 /// * `pyitem` - The type of the python wrapper for `Item` (optional if `item` implements `IntoPy`, need `item: Into<pyitem>`)
 macro_rules! py_iterable_base {
-    ($name:ident, $item:ty) => {
-        py_iterable_base!($name, $item, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty) => {
+        py_iterable_base!($(#[$meta])* $name, $item, $item);
     };
-    ($name:ident, $item:ty, $pyitem:ty) => {
+    ($(#[$meta:meta])* $name:ident, $item:ty, $pyitem:ty) => {
+        $(#[$meta])*
         #[pyclass(frozen, module = "raphtory")]
         pub struct $name($crate::python::types::iterable::Iterable<$item, $pyitem>);
 
@@ -162,14 +163,15 @@ macro_rules! py_iterable_base {
 /// * `name` - The identifier for the new struct
 /// * `item` - The type of `Item` for the wrapped iterator builder
 /// * `pyitem` - The type of the python wrapper for `Item` (optional if `item` implements `IntoPy`, need Into<`pyitem`> to be implemented for `item`)
+/// * `pytype` - The Python type of each element, used in the generated docstrings
 macro_rules! py_iterable {
-    ($name:ident, $item:ty) => {
-        py_iterable!($name, $item, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty => $pytype:literal) => {
+        py_iterable!($(#[$meta])* $name, $item, $item => $pytype);
     };
-    ($name:ident, $item:ty, $pyitem:ty) => {
-        py_iterable_base!($name, $item, $pyitem);
+    ($(#[$meta:meta])* $name:ident, $item:ty, $pyitem:ty => $pytype:literal) => {
+        py_iterable_base!($(#[$meta])* $name, $item, $pyitem);
         py_iterable_base_methods!($name, $crate::python::utils::PyGenericIterator);
-        _py_iterable_collect_method!($name, $pyitem);
+        _py_iterable_collect_method!($name, $pyitem, $pytype);
     };
 }
 
@@ -183,12 +185,12 @@ macro_rules! py_iterable {
 /// * `pyitem` - The type of the python wrapper for `Item` (optional if `item` implements `IntoPy`, need Into<`pyitem`> to be implemented for `item`)
 /// * `pyiter` - The python iterator wrapper that should be returned when calling `__iter__` (needs to have the same `item` and `pyitem`)
 macro_rules! py_ordered_iterable {
-    ($name:ident, $item:ty) => {
-        py_ordered_iterable!($name, $item, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty => $pytype:literal) => {
+        py_ordered_iterable!($(#[$meta])* $name, $item, $item => $pytype);
     };
-    ($name:ident, $item:ty, $pyitem:ty) => {
-        py_iterable!($name, $item, $pyitem);
-        _py_ord_max_min_methods!($name, $pyitem);
+    ($(#[$meta:meta])* $name:ident, $item:ty, $pyitem:ty => $pytype:literal) => {
+        py_iterable!($(#[$meta])* $name, $item, $pyitem => $pytype);
+        _py_ord_max_min_methods!($name, $pyitem, $pytype);
     };
 }
 
@@ -202,12 +204,12 @@ macro_rules! py_ordered_iterable {
 /// * `pyitem` - The type of the python wrapper for `Item` (optional if `item` implements `IntoPy`, need Into<`pyitem`> to be implemented for `item`)
 /// * `pyiter` - The python iterator wrapper that should be returned when calling `__iter__` (needs to have the same `item` and `pyitem`)
 macro_rules! py_numeric_iterable {
-    ($name:ident, $item:ty) => {
-        py_numeric_iterable!($name, $item, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty => $pytype:literal) => {
+        py_numeric_iterable!($(#[$meta])* $name, $item, $item => $pytype);
     };
-    ($name:ident, $item:ty, $pyitem:ty) => {
-        py_ordered_iterable!($name, $item, $pyitem);
-        _py_numeric_methods!($name, $item, $pyitem);
+    ($(#[$meta:meta])* $name:ident, $item:ty, $pyitem:ty => $pytype:literal) => {
+        py_ordered_iterable!($(#[$meta])* $name, $item, $pyitem => $pytype);
+        _py_numeric_methods!($name, $item, $pyitem, $pytype);
     };
 }
 
@@ -222,13 +224,13 @@ macro_rules! py_numeric_iterable {
 /// * `pyitem` - The type of the python wrapper for `Item` (optional if `item` implements `IntoPy`, need Into<`pyitem`> to be implemented for `item`)
 /// * `pyiter` - The python iterator wrapper that should be returned when calling `__iter__` (needs to have the same `item` and `pyitem`)
 macro_rules! py_float_iterable {
-    ($name:ident, $item:ty) => {
-        py_float_iterable!($name, $item, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty => $pytype:literal) => {
+        py_float_iterable!($(#[$meta])* $name, $item, $item => $pytype);
     };
-    ($name:ident, $item:ty, $pyitem:ty) => {
-        py_iterable!($name, $item, $pyitem);
-        _py_numeric_methods!($name, $item, $pyitem);
-        _py_float_max_min_methods!($name, $pyitem);
+    ($(#[$meta:meta])* $name:ident, $item:ty, $pyitem:ty => $pytype:literal) => {
+        py_iterable!($(#[$meta])* $name, $item, $pyitem => $pytype);
+        _py_numeric_methods!($name, $item, $pyitem, $pytype);
+        _py_float_max_min_methods!($name, $pyitem, $pytype);
     };
 }
 

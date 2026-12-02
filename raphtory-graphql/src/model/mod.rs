@@ -20,7 +20,7 @@ use crate::{
     },
     paths::{ExistingGraphFolder, ValidGraphPaths, ValidWriteableGraphFolder},
     permissions::{parent_namespace, require_graph_write, require_namespace_write},
-    rayon::{blocking_compute, blocking_write},
+    rayon::{blocking_compute, blocking_flush},
     url_encode::{url_decode_graph_at, url_encode_graph},
     GQLError,
 };
@@ -103,11 +103,12 @@ fn auto_grant_on_create(
 #[graphql(root)]
 pub struct QueryRoot;
 
+/// Document template for vectorisation. Set exactly one of `enabled` or `custom`.
 #[derive(OneOfInput, Clone, Debug)]
 pub enum Template {
-    /// The default template.
+    /// `true` uses the built-in template; `false` makes no documents for this entity kind.
     Enabled(bool),
-    /// A custom template.
+    /// A custom template in minijinja (Jinja2-style) syntax.
     Custom(String),
 }
 
@@ -122,12 +123,13 @@ fn resolve(template: Option<Template>, default: &str) -> Option<String> {
 
 #[ResolvedObjectFields]
 impl QueryRoot {
-    /// Hello world demo
+    /// Returns a fixed greeting; useful as a connectivity check.
     pub async fn hello() -> &'static str {
         "Hello world from raphtory-graphql"
     }
 
-    /// Returns a graph
+    /// Returns the graph at `path`. Null if the caller has no permission to read it;
+    /// fails with an error if no graph exists at `path`.
     pub async fn graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace \
@@ -191,9 +193,8 @@ impl QueryRoot {
         Ok(Some(MetaGraph::new(folder)))
     }
 
-    /// Update graph query, has side effects to update graph state
-    ///
-    /// Returns:: GqlMutableGraph
+    /// Returns a mutable handle to the graph at `path` for adding updates.
+    /// Requires write permission; fails if the graph does not exist.
     pub async fn update_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
@@ -203,9 +204,8 @@ impl QueryRoot {
         Ok(GqlMutableGraph::new(graph, data.mutation_notifier(&path)))
     }
 
-    /// Returns all namespaces using recursive search
-    ///
-    /// Returns::  List of namespaces on root
+    /// Returns every namespace under the root, searched recursively, that the
+    /// caller may see.
     pub async fn namespaces<'a>(ctx: &Context<'a>) -> Result<GqlCollection<Namespace>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let root = Namespace::root(data.work_dir().read().await.into());
@@ -231,10 +231,12 @@ impl QueryRoot {
         Ok(GqlCollection::new(visible.into()))
     }
 
-    /// Returns a specific namespace at a given path
-    ///
-    /// Returns:: Namespace or error if no namespace found
-    pub async fn namespace<'a>(ctx: &Context<'a>, path: String) -> Result<Namespace, GQLError> {
+    /// Returns the namespace at `path`. Fails with an error if it does not exist
+    /// or the caller may not see it.
+    pub async fn namespace<'a>(
+        ctx: &Context<'a>,
+        #[graphql(desc = "Namespace path relative to the root namespace.")] path: String,
+    ) -> Result<Namespace, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         if is_namespace_visible(ctx, &data.auth_policy, &path)? {
             Ok(Namespace::try_new(
@@ -246,17 +248,14 @@ impl QueryRoot {
         }
     }
 
-    /// Returns root namespace
-    ///
-    /// Returns::  Root namespace
+    /// Returns the root namespace.
     pub async fn root<'a>(ctx: &Context<'a>) -> Namespace {
         let data = ctx.data_unchecked::<Data>();
         Namespace::root(data.work_dir().read().await.into())
     }
 
-    /// Encodes graph and returns as string.
-    ///
-    /// Returns:: Base64 url safe encoded string
+    /// Returns the graph at `path` as URL-safe base64 of its serialised archive
+    /// (the format `Graph.serialise()` writes and `sendGraph` accepts).
     pub async fn receive_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
@@ -281,21 +280,24 @@ pub struct Mut(MutRoot);
 
 #[MutationFields]
 impl Mut {
-    /// Creates a new graph.
+    /// Creates a new empty graph at `path`. Returns true on success; fails with an
+    /// error if a graph already exists at `path`.
     pub async fn new_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Destination path relative to the root namespace.")] path: String,
+        #[graphql(desc = "`EVENT` or `PERSISTENT` semantics for the new graph.")]
         graph_type: GqlGraphType,
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, ns, &path, "create")?;
         let overwrite = false;
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert(&path, overwrite)?;
+        let work_dir = if overwrite {
+            data.write_work_dir_replacing(&path).await
+        } else {
+            data.work_dir().write().await
+        };
+        let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
         let graph_path = folder.graph_folder();
         let graph: MaterializedGraph = if Extension::disk_storage_enabled() {
             match graph_type {
@@ -318,7 +320,8 @@ impl Mut {
         Ok(true)
     }
 
-    /// Delete graph from a path on the server.
+    /// Deletes the graph at `path`. Returns true on success; fails with an error if
+    /// no graph exists at `path`.
     pub async fn delete_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
@@ -331,7 +334,9 @@ impl Mut {
         Ok(true)
     }
 
-    /// Move graph from a path on the server to a new_path on the server.
+    /// Moves the graph at `path` to `newPath`. Returns true on success; fails with
+    /// an error if no graph exists at `path`, or if a graph exists at `newPath`
+    /// and `overwrite` is not true.
     pub async fn move_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Current graph path relative to the root namespace.")] path: &str,
@@ -357,7 +362,9 @@ impl Mut {
         Ok(true)
     }
 
-    /// Copy graph from a path on the server to a new_path on the server.
+    /// Copies the graph at `path` to `newPath`. Returns true on success; fails with
+    /// an error if no graph exists at `path`, or if a graph exists at `newPath`
+    /// and `overwrite` is not true.
     pub async fn copy_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Source graph path relative to the root namespace.")] path: &str,
@@ -377,11 +384,12 @@ impl Mut {
         let src = data.get_raw_graph_with_read_permission(ctx, path).await?;
         let graph = src.graph().clone();
         drop(src);
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert(new_path, overwrite)?;
+        let work_dir = if overwrite {
+            data.write_work_dir_replacing(new_path).await
+        } else {
+            data.work_dir().write().await
+        };
+        let folder = work_dir.validate_path_for_insert(new_path, overwrite)?;
         data.insert_graph(folder, graph).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, new_path) {
             let _ = data.delete_graph(new_path).await;
@@ -405,11 +413,12 @@ impl Mut {
         let dst_ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &path, "upload")?;
         let in_file = graph.value(ctx)?.content;
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert(&path, overwrite)?;
+        let work_dir = if overwrite {
+            data.write_work_dir_replacing(&path).await
+        } else {
+            data.work_dir().write().await
+        };
+        let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
         data.insert_graph_as_bytes(folder, in_file).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &path) {
             let _ = data.delete_graph(&path).await;
@@ -419,20 +428,24 @@ impl Mut {
         Ok(path)
     }
 
-    /// Send graph bincode as base64 encoded string.
+    /// Stores a graph sent as URL-safe base64 of its serialised archive (the format
+    /// `Graph.serialise()` writes and `receiveGraph` returns).
     ///
-    /// Returns::
-    /// path of the new graph
+    /// Returns:: path of the new graph
     pub async fn send_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Destination path relative to the root namespace.")] path: &str,
-        #[graphql(desc = "Base64-encoded bincode of the serialised graph.")] graph: String,
+        #[graphql(desc = "URL-safe base64 of the serialised graph archive.")] graph: String,
         #[graphql(desc = "If true, replace any graph already at `path`.")] overwrite: bool,
     ) -> Result<String, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let dst_ns = parent_namespace(path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, path, "send")?;
-        let work_dir = data.work_dir().write().await;
+        let work_dir = if overwrite {
+            data.write_work_dir_replacing(path).await
+        } else {
+            data.work_dir().write().await
+        };
         let folder = if overwrite {
             ValidWriteableGraphFolder::try_existing_or_new(work_dir, path)?
         } else {
@@ -451,7 +464,9 @@ impl Mut {
         Ok(path.to_owned())
     }
 
-    /// Begin staging the graph at `graphPath`.
+    /// Begins staging writes to the graph at `graphPath`; the returned `StagedGraph`
+    /// collects loads and applies them together on `finish`. Fails with an error
+    /// unless the graph is stored on disk.
     pub async fn stage<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
@@ -554,11 +569,12 @@ impl Mut {
         let (_, parent_graph) = data
             .get_graph_requiring_read(ctx, parent_path, None)
             .await?;
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert(&new_path, overwrite)?;
+        let work_dir = if overwrite {
+            data.write_work_dir_replacing(&new_path).await
+        } else {
+            data.work_dir().write().await
+        };
+        let folder = work_dir.validate_path_for_insert(&new_path, overwrite)?;
         let folder_clone = folder.clone();
         let new_subgraph = blocking_compute(move || {
             let subgraph = parent_graph.subgraph(nodes);
@@ -579,7 +595,8 @@ impl Mut {
         Ok(new_path)
     }
 
-    /// Flush any pending writes for the graph at `graphPath` to disk.
+    /// Writes any pending updates for the graph at `graphPath` to disk. Returns
+    /// true on success; fails with an error otherwise.
     pub async fn flush<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
@@ -588,14 +605,14 @@ impl Mut {
         let graph = data
             .get_graph_with_write_permission(ctx, &graph_path)
             .await?;
-        blocking_write(move || {
+        blocking_flush(move || {
             let res = graph.persist();
             if res.is_err() {
                 graph.set_dirty(true);
             }
             res
         })
-        .await?;
+        .await??;
         Ok(true)
     }
 }

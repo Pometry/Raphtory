@@ -15,18 +15,10 @@ raphtory-api = { workspace = true }
 raphtory-vectors = { workspace = true, optional = true }
 rand = { workspace = true }
 rand_distr = { workspace = true }
-rayon = { workspace = true }
 tempfile = { workspace = true }
 tracing = { workspace = true }
-serde = { workspace = true }
-fake = { workspace = true }
-csv = { workspace = true }
-chrono = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
-
-[[bin]]
-name = "vectorise"
-path = "bin/vectorise.rs"
 
 [[bench]]
 name = "tgraph_benchmarks"
@@ -81,5 +73,9 @@ required-features = ["vectors"]
 name = "temporal_props"
 harness = false
 
+[[bench]]
+name = "prop_access"
+harness = false
+
 [features]
-vectors = ["dep:raphtory-vectors"]
+vectors = ["dep:raphtory-vectors", "raphtory-vectors/vectors"]

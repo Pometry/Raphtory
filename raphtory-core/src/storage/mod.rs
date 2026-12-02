@@ -63,13 +63,6 @@ impl TColumns {
         }
     }
 
-    pub fn ensure_column(&mut self, prop_id: usize) {
-        if self.t_props_log.len() <= prop_id {
-            self.t_props_log
-                .resize_with(prop_id + 1, || PropColumn::Empty(self.num_rows));
-        }
-    }
-
     pub fn push_null(&mut self) -> usize {
         let id = self.num_rows;
         for col in self.t_props_log.iter_mut() {

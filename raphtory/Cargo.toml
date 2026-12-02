@@ -72,7 +72,6 @@ datafusion-physical-plan = { workspace = true, optional = true }
 datafusion-expr-common = { workspace = true, optional = true }
 
 # io optional dependencies
-csv = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }
 bzip2 = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
@@ -91,7 +90,6 @@ pythonize = { workspace = true, optional = true }
 
 
 [dev-dependencies]
-csv = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true } # for vector testing
 
@@ -110,7 +108,6 @@ progress = ["dep:kdam"]
 io = [
     "dep:bzip2",
     "dep:flate2",
-    "dep:csv",
     "dep:reqwest",
     "dep:tokio",
     "dep:tempfile",

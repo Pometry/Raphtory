@@ -106,10 +106,6 @@ fn process_node_param(param: &Bound<PyAny>) -> PyResult<Vec<PyNodeRef>> {
     ))
 }
 
-/// Implementations of various graph algorithms that can be run on a graph.
-///
-/// To run an algorithm simply import the module and call the function with the graph as the argument
-///
 /// Local triangle count - calculates the number of triangles (a cycle of length 3) a node participates in.
 ///
 /// This function returns the number of pairs of neighbours of a given node which are themselves connected.
@@ -119,7 +115,7 @@ fn process_node_param(param: &Bound<PyAny>) -> PyResult<Vec<PyNodeRef>> {
 ///     v (NodeInput): node id or name
 ///
 /// Returns:
-///     int: number of triangles associated with node v
+///     Optional[int]: number of triangles associated with node v, or None if v is not in the graph view
 ///
 #[pyfunction]
 #[pyo3(signature = (graph, v))]
@@ -147,7 +143,7 @@ pub fn weakly_connected_components(
 
 /// Strongly connected components
 ///
-/// Partitions the graph into node sets which are mutually reachable by an directed path
+/// Partitions the graph into node sets which are mutually reachable by a directed path
 ///
 /// Arguments:
 ///     graph (GraphView): Raphtory graph
@@ -166,10 +162,11 @@ pub fn strongly_connected_components(
 ///
 /// Arguments:
 ///     graph (GraphView): Raphtory graph
-///     filter (filter.FilterExpr, optional): Optional filter
+///     filter (filter.FilterExpr, optional): Optional node filter. It is applied to the graph before the traversal,
+///         so the walk does not pass through excluded nodes.
 ///
 /// Returns:
-///     NodeStateNodes: Mapping of nodes to the nodes in their 'in-component'
+///     OutputNodeState: Mapping of nodes to `{'in_components': Nodes}`, the nodes in their in-component
 #[pyfunction]
 #[pyo3(signature = (graph, filter = None))]
 pub fn in_components(
@@ -187,10 +184,11 @@ pub fn in_components(
 ///
 /// Arguments:
 ///     node (Node): The node whose in-component we wish to calculate
-///     filter (filter.FilterExpr, optional): Optional filter
+///     filter (filter.FilterExpr, optional): Optional node filter. It is applied to the graph before the traversal,
+///         so the walk does not pass through excluded nodes.
 ///
 /// Returns:
-///    NodeStateUsize: Mapping of nodes in the in-component to the distance from the starting node.
+///     OutputNodeState: Mapping of nodes in the in-component to `{'distance': int}`, the distance from the starting node
 #[pyfunction]
 #[pyo3(signature = (node, filter = None))]
 pub fn in_component(
@@ -208,10 +206,11 @@ pub fn in_component(
 ///
 /// Arguments:
 ///     graph (GraphView): Raphtory graph
-///     filter (filter.FilterExpr, optional): Optional filter
+///     filter (filter.FilterExpr, optional): Optional node filter. It is applied to the graph before the traversal,
+///         so the walk does not pass through excluded nodes.
 ///
 /// Returns:
-///     NodeStateNodes: Mapping of nodes to the nodes within their 'out-component'
+///     OutputNodeState: Mapping of nodes to `{'out_components': Nodes}`, the nodes in their out-component
 #[pyfunction]
 #[pyo3(signature = (graph, filter = None))]
 pub fn out_components(
@@ -229,10 +228,11 @@ pub fn out_components(
 ///
 /// Arguments:
 ///     node (Node): The node whose out-component we wish to calculate
-///     filter (filter.FilterExpr, optional): Optional filter
+///     filter (filter.FilterExpr, optional): Optional node filter. It is applied to the graph before the traversal,
+///         so the walk does not pass through excluded nodes.
 ///
 /// Returns:
-///    NodeStateUsize: A NodeState mapping the nodes in the out-component to their distance from the starting node.
+///     OutputNodeState: Mapping of nodes in the out-component to `{'distance': int}`, the distance from the starting node
 #[pyfunction]
 #[pyo3(signature = (node, filter = None))]
 pub fn out_component(
@@ -249,21 +249,20 @@ pub fn out_component(
 /// Pagerank -- pagerank centrality value of the nodes in a graph
 ///
 /// This function calculates the Pagerank value of each node in a graph. See https://en.wikipedia.org/wiki/PageRank for more information on PageRank centrality.
-/// A default damping factor of 0.85 is used. This is an iterative algorithm which terminates if the sum of the absolute difference in pagerank values between iterations
-/// is less than the max diff value given.
+/// A default damping factor of 0.85 is used. This is an iterative algorithm which stops early once the change in pagerank values between iterations,
+/// measured with the L2 norm (or the L1 norm if `use_l2_norm` is False), is at most `max_diff` times the number of nodes.
 ///
 /// Arguments:
 ///     graph (GraphView): Raphtory graph
 ///     iter_count (int): Maximum number of iterations to run. Note that this will terminate early if convergence is reached. Defaults to 20.
-///     max_diff (Optional[float]): Optional parameter providing an alternative stopping condition.
-///         The algorithm will terminate if the sum of the absolute difference in pagerank values between iterations
-///         is less than the max diff value given.
+///     max_diff (Optional[float]): Convergence tolerance. The algorithm stops once the change in pagerank values between iterations,
+///         measured with the norm chosen by `use_l2_norm`, is at most `max_diff` times the number of nodes. Defaults to 1e-6.
 ///     use_l2_norm (bool): Flag for choosing the norm to use for convergence checks, True for l2 norm, False for l1 norm. Defaults to True.
 ///     damping_factor (float): The damping factor for the PageRank calculation. Defaults to 0.85.
 ///     weight (Optional[str]): Edge property key to use as weight. If None, all edges have weight 1.0.
 ///
 /// Returns:
-///     OutputNodeState: NodeState mapping nodes to their pagerank score.
+///     OutputNodeState: Mapping of nodes to `{'pagerank_score': float}`.
 #[pyfunction]
 #[pyo3(signature = (graph, iter_count=20, max_diff=None, use_l2_norm=true, damping_factor=0.85, weight=None))]
 pub fn pagerank(
@@ -290,17 +289,17 @@ pub fn pagerank(
 ///
 /// This function starts at a set of seed nodes and follows all time respecting paths until either a) a maximum number of hops is reached, b) one of a set of
 /// stop nodes is reached, or c) no further time respecting edges exist. A time respecting path is a sequence of nodes v_1, v_2, ... , v_k such that there exists
-/// a sequence of edges (v_i, v_i+1, t_i) with t_i < t_i+1 for i = 1, ... , k - 1.
+/// a sequence of edges (v_i, v_i+1, t_i) with `t_i <= t_i+1` for i = 1, ... , k - 1.
 ///
 /// Arguments:
 ///     graph (GraphView): directed Raphtory graph
 ///     max_hops (int): maximum number of hops to propagate out
-///     start_time (int): time at which to start the path (such that t_1 > start_time for any path starting from these seed nodes)
+///     start_time (int): time at which to start the path (such that t_1 >= start_time for any path starting from these seed nodes)
 ///     seed_nodes (list[NodeInput]): list of node names or ids which should be the starting nodes
 ///     stop_nodes (Optional[list[NodeInput]]): nodes at which a path shouldn't go any further
 ///
 /// Returns:
-///     NodeStateReachability: Mapping of nodes to their reachability history.
+///     OutputNodeState: Mapping of nodes to `{'reachable_nodes': list[tuple[int, str]]}`, the times at which the node was reached and the nodes it was reached from
 #[pyfunction]
 #[pyo3(signature = (graph, max_hops, start_time, seed_nodes, stop_nodes=None))]
 pub fn temporally_reachable_nodes(
@@ -330,7 +329,7 @@ pub fn temporally_reachable_nodes(
 ///     v (NodeInput): node id or name
 ///
 /// Returns:
-///     float: the local clustering coefficient of node v in graph.
+///     Optional[float]: the local clustering coefficient of node v, or None if v is not in the graph view
 #[pyfunction]
 pub fn local_clustering_coefficient(graph: &PyGraphView, v: PyNodeRef) -> Option<f64> {
     local_clustering_coefficient_rs(&graph.graph, v)
@@ -346,6 +345,9 @@ pub fn local_clustering_coefficient(graph: &PyGraphView, v: PyNodeRef) -> Option
 ///
 /// Returns:
 ///     OutputNodeState: Mapping of vertices to lcc score
+///
+/// Raises:
+///     Exception: If a node of `v` is not in `graph`.
 #[pyfunction]
 #[pyo3(signature = (graph, v=None))]
 pub fn local_clustering_coefficient_batch(
@@ -357,7 +359,7 @@ pub fn local_clustering_coefficient_batch(
         Some(v) => process_node_param(v)?,
         None => Vec::new(),
     };
-    Ok(local_clustering_coefficient_batch_rs(&graph.graph, v).to_output_nodestate())
+    Ok(local_clustering_coefficient_batch_rs(&graph.graph, v)?.to_output_nodestate())
 }
 
 /// Graph density - measures how dense or sparse a graph is.
@@ -462,7 +464,7 @@ pub fn global_reciprocity(graph: &PyGraphView) -> f64 {
 ///     graph (GraphView): a directed Raphtory graph
 ///
 /// Returns:
-///     NodeStateF64: Mapping of nodes to their reciprocity value.
+///     OutputNodeState: Mapping of nodes to `{'reciprocity': float}`.
 ///
 #[pyfunction]
 pub fn all_local_reciprocity(graph: &PyGraphView) -> OutputTypedNodeState<'static, DynamicGraph> {
@@ -485,7 +487,7 @@ pub fn triplet_count(graph: &PyGraphView) -> usize {
 }
 
 /// Computes the global clustering coefficient of a graph. The global clustering coefficient is
-/// defined as the number of triangles in the graph divided by the number of triplets in the graph.
+/// defined as three times the number of triangles in the graph divided by the number of triplets in the graph.
 ///
 /// Note that this is also known as transitivity and is different to the average clustering coefficient.
 ///
@@ -542,10 +544,11 @@ pub fn global_clustering_coefficient(graph: &PyGraphView) -> f64 {
 ///     threads (int, optional): The number of threads to use when running the algorithm.
 ///
 /// Returns:
-///     list[int]: A 40 dimensional array with the counts of each motif, given in the same order as described above. Note that the two-node motif counts are symmetrical so it may be more useful just to consider the first four elements.
+///     list[int]: A 40 dimensional array with the counts of each motif, given in the same order as described above. Elements 0-23 are the star motifs, 24-31 the two-node motifs and 32-39 the triangles.
 ///
 /// Notes:
-///     This is achieved by calling the local motif counting algorithm, summing the resulting arrays and dealing with overcounted motifs: the triangles (by dividing each motif count by three) and two-node motifs (dividing by two).
+///     Star motifs are counted at their centre node and summed over all nodes. Two-node motifs are summed over both of their nodes
+///     and not halved, so each one is counted once from each node's perspective. Each triangle is counted once.
 ///
 #[pyfunction]
 #[pyo3(signature = (graph, delta, threads=None))]
@@ -557,17 +560,17 @@ pub fn global_temporal_three_node_motif(
     global_temporal_three_node_motif_rs(&graph.graph, delta, threads)
 }
 
-/// Projects a temporal bipartite graph into an undirected temporal graph over the pivot node type.
-/// Let `G` be a graph with some nodes of type `A`. Given `delta > 0`, the projection graph `G'` pivoting over type `A` nodes,
-/// will make a connection between nodes `n1` and `n2` (not of type `A`) at time `(t1 + t2)/2`
-/// if they respectively have an edge at time `t1`, `t2` with the same node of type `A` in `G`, and `|t2-t1| < delta`.
+/// Projects a temporal bipartite graph into a directed temporal graph over the pivot node type.
+/// Let `G` be a graph with some nodes of type `A`. Given `delta >= 0`, the projection graph `G'` pivoting over type `A` nodes,
+/// will add an edge from `n1` to `n2` (distinct nodes) at time `floor((t1 + t2)/2)`
+/// if they respectively have an edge at time `t1 <= t2` with the same node of type `A` in `G`, and `t2 - t1 <= delta`.
 /// Note that the projection does not contain any existing edges between pairs of nodes that are not of type `A`.
 ///
-/// Raises an error if the pivot type is not a valid node type. However, it is possible for the pivot
+/// Raises an error if `delta` is negative or the pivot type is not a valid node type. However, it is possible for the pivot
 /// set to be empty without an error if all nodes of the pivot type have been filtered out via view filtering.
 ///
 /// Arguments:
-///     graph (GraphView): A directed raphtory graph. Every node must have a node type.
+///     graph (GraphView): A directed raphtory graph. Nodes without a node type are treated as not of the pivot type.
 ///     delta (int): Time period
 ///     pivot_type (str): node type to pivot over. If a bipartite graph has types `A` and `B`, and `B` is the pivot type, the new graph will consist of type `A` nodes.
 ///
@@ -578,7 +581,7 @@ pub fn global_temporal_three_node_motif(
 #[pyo3(signature = (graph, delta, pivot_type))]
 pub fn temporal_bipartite_graph_projection(
     graph: &PyGraphView,
-    delta: i64,
+    delta: u64,
     pivot_type: &str,
 ) -> Result<Graph, GraphError> {
     temporal_bipartite_rs(&graph.graph, delta, pivot_type)
@@ -603,7 +606,7 @@ pub fn global_temporal_three_node_motif_multi(
     global_temporal_three_node_motif_general_rs(&graph.graph, deltas, threads)
 }
 
-/// Computes the number of each type of motif that each node participates in. See global_temporal_three_node_motifs for a summary of the motifs involved.
+/// Computes the number of each type of motif that each node participates in. See `global_temporal_three_node_motif` for a summary of the motifs involved.
 ///
 /// Arguments:
 ///     graph (GraphView): A directed raphtory graph
@@ -611,7 +614,7 @@ pub fn global_temporal_three_node_motif_multi(
 ///     threads (int, optional): Number of threads to use. Defaults to None.
 ///
 /// Returns:
-///     NodeStateMotifs: A mapping from nodes to lists of motif counts (40 counts in the same order as the global motif counts) with the number of each motif that node participates in.
+///     OutputNodeState: A mapping from nodes to `{'motif_counter': list[int]}`, the motif counts (40 counts in the same order as the global motif counts) with the number of each motif that node participates in.
 ///
 /// Notes:
 ///     For this local count, a node is counted as participating in a motif in the following way. For star motifs, only the centre node counts
@@ -628,11 +631,10 @@ pub fn local_temporal_three_node_motifs(
 
 /// HITS (Hubs and Authority) Algorithm:
 ///
-/// AuthScore of a node (A) = Sum of HubScore of all nodes pointing at node (A) from previous iteration /
-/// Sum of HubScore of all nodes in the current iteration
-///
-/// HubScore of a node (A) = Sum of AuthScore of all nodes pointing away from node (A) from previous iteration /
-/// Sum of AuthScore of all nodes in the current iteration
+/// At each iteration, the authority score of a node A is the sum of the previous hub scores of the nodes pointing at A,
+/// and the hub score of A is the sum of the previous authority scores of the nodes A points at.
+/// Both are then normalised so that the authority scores, and the hub scores, each sum to 1.
+/// The algorithm stops early once no score changes by more than 0.01.
 ///
 /// Arguments:
 ///     graph (GraphView): Graph to run the algorithm on
@@ -640,7 +642,7 @@ pub fn local_temporal_three_node_motifs(
 ///     threads (int, optional): Number of threads to use
 ///
 /// Returns:
-///     NodeStateHits: A mapping from nodes their hub and authority scores
+///     OutputNodeState: A mapping from nodes to `{'hub_score': float, 'auth_score': float}`
 #[pyfunction]
 #[pyo3(signature = (graph, iter_count=20, threads=None))]
 pub fn hits(
@@ -651,9 +653,10 @@ pub fn hits(
     hits_rs(&graph.graph, iter_count, threads).to_output_nodestate()
 }
 
-/// Sums the weights of edges in the graph based on the specified direction.
+/// Computes the net edge weight of each node based on the specified direction.
 ///
-/// This function computes the sum of edge weights based on the direction provided, and can be executed in parallel using a given number of threads.
+/// Incoming edge weights count as positive and outgoing edge weights as negative, so with direction "both"
+/// the result is incoming weight minus outgoing weight. Every update of the weight property is summed.
 ///
 /// Arguments:
 ///     graph (GraphView): The graph view on which the operation is to be performed.
@@ -664,8 +667,10 @@ pub fn hits(
 ///             * "both": Consider both outgoing and incoming edges. This is the default.
 ///
 /// Returns:
-///     NodeStateF64: Mapping of nodes to the computed sum of their associated edge weights.
+///     OutputNodeState: Mapping of nodes to `{'balance': float}`.
 ///
+/// Raises:
+///     Exception: If `name` is not an edge property or is not numeric.
 #[pyfunction]
 #[pyo3[signature = (graph, name="weight".to_string(), direction=Direction::BOTH)]]
 pub fn balance(
@@ -720,12 +725,15 @@ pub fn min_degree(graph: &PyGraphView) -> usize {
 /// Calculates the single source shortest paths from a given source node.
 ///
 /// Arguments:
-///     graph (GraphView): A reference to the graph. Must implement `GraphViewOps`.
+///     graph (GraphView): A reference to the graph. Edges are followed in both directions.
 ///     source (NodeInput): The source node.
 ///     cutoff (int, optional): An optional cutoff level. The algorithm will stop if this level is reached.
 ///
 /// Returns:
-///     NodeStateNodes: Mapping from end node to shortest path from the source node.
+///     OutputNodeState: Mapping from each reached node to `{'path': Nodes}`, the shortest path from the source node.
+///
+/// Raises:
+///     Exception: If `source` is not in `graph`.
 ///
 #[pyfunction]
 #[pyo3[signature = (graph, source, cutoff=None)]]
@@ -733,8 +741,8 @@ pub fn single_source_shortest_path(
     graph: &PyGraphView,
     source: PyNodeRef,
     cutoff: Option<usize>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    single_source_shortest_path_rs(&graph.graph, source, cutoff).to_output_nodestate()
+) -> PyResult<OutputTypedNodeState<'static, DynamicGraph>> {
+    Ok(single_source_shortest_path_rs(&graph.graph, source, cutoff)?.to_output_nodestate())
 }
 
 /// Finds the shortest paths from a single source to multiple targets in a graph.
@@ -744,14 +752,17 @@ pub fn single_source_shortest_path(
 ///     source (NodeInput): The source node.
 ///     targets (list[NodeInput]): A list of target nodes.
 ///     direction (Direction): The direction of the edges to be considered for the shortest path. Defaults to "both".
-///     weight (str): The name of the weight property for the edges. Defaults to "weight".
-///     default_weight (int|float|Decimal, optional): The default value for edges without weight (either
-///         because `weight` was not specified or because the edge does not have a value for the property).
+///     weight (str, optional): The name of the weight property for the edges. Defaults to "weight".
+///         Pass None to give every edge `default_weight`.
+///     default_weight (int|float|Decimal, optional): The weight of edges without one (either
+///         because `weight` is None or because the edge does not have a value for the property).
 ///         If not specified, defaults to 1.
 ///
 /// Returns:
-///     NodeStateWeightedSP: Mapping from nodes to a tuple containing the total cost and the nodes representing the shortest path.
+///     OutputNodeState: Mapping from each reached target node to `{'distance': ..., 'path': Nodes}`, the total cost and the shortest path.
 ///
+/// Raises:
+///     Exception: If `source` is not in `graph`, or `weight` is not an edge property.
 #[pyfunction]
 #[pyo3[signature = (graph, source, targets, direction=Direction::BOTH, weight="weight", default_weight=None)]]
 pub fn dijkstra_single_source_shortest_paths(
@@ -782,7 +793,7 @@ pub fn dijkstra_single_source_shortest_paths(
 ///     normalized (bool): Indicates whether to normalize the centrality values. Defaults to True.
 ///
 /// Returns:
-///     NodeStateF64: Mapping from nodes to their betweenness centrality.
+///     OutputNodeState: Mapping from nodes to `{'betweenness_centrality': float}`.
 #[pyfunction]
 #[pyo3[signature = (graph, k=None, normalized=true)]]
 pub fn betweenness_centrality(
@@ -835,12 +846,12 @@ pub fn label_propagation(
 ///
 /// Arguments:
 ///     graph (GraphView): A reference to the graph
-///     k (int): Value of k such that the returned nodes have degree > k (recursively)
+///     k (int): Value of k such that the returned nodes have degree >= k (recursively)
 ///     iter_count (int): The number of iterations to run
 ///     threads (int, optional): number of threads to run on
 ///
 /// Returns:
-///     list[Node]: A list of nodes in the k core
+///     Nodes: The nodes in the k core
 ///
 #[pyfunction]
 #[pyo3[signature = (graph, k, iter_count, threads=None)]]
@@ -872,7 +883,7 @@ pub fn k_core(
 ///     graph (GraphView): the graph view
 ///     seeds (int | float | list[NodeInput]): the seeding strategy to use for the initial infection (if `int`, choose fixed number
 ///            of nodes at random, if `float` infect each node with this probability, if `list`
-///            initially infect the specified nodes
+///            initially infect the specified nodes)
 ///     infection_prob (float): the probability for a contact between infected and susceptible nodes to lead
 ///                     to a transmission
 ///     initial_infection (int | str | datetime): the time of the initial infection
@@ -885,7 +896,7 @@ pub fn k_core(
 ///     rng_seed (int | None): optional seed for the random number generator
 ///
 /// Returns:
-///     NodeStateSEIR: Mapping from nodes to `Infected` objects for each infected node with attributes
+///     OutputNodeState: Mapping from each infected node to a dict with keys
 ///         `infected`: the time stamp of the infection event
 ///         `active`: the time stamp at which the node actively starts spreading the infection (i.e., the end of the incubation period)
 ///         `recovered`: the time stamp at which the node recovered (i.e., stopped spreading the infection)
@@ -922,12 +933,15 @@ pub fn temporal_SEIR(
 /// Arguments:
 ///     graph (GraphView): the graph view
 ///     resolution (float): the resolution parameter for modularity. Defaults to 1.0.
-///     weight_prop (str | None): the edge property to use for weights (has to be float)
+///     weight_prop (str | None): the numeric edge property to use for weights; an edge without it has weight 1.0
 ///     tol (None | float): the floating point tolerance for deciding if improvements are significant (default: 1e-8)
 ///     rng_seed (int | None): seed for the rng used to shuffle nodes; if None, the rng is seeded from the OS (default: None)
 ///
 /// Returns:
-///     NodeStateUsize: Mapping of nodes to their community assignment
+///     OutputNodeState: Mapping of nodes to `{'community_id': int}`
+///
+/// Raises:
+///     Exception: If no edge has `weight_prop`, or it is not numeric.
 #[pyfunction]
 #[pyo3[signature=(graph, resolution=1.0, weight_prop=None, tol=None, rng_seed=None)]]
 pub fn louvain(
@@ -936,23 +950,23 @@ pub fn louvain(
     weight_prop: Option<&str>,
     tol: Option<f64>,
     rng_seed: Option<u64>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
     louvain_rs::<ModularityUnDir, _>(&graph.graph, resolution, weight_prop, tol, rng_seed)
-        .to_output_nodestate()
+        .map(|result| result.to_output_nodestate())
 }
 
 /// Fruchterman Reingold layout algorithm
 ///
 /// Arguments:
 ///     graph (GraphView): the graph view
-///     iterations (int | None): the number of iterations to run. Defaults to 100.
-///     scale (float | None): the scale to apply. Defaults to 1.0.
-///     node_start_size (float | None): the start node size to assign random positions. Defaults to 1.0.
-///     cooloff_factor (float | None): the cool off factor for the algorithm. Defaults to 0.95.
-///     dt (float | None): the time increment between iterations. Defaults to 0.1.
+///     iterations (int): the number of iterations to run. Defaults to 100.
+///     scale (float): the scale to apply. Defaults to 1.0.
+///     node_start_size (float): the start node size to assign random positions. Defaults to 1.0.
+///     cooloff_factor (float): the cool off factor for the algorithm. Defaults to 0.95.
+///     dt (float): the time increment between iterations. Defaults to 0.1.
 ///
 /// Returns:
-///     NodeLayout: A mapping from nodes to their [x, y] positions
+///     OutputNodeState: A mapping from nodes to `{'coordinates': list[float]}`, their [x, y] positions
 #[pyfunction]
 #[pyo3[signature=(graph, iterations=100, scale=1.0, node_start_size=1.0, cooloff_factor=0.95, dt=0.1)]]
 pub fn fruchterman_reingold(
@@ -984,7 +998,7 @@ pub fn fruchterman_reingold(
 ///     dt (float): Time step or movement factor in each iteration. Defaults to 0.1.
 ///
 /// Returns:
-///     NodeLayout: A mapping from nodes to their [x, y] positions
+///     OutputNodeState: A mapping from nodes to `{'coordinates': list[float]}`, their [x, y] positions
 ///
 #[pyfunction]
 #[pyo3[signature=(graph, iter_count=100, scale=1.0, node_start_size=1.0, cooloff_factor=0.95, dt=0.1)]]
@@ -1043,7 +1057,7 @@ pub fn temporal_rich_club_coefficient(
 }
 
 /// Compute a maximum-weighted matching in the general undirected weighted
-/// graph given by "edges". If `max_cardinality` is true, only
+/// graph. If `max_cardinality` is true, only
 /// maximum-cardinality matchings are considered as solutions.
 ///
 /// The algorithm is based on "Efficient Algorithms for Finding Maximum
@@ -1052,7 +1066,7 @@ pub fn temporal_rich_club_coefficient(
 /// Based on networkx implementation
 /// <https://github.com/networkx/networkx/blob/3351206a3ce5b3a39bb2fc451e93ef545b96c95b/networkx/algorithms/matching.py>
 ///
-/// With reference to the standalone protoype implementation from:
+/// With reference to the standalone prototype implementation from:
 /// <http://jorisvr.nl/article/maximum-matching>
 ///
 /// <http://jorisvr.nl/files/graphmatching/20130407/mwmatching.py>
@@ -1061,8 +1075,8 @@ pub fn temporal_rich_club_coefficient(
 ///
 /// Arguments:
 ///     graph (GraphView): The graph to compute the maximum weight matching for
-///     weight_prop (str, optional): The property on the edge to use for the weight. If not
-///         provided,
+///     weight_prop (str, optional): The integer edge property to use for the weight. If not
+///         provided, every edge has weight 1. An edge without the property, or whose value is not an I64, has weight 1.
 ///     max_cardinality (bool): If set to True, consider only maximum-cardinality matchings. Defaults to True.
 ///         If True, finds the maximum-cardinality matching with maximum weight among all maximum-cardinality matchings,
 ///         otherwise, finds the maximum weight matching irrespective of cardinality.
@@ -1070,7 +1084,7 @@ pub fn temporal_rich_club_coefficient(
 ///         If true prior to returning, an additional routine
 ///         to verify the optimal solution was found will be run after computing
 ///         the maximum weight matching. If it's true and the found matching is not
-///         an optimal solution this function will panic. This option should
+///         an optimal solution this function raises a `PanicException`. This option should
 ///         normally be only set true during testing.
 ///
 /// Returns:
@@ -1102,7 +1116,7 @@ pub fn max_weight_matching(
 ///     threads (int, optional): The number of threads to be used for parallel execution.
 ///
 /// Returns:
-///     NodeStateListF64: Mapping from nodes to embedding vectors.
+///     OutputNodeState: Mapping from nodes to `{'embedding_state': list[float]}`, their embedding vectors.
 #[pyfunction]
 #[pyo3[signature = (graph, embedding_dim, normalization_strength, iter_weights, seed=None, threads=None)]]
 pub fn fast_rp(
@@ -1112,7 +1126,7 @@ pub fn fast_rp(
     iter_weights: Vec<f64>,
     seed: Option<u64>,
     threads: Option<usize>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
     fast_rp_rs(
         &graph.graph,
         embedding_dim,
@@ -1121,7 +1135,7 @@ pub fn fast_rp(
         seed,
         threads,
     )
-    .to_output_nodestate()
+    .map(|result| result.to_output_nodestate())
 }
 
 /// Alternating mask algorithm. It is a mock algorithm suitable only for testing purposes.

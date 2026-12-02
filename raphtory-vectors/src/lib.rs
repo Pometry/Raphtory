@@ -1,3 +1,6 @@
+//! Everything in this crate is behind the non-default `vectors` feature.
+#![cfg(feature = "vectors")]
+
 use arrow_array::Float32Array;
 use raphtory::db::{
     api::view::StaticGraphViewOps,
@@ -16,7 +19,6 @@ pub mod embeddings;
 mod entity_db;
 mod entity_ref;
 pub mod errors;
-pub mod splitting;
 pub mod storage; // TODO: re-export Embeddings instead of making this public
 pub mod template;
 mod utils;

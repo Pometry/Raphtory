@@ -18,7 +18,7 @@ use crate::{
         schema::graph_schema::GraphSchema,
     },
     paths::{UnlockedGraphFolder, ValidGraphPaths},
-    rayon::blocking_compute,
+    rayon::{blocking_compute, blocking_write},
     GQLError,
 };
 use async_graphql::Context;
@@ -88,6 +88,15 @@ impl GqlGraph {
     /// The served graph's plugin data; views derived from it share it.
     pub fn plugin_data(&self) -> &PluginData {
         &self.plugin_data
+    }
+
+    /// Whether an access policy limits what the caller reads of this graph (a row filter or
+    /// hidden properties), as opposed to views the caller applied.
+    pub fn access_restricted(&self, ctx: &Context<'_>) -> Result<bool, GQLError> {
+        match ctx.data_unchecked::<Data>().auth_policy.as_ref() {
+            None => Ok(false),
+            Some(policy) => Ok(!policy.full_read(ctx, self.path.local_path())?),
+        }
     }
 
     fn apply<F, G>(&self, graph_operation: F) -> Self
@@ -183,8 +192,8 @@ impl GqlGraph {
 
     /// View containing only valid edges — for persistent graphs this drops edges
     /// whose most recent event is a deletion at the latest time of the current
-    /// view (a later re-addition would keep them). On event graphs this is a
-    /// no-op.
+    /// view (a later re-addition would keep them). On event graphs it drops
+    /// edges with no addition event in the current view.
     pub async fn valid(&self) -> GqlGraph {
         self.apply(|g| g.valid())
     }
@@ -218,10 +227,10 @@ impl GqlGraph {
     ///
     /// A rolling window is a window that moves forward by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
     /// e.g. "1 month and 1 day" will align at the start of the day.
-    /// Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
+    /// Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
     /// the start of the first window and/or after the end of the last window (i.e. not included in any window).
     pub async fn rolling(
         &self,
@@ -234,7 +243,7 @@ impl GqlGraph {
         )]
         step: Option<WindowDuration>,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlGraphWindowSet, GQLError> {
@@ -252,7 +261,7 @@ impl GqlGraph {
     ///
     /// An expanding window is a window that grows by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
     /// e.g. "1 month and 1 day" will align at the start of the day.
     pub async fn expanding(
@@ -262,7 +271,7 @@ impl GqlGraph {
         )]
         step: WindowDuration,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlGraphWindowSet, GQLError> {
@@ -364,16 +373,28 @@ impl GqlGraph {
     /// Filesystem creation timestamp (epoch millis) of the graph's on-disk folder
     /// — i.e. when this graph was first saved to the server, not when its earliest
     /// event occurred. Use `earliestTime` for the latter.
+    ///
+    /// Fails with an error if the file system cannot report it, for example when the
+    /// graph's folder is no longer on disk.
     pub async fn created(&self) -> Result<i64, GQLError> {
         Ok(self.path.created().await?)
     }
 
-    /// Returns the graph's last opened timestamp according to system time.
+    /// Time (epoch millis) the graph's metadata file was last accessed, as the
+    /// file system records it.
+    ///
+    /// Fails with an error if the file system cannot report it, for example when the
+    /// graph's folder is no longer on disk.
     pub async fn last_opened(&self) -> Result<i64, GQLError> {
         Ok(self.path.last_opened().await?)
     }
 
-    /// Returns the graph's last updated timestamp.
+    /// Time (epoch millis) the graph was last written to disk: the modification
+    /// time of its metadata file. Updates not yet written to disk (for example
+    /// before a `flush`) do not change it.
+    ///
+    /// Fails with an error if the file system cannot report it, for example when the
+    /// graph's folder is no longer on disk.
     pub async fn last_updated(&self) -> Result<i64, GQLError> {
         Ok(self.path.last_updated().await?)
     }
@@ -390,24 +411,27 @@ impl GqlGraph {
         Ok(blocking_compute(move || self_clone.graph.latest_time().into()).await?)
     }
 
-    /// Returns the start time of the window. Errors if there is no window.
+    /// Returns the start time of the window. The timestamp is null if there is no window.
     pub async fn start(&self) -> Result<GqlEventTime, GQLError> {
         Ok(self.graph.start().into())
     }
 
-    /// Returns the end time of the window. Errors if there is no window.
+    /// Returns the end time of the window. The timestamp is null if there is no window.
     pub async fn end(&self) -> Result<GqlEventTime, GQLError> {
         Ok(self.graph.end().into())
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
     pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.graph.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in the graph.
-    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.graph.has_layer(name)).await?)
     }
@@ -489,8 +513,6 @@ impl GqlGraph {
     }
 
     /// Returns the number of nodes in the graph.
-    ///
-    /// Optionally takes a list of node ids to return a subset.
     pub async fn count_nodes(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.graph.count_nodes()).await?)
@@ -644,7 +666,7 @@ impl GqlGraph {
     pub async fn shared_neighbours(
         &self,
         #[graphql(
-            desc = "Node ids whose common neighbours you want. Returns an empty list if `selectedNodes` is empty or any id does not exist."
+            desc = "Node ids whose common neighbours you want. Ids that do not exist are ignored; returns an empty list if `selectedNodes` is empty or none of its ids exist."
         )]
         selected_nodes: Vec<GqlNodeId>,
     ) -> Result<Vec<GqlNode>, GQLError> {
@@ -704,16 +726,20 @@ impl GqlGraph {
         let data = ctx.data_unchecked::<Data>();
         let other_g = data
             .get_graph_with_write_permission(ctx, path.as_ref())
-            .await?
-            .graph()
-            .clone();
+            .await?;
         let g = self.graph.clone();
-        blocking_compute(move || {
-            other_g.import_nodes(g.nodes(), true)?;
-            other_g.import_edges(g.edges(), true)?;
-            Ok(true)
+        // A write: on the compute pool a reader of `other_g` can pick this job up while it holds
+        // the segment read locks the import needs, and never release them.
+        blocking_write(move || {
+            // dirty before the import, so what a failed import did write is persisted too
+            other_g.set_dirty(true);
+            other_g.graph().import_nodes(g.nodes(), true)?;
+            other_g.graph().import_edges(g.edges(), true)?;
+            Ok::<_, raphtory::errors::GraphError>(())
         })
-        .await?
+        .await??;
+        data.notify_graph_mutated(&path);
+        Ok(true)
     }
 
     /// Returns a filtered view of the graph. Applies a mixed node/edge filter
@@ -727,7 +753,8 @@ impl GqlGraph {
                     intersected. A `view` expression keeps what exists in the view; to filter \
                     inside a window use `graph.window(..).filter(expr)`. Views alone combine under \
                     `or` and `not` into one view; a `view` beside a predicate cannot appear under \
-                    `or` or `not`. If omitted, applies the identity filter."
+                    `or`, and `not` distributes first, so `not(or(expr, view))` is accepted where \
+                    `not(and(expr, view))` is not. If omitted, applies the identity filter."
         )]
         expr: Option<GqlFilter>,
     ) -> Result<Self, GQLError> {

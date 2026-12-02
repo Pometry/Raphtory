@@ -1,10 +1,7 @@
 use crate::entities::{nodes::structure::adjset::AdjSet, EID, VID};
 use either::Either;
 use itertools::Itertools;
-use raphtory_api::{
-    core::{Direction, DirectionVariants},
-    iter::BoxedLIter,
-};
+use raphtory_api::core::Direction;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Default)]
@@ -89,17 +86,6 @@ impl Adj {
         }
     }
 
-    pub(crate) fn iter(&self, dir: Direction) -> BoxedLIter<'_, (VID, EID)> {
-        match self {
-            Adj::Solo => Box::new(std::iter::empty()),
-            Adj::List { out, into } => match dir {
-                Direction::OUT => Box::new(out.iter()),
-                Direction::IN => Box::new(into.iter()),
-                Direction::BOTH => Box::new(out.iter().merge(into.iter())),
-            },
-        }
-    }
-
     pub fn out_iter(&self) -> impl Iterator<Item = (VID, EID)> + Send + Sync + '_ {
         match self {
             Adj::Solo => Either::Left(std::iter::empty()),
@@ -111,15 +97,6 @@ impl Adj {
         match self {
             Adj::Solo => Either::Left(std::iter::empty()),
             Adj::List { into, .. } => Either::Right(into.iter()),
-        }
-    }
-
-    pub fn node_iter(&self, dir: Direction) -> impl Iterator<Item = VID> + Send + '_ {
-        let iter = self.iter(dir).map(|(v, _)| v);
-        match dir {
-            Direction::OUT => DirectionVariants::Out(iter),
-            Direction::IN => DirectionVariants::In(iter),
-            Direction::BOTH => DirectionVariants::Both(iter.dedup()),
         }
     }
 

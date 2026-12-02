@@ -16,7 +16,6 @@ use pyo3::{
     types::{PyDate, PyDateAccess, PyDateTime, PyList, PyTuple},
 };
 use serde::Serialize;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 impl<'py> IntoPyObject<'py> for EventTime {
     type Target = PyEventTime;
@@ -215,7 +214,7 @@ impl PyEventTime {
     ///     datetime: The UTC datetime.
     ///
     /// Raises:
-    ///     TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     #[getter]
     pub fn dt(&self) -> Result<DateTime<Utc>, TimeError> {
         self.time.dt()
@@ -296,10 +295,9 @@ impl PyEventTime {
         self.time.to_string()
     }
 
-    pub fn __hash__(&self) -> isize {
-        let mut hasher = DefaultHasher::new();
-        self.time.hash(&mut hasher);
-        hasher.finish() as isize
+    // hash the timestamp as Python hashes the int, so `t == 5` agrees with `hash(t) == hash(5)`
+    pub fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        self.t().into_pyobject(py)?.hash()
     }
 
     pub fn __int__(&self) -> i64 {
@@ -388,7 +386,7 @@ impl PyOptionalEventTime {
     ///     Optional[datetime]: The UTC datetime.
     ///
     /// Raises:
-    ///     TimeError: Returns TimeError on timestamp conversion errors (e.g. out-of-range timestamp).
+    ///     RuntimeError: If a timestamp is outside the range `datetime` supports.
     #[getter]
     pub fn dt(&self) -> PyResult<Option<DateTime<Utc>>> {
         self.inner.map(|t| t.dt().map_err(PyErr::from)).transpose()
@@ -406,7 +404,7 @@ impl PyOptionalEventTime {
     /// Returns true if the OptionalEventTime doesn't contain an EventTime.
     ///
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if there is no EventTime.
     pub fn is_none(&self) -> bool {
         self.inner.is_none()
     }
@@ -414,7 +412,7 @@ impl PyOptionalEventTime {
     /// Returns true if the OptionalEventTime contains an EventTime.
     ///
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if there is an EventTime.
     pub fn is_some(&self) -> bool {
         self.inner.is_some()
     }
@@ -422,7 +420,7 @@ impl PyOptionalEventTime {
     /// Returns the contained EventTime if it exists, or else None.
     ///
     /// Returns:
-    ///     Optional[EventTime]:
+    ///     Optional[EventTime]: The EventTime, or `None` if there is none.
     pub fn get_event_time(&self) -> Option<EventTime> {
         self.inner
     }
@@ -438,6 +436,13 @@ impl PyOptionalEventTime {
 
     pub fn __bool__(&self) -> bool {
         self.inner.is_some()
+    }
+
+    pub fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        match self.inner {
+            Some(time) => time.t().into_pyobject(py)?.hash(),
+            None => py.None().bind(py).hash(),
+        }
     }
 
     // we assume None < Some(_)

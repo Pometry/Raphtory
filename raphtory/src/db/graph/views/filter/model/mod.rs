@@ -83,23 +83,6 @@ pub fn resolved_prop_type(expr_pt: PropType, op_pt: PropType) -> PropType {
     unify_types(&expr_pt, &op_pt, &mut unified).unwrap_or(expr_pt)
 }
 
-/// Reject a constant compared against an expression whose type it can never
-/// equal.
-///
-/// Constants are never converted: a numeric constant compares by value with
-/// any numeric expression (`degree() > 2.5` keeps the `.5`), a string constant
-/// never compares with a number, and so on. A missing constant (`None`) and an
-/// unresolved expression type both pass.
-pub fn validate_const_comparable(
-    lhs_pt: &PropType,
-    value: Option<&Prop>,
-) -> Result<(), GraphError> {
-    match value {
-        Some(v) if !lhs_pt.is_comparable_with(&v.dtype()) => Err(const_mismatch_error(v, lhs_pt)),
-        _ => Ok(()),
-    }
-}
-
 /// A constant compared with an expression whose type it can never equal.
 pub fn const_mismatch_error(value: &Prop, expected: &PropType) -> GraphError {
     GraphError::InvalidFilter(format!(
@@ -147,20 +130,4 @@ fn innermost_element(pt: &PropType) -> &PropType {
         PropType::List(inner) => innermost_element(inner),
         other => other,
     }
-}
-
-/// Narrow an `is_in`/`is_not_in` set to the members that could equal the LHS.
-///
-/// Set membership asks whether a value is present, so a member of a type the
-/// LHS can never equal simply is not present: it is dropped rather than
-/// rejected, leaving `is_in` answering "no" where a comparison would refuse
-/// the question. The members that remain are kept exactly as written; the
-/// runtime comparison handles mixed numeric widths by value. An unresolved
-/// LHS type keeps every member.
-pub fn comparable_set_values(lhs_pt: &PropType, values: &[Prop]) -> Vec<Prop> {
-    values
-        .iter()
-        .filter(|v| lhs_pt.is_comparable_with(&v.dtype()))
-        .cloned()
-        .collect()
 }

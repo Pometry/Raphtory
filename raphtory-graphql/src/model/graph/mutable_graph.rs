@@ -6,7 +6,7 @@ use crate::{
         timeindex::GqlTimeInput, GqlGraphType,
     },
     paths::ValidGraphPaths,
-    rayon::blocking_write,
+    rayon::{blocking_flush, blocking_write},
     GQLError,
 };
 use dynamic_graphql::{InputObject, ResolvedObject, ResolvedObjectFields};
@@ -77,49 +77,53 @@ impl Display for BatchFailures {
 
 impl Error for BatchFailures {}
 
+/// A property or metadata key and its value.
 #[derive(InputObject, Clone)]
 #[graphql(name = "PropertyInput")]
 pub struct GqlPropertyInput {
-    /// Key.
+    /// The property key.
     key: String,
-    /// Value.
+    /// The property value.
     value: Value,
 }
 
+/// A set of property values at one time.
 #[derive(InputObject, Clone)]
 pub struct TemporalPropertyInput {
     /// Time of the update — accepts the same forms as `TimeInput` (epoch
     /// millis Int, RFC3339 string, or `{timestamp, eventId}` object).
     time: GqlTimeInput,
-    /// Properties.
+    /// Property values set at `time`; omit for an update with no properties.
     properties: Option<Vec<GqlPropertyInput>>,
 }
 
+/// One node for `addNodes`.
 #[derive(InputObject, Clone)]
 pub struct NodeAddition {
     /// Node id (string or non-negative integer).
     name: GqlNodeId,
     /// Node type.
     node_type: Option<String>,
-    /// Metadata.
+    /// Metadata to add to the node.
     metadata: Option<Vec<GqlPropertyInput>>,
-    /// Updates.
+    /// Updates to add, each at its own time with its properties.
     updates: Option<Vec<TemporalPropertyInput>>,
-    /// Layer.
+    /// Layer the updates are added in; the default layer if omitted.
     layer: Option<String>,
 }
 
+/// One edge for `addEdges`.
 #[derive(InputObject, Clone)]
 pub struct EdgeAddition {
     /// Source node id (string or non-negative integer).
     src: GqlNodeId,
     /// Destination node id (string or non-negative integer).
     dst: GqlNodeId,
-    /// Layer.
+    /// Layer the updates and metadata are added in; the default layer if omitted.
     layer: Option<String>,
-    /// Metadata.
+    /// Metadata to add to the edge.
     metadata: Option<Vec<GqlPropertyInput>>,
-    // Update events.
+    /// Updates to add, each at its own time with its properties.
     updates: Option<Vec<TemporalPropertyInput>>,
 }
 
@@ -196,7 +200,8 @@ impl GqlMutableGraph {
     }
 
     /// Add a new node or append an update to an existing one. Upsert semantics:
-    /// no error if the node already exists — properties and type are merged.
+    /// no error if the node already exists and properties are merged. A
+    /// `nodeType` different from the one the node already has fails with an error.
     pub async fn add_node(
         &self,
         #[graphql(desc = "Time of the event.")] time: GqlTimeInput,
@@ -224,7 +229,7 @@ impl GqlMutableGraph {
 
             Ok::<_, GraphError>(node)
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = node.update_embeddings().await {
@@ -266,7 +271,7 @@ impl GqlMutableGraph {
 
             Ok::<_, GraphError>(node)
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = node.update_embeddings().await {
@@ -292,7 +297,7 @@ impl GqlMutableGraph {
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
 
-        let (succeeded, batch_failures) = blocking_write(move || {
+        let written = blocking_write(move || {
             let nodes: Vec<_> = nodes
                 .iter()
                 .map(|node| {
@@ -326,8 +331,9 @@ impl GqlMutableGraph {
             split_failures(nodes, Ok(()))
         })
         .await;
-
+        // A batch that panicked part-way has still written its earlier items.
         self.post_mutation_ops().await;
+        let (succeeded, batch_failures) = written?;
 
         let count = succeeded.len();
         if let Err(error) = self.graph.update_node_embeddings(succeeded).await {
@@ -380,7 +386,7 @@ impl GqlMutableGraph {
 
             Ok::<_, GraphError>(edge)
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = edge.update_embeddings().await {
@@ -406,7 +412,7 @@ impl GqlMutableGraph {
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
 
-        let (edge_pairs, failures) = blocking_write(move || {
+        let written = blocking_write(move || {
             let edge_res: Vec<_> = edges
                 .into_iter()
                 .map(|edge| {
@@ -437,8 +443,9 @@ impl GqlMutableGraph {
             split_failures(edge_res, Ok(()))
         })
         .await;
-
+        // A batch that panicked part-way has still written its earlier items.
         self.post_mutation_ops().await;
+        let (edge_pairs, failures) = written?;
         let count = edge_pairs.len();
         if let Err(error) = self.graph.update_edge_embeddings(edge_pairs).await {
             error!(
@@ -474,7 +481,7 @@ impl GqlMutableGraph {
 
             Ok::<_, GraphError>(edge)
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = edge.update_embeddings().await {
@@ -501,15 +508,15 @@ impl GqlMutableGraph {
                 .add_properties(t.into_input_time(), as_properties(properties)?)?;
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
 
         Ok(true)
     }
 
-    /// Add metadata to the graph itself. Errors if any of the keys already
-    /// exists — use `updateMetadata` to overwrite.
+    /// Add metadata to the graph itself. Errors if any key already holds a
+    /// different value (the same value is accepted) — use `updateMetadata` to overwrite.
     pub async fn add_metadata(
         &self,
         #[graphql(desc = "List of `{key, value}` pairs to set as metadata.")] properties: Vec<
@@ -521,7 +528,7 @@ impl GqlMutableGraph {
             self_clone.graph.add_metadata(as_properties(properties)?)?;
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
 
@@ -543,7 +550,7 @@ impl GqlMutableGraph {
                 .update_metadata(as_properties(properties)?)?;
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
 
@@ -554,14 +561,14 @@ impl GqlMutableGraph {
     /// processes attaching a read-only handle observe up-to-date data.
     pub async fn flush(&self) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        Ok(blocking_write(move || {
+        Ok(blocking_flush(move || {
             let res = self_clone.graph.persist();
             if res.is_err() {
                 self_clone.graph.set_dirty(true);
             }
             res.map(|_| true)
         })
-        .await?)
+        .await??)
     }
 
     /// Build secondary indexes over node property values to speed up property
@@ -574,8 +581,9 @@ impl GqlMutableGraph {
     /// later builds reuse; omit it to keep the saved one.
     pub async fn build_property_index(
         &self,
+        #[graphql(desc = "Property names to index; omit to keep the saved selection.")]
         props: Option<Vec<String>>,
-        index_gid: Option<bool>,
+        #[graphql(desc = "If true, also index node ids (default false).")] index_gid: Option<bool>,
     ) -> Result<bool, GQLError> {
         let graph = self.graph.graph().clone();
         let index_gid = index_gid.unwrap_or(false);
@@ -583,7 +591,7 @@ impl GqlMutableGraph {
             graph.core_graph().build_node_prop_index(props, index_gid)?;
             Ok(true)
         })
-        .await
+        .await?
     }
 
     /// The node property names that index builds consider, or null when every
@@ -651,8 +659,8 @@ impl GqlMutableNode {
         self.node.clone().into()
     }
 
-    /// Add metadata to this node. Errors if any of the keys already exists —
-    /// use `updateMetadata` to overwrite.
+    /// Add metadata to this node. Errors if any key already holds a different
+    /// value (the same value is accepted) — use `updateMetadata` to overwrite.
     pub async fn add_metadata(
         &self,
         #[graphql(desc = "List of `{key, value}` pairs to set as metadata.")] properties: Vec<
@@ -664,7 +672,7 @@ impl GqlMutableNode {
             self_clone.node.add_metadata(as_properties(properties)?)?;
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
 
@@ -682,7 +690,7 @@ impl GqlMutableNode {
             self_clone.node.set_node_type(&new_type)?;
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
 
@@ -705,7 +713,7 @@ impl GqlMutableNode {
 
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
 
@@ -730,7 +738,7 @@ impl GqlMutableNode {
             )?;
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = self.node.update_embeddings().await {
@@ -808,7 +816,7 @@ impl GqlMutableEdge {
                 .delete(time.into_input_time(), layer.as_str())?;
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = self.edge.update_embeddings().await {
@@ -821,8 +829,8 @@ impl GqlMutableEdge {
         Ok(true)
     }
 
-    /// Add metadata to this edge. Errors if any of the keys already exists —
-    /// use `updateMetadata` to overwrite. If this is called after `addEdge`,
+    /// Add metadata to this edge. Errors if any key already holds a different
+    /// value (the same value is accepted) — use `updateMetadata` to overwrite. If this is called after `addEdge`,
     /// the layer is inherited and does not need to be specified again.
     pub async fn add_metadata(
         &self,
@@ -841,7 +849,7 @@ impl GqlMutableEdge {
 
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = self.edge.update_embeddings().await {
@@ -874,7 +882,7 @@ impl GqlMutableEdge {
 
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = self.edge.update_embeddings().await {
@@ -909,7 +917,7 @@ impl GqlMutableEdge {
 
             Ok::<_, GraphError>(())
         })
-        .await?;
+        .await??;
 
         self.post_mutation_ops().await;
         if let Err(error) = self.edge.update_embeddings().await {

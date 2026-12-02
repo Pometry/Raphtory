@@ -4,7 +4,7 @@ use raphtory_api::{
         entities::{
             self,
             properties::meta::{Meta, STATIC_GRAPH_LAYER_ID},
-            GidType,
+            GidType, LayerId, Multiple,
         },
         input::input_node::InputNode,
         storage::timeindex::TimeIndexOps,
@@ -16,7 +16,7 @@ use raphtory_core::{
     storage::timeindex::EventTime,
 };
 use rayon::prelude::*;
-use std::{ops::Deref, path::Path, sync::Arc, time::Duration};
+use std::{ops::Deref, path::Path, sync::Arc};
 use storage::{
     api::{
         edges::EdgeSegmentOps,
@@ -32,12 +32,12 @@ use storage::{
             edges::{LockedEdgeSegment, WriteLockedEdgeSegments},
             graph_props::WriteLockedGraphPropSegment,
             node_type_index::WriteLockedNodeTypeIndex,
-            nodes::{MemNodeSegmentGuards, WriteLockedNodeSegment, WriteLockedNodeSegments},
+            nodes::{WriteLockedNodeSegment, WriteLockedNodeSegments},
         },
     },
     persist::strategy::PersistenceStrategy,
     resolver::GIDResolverOps,
-    segments::edge::segment::MemEdgeSegment,
+    segments::{edge::segment::MemEdgeSegment, node::segment::MemNodeSegment},
     transaction::TransactionManager,
     Extension, GIDResolver, Layer, LocalPOS, ReadLockedLayer, ES, GS, NS,
 };
@@ -350,7 +350,7 @@ where
                 )),
             },
             entities::Layer::Multiple(ids) => {
-                let mut new_layers = ids
+                let new_layers = ids
                     .iter()
                     .map(|id| {
                         self.edge_meta().get_layer_id(id).ok_or_else(|| {
@@ -358,19 +358,7 @@ where
                         })
                     })
                     .collect::<Result<Vec<_>, InvalidLayer>>()?;
-                let num_layers = self.num_layers();
-                let num_new_layers = new_layers.len();
-                if num_new_layers == 0 {
-                    Ok(LayerIds::None)
-                } else if num_new_layers == 1 {
-                    Ok(LayerIds::One(new_layers[0]))
-                } else if num_new_layers == num_layers {
-                    Ok(LayerIds::All)
-                } else {
-                    new_layers.sort_unstable();
-                    new_layers.dedup();
-                    Ok(LayerIds::Multiple(new_layers.into()))
-                }
+                Ok(self.layer_ids_from_ids(new_layers))
             }
         }
     }
@@ -397,24 +385,22 @@ where
                 None => LayerIds::None,
             },
             entities::Layer::Multiple(ids) => {
-                let mut new_layers = ids
+                let new_layers = ids
                     .iter()
                     .flat_map(|id| self.edge_meta().get_layer_id(id))
                     .collect::<Vec<_>>();
-                let num_layers = self.num_layers();
-                let num_new_layers = new_layers.len();
-                if num_new_layers == 0 {
-                    LayerIds::None
-                } else if num_new_layers == 1 {
-                    LayerIds::One(new_layers[0])
-                } else if num_new_layers == num_layers {
-                    LayerIds::All
-                } else {
-                    new_layers.sort_unstable();
-                    new_layers.dedup();
-                    LayerIds::Multiple(new_layers.into())
-                }
+                self.layer_ids_from_ids(new_layers)
             }
+        }
+    }
+
+    fn layer_ids_from_ids(&self, ids: Vec<LayerId>) -> LayerIds {
+        let ids = Multiple::from(ids);
+        match ids.len() {
+            0 => LayerIds::None,
+            1 => LayerIds::One(ids.0[0]),
+            n if n == self.num_layers() => LayerIds::All,
+            _ => LayerIds::Multiple(ids),
         }
     }
 
@@ -450,11 +436,6 @@ where
     }
 }
 
-/// How long a bulk load waits to lock a segment created during the load. Nothing should hold
-/// such a segment while the bulk load lock is held exclusively, so timing out means a reader
-/// or an unguarded writer has it.
-pub const NEW_SEGMENT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
-
 /// Holds write locks across all segments in the graph for fast bulk ingestion.
 pub struct WriteLockedGraph<'a, EXT>
 where
@@ -463,8 +444,9 @@ where
     ES<EXT>: EdgeSegmentOps<Extension = EXT>,
     GS<EXT>: GraphPropSegmentOps<Extension = EXT>,
 {
-    pub nodes: WriteLockedNodeSegments<'a, NS<EXT>>,
+    // Deadlock safety: node_type_index must be locked before node segments.
     pub node_type_index: WriteLockedNodeTypeIndex<EXT::NTI>,
+    pub nodes: WriteLockedNodeSegments<'a, NS<EXT>>,
     pub edges: WriteLockedEdgeSegments<'a, ES<EXT>>,
     pub graph_props: WriteLockedGraphPropSegment<'a, GS<EXT>>,
     pub graph: &'a TemporalGraph<EXT>,
@@ -482,9 +464,10 @@ where
     /// Takes the bulk load write guard first, waiting for regular updates in flight to finish.
     pub fn new(graph: &'a TemporalGraph<EXT>) -> Self {
         let bulk_load = graph.storage.bulk_load_exclusive();
+
         WriteLockedGraph {
-            nodes: graph.storage.nodes().write_locked(),
             node_type_index: graph.storage.node_type_index().write_locked(),
+            nodes: graph.storage.nodes().write_locked(),
             edges: graph.storage.edges().write_locked(),
             graph_props: graph.storage.graph_props().write_locked(),
             graph,
@@ -496,7 +479,7 @@ where
         self.graph
     }
 
-    pub fn extend_nodes(&mut self, mut new_segments: MemNodeSegmentGuards) {
+    pub fn extend_nodes(&mut self, mut new_segments: Vec<ArcRwLockWriteGuard<MemNodeSegment>>) {
         let nodes = self.graph.storage.nodes();
 
         // segments are pushed concurrently from several threads, so the ids arrive in any order

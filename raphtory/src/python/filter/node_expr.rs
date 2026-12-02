@@ -335,7 +335,7 @@ impl PyExpr {
     ///     other (Prop | filter.Expr): The value or expression to compare with.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn eq(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.compare(BinaryOp::Eq, other)
     }
@@ -346,7 +346,7 @@ impl PyExpr {
     ///     other (Prop | filter.Expr): The value or expression to compare with.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn ne(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.compare(BinaryOp::Ne, other)
     }
@@ -357,7 +357,7 @@ impl PyExpr {
     ///     other (Prop | filter.Expr): The value or expression to compare with.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn lt(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.compare(BinaryOp::Lt, other)
     }
@@ -368,7 +368,7 @@ impl PyExpr {
     ///     other (Prop | filter.Expr): The value or expression to compare with.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn le(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.compare(BinaryOp::Le, other)
     }
@@ -379,7 +379,7 @@ impl PyExpr {
     ///     other (Prop | filter.Expr): The value or expression to compare with.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn gt(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.compare(BinaryOp::Gt, other)
     }
@@ -390,7 +390,7 @@ impl PyExpr {
     ///     other (Prop | filter.Expr): The value or expression to compare with.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn ge(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.compare(BinaryOp::Ge, other)
     }
@@ -401,7 +401,7 @@ impl PyExpr {
     ///     other (str | filter.Expr): The prefix, or an expression giving it.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn starts_with(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.string_op(StringOp::StartsWith, other)
     }
@@ -412,7 +412,7 @@ impl PyExpr {
     ///     other (str | filter.Expr): The suffix, or an expression giving it.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn ends_with(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.string_op(StringOp::EndsWith, other)
     }
@@ -423,7 +423,7 @@ impl PyExpr {
     ///     other (str | filter.Expr): The substring, or an expression giving it.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn contains(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.string_op(StringOp::Contains, other)
     }
@@ -434,7 +434,7 @@ impl PyExpr {
     ///     other (str | filter.Expr): The substring, or an expression giving it.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn not_contains(&self, other: ExprOrValue) -> PyResult<PyExpr> {
         self.string_op(StringOp::NotContains, other)
     }
@@ -447,7 +447,7 @@ impl PyExpr {
     ///     prefix_match (bool): Whether a prefix match within the distance also passes.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn fuzzy_search(
         &self,
         other: ExprOrValue,
@@ -469,7 +469,7 @@ impl PyExpr {
     ///     values (list[Prop]): Values to match against.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_in(&self, values: FromIterable<Prop>) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.is_in(values)))
     }
@@ -480,7 +480,7 @@ impl PyExpr {
     ///     values (list[Prop]): Values to exclude.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_not_in(&self, values: FromIterable<Prop>) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.is_not_in(values)))
     }
@@ -488,7 +488,7 @@ impl PyExpr {
     /// Checks whether the value is present.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_some(&self) -> PyResult<PyExpr> {
         self.presence(false, UnaryOp::IsSome)
     }
@@ -496,7 +496,7 @@ impl PyExpr {
     /// Checks whether the value is missing.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_none(&self) -> PyResult<PyExpr> {
         self.presence(true, UnaryOp::IsNone)
     }
@@ -506,7 +506,7 @@ impl PyExpr {
     /// `(filter.Node.property("p").temporal() > 4).any()`.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn any(&self) -> PyResult<PyExpr> {
         self.0.check_qualifiable()?;
         Ok(PyExpr(map_typed!(self.0.clone(), |e| e.any())))
@@ -517,7 +517,7 @@ impl PyExpr {
     /// `(filter.Node.property("p").temporal() > 4).all()`.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn all(&self) -> PyResult<PyExpr> {
         self.0.check_qualifiable()?;
         Ok(PyExpr(map_typed!(self.0.clone(), |e| e.all())))
@@ -526,7 +526,7 @@ impl PyExpr {
     /// Sums the elements when the value is numeric and list-like.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn sum(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.sum()))
     }
@@ -534,7 +534,7 @@ impl PyExpr {
     /// Averages the elements when the value is numeric and list-like.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn avg(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.avg()))
     }
@@ -542,7 +542,7 @@ impl PyExpr {
     /// Selects the minimum element when the value is list-like.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn min(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.min()))
     }
@@ -550,7 +550,7 @@ impl PyExpr {
     /// Selects the maximum element when the value is list-like.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn max(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.max()))
     }
@@ -560,7 +560,7 @@ impl PyExpr {
     /// the first update instead.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn first(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.first()))
     }
@@ -570,7 +570,7 @@ impl PyExpr {
     /// the last update instead.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn last(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.last()))
     }
@@ -578,7 +578,7 @@ impl PyExpr {
     /// Selects the number of elements of each innermost list.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn len(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.len()))
     }
@@ -587,7 +587,7 @@ impl PyExpr {
     /// list-valued property that is the whole first list.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn earliest(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.earliest()))
     }
@@ -596,7 +596,7 @@ impl PyExpr {
     /// list-valued property that is the whole last list.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The derived value, to compare with a value.
     fn latest(&self) -> PyExpr {
         PyExpr(map_typed!(self.0.clone(), |e| e.latest()))
     }
@@ -627,7 +627,7 @@ impl PyPropertyExpr {
     /// comparison tests element by element, for `any()` / `all()` to collapse.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The property's history, to aggregate or to qualify with `any()` or `all()`.
     fn temporal(&self) -> PyExpr {
         PyExpr(self.0.temporal())
     }
@@ -660,7 +660,7 @@ impl PyNodeFilter {
     /// Selects the node ID field for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn id(&self) -> PyExpr {
         PyExpr(self.0.clone().id().into())
     }
@@ -668,16 +668,16 @@ impl PyNodeFilter {
     /// Selects the node name field for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn name(&self) -> PyExpr {
         PyExpr(self.0.clone().name().into())
     }
 
     /// Selects the node type field for filtering. A node created without a
-    /// type is matched as the type `_default`.
+    /// type has none: `is_none()` matches it, and a value comparison does not.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn node_type(&self) -> PyExpr {
         PyExpr(self.0.clone().node_type().into())
     }
@@ -685,7 +685,7 @@ impl PyNodeFilter {
     /// Selects incoming node degree for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn in_degree(&self) -> PyExpr {
         PyExpr(self.0.clone().in_degree().into())
     }
@@ -693,7 +693,7 @@ impl PyNodeFilter {
     /// Selects total node degree for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn degree(&self) -> PyExpr {
         PyExpr(self.0.clone().degree().into())
     }
@@ -701,7 +701,7 @@ impl PyNodeFilter {
     /// Selects outgoing node degree for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn out_degree(&self) -> PyExpr {
         PyExpr(self.0.clone().out_degree().into())
     }
@@ -714,7 +714,7 @@ impl PyNodeFilter {
     ///     name (str): Property key.
     ///
     /// Returns:
-    ///     filter.PropertyExpr:
+    ///     filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
     fn property(&self, name: String) -> PyPropertyExpr {
         self.0.clone().property(name).into()
     }
@@ -727,7 +727,7 @@ impl PyNodeFilter {
     ///     name (str): Metadata key.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The metadata field, to compare with a value.
     fn metadata(&self, name: String) -> PyExpr {
         PyExpr(self.0.clone().metadata(name).into())
     }
@@ -741,7 +741,7 @@ impl PyNodeFilter {
     ///     end (TimeInput): End time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn window(&self, start: EventTime, end: EventTime) -> PyNodeFilter {
         Self(self.0.clone().window(start, end))
     }
@@ -752,7 +752,7 @@ impl PyNodeFilter {
     ///     time (TimeInput): Event time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn at(&self, time: EventTime) -> PyNodeFilter {
         Self(self.0.clone().at(time))
     }
@@ -763,7 +763,7 @@ impl PyNodeFilter {
     ///     time (TimeInput): Lower time bound.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn after(&self, time: EventTime) -> PyNodeFilter {
         Self(self.0.clone().after(time))
     }
@@ -774,7 +774,7 @@ impl PyNodeFilter {
     ///     time (TimeInput): Upper time bound.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn before(&self, time: EventTime) -> PyNodeFilter {
         Self(self.0.clone().before(time))
     }
@@ -784,7 +784,7 @@ impl PyNodeFilter {
     /// node's own last value, use `snapshot_latest()`.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn latest(&self) -> PyNodeFilter {
         Self(self.0.clone().latest())
     }
@@ -795,7 +795,7 @@ impl PyNodeFilter {
     ///     time (TimeInput): Snapshot time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn snapshot_at(&self, time: EventTime) -> PyNodeFilter {
         Self(self.0.clone().snapshot_at(time))
     }
@@ -803,7 +803,7 @@ impl PyNodeFilter {
     /// Evaluates filters against the most recent snapshot of the graph.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn snapshot_latest(&self) -> PyNodeFilter {
         Self(self.0.clone().snapshot_latest())
     }
@@ -814,7 +814,7 @@ impl PyNodeFilter {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn layer(&self, layer: String) -> PyNodeFilter {
         Self(self.0.clone().layers(layer))
     }
@@ -825,7 +825,7 @@ impl PyNodeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn layers(&self, layers: FromIterable<String>) -> PyNodeFilter {
         Self(self.0.clone().layers(Vec::<String>::from(layers)))
     }
@@ -833,7 +833,7 @@ impl PyNodeFilter {
     /// Reads through a view of the default layer only.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn default_layer(&self) -> PyNodeFilter {
         Self(self.0.clone().default_layer())
     }
@@ -844,7 +844,7 @@ impl PyNodeFilter {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn exclude_layer(&self, layer: String) -> PyNodeFilter {
         Self(self.0.clone().exclude_layers(layer))
     }
@@ -855,7 +855,7 @@ impl PyNodeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn exclude_layers(&self, layers: FromIterable<String>) -> PyNodeFilter {
         Self(self.0.clone().exclude_layers(Vec::<String>::from(layers)))
     }
@@ -868,7 +868,7 @@ impl PyNodeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn valid_layers(&self, layers: FromIterable<String>) -> PyNodeFilter {
         Self(self.0.clone().valid_layers(Vec::<String>::from(layers)))
     }
@@ -881,7 +881,7 @@ impl PyNodeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn exclude_valid_layers(&self, layers: FromIterable<String>) -> PyNodeFilter {
         Self(
             self.0
@@ -898,7 +898,7 @@ impl PyNodeFilter {
     ///     start (TimeInput): New start time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn shrink_start(&self, start: EventTime) -> PyNodeFilter {
         Self(self.0.clone().shrink_start(start))
     }
@@ -911,7 +911,7 @@ impl PyNodeFilter {
     ///     end (TimeInput): New end time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn shrink_end(&self, end: EventTime) -> PyNodeFilter {
         Self(self.0.clone().shrink_end(end))
     }
@@ -924,7 +924,7 @@ impl PyNodeFilter {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn exclude_nodes(&self, nodes: FromIterable<GID>) -> PyNodeFilter {
         Self(self.0.clone().exclude_nodes(nodes))
     }
@@ -937,7 +937,7 @@ impl PyNodeFilter {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn subgraph(&self, nodes: FromIterable<GID>) -> PyNodeFilter {
         Self(self.0.clone().subgraph(nodes))
     }
@@ -948,7 +948,7 @@ impl PyNodeFilter {
     ///     node_types (list[str]): Node types.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn subgraph_node_types(&self, node_types: FromIterable<String>) -> PyNodeFilter {
         Self(self.0.clone().subgraph_node_types(node_types))
     }
@@ -956,10 +956,11 @@ impl PyNodeFilter {
     /// Reads through a view of the edges that are valid in the current view.
     ///
     /// On a persistent graph an edge is valid when its last update is an addition;
-    /// on an event graph when it has at least one addition. Nodes are untouched.
+    /// on an event graph when it has at least one addition. A node with no update of its own
+    /// leaves the view with its last valid edge.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     fn valid(&self) -> PyNodeFilter {
         Self(self.0.clone().valid())
     }
@@ -967,7 +968,7 @@ impl PyNodeFilter {
     /// Matches nodes that have at least one event in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_active(&self) -> PyExpr {
         PyExpr(self.0.clone().is_active().into())
     }
@@ -975,7 +976,7 @@ impl PyNodeFilter {
     /// Matches nodes that exist in the views written before it.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn exists(&self) -> PyExpr {
         PyExpr(self.0.clone().exists().into())
     }
@@ -987,7 +988,7 @@ impl PyNodeFilter {
     ///     col (str): Name of the boolean column on `state` whose values determine inclusion.
     ///
     /// Returns:
-    ///     filter.FilterExpr:
+    ///     filter.FilterExpr: The node filter.
     fn by_state_column(&self, state: &PyOutputNodeState, col: String) -> PyResult<PyFilterExpr> {
         let filter = NodeFilter::by_column(&state.inner, &col)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -1008,7 +1009,7 @@ impl PyNode {
     /// Selects the node ID field for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     #[staticmethod]
     fn id() -> PyExpr {
         PyNodeFilter::root().id()
@@ -1017,17 +1018,17 @@ impl PyNode {
     /// Selects the node name field for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     #[staticmethod]
     fn name() -> PyExpr {
         PyNodeFilter::root().name()
     }
 
     /// Selects the node type field for filtering. A node created without a
-    /// type is matched as the type `_default`.
+    /// type has none: `is_none()` matches it, and a value comparison does not.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     #[staticmethod]
     fn node_type() -> PyExpr {
         PyNodeFilter::root().node_type()
@@ -1036,7 +1037,7 @@ impl PyNode {
     /// Selects incoming node degree for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     #[staticmethod]
     fn in_degree() -> PyExpr {
         PyNodeFilter::root().in_degree()
@@ -1045,7 +1046,7 @@ impl PyNode {
     /// Selects total node degree for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     #[staticmethod]
     fn degree() -> PyExpr {
         PyNodeFilter::root().degree()
@@ -1054,7 +1055,7 @@ impl PyNode {
     /// Selects outgoing node degree for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     #[staticmethod]
     fn out_degree() -> PyExpr {
         PyNodeFilter::root().out_degree()
@@ -1068,7 +1069,7 @@ impl PyNode {
     ///     name (str): Property key.
     ///
     /// Returns:
-    ///     filter.PropertyExpr:
+    ///     filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
     #[staticmethod]
     fn property(name: String) -> PyPropertyExpr {
         PyNodeFilter::root().property(name)
@@ -1082,7 +1083,7 @@ impl PyNode {
     ///     name (str): Metadata key.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The metadata field, to compare with a value.
     #[staticmethod]
     fn metadata(name: String) -> PyExpr {
         PyNodeFilter::root().metadata(name)
@@ -1097,7 +1098,7 @@ impl PyNode {
     ///     end (TimeInput): End time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn window(start: EventTime, end: EventTime) -> PyNodeFilter {
         PyNodeFilter::root().window(start, end)
@@ -1109,7 +1110,7 @@ impl PyNode {
     ///     time (TimeInput): Event time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn at(time: EventTime) -> PyNodeFilter {
         PyNodeFilter::root().at(time)
@@ -1121,7 +1122,7 @@ impl PyNode {
     ///     time (TimeInput): Lower time bound.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn after(time: EventTime) -> PyNodeFilter {
         PyNodeFilter::root().after(time)
@@ -1133,7 +1134,7 @@ impl PyNode {
     ///     time (TimeInput): Upper time bound.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn before(time: EventTime) -> PyNodeFilter {
         PyNodeFilter::root().before(time)
@@ -1144,7 +1145,7 @@ impl PyNode {
     /// node's own last value, use `snapshot_latest()`.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn latest() -> PyNodeFilter {
         PyNodeFilter::root().latest()
@@ -1156,7 +1157,7 @@ impl PyNode {
     ///     time (TimeInput): Snapshot time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn snapshot_at(time: EventTime) -> PyNodeFilter {
         PyNodeFilter::root().snapshot_at(time)
@@ -1165,7 +1166,7 @@ impl PyNode {
     /// Evaluates filters against the most recent snapshot of the graph.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn snapshot_latest() -> PyNodeFilter {
         PyNodeFilter::root().snapshot_latest()
@@ -1177,7 +1178,7 @@ impl PyNode {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn layer(layer: String) -> PyNodeFilter {
         PyNodeFilter::root().layer(layer)
@@ -1189,7 +1190,7 @@ impl PyNode {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn layers(layers: FromIterable<String>) -> PyNodeFilter {
         PyNodeFilter::root().layers(layers)
@@ -1198,7 +1199,7 @@ impl PyNode {
     /// Reads through a view of the default layer only.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn default_layer() -> PyNodeFilter {
         PyNodeFilter::root().default_layer()
@@ -1210,7 +1211,7 @@ impl PyNode {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_layer(layer: String) -> PyNodeFilter {
         PyNodeFilter::root().exclude_layer(layer)
@@ -1222,7 +1223,7 @@ impl PyNode {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_layers(layers: FromIterable<String>) -> PyNodeFilter {
         PyNodeFilter::root().exclude_layers(layers)
@@ -1236,7 +1237,7 @@ impl PyNode {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn valid_layers(layers: FromIterable<String>) -> PyNodeFilter {
         PyNodeFilter::root().valid_layers(layers)
@@ -1250,7 +1251,7 @@ impl PyNode {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_valid_layers(layers: FromIterable<String>) -> PyNodeFilter {
         PyNodeFilter::root().exclude_valid_layers(layers)
@@ -1264,7 +1265,7 @@ impl PyNode {
     ///     start (TimeInput): New start time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn shrink_start(start: EventTime) -> PyNodeFilter {
         PyNodeFilter::root().shrink_start(start)
@@ -1278,7 +1279,7 @@ impl PyNode {
     ///     end (TimeInput): New end time.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn shrink_end(end: EventTime) -> PyNodeFilter {
         PyNodeFilter::root().shrink_end(end)
@@ -1292,7 +1293,7 @@ impl PyNode {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_nodes(nodes: FromIterable<GID>) -> PyNodeFilter {
         PyNodeFilter::root().exclude_nodes(nodes)
@@ -1306,7 +1307,7 @@ impl PyNode {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn subgraph(nodes: FromIterable<GID>) -> PyNodeFilter {
         PyNodeFilter::root().subgraph(nodes)
@@ -1318,7 +1319,7 @@ impl PyNode {
     ///     node_types (list[str]): Node types.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn subgraph_node_types(node_types: FromIterable<String>) -> PyNodeFilter {
         PyNodeFilter::root().subgraph_node_types(node_types)
@@ -1327,10 +1328,11 @@ impl PyNode {
     /// Reads through a view of the edges that are valid in the current view.
     ///
     /// On a persistent graph an edge is valid when its last update is an addition;
-    /// on an event graph when it has at least one addition. Nodes are untouched.
+    /// on an event graph when it has at least one addition. A node with no update of its own
+    /// leaves the view with its last valid edge.
     ///
     /// Returns:
-    ///     filter.NodeFilter:
+    ///     filter.NodeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn valid() -> PyNodeFilter {
         PyNodeFilter::root().valid()
@@ -1339,16 +1341,16 @@ impl PyNode {
     /// Matches nodes that have at least one event in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_active() -> PyExpr {
         PyNodeFilter::root().is_active()
     }
 
-    /// Matches nodes that exist in the views written before it.
+    /// Matches nodes that exist in the graph the filter is applied to.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn exists() -> PyExpr {
         PyNodeFilter::root().exists()
@@ -1361,7 +1363,7 @@ impl PyNode {
     ///     col (str): Name of the boolean column on `state` whose values determine inclusion.
     ///
     /// Returns:
-    ///     filter.FilterExpr:
+    ///     filter.FilterExpr: The node filter.
     #[staticmethod]
     fn by_state_column(state: &PyOutputNodeState, col: String) -> PyResult<PyFilterExpr> {
         PyNodeFilter::root().by_state_column(state, col)

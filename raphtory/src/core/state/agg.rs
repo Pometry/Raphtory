@@ -249,8 +249,6 @@ pub struct InitAcc<A, IN, OUT, ACC: Accumulator<A, IN, OUT>, I: Init<A>> {
     _marker: PhantomData<(A, IN, OUT, ACC, I)>,
 }
 
-pub type InitAcc1<A, ACC, I> = InitAcc<A, A, A, ACC, I>;
-
 // these are safe as long as InitAcc does not have ANY internal state
 unsafe impl<A, IN, OUT, ACC: Accumulator<A, IN, OUT>, I: Init<A>> Sync
     for InitAcc<A, IN, OUT, ACC, I>

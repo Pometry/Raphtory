@@ -22,7 +22,9 @@ use url::Url;
 /// Arguments:
 ///     url (str): the URL of the Raphtory GraphQL server
 ///     token (str, optional): a bearer token sent with every request; omit for
-///         an unauthenticated server.
+///         an unauthenticated server. The token writes only with the claim
+///         `"access": "rw"`; `"ro"` or no `access` claim is read-only. Values are
+///         lowercase; any other value is treated as no token.
 #[derive(Clone)]
 #[pyclass(name = "RaphtoryClient", module = "raphtory.graphql", from_py_object)]
 pub struct PyRaphtoryClient {
@@ -161,7 +163,9 @@ impl PyRaphtoryClient {
         })
     }
 
-    /// Copy graph from a path path on the server to a new_path on the server
+    /// Copy the graph at `path` on the server to `new_path` on the server.
+    ///
+    /// Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
     ///
     /// Arguments:
     ///     path (str): the path of the graph to be copied
@@ -169,12 +173,18 @@ impl PyRaphtoryClient {
     ///
     /// Returns:
     ///     None:
+    ///
+    /// Raises:
+    ///     RemotePermissionError: if the token lacks permission.
+    ///     Exception: if the graph does not exist, `new_path` already exists, or a path is invalid.
     #[pyo3(signature = (path, new_path))]
     fn copy_graph(&self, path: String, new_path: String) -> PyResult<()> {
         self.run_async(move |client| async move { client.copy_graph(&path, &new_path).await })
     }
 
-    /// Move graph from a path path on the server to a new_path on the server
+    /// Move the graph at `path` on the server to `new_path` on the server.
+    ///
+    /// Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
     ///
     /// Arguments:
     ///     path (str): the path of the graph to be moved
@@ -182,24 +192,36 @@ impl PyRaphtoryClient {
     ///
     /// Returns:
     ///     None:
+    ///
+    /// Raises:
+    ///     RemotePermissionError: if the token lacks permission.
+    ///     Exception: if the graph does not exist, `new_path` already exists, or a path is invalid.
     #[pyo3(signature = (path, new_path))]
     fn move_graph(&self, path: String, new_path: String) -> PyResult<()> {
         self.run_async(move |client| async move { client.move_graph(&path, &new_path).await })
     }
 
-    /// Delete graph from a path path on the server
+    /// Delete the graph at `path` on the server.
+    ///
+    /// Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
     ///
     /// Arguments:
     ///     path (str): the path of the graph to be deleted
     ///
     /// Returns:
     ///     None:
+    ///
+    /// Raises:
+    ///     RemotePermissionError: if the token lacks permission.
+    ///     Exception: if the graph does not exist or the path is invalid.
     #[pyo3(signature = (path))]
     fn delete_graph(&self, path: String) -> PyResult<()> {
         self.run_async(move |client| async move { client.delete_graph(&path).await })
     }
 
-    /// Receive graph from a path path on the server
+    /// Receive the graph at `path` on the server.
+    ///
+    /// Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
     ///
     /// Note:
     /// This downloads a copy of the graph. Modifications are not persisted to the server.
@@ -209,11 +231,17 @@ impl PyRaphtoryClient {
     ///
     /// Returns:
     ///     Union[Graph, PersistentGraph]: A copy of the graph
+    ///
+    /// Raises:
+    ///     RemotePermissionError: if the token lacks permission.
+    ///     Exception: if the graph does not exist or the path is invalid.
     fn receive_graph(&self, path: String) -> PyResult<MaterializedGraph> {
         self.run_async(move |client| async move { client.receive_graph_decoded(&path).await })
     }
 
-    /// Create a new empty Graph on the server at path
+    /// Create a new empty Graph on the server at path.
+    ///
+    /// Paths are relative to the server's working directory and may be nested, e.g. `team/g`.
     ///
     /// Arguments:
     ///     path (str): the path of the graph to be created
@@ -222,6 +250,10 @@ impl PyRaphtoryClient {
     /// Returns:
     ///     RemoteGraph: a reference to the newly created graph.
     ///
+    /// Raises:
+    ///     ValueError: if `graph_type` is not EVENT or PERSISTENT.
+    ///     RemotePermissionError: if the token lacks permission.
+    ///     Exception: if `path` already exists or is invalid.
     fn new_graph(&self, path: String, graph_type: String) -> PyResult<PyRemoteGraph> {
         // The Python surface keeps the string spelling; parsing it here is the
         // boundary where it becomes a typed graph model, so an invalid value

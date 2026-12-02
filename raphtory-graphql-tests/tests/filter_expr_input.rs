@@ -10,7 +10,7 @@ use raphtory::{
                 ViewOp, OPAQUE_FILTER_ERROR,
             },
             filter_operator::{BinaryOp, StringOp},
-            node_filter::{NodeFilter, NodeFilterFactory},
+            node_filter::NodeFilter,
         },
     },
     prelude::{AdditionOps, EdgeViewOps, Graph, GraphViewOps, NodeViewOps, NO_PROPS},

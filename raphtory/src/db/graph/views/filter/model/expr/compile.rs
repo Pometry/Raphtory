@@ -15,6 +15,7 @@ use super::{
 use crate::{
     db::{
         api::{
+            properties::internal::{EdgePropertySchemaOps, NodePropertySchemaOps},
             state::{
                 ops::{
                     filter::NodeExistsOp,
@@ -38,6 +39,7 @@ use crate::{
                 edge_expr_filtered_graph::EdgeExprFilteredGraph,
                 exploded_edge_expr_filtered_graph::ExplodedEdgeExprFilteredGraph,
                 model::{
+                    const_mismatch_error,
                     edge_expr::{
                         ops::{
                             AllOfEdgeOp, AnyOfEdgeOp, BinaryValueEdgeOp, EdgeEndpointNodeOp,
@@ -90,11 +92,7 @@ use raphtory_storage::{
     core_ops::CoreGraphOps,
     graph::graph::{NodePropPredicate, NodePropSemantics},
 };
-use std::{
-    collections::HashSet,
-    fmt::Debug,
-    sync::{Arc, LazyLock},
-};
+use std::{collections::HashSet, fmt::Debug, sync::Arc};
 // ── leaves ───────────────────────────────────────────────────────────────────
 
 /// The terms an entity offers. Implemented by the leaf enum of each entity.
@@ -228,7 +226,11 @@ fn indexed_column(
     history: bool,
     predicate: &NodePropPredicate,
 ) -> Option<NodeList> {
-    let (prop_id, dtype) = graph.node_meta().get_prop_id_and_type(name, metadata)?;
+    let (prop_id, dtype) = if metadata {
+        graph.node_visible_metadata_id_and_type(name)
+    } else {
+        graph.node_visible_temporal_prop_id_and_type(name)
+    }?;
     // history reads of list-valued columns are not served
     if history && matches!(dtype, PropType::List(_)) {
         return None;
@@ -354,9 +356,9 @@ fn node_property<'g>(
     name: &str,
     graph: DynGraphArc<'g>,
 ) -> Result<(DynGraphArc<'g>, usize, bool), GraphError> {
+    // Resolved through the view so a property the view hides reads as missing.
     let prop_id = graph
-        .node_meta()
-        .get_prop_id(name, false)
+        .node_visible_temporal_prop_id(name)
         .ok_or_else(|| GraphError::PropertyMissingError(name.to_owned()))?;
     Ok((apply_views(graph, views)?, prop_id, narrows(views)))
 }
@@ -391,8 +393,7 @@ fn node_metadata_op<'g>(
     graph: DynGraphArc<'g>,
 ) -> Result<Arc<dyn NodeOp<Output = Option<Prop>> + 'g>, GraphError> {
     let prop_id = graph
-        .node_meta()
-        .get_prop_id(name, true)
+        .node_visible_metadata_id(name)
         .ok_or_else(|| GraphError::MetadataMissingError(name.to_owned()))?;
     Ok(Arc::new(NodeMetaOp {
         graph: apply_views(graph, views)?,
@@ -409,8 +410,7 @@ fn edge_property<'g>(
     graph: DynGraphArc<'g>,
 ) -> Result<(DynGraphArc<'g>, usize), GraphError> {
     let prop_id = graph
-        .edge_meta()
-        .get_prop_id(name, false)
+        .edge_visible_temporal_prop_id(name)
         .ok_or_else(|| GraphError::PropertyMissingError(name.to_owned()))?;
     Ok((apply_views(graph, views)?, prop_id))
 }
@@ -437,15 +437,11 @@ fn edge_metadata_op<'g>(
     graph: DynGraphArc<'g>,
 ) -> Result<Arc<dyn EdgeOp<Output = Option<Prop>> + 'g>, GraphError> {
     let prop_id = graph
-        .edge_meta()
-        .get_prop_id(name, true)
+        .edge_visible_metadata_id(name)
         .ok_or_else(|| GraphError::MetadataMissingError(name.to_owned()))?;
     let graph = apply_views(graph, views)?;
     Ok(Arc::new(EdgeMetaOp { graph, prop_id }))
 }
-
-/// The type key an untyped node carries, built once rather than per node.
-static UNTYPED: LazyLock<Prop> = LazyLock::new(|| Prop::str("_default"));
 
 impl Leaf for NodeLeaf {
     type Ops = NodeOps;
@@ -463,11 +459,8 @@ impl Leaf for NodeLeaf {
                     id_type: graph.id_type(),
                 }),
                 Field::Name => Arc::new(Name.map(|a| Some(a.into_prop()))),
-                // Untyped nodes carry the storage's default type key, so a type
-                // test sees the same key the node-type mask is built over.
-                Field::NodeType => Arc::new(
-                    Type.map(|a| Some(a.map_or_else(|| UNTYPED.clone(), |b| b.into_prop()))),
-                ),
+                // An untyped node has no type, as `node_type` reads on the node.
+                Field::NodeType => Arc::new(Type.map(|a| a.map(|b| b.into_prop()))),
             },
             // A degree read through a view that can hide the node is 0 there.
             NodeLeaf::Degree { views, direction } => {
@@ -503,7 +496,7 @@ impl Leaf for NodeLeaf {
                 })
             }
             NodeLeaf::Exists { views } => {
-                Arc::new(NodeExistsOp::new(view_expr(graph, views)?).map(exists_value))
+                Arc::new(NodeExistsOp::new(apply_views(graph, views)?).map(exists_value))
             }
             NodeLeaf::Opaque(value) => value.op.clone(),
         })
@@ -575,12 +568,13 @@ impl Leaf for NodeLeaf {
         }
     }
 
-    /// Every node has a type (an unset one reads as `"_default"`), a degree
-    /// and an answer to whether it is active and whether it exists.
+    /// Every node has an id, a name, a degree and an answer to whether it is
+    /// active and whether it exists; a node type, like a property, can be
+    /// missing.
     fn nullable(&self) -> bool {
         match self {
             NodeLeaf::Field {
-                field: Field::NodeType,
+                field: Field::Id | Field::Name,
                 ..
             }
             | NodeLeaf::Degree { .. }
@@ -725,7 +719,7 @@ impl EdgeTerm<'_> {
                 graph: apply_views(graph, views)?,
             }),
             EdgeTerm::Exists(views) => {
-                Arc::new(EdgeExistsOp::new(view_expr(graph, views)?).map(exists_value))
+                Arc::new(EdgeExistsOp::new(apply_views(graph, views)?).map(exists_value))
             }
             EdgeTerm::IsValid(views) => Arc::new(IsValidEdgePropOp {
                 graph: apply_views(graph, views)?,
@@ -768,11 +762,14 @@ impl EdgeTerm<'_> {
         }
     }
 
+    /// Every edge has both ends, so an endpoint term is missing only when the
+    /// node term it reads is.
     fn nullable(&self) -> bool {
-        matches!(
-            self,
-            EdgeTerm::Property { .. } | EdgeTerm::Metadata { .. } | EdgeTerm::Endpoint(..)
-        )
+        match self {
+            EdgeTerm::Property { .. } | EdgeTerm::Metadata { .. } => true,
+            EdgeTerm::Endpoint(inner, _) => inner.nullable(),
+            _ => false,
+        }
     }
 }
 
@@ -1237,8 +1234,10 @@ impl<L: Leaf> Expr<L> {
                 negated,
             } => {
                 let inner = expr.value_op(graph.clone())?;
-                let (out, shape, members) = set_shape(&expr.resolved_type(&inner), values);
-                let set = SetMembers::new(members, *negated);
+                let lhs = expr.resolved_type(&inner);
+                let (out, shape) =
+                    set_shape(&lhs, values).map_err(|bad| const_mismatch_error(bad, &lhs))?;
+                let set = SetMembers::new(values.clone(), *negated);
                 let domain = if *negated {
                     None
                 } else {
@@ -1392,23 +1391,24 @@ impl<L: Leaf> Expr<L> {
 
 // ── filters ──────────────────────────────────────────────────────────────────
 
-/// The edge test a node predicate is: both ends pass it.
-pub(crate) fn both_ends(nodes: NodeExpr) -> EdgeExpr {
-    Expr::And(vec![
-        Expr::Term(EdgeLeaf::Src(Box::new(nodes.clone()))),
-        Expr::Term(EdgeLeaf::Dst(Box::new(nodes))),
-    ])
-}
-
-/// The boolean value of each edge a node predicate is: both ends pass it. A
-/// constant predicate is refused, as it is on its own; the check must see the
-/// node predicate itself, since wrapped in `src`/`dst` it is a term.
+/// The boolean value of each edge a node predicate is: both ends pass it. The
+/// predicate is compiled once, as a filter, so a refusal names the predicate
+/// as it does on its own rather than the `and` of the ends.
 fn both_ends_value<'g>(
     nodes: &NodeExpr,
     graph: DynGraphArc<'g>,
 ) -> Result<Arc<<EdgeOps as OpFamily>::Value<'g>>, GraphError> {
-    nodes.refuse_constant()?;
-    both_ends(nodes.clone()).filter_value(graph)
+    let node_op = nodes.filter_value(graph)?;
+    let end = |endpoint| -> Arc<<EdgeOps as OpFamily>::Value<'g>> {
+        Arc::new(EdgeEndpointNodeOp {
+            node_op: node_op.clone(),
+            endpoint,
+        })
+    };
+    Ok(EdgeOps::all_of(vec![
+        end(Endpoint::Src),
+        end(Endpoint::Dst),
+    ]))
 }
 
 /// The boolean value of an existence test.
@@ -1447,7 +1447,9 @@ impl CreateFilter for FilterExpr {
     /// `or(not(x), not(y))`, `not(or(x, y))` is `and(not(x), not(y))` and
     /// `not(not(x))` is `x`. An `and`, `or` or `not` of time and layer views
     /// alone is the one view it resolves to (see [`ResolvedView`]); a view
-    /// under `or` or `not` beside a predicate is refused.
+    /// under `or` beside a predicate is refused, so `not(and(x, view))` is
+    /// refused as the `or` it distributes to, where `not(or(x, view))` is
+    /// `and(not(x), not(view))` and keeps what both keep.
     fn create_graph_filter<'graph, G: GraphView + 'graph>(
         self,
         graph: G,
@@ -1494,7 +1496,6 @@ impl CreateFilter for FilterExpr {
                 if let Some(node) = inner.node_only()? {
                     return NodeLeaf::graph_filter(&Expr::Not(Box::new(node)), graph);
                 }
-                inner.no_view_below_top_level()?;
                 // Every arm recurses only into a smaller expression than this
                 // `not`, so the recursion ends.
                 let not_each = |expressions: Vec<FilterExpr>| {
@@ -1616,10 +1617,9 @@ impl FilterExpr {
     /// an exploded one: an edge predicate is its value on the item, a node
     /// predicate asks that both ends pass, a view asks that the item exist in
     /// the view (its `exists()` test), `not` of an expression with a view asks
-    /// that the item exist in the graph that `not` keeps, `not` of a
-    /// combination distributes over it as on a graph, `not` of a leaf is one op
-    /// over its value, and otherwise `and` and `or` are one op over the values
-    /// of their expressions. A `not` that puts a view beside a predicate has no
+    /// that the item exist in the graph that `not` keeps, any other `not` is
+    /// pushed into its tests as on a graph, and `and` and `or` are one op over
+    /// the values of their expressions. A `not` that puts a view beside a predicate has no
     /// such graph, so it refuses with the graph's message.
     /// Expressions that only test nodes combine into one node predicate
     /// first, so `name == "b" | name == "c"` keeps the edge b→c.
@@ -1653,29 +1653,16 @@ impl FilterExpr {
             FilterExpr::Not(inner) if inner.has_view() => Arc::new(
                 EdgeExistsOp::new(self.clone().create_graph_filter(graph)?).map(exists_value),
             ),
-            // A `not` over a combination is pushed down to its leaves, as on a graph.
-            FilterExpr::Not(inner)
-                if matches!(
-                    inner.as_ref(),
-                    FilterExpr::And(_) | FilterExpr::Or(_) | FilterExpr::Not(_)
-                ) =>
-            {
-                inner.as_ref().clone().negated().edge_value(graph)?
-            }
-            FilterExpr::Not(inner) => EdgeOps::unary(
-                inner.edge_value(graph)?,
-                (),
-                not_kernel,
-                PropType::Bool,
-                NodeList::All,
-            ),
+            // A `not` is pushed into the tests, as on a graph.
+            FilterExpr::Not(inner) => inner.as_ref().clone().negated().edge_value(graph)?,
         })
     }
 
-    /// The negation of this filter pushed down to its leaves: the `not` of an
+    /// The negation of this filter pushed into its tests: the `not` of an
     /// `and` is the `or` of its negated expressions, the `not` of an `or` the
-    /// `and` of them, and the `not` of a `not` the expression under it. A leaf
-    /// or a view takes the `not`.
+    /// `and` of them, and the `not` of a `not` the expression under it. A node,
+    /// edge or exploded-edge test takes the `not` inside it, as on a graph, so
+    /// a negated update test asks each update. A view takes the `not`.
     fn negated(self) -> FilterExpr {
         let each = |expressions: Vec<FilterExpr>| {
             expressions.into_iter().map(FilterExpr::negated).collect()
@@ -1684,7 +1671,10 @@ impl FilterExpr {
             FilterExpr::And(expressions) => FilterExpr::Or(each(expressions)),
             FilterExpr::Or(expressions) => FilterExpr::And(each(expressions)),
             FilterExpr::Not(inner) => *inner,
-            leaf => FilterExpr::Not(Box::new(leaf)),
+            FilterExpr::Node(expr) => FilterExpr::Node(Expr::Not(Box::new(expr))),
+            FilterExpr::Edge(expr) => FilterExpr::Edge(Expr::Not(Box::new(expr))),
+            FilterExpr::ExplodedEdge(expr) => FilterExpr::ExplodedEdge(Expr::Not(Box::new(expr))),
+            view @ FilterExpr::View(_) => FilterExpr::Not(Box::new(view)),
         }
     }
 

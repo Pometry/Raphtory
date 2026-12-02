@@ -56,6 +56,7 @@ impl ComputeExecutor {
     }
 }
 
+/// An edge given by its endpoints.
 #[derive(InputObject)]
 pub struct InputEdge {
     /// Source node id (string or non-negative integer).

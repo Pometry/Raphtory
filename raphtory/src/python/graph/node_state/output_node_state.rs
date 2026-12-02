@@ -41,6 +41,7 @@ type PyNodeGroup = (
     Nodes<'static, DynamicGraph>,
 );
 
+/// An arrow-backed node state mapping each node to a row of named columns, such as the result of an algorithm.
 #[pyclass(name = "OutputNodeState", module = "raphtory.node_state", frozen)]
 pub struct PyOutputNodeState {
     pub inner: OutputTypedNodeState<'static, DynamicGraph>,
@@ -194,10 +195,10 @@ impl PyOutputNodeState {
         self.__iter__()
     }
 
-    /// Get value for node
+    /// Sort the nodes by one or more columns
     ///
     /// Arguments:
-    ///     sort_params (Dict): Map of sort keys to sort option ('asc' or 'desc'). None defaults to 'asc'
+    ///     sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "desc"}`. None defaults to 'asc'
     ///
     /// Returns:
     ///     OutputNodeState: Sorted NodeState
@@ -205,18 +206,14 @@ impl PyOutputNodeState {
     fn sort_by(
         &self,
         sort_params: IndexMap<String, Option<String>>,
-    ) -> OutputTypedNodeState<'static, DynamicGraph> {
-        self.inner
-            .state
-            .sort_by(sort_params)
-            .unwrap()
-            .to_output_nodestate()
+    ) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+        Ok(self.inner.state.sort_by(sort_params)?.to_output_nodestate())
     }
 
-    /// Get value for node
+    /// Sort the nodes by one or more columns and keep the first k
     ///
     /// Arguments:
-    ///     sort_params (Dict): Map of sort keys to sort option ('asc' or 'desc'). None defaults to 'asc'
+    ///     sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "desc"}`. None defaults to 'asc'
     ///     k (int): Number of top entries to return.
     ///
     /// Returns:
@@ -226,18 +223,18 @@ impl PyOutputNodeState {
         &self,
         sort_params: IndexMap<String, Option<String>>,
         k: usize,
-    ) -> OutputTypedNodeState<'static, DynamicGraph> {
-        self.inner
+    ) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+        Ok(self
+            .inner
             .state
-            .top_k(sort_params, k)
-            .unwrap()
-            .to_output_nodestate()
+            .top_k(sort_params, k)?
+            .to_output_nodestate())
     }
 
     /// Group by value
     ///
     /// Arguments:
-    ///     cols (list[str]): columns by which to group nodes
+    ///     cols (list[str]): names of existing columns of this state by which to group nodes
     ///
     /// Returns:
     ///     list[tuple[dict, Nodes]]: The grouped nodes
@@ -270,7 +267,7 @@ impl PyOutputNodeState {
     ///     id_column (str): column to which node IDs will be written. Defaults to "id".
     ///
     /// Returns:
-    ///     OutputNodeState:
+    ///     OutputNodeState: The node state read from the file.
     #[pyo3(signature = (file_path, id_column="id".to_string()))]
     #[allow(clippy::wrong_self_convention)]
     fn from_parquet(&self, file_path: String, id_column: String) -> PyResult<Self> {
@@ -291,7 +288,7 @@ impl PyOutputNodeState {
     ///     column_merge_priority_map (dict, optional): map of column names (str) to merge priority ("left", "right", or "exclude"). Defaults to None.
     ///
     /// Returns:
-    ///     OutputNodeState:
+    ///     OutputNodeState: The merged node state.
     #[pyo3(signature = (other, index_merge_priority="left".to_string(), default_column_merge_priority="left".to_string(), column_merge_priority_map=None::<HashMap<String, String>>))]
     fn merge<'py>(
         &self,

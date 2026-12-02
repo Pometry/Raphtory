@@ -48,12 +48,6 @@ fn default_sf1_graph_path() -> PathBuf {
         .join("../../ldbc/data/social_network-sf1-CsvComposite-LongDateFormatter/graph")
 }
 
-fn default_sf1_parquet_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-        "../../ldbc/data/social_network-sf1-CsvComposite-LongDateFormatter/parquet/data0/graph0",
-    )
-}
-
 fn default_materialized_graphs_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ldbc/data/materialized-graphs")
 }

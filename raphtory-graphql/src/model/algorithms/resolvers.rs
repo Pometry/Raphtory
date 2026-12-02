@@ -99,7 +99,7 @@ impl From<DynamicGraph> for GqlAlgorithms {
 }
 
 impl GqlAlgorithms {
-    /// Runs algorithm on the blocking thread pool.
+    /// Runs the algorithm on the server's compute pool, the pool the rest of the query work shares.
     pub async fn run<F: FnOnce(DynamicGraph) -> O + Send + 'static, O: Send + 'static>(
         &self,
         algo: F,
@@ -179,8 +179,9 @@ impl GqlAlgorithms {
         cutoff: Option<usize>,
     ) -> Result<GqlNodeState, GQLError> {
         Ok(self
-            .run(move |graph| single_source_shortest_path(&graph, source, cutoff).into())
-            .await?)
+            .run(move |graph| single_source_shortest_path(&graph, source, cutoff))
+            .await??
+            .into())
     }
 
     /// Returns the in component (all nodes that can reach it following out-edges) of every node.
@@ -321,9 +322,9 @@ impl GqlAlgorithms {
                     tol,
                     rng_seed,
                 )
-                .into()
             })
-            .await?)
+            .await??
+            .into())
     }
 
     /// Returns the community of every node (label propagation).
@@ -423,8 +424,9 @@ impl GqlAlgorithms {
         #[graphql(desc = "Node ids to compute the coefficient for.")] nodes: Vec<GqlNodeId>,
     ) -> Result<GqlNodeState, GQLError> {
         Ok(self
-            .run(move |graph| local_clustering_coefficient_batch(&graph, nodes).into())
-            .await?)
+            .run(move |graph| local_clustering_coefficient_batch(&graph, nodes))
+            .await??
+            .into())
     }
 
     /// Returns the global clustering coefficient of the graph.
@@ -526,9 +528,9 @@ impl GqlAlgorithms {
                     seed,
                     threads,
                 )
-                .into()
             })
-            .await?)
+            .await??
+            .into())
     }
 
     /// Returns the nodes temporally reachable from `seedNodes` starting at `startTime`.
@@ -617,7 +619,7 @@ impl GqlAlgorithms {
     }
 
     /// Returns the graph-wide temporal three-node motif counts: 40 counts in a
-    /// fixed order (8 two-node, 24 star, then 8 triangle motifs).
+    /// fixed order (24 star, 8 two-node, then 8 triangle motifs).
     pub async fn global_temporal_three_node_motif(
         &self,
         #[graphql(desc = "Maximum time difference between the first and last edge of a motif.")]

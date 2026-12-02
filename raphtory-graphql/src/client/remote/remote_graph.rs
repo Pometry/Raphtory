@@ -408,7 +408,8 @@ impl RemoteGraph {
         expect_typed(self.transport.execute(&op).await?, "lastOpened")
     }
 
-    /// Terminal: graph last-updated timestamp — never null. Fires one RPC.
+    /// Terminal: time (epoch millis) the graph was last written to disk on the
+    /// server — never null. Fires one RPC.
     pub async fn last_updated(&self) -> Result<i64, ClientError> {
         let op = Op::Read(ReadExpr::LastUpdated {
             input: self.expr.clone(),

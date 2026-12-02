@@ -20,11 +20,11 @@ if hasattr(_raphtory, "__all__"):
 else:
     __all__ = []
 
-__all__.extend(["nullmodels", "plottingutils"])  # add the python modules
+__all__.extend(["plottingutils"])  # add the python modules
 
 algorithms.__doc__ = "Algorithmic functions that can be run on Raphtory graphs"
 graph_gen.__doc__ = "Generate Raphtory graphs from attachment models"
-graph_loader.__doc__ = "Load and save Raphtory graphs from/to file(s)"
+graph_loader.__doc__ = "Load example datasets into Raphtory graphs"
 
 try:
     from importlib.metadata import version as _version

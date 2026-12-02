@@ -155,7 +155,7 @@ fn column_cmp<'a>(
         let a = a.get(column).and_then(|v| v.as_ref());
         let b = b.get(column).and_then(|v| v.as_ref());
         match (a, b) {
-            (Some(a), Some(b)) => a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal),
+            (Some(a), Some(b)) => a.0.total_cmp(&b.0).unwrap_or(Ordering::Equal),
             (None, None) => Ordering::Equal,
             (None, Some(_)) => {
                 if nulls_last {
@@ -565,7 +565,7 @@ impl GqlNodeState {
     /// `nodes` / `rows` / `columns` on it stay row-aligned with each other.
     /// Pages past the end are empty rather than an error.
     ///
-    /// For example, if page(limit: 5, offset: 1, page_index: 2) is called, a page with 5 items,
+    /// For example, if `page(limit: 5, offset: 1, pageIndex: 2)` is called, a page with 5 items,
     /// offset by 11 items (2 pages of 5 + 1), will be returned.
     pub async fn page(
         &self,

@@ -1,5 +1,3 @@
-RUST_READTHEDOCS_DOCS_TARGET=docs/source/_rustdoc
-
 ###########
 # General #
 ###########
@@ -21,10 +19,10 @@ python-tidy: stubs python-fmt test-graphql-schema
 check-pr: tidy test-all
 
 gen-graphql-schema:
-	raphtory schema > raphtory-graphql/schema.graphql
+	raphtory schema > schema.graphql
 
-test-graphql-schema: install-node-tools
-	npx graphql-schema-linter --rules fields-have-descriptions,types-have-descriptions raphtory-graphql/schema.graphql
+test-graphql-schema: install-node-tools gen-graphql-schema
+	npx graphql-schema-linter --rules fields-have-descriptions,types-have-descriptions schema.graphql
 
 # Utilities
 activate-storage:
@@ -56,7 +54,7 @@ rust-build-docs:
 	cargo doc --no-deps -p raphtory -q
 
 run-graphql:
-	cargo run --release -p raphtory-graphql
+	cargo run --release -p raphtory-server -- server
 
 # Testing
 
@@ -189,12 +187,6 @@ build-python-rtd:
 # Docs #
 ########
 
-install-mkdocs:
-	pip install mkdocs
-
-install-doc-deps:
-	pip install -r docs/requirements.txt
-
 install-stub-gen:
 	python -mpip install -e stub_gen
 
@@ -202,27 +194,6 @@ stubs: install-stub-gen
 	cd python && ./scripts/gen-stubs.py && mypy -m raphtory
 
 debug-stubs: debug-python stubs
-
-gen-py-doc-pages: install-doc-deps
-	python docs/scripts/gen_docs_pages.py
-
-gen-graphql-doc-pages: install-node-tools gen-graphql-schema
-	python docs/scripts/gen_docs_graphql_pages.py
-
-clean-doc-pages:
-	rm -rf docs/reference && rm -rf docs/tmp/saved_graph
-
-python-docs-serve: install-doc-deps
-	mkdocs serve
-
-python-docs-build: install-doc-deps
-	mkdocs build
-
-# Testing
-
-run-docs-tests: install-doc-deps clean-doc-pages
-	cd docs/user-guide && \
-	pytest --markdown-docs -m markdown-docs --markdown-docs-syntax=superfences
 
 ##########
 # Docker #
@@ -277,9 +248,8 @@ docker-run-pyraphtory-amd64:
 		$(if $(CACHE_CAPACITY),--cache-capacity=$(CACHE_CAPACITY)) \
 		$(if $(CACHE_TTI_SECONDS),--cache-tti-seconds=$(CACHE_TTI_SECONDS)) \
 		$(if $(LOG_LEVEL),--log-level=$(LOG_LEVEL)) \
-		$(if $(TRACING),--tracing) \
+		$(if $(TRACING),--tracing=true) \
 		$(if $(OTLP_AGENT_HOST),--otlp-agent-host=$(OTLP_AGENT_HOST)) \
-		$(if $(OTLP_AGENT_PORT),--otlp-agent-port=$(OTLP_AGENT_PORT)) \
 		$(if $(OTLP_TRACING_SERVICE_NAME),--otlp-tracing-service-name=$(OTLP_TRACING_SERVICE_NAME))
 
 docker-run-pyraphtory-arm64:
@@ -291,9 +261,8 @@ docker-run-pyraphtory-arm64:
 		$(if $(CACHE_CAPACITY),--cache-capacity=$(CACHE_CAPACITY)) \
 		$(if $(CACHE_TTI_SECONDS),--cache-tti-seconds=$(CACHE_TTI_SECONDS)) \
 		$(if $(LOG_LEVEL),--log-level=$(LOG_LEVEL)) \
-		$(if $(TRACING),--tracing) \
+		$(if $(TRACING),--tracing=true) \
 		$(if $(OTLP_AGENT_HOST),--otlp-agent-host=$(OTLP_AGENT_HOST)) \
-		$(if $(OTLP_AGENT_PORT),--otlp-agent-port=$(OTLP_AGENT_PORT)) \
 		$(if $(OTLP_TRACING_SERVICE_NAME),--otlp-tracing-service-name=$(OTLP_TRACING_SERVICE_NAME))
 
 # Docker run targets for raphtory
@@ -301,26 +270,26 @@ docker-run-raphtory-amd64:
 	docker run --rm -p $(PORT):$(PORT) \
 		-v $(WORKING_DIR):/tmp/graphs \
 		$(IMAGE_NAME_AMD64) \
+		server \
 		$(if $(WORKING_DIR),--working-dir=$(WORKING_DIR)) \
 		$(if $(PORT),--port=$(PORT)) \
 		$(if $(CACHE_CAPACITY),--cache-capacity=$(CACHE_CAPACITY)) \
 		$(if $(CACHE_TTI_SECONDS),--cache-tti-seconds=$(CACHE_TTI_SECONDS)) \
 		$(if $(LOG_LEVEL),--log-level=$(LOG_LEVEL)) \
-		$(if $(TRACING),--tracing) \
+		$(if $(TRACING),--tracing=true) \
 		$(if $(OTLP_AGENT_HOST),--otlp-agent-host=$(OTLP_AGENT_HOST)) \
-		$(if $(OTLP_AGENT_PORT),--otlp-agent-port=$(OTLP_AGENT_PORT)) \
 		$(if $(OTLP_TRACING_SERVICE_NAME),--otlp-tracing-service-name=$(OTLP_TRACING_SERVICE_NAME))
 
 docker-run-raphtory-arm64:
 	docker run --rm -p $(PORT):$(PORT) \
 		-v $(WORKING_DIR):/tmp/graphs \
 		$(IMAGE_NAME_ARM64) \
+		server \
 		$(if $(WORKING_DIR),--working-dir=$(WORKING_DIR)) \
 		$(if $(PORT),--port=$(PORT)) \
 		$(if $(CACHE_CAPACITY),--cache-capacity=$(CACHE_CAPACITY)) \
 		$(if $(CACHE_TTI_SECONDS),--cache-tti-seconds=$(CACHE_TTI_SECONDS)) \
 		$(if $(LOG_LEVEL),--log-level=$(LOG_LEVEL)) \
-		$(if $(TRACING),--tracing) \
+		$(if $(TRACING),--tracing=true) \
 		$(if $(OTLP_AGENT_HOST),--otlp-agent-host=$(OTLP_AGENT_HOST)) \
-		$(if $(OTLP_AGENT_PORT),--otlp-agent-port=$(OTLP_AGENT_PORT)) \
 		$(if $(OTLP_TRACING_SERVICE_NAME),--otlp-tracing-service-name=$(OTLP_TRACING_SERVICE_NAME))

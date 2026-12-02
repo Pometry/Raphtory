@@ -1,7 +1,7 @@
-//! Module for loading graphs into raphtory from various sources, like csv, parquet, etc.
+//! Example datasets that can be loaded into raphtory graphs.
 //!
 //! Provides the `GraphLoader` trait and some default implementations for loading a graph.
-//! This base class is used to load in-built graphs such as the LOTR, reddit and StackOverflow.
+//! This base class is used to load in-built graphs such as LOTR and Zachary's karate club.
 //! It also provides a method to download a CSV file.
 //!
 //! # Examples
@@ -27,59 +27,6 @@
 //! println!("Average degree: {:?}", average_degree(&graph));
 //! ```
 //!
-//! Load a graph from csv
-//!
-//! ```no_run
-//! use std::time::Instant;
-//! use serde::Deserialize;
-//! use raphtory::io::csv_loader::CsvLoader;
-//! use raphtory::prelude::*;
-//!
-//! let data_dir = "/tmp/lotr.csv";
-//!
-//! #[derive(Deserialize, std::fmt::Debug)]
-//! pub struct Lotr {
-//!    src_id: String,
-//!    dst_id: String,
-//!    time: i64,
-//! }
-//!
-//! let g = Graph::new();
-//! let now = Instant::now();
-//!
-//! CsvLoader::new(data_dir)
-//! .load_into_graph(&g, |lotr: Lotr, g: &Graph| {
-//!     g.add_node(
-//!         lotr.time,
-//!         lotr.src_id.clone(),
-//!         [("type", Prop::str("Character"))],
-//!         None, None
-//!     )
-//!     .expect("Failed to add node");
-//!
-//!     g.add_node(
-//!         lotr.time,
-//!         lotr.dst_id.clone(),
-//!         [("type", Prop::str("Character"))],
-//!         None, None
-//!     )
-//!     .expect("Failed to add node");
-//!
-//!     g.add_edge(
-//!         lotr.time,
-//!         lotr.src_id.clone(),
-//!         lotr.dst_id.clone(),
-//!         [(
-//!             "type",
-//!             Prop::str("Character Co-occurrence"),
-//!         )],
-//!         None,
-//!     )
-//!     .expect("Failed to add edge");
-//! })
-//! .expect("Failed to load graph from CSV data files");
-//! ```
-//!
 //! download a file without creating the graph
 //!
 //! ```rust,no_run
@@ -98,20 +45,14 @@
 
 use std::{
     env,
-    fs::{File, *},
     io::{copy, Cursor},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Duration,
 };
 use tempfile::NamedTempFile;
-use zip::{read::ZipArchive, result::ZipResult};
 
-pub mod company_house;
 pub mod karate_club;
 pub mod lotr_graph;
-pub mod reddit_hyperlinks;
-pub mod stable_coins;
-pub mod sx_superuser_graph;
 
 pub fn fetch_file(
     name: &str,
@@ -140,29 +81,4 @@ pub fn fetch_file(
         }
     }
     Ok(filepath)
-}
-
-fn unzip_file(zip_file_path: &str, destination_path: &str) -> ZipResult<()> {
-    let file = File::open(zip_file_path)?;
-    let mut archive = ZipArchive::new(file)?;
-
-    for i in 0..archive.len() {
-        let mut file = archive.by_index(i)?;
-        let file_path = file.name()?;
-        let dest_path = format!("{}/{}", destination_path, file_path);
-
-        if file.is_dir() {
-            create_dir_all(&dest_path)?;
-        } else {
-            if let Some(parent) = Path::new(&dest_path).parent() {
-                if !parent.exists() {
-                    create_dir_all(parent)?;
-                }
-            }
-            let mut output_file = File::create(&dest_path)?;
-            std::io::copy(&mut file, &mut output_file)?;
-        }
-    }
-
-    Ok(())
 }

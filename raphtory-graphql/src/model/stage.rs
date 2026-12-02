@@ -3,7 +3,7 @@ use crate::{
     graph::GraphWithVectors,
     model::parse_json_schema,
     paths::ValidGraphPaths,
-    rayon::blocking_write,
+    rayon::{blocking_write, ComputeError},
     GQLError,
 };
 use async_graphql::Context;
@@ -11,12 +11,10 @@ use dynamic_graphql::{ResolvedObject, ResolvedObjectFields, Result};
 use parking_lot::Mutex;
 use raphtory::{
     arrow_loader::df_loaders::edges::ColumnNames,
-    db::{
-        api::view::{internal::InternalStorageOps, MaterializedGraph},
-        graph::{graph::Graph, views::deletion_graph::PersistentGraph},
-    },
+    db::api::view::{internal::InternalStorageOps, MaterializedGraph},
     errors::GraphError,
     io::parquet_loaders::{load_edges_from_parquet, load_nodes_from_parquet},
+    prelude::StageOps,
 };
 use raphtory_storage::stage::Stage;
 use std::{
@@ -43,6 +41,7 @@ pub enum GqlStageError {
     Graph(#[from] GraphError),
 }
 
+/// A graph being staged: loads add to a staged copy, applied together on `finish`.
 #[derive(ResolvedObject, Clone)]
 #[graphql(name = "StagedGraph")]
 pub struct GqlStagedGraph {
@@ -53,6 +52,7 @@ pub struct GqlStagedGraph {
 
 #[ResolvedObjectFields]
 impl GqlStagedGraph {
+    /// Version number of the staged graph.
     pub async fn version(&self) -> Result<u32, GQLError> {
         let guard = self.graph.lock();
         let graph = guard.as_ref().ok_or(GqlStageError::AlreadyFinished)?;
@@ -60,34 +60,37 @@ impl GqlStagedGraph {
         Ok(graph.version().map_err(GqlStageError::Graph)?)
     }
 
+    /// Adds nodes from parquet data to the staged graph. Returns true on success;
+    /// after a failed load, every later load in this stage fails too.
     #[allow(clippy::too_many_arguments)]
     pub async fn load_nodes(
         &self,
         ctx: &Context<'_>,
-        #[graphql(desc = "Path to the parquet directory.")] data_path: String,
+        #[graphql(
+            desc = "Path on the server to a parquet file or directory; must be under `parquet.allowed_paths`."
+        )]
+        data_path: String,
         #[graphql(desc = "The column name for the timestamps.")] time: String,
         #[graphql(desc = "The column name for the node IDs.")] id: String,
         #[graphql(
-            desc = "A value to use as the node type for all nodes. Cannot be used in combination with node_type_col."
+            desc = "A value to use as the node type for all nodes. Cannot be used in combination with `nodeTypeCol`."
         )]
         node_type: Option<String>,
         #[graphql(
-            desc = "The node type column name in a dataframe. Cannot be used in combination with node_type."
+            desc = "The node type column name. Cannot be used in combination with `nodeType`."
         )]
         node_type_col: Option<String>,
         #[graphql(desc = "List of node property column names.")] properties: Option<Vec<String>>,
         #[graphql(desc = "List of node metadata column names.")] metadata: Option<Vec<String>>,
-        #[graphql(
-            desc = "A JSON-formatted dict of {'column_name': column_type} to cast columns to. Defaults to None."
-        )]
+        #[graphql(desc = "A JSON object of `{\"column_name\": column_type}` to cast columns to.")]
         schema: Option<String>,
         #[graphql(desc = "The column name for the secondary index.")] event_id: Option<String>,
         #[graphql(
-            desc = "A value to use as the layer for all nodes. Cannot be used in combination with layer_col."
+            desc = "A value to use as the layer for all nodes. Cannot be used in combination with `layerCol`."
         )]
         layer: Option<String>,
         #[graphql(
-            desc = "The node layer column name in a dataframe. Cannot be used in combination with layer."
+            desc = "The node layer column name. Cannot be used in combination with `layer`."
         )]
         layer_col: Option<String>,
     ) -> Result<bool, GQLError> {
@@ -136,9 +139,9 @@ impl GqlStagedGraph {
                 )
                 .map_err(GqlStageError::Graph)
             })
-            .await?;
+            .await??;
 
-            Ok::<(), GqlStageError>(())
+            Ok::<(), GQLError>(())
         }
         .await;
 
@@ -151,30 +154,30 @@ impl GqlStagedGraph {
         Ok(true)
     }
 
+    /// Adds edges from parquet data to the staged graph. Returns true on success;
+    /// after a failed load, every later load in this stage fails too.
     #[allow(clippy::too_many_arguments)]
     pub async fn load_edges(
         &self,
         ctx: &Context<'_>,
-        #[graphql(desc = "Path to the parquet directory.")] data_path: String,
+        #[graphql(
+            desc = "Path on the server to a parquet file or directory; must be under `parquet.allowed_paths`."
+        )]
+        data_path: String,
         #[graphql(desc = "The column name for the update timestamps.")] time: String,
         #[graphql(desc = "The column name for the source node IDs.")] src: String,
         #[graphql(desc = "The column name for the destination node IDs.")] dst: String,
-        #[graphql(desc = "List of edge property column names. Defaults to None.")]
-        properties: Option<Vec<String>>,
-        #[graphql(desc = "List of edge metadata column names. Defaults to None.")] metadata: Option<
-            Vec<String>,
-        >,
-        #[graphql(
-            desc = "A JSON-formatted dict of {'column_name': column_type} to cast columns to. Defaults to None."
-        )]
+        #[graphql(desc = "List of edge property column names.")] properties: Option<Vec<String>>,
+        #[graphql(desc = "List of edge metadata column names.")] metadata: Option<Vec<String>>,
+        #[graphql(desc = "A JSON object of `{\"column_name\": column_type}` to cast columns to.")]
         schema: Option<String>,
         #[graphql(desc = "The column name for the secondary index.")] event_id: Option<String>,
         #[graphql(
-            desc = "A value to use as the layer for all edges. Cannot be used in combination with layer_col. Defaults to None."
+            desc = "A value to use as the layer for all edges. Cannot be used in combination with `layerCol`."
         )]
         layer: Option<String>,
         #[graphql(
-            desc = "The edge layer column name in a dataframe. Cannot be used in combination with layer. Defaults to None."
+            desc = "The edge layer column name. Cannot be used in combination with `layer`."
         )]
         layer_col: Option<String>,
     ) -> Result<bool, GQLError> {
@@ -223,9 +226,9 @@ impl GqlStagedGraph {
                 )
                 .map_err(GqlStageError::Graph)
             })
-            .await?;
+            .await??;
 
-            Ok::<(), GqlStageError>(())
+            Ok::<(), GQLError>(())
         }
         .await;
 
@@ -239,7 +242,8 @@ impl GqlStagedGraph {
     }
 
     /// Promote the staged snapshot and reload the graph in the server cache.
-    /// If any load in this stage failed, the stage is discarded instead.
+    /// Returns true on success. If any load in this stage failed, the stage is
+    /// discarded instead and this fails with an error.
     pub async fn finish(&self, ctx: &Context<'_>) -> Result<bool, GQLError> {
         let graph = self
             .graph
@@ -248,7 +252,7 @@ impl GqlStagedGraph {
             .ok_or(GqlStageError::AlreadyFinished)?;
 
         if self.load_failed.load(Ordering::Relaxed) {
-            graph.discard().await.map_err(GqlStageError::Graph)?;
+            graph.discard().await?.map_err(GqlStageError::Graph)?;
 
             return Err(GqlStageError::DiscardedAfterLoadFailure)?;
         }
@@ -278,16 +282,12 @@ impl GqlStagedGraph {
         }
 
         let graph = blocking_write(move || -> Result<_, GqlStageError> {
-            let stage = match source.graph() {
-                MaterializedGraph::EventGraph(g) => MaterializedStage::Event(g.stage()?),
-                MaterializedGraph::PersistentGraph(g) => MaterializedStage::Persistent(g.stage()?),
-            };
-
+            let stage = source.graph().stage()?;
             let staged_graph = StagedGraph { source, stage };
 
             Ok(Arc::new(Mutex::new(Some(staged_graph))))
         })
-        .await?;
+        .await??;
 
         Ok(Self {
             graph,
@@ -300,12 +300,7 @@ impl GqlStagedGraph {
 pub(crate) struct StagedGraph {
     /// Cache pin for the graph being staged.
     source: GraphWithVectors,
-    stage: MaterializedStage,
-}
-
-enum MaterializedStage {
-    Event(Stage<Graph>),
-    Persistent(Stage<PersistentGraph>),
+    stage: Stage<MaterializedGraph>,
 }
 
 impl StagedGraph {
@@ -314,52 +309,34 @@ impl StagedGraph {
     }
 
     pub(crate) fn version(&self) -> Result<u32, GraphError> {
-        match &self.stage {
-            MaterializedStage::Event(stage) => stage.graph().version(),
-            MaterializedStage::Persistent(stage) => stage.graph().version(),
-        }
+        self.stage.graph().version()
     }
 
     // Finalize the snapshot without promoting it to the active version.
-    pub(crate) async fn finish(self) -> Result<MaterializedGraph, GraphError> {
+    pub(crate) async fn finish(
+        self,
+    ) -> Result<Result<MaterializedGraph, GraphError>, ComputeError> {
         blocking_write(move || {
             // NOTE: We are dropping the source here and decrementing the pin count.
             let Self { stage, .. } = self;
             let set_active = false; // Don't promote to active version.
 
-            match stage {
-                MaterializedStage::Event(stage) => {
-                    Ok(MaterializedGraph::EventGraph(stage.finish(set_active)?))
-                }
-                MaterializedStage::Persistent(stage) => Ok(MaterializedGraph::PersistentGraph(
-                    stage.finish(set_active)?,
-                )),
-            }
+            stage.finish(set_active).map_err(GraphError::from)
         })
         .await
     }
 
-    pub(crate) async fn discard(self) -> Result<(), GraphError> {
+    pub(crate) async fn discard(self) -> Result<Result<(), GraphError>, ComputeError> {
         blocking_write(move || {
             // NOTE: We are dropping the source here and decrementing the pin count.
             let Self { stage, .. } = self;
 
-            match stage {
-                MaterializedStage::Event(stage) => stage.discard()?,
-                MaterializedStage::Persistent(stage) => stage.discard()?,
-            }
-
-            Ok(())
+            stage.discard().map_err(GraphError::from)
         })
         .await
     }
 
     fn materialized_graph(&self) -> MaterializedGraph {
-        match &self.stage {
-            MaterializedStage::Event(stage) => MaterializedGraph::EventGraph(stage.graph().clone()),
-            MaterializedStage::Persistent(stage) => {
-                MaterializedGraph::PersistentGraph(stage.graph().clone())
-            }
-        }
+        self.stage.graph().clone()
     }
 }

@@ -19,6 +19,7 @@ use crate::{
     prelude::*,
     python::{graph::history::PyHistory, types::repr::Repr},
 };
+use indexmap::IndexMap;
 use itertools::Itertools;
 use pyo3::prelude::*;
 use raphtory_api::{
@@ -29,19 +30,19 @@ use raphtory_api::{
     python::timeindex::{EventTimeComponent, PyOptionalEventTime},
 };
 use std::{
-    collections::{hash_map::DefaultHasher, HashMap},
+    collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
     ops::Deref,
 };
 
-/// PyEdge is a Python class that represents an edge in the graph.
-/// An edge is a directed connection between two nodes.
+/// An edge in the graph: a directed connection between two nodes.
 #[pyclass(name = "Edge", subclass, module = "raphtory", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct PyEdge {
     pub edge: EdgeView<DynamicGraph>,
 }
 
+/// An edge of a `Graph` or `PersistentGraph` that can be updated, as returned by `add_edge()` and `edge()`.
 #[pyclass(name="MutableEdge", extends=PyEdge, module="raphtory", frozen)]
 pub struct PyMutableEdge {
     pub edge: EdgeView<MaterializedGraph>,
@@ -135,10 +136,16 @@ impl<'py> IntoPyObject<'py> for EdgeView<MaterializedGraph> {
         Bound::new(py, (PyMutableEdge::from(self.clone()), PyEdge::from(self)))
     }
 }
-impl_edgeviewops!(PyEdge, edge, EdgeView<DynamicGraph>, "Edge", "Edges");
+impl_edgeviewops!(
+    PyEdge,
+    edge,
+    EdgeView<DynamicGraph>,
+    "Edge",
+    "Edges",
+    "Node"
+);
 
-/// PyEdge is a Python class that represents an edge in the graph.
-/// An edge is a directed connection between two nodes.
+/// An edge in the graph: a directed connection between two nodes.
 #[pymethods]
 impl PyEdge {
     /// Returns true if the value of this edge is equal to the value of the specified edge or false otherwise.
@@ -184,7 +191,7 @@ impl PyEdge {
     /// The id of the edge.
     ///
     /// Returns:
-    ///     GID:
+    ///     tuple[GID, GID]: The ids of the source and destination nodes.
     #[getter]
     pub fn id(&self) -> (GID, GID) {
         self.edge.id()
@@ -208,30 +215,35 @@ impl PyEdge {
         self.edge.deletions().into_arc_dyn().into()
     }
 
-    /// Check if the edge is currently valid (i.e., not deleted)
+    /// Check if the edge is valid.
+    ///
+    /// Note:
+    ///     In the case of a persistent graph, an edge is valid if its last update is an addition.
+    ///     In the case of an event graph, an edge is valid if it has at least one addition event.
+    ///
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if the edge is valid.
     pub fn is_valid(&self) -> bool {
         self.edge.is_valid()
     }
 
     /// Check if the edge is currently active (has at least one update within this period).
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if it has at least one update in the view.
     pub fn is_active(&self) -> bool {
         self.edge.is_active()
     }
 
     /// Check if the edge is currently deleted
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if the edge is deleted.
     pub fn is_deleted(&self) -> bool {
         self.edge.is_deleted()
     }
 
     /// Check if the edge is on the same node
     /// Returns:
-    ///     bool:
+    ///     bool: `True` if the source and destination are the same node.
     pub fn is_self_loop(&self) -> bool {
         self.edge.is_self_loop()
     }
@@ -248,7 +260,7 @@ impl PyEdge {
     /// Gets the metadata of an edge
     ///
     /// Returns:
-    ///     Metadata:
+    ///     Metadata: The metadata.
     #[getter]
     pub fn metadata(&self) -> Metadata<'static, EdgeView<DynamicGraph>> {
         self.edge.metadata()
@@ -275,7 +287,10 @@ impl PyEdge {
     /// Gets the time of an exploded edge.
     ///
     /// Returns:
-    ///     int: The time of an exploded edge
+    ///     EventTime: The time of an exploded edge
+    ///
+    /// Raises:
+    ///     GraphError: If the edge has not been exploded.
     #[getter]
     pub fn time(&self) -> Result<EventTime, GraphError> {
         self.edge.time()
@@ -290,10 +305,13 @@ impl PyEdge {
         self.edge.layer_names()
     }
 
-    /// Gets the name of the layer this edge belongs to - assuming it only belongs to one layer.
+    /// The name of the layer of an exploded edge (from `explode()` or `explode_layers()`).
     ///
     /// Returns:
-    ///     str: The name of the layer
+    ///     str: The name of the layer.
+    ///
+    /// Raises:
+    ///     GraphError: If the edge has not been exploded; use `layer_names` instead.
     #[getter]
     pub fn layer_name(&self) -> Result<ArcStr, GraphError> {
         self.edge.layer_name()
@@ -359,7 +377,7 @@ impl PyMutableEdge {
     /// This function allows for the addition of property updates to an edge within the graph. The updates are time-stamped, meaning they are applied at the specified time.
     ///
     /// Arguments:
-    ///    t (TimeInput): The timestamp at which the updates should be applied.
+    ///    t (UpdateTimeInput): The timestamp at which the updates should be applied.
     ///    properties (PropInput, optional): A dictionary of properties to update.
     ///    layer (str, optional): The layer you want these properties to be added on to.
     ///    event_id (int, optional): The optional integer which will be used as an event id
@@ -373,7 +391,7 @@ impl PyMutableEdge {
     fn add_updates(
         &self,
         t: EventTimeComponent,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         layer: Option<&str>,
         event_id: Option<usize>,
     ) -> Result<(), GraphError> {
@@ -391,7 +409,7 @@ impl PyMutableEdge {
     /// Mark the edge as deleted at the specified time.
     ///
     /// Arguments:
-    ///     t (TimeInput): The timestamp at which the deletion should be applied.
+    ///     t (UpdateTimeInput): The timestamp at which the deletion should be applied.
     ///     layer (str, optional): The layer you want the deletion applied to.
     ///     event_id (int, optional): The event id for the deletion's time entry.
     ///
@@ -414,11 +432,9 @@ impl PyMutableEdge {
     }
 
     /// Add metadata to an edge in the graph.
-    /// This function is used to add properties to an edge that do not
-    /// change over time. These properties are fundamental attributes of the edge.
     ///
     /// Arguments:
-    ///     metadata (PropInput): A dictionary of properties to be added to the edge.
+    ///     metadata (PropInput): The metadata to add.
     ///     layer (str, optional): The layer you want these properties to be added on to.
     ///
     /// Returns:
@@ -426,18 +442,16 @@ impl PyMutableEdge {
     #[pyo3(signature = (metadata, layer=None))]
     fn add_metadata(
         &self,
-        metadata: HashMap<String, Prop>,
+        metadata: IndexMap<String, Prop>,
         layer: Option<&str>,
     ) -> Result<(), GraphError> {
         self.edge.add_metadata(metadata, layer)
     }
 
     /// Update metadata of an edge in the graph overwriting existing values.
-    /// This function is used to add properties to an edge that does not
-    /// change over time. These properties are fundamental attributes of the edge.
     ///
     /// Arguments:
-    ///     metadata (PropInput): A dictionary of properties to be added to the edge.
+    ///     metadata (PropInput): The metadata to set.
     ///     layer (str, optional): The layer you want these properties to be added on to.
     ///
     /// Returns:
@@ -445,7 +459,7 @@ impl PyMutableEdge {
     #[pyo3(signature = (metadata, layer=None))]
     pub fn update_metadata(
         &self,
-        metadata: HashMap<String, Prop>,
+        metadata: IndexMap<String, Prop>,
         layer: Option<&str>,
     ) -> Result<(), GraphError> {
         self.edge.update_metadata(metadata, layer)

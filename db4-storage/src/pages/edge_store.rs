@@ -19,7 +19,7 @@ use crate::{
     },
 };
 use either::Either;
-use parking_lot::{RwLock, RwLockWriteGuard};
+use parking_lot::RwLock;
 use raphtory_api::{
     ArcRwLockWriteGuard,
     core::entities::{
@@ -519,12 +519,6 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         self.segments.iter().any(|(_, segment)| segment.is_dirty())
     }
 
-    /// Retrieve the segment for an edge given its EID
-    pub fn get_edge_segment(&self, eid: EID) -> Option<&Arc<ES>> {
-        let (segment_id, _) = resolve_pos(eid, self.max_page_len());
-        self.segments.get(segment_id)
-    }
-
     pub fn get_edge(&self, e_id: ELID) -> Option<(VID, VID)> {
         let layer = e_id.layer();
         let e_id = e_id.eid();
@@ -576,17 +570,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     ) -> EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
         let (chunk, _) = resolve_pos(e_id, self.max_page_len());
         let page = self.wait_for_segment(chunk); // segment for EID must already exist
-        EdgeWriter::new(&self.layer_counter, page, page.head_mut_arc())
-    }
-
-    pub fn try_get_writer<'a>(
-        &'a self,
-        e_id: EID,
-    ) -> Result<EdgeWriter<'a, RwLockWriteGuard<'a, MemEdgeSegment>, ES>, StorageError> {
-        let (segment_id, _) = resolve_pos(e_id, self.max_page_len());
-        let page = self.wait_for_segment(segment_id); // segment for EID must already exist
-        let writer = page.head_mut();
-        Ok(EdgeWriter::new(&self.layer_counter, page, writer))
+        EdgeWriter::new(page.head_mut_arc(), page, &self.layer_counter)
     }
 
     /// Get a free writer for inserting a new edge.
@@ -599,13 +583,13 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         let segment = self.wait_for_segment(*slot);
         let guard = segment.head_mut_arc();
         if segment.num_edges() < self.max_page_len() {
-            EdgeWriter::new(&self.layer_counter, segment, guard)
+            EdgeWriter::new(guard, segment, &self.layer_counter)
         } else {
             //existing segment is full and needs to be replaced
             let new_guard = self.push_new_segment();
             let segment = self.wait_for_segment(new_guard.segment_id());
             *slot = new_guard.segment_id();
-            EdgeWriter::new(&self.layer_counter, segment, new_guard)
+            EdgeWriter::new(new_guard, segment, &self.layer_counter)
         }
     }
 
@@ -706,6 +690,10 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
                         edge_ref.has_layer_inner(layer)
                     })
             })
+    }
+
+    pub fn free_segments(&self) -> &FreeSegmentSlots {
+        &self.free_segments
     }
 
     /// Returns an iterator over the segments of the edge store, where each segment is

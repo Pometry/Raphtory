@@ -13,8 +13,11 @@ def global_motif_heatplot(motifs, cmap="YlGnBu", **kwargs):
     Out-of-the-box plotting of global motif counts corresponding to the layout in Motifs in Temporal Networks (Paranjape et al)
 
     Args:
-        motifs(list | np.ndarray): 1 dimensional length-40 array of motifs, which should be the list of motifs returned from the `global_temporal_three_node_motifs` function in Raphtory.
-        **kwargs: arguments to
+        motifs(list | np.ndarray): 1 dimensional length-40 array of motifs, which should be the list of motifs returned from the `global_temporal_three_node_motif` function in Raphtory.
+        cmap(str): matplotlib colormap for the heatmap. Defaults to "YlGnBu".
+        **kwargs: arguments passed to `seaborn.heatmap`.
+
+    Requires seaborn and matplotlib, installed with `pip install raphtory[plot]`.
 
     Returns:
         matplotlib.axes.Axes: ax item containing the heatmap with motif labels on the axes.
@@ -96,9 +99,10 @@ def to_motif_matrix(motifs, data_type=int):
 
     Args:
         motifs(list | np.ndarray): 1 dimensional length-40 array of motifs.
+        data_type(type): numpy dtype of the returned array. Defaults to int.
 
     Returns:
-        np.ndarray: 6x6 array of motifs whose ijth element is M_ij in Motifs in Temporal Networks (Paranjape et al).
+        np.ndarray: 6x6 array of motifs whose ijth element is M_ij in Motifs in Temporal Networks (Paranjape et al). Each two-node cell sums the two motif counts that are the same motif with the nodes swapped.
     """
     mapper = {
         0: (5, 5),
@@ -145,13 +149,13 @@ def to_motif_matrix(motifs, data_type=int):
 
     motif_2d = np.zeros((6, 6), dtype=data_type)
     for i in range(40):
-        motif_2d[mapper[i]] = motifs[i]
+        motif_2d[mapper[i]] += motifs[i]
     return motif_2d
 
 
 def human_format(num):
     """
-    Converts a number over 1000 to a string with 1 d.p and the corresponding letter. e.g. with input 24134, 24.1k as a string would be returned. This is used in the motif plots to make annotated heatmap cells more concise.
+    Converts a number over 1000 to a string with 1 d.p and the corresponding letter. e.g. with input 24134, 24.1K as a string would be returned. This is used in the motif plots to make annotated heatmap cells more concise.
 
     Args:
         num(int): number to be abbreviated
@@ -181,14 +185,10 @@ def cdf(observations, normalised=True):
     Returns:
         Tuple[np.ndarray, np.ndarray]: the x and y coordinates for the cdf
     """
-    data = np.array(observations, dtype=object)
-    N = len(observations)
-
-    x = np.sort(data)
+    x = np.sort(np.array(observations, dtype=object))
+    y = np.searchsorted(x, x, side="right")
     if normalised:
-        y = np.arange(N) / float(N - 1)
-    else:
-        y = np.arange(N)
+        y = y / len(x)
     return x, y
 
 
@@ -198,16 +198,16 @@ def ccdf(observations, normalised=True):
 
     Args:
         observations(list): list of observations, should be numeric
-        normalised(bool,optional): Defaults to True. If true, y coordinates normalised such that y is the probability of finding a value greater than than or equal to x, if false y is the number of observations greater than or equal to x.
+        normalised(bool,optional): Defaults to True. If true, y coordinates normalised such that y is the probability of finding a value greater than or equal to x, if false y is the number of observations greater than or equal to x.
 
     Returns:
-        Tuple[np.ndarray, np.ndarray]: x and y coordinates for the cdf
+        Tuple[np.ndarray, np.ndarray]: x and y coordinates for the ccdf
     """
-    x, y = cdf(observations, normalised)
+    x = np.sort(np.array(observations, dtype=object))
+    y = len(x) - np.searchsorted(x, x, side="left")
     if normalised:
-        return x, 1.0 - y
-    else:
-        return x, len(observations) - y
+        y = y / len(x)
+    return x, y
 
 
 def lorenz(observations):
@@ -218,12 +218,11 @@ def lorenz(observations):
         observations(list): list of observations, should be numeric
 
     Returns:
-        Tuple[np.ndarray, np.ndarray]: x and y coordinates for the cdf
+        Tuple[np.ndarray, np.ndarray]: x and y coordinates for the Lorenz curve, from (0, 0) to (1, 1)
     """
     tmp_arr = np.array(sorted(observations))
-    # print(tmp_arr[0])
-    x = np.arange(len(observations)) / (len(observations) - 1)
-    y = tmp_arr.cumsum() / tmp_arr.sum()
+    x = np.arange(len(tmp_arr) + 1) / len(tmp_arr)
+    y = np.concatenate(([0], tmp_arr.cumsum())) / tmp_arr.sum()
     return x, y
 
 

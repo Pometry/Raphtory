@@ -33,15 +33,22 @@ use {
 ///
 ///                              * `logging`: `log_level` (str)
 ///                              * `cache`: `capacity` (int) - maximum number of graphs to keep
-///                                in memory at once
-///                              * `tracing`: `enabled` (bool), `level` (str, e.g. "ERROR",
-///                                "WARN", "INFO", "DEBUG", "TRACE"), `agent_host` (str),
+///                                in memory at once, `read_only` (bool, serve every graph
+///                                read-only; mutations fail), `read_only_graphs` (list[str],
+///                                paths relative to the work dir of the only graphs served
+///                                read-only; supersedes `read_only`)
+///                              * `tracing`: `enabled` (bool), `level` (str, one of "COMPLETE",
+///                                "ESSENTIAL", "MINIMAL", case-insensitive), `agent_host` (str),
 ///                                `service_name` (str), `transport_protocol` (str),
 ///                                `transport_headers` (dict[str, str]),
 ///                                `transport_certificate` (str | PathLike)
 ///                              * `auth`: `public_key` (str, base64-encoded key used to verify
 ///                                bearer tokens), `require_auth_for_reads` (bool),
-///                                `audience` (str), `issuer` (str), `role_claim` (str)
+///                                `audience` (str), `issuer` (str), `role_claim` (str).
+///                                A token gets write access only with the claim
+///                                `"access": "rw"`; `"ro"` or no `access` claim is read-only.
+///                                Values are lowercase; any other value fails validation and
+///                                the request is treated as having no token
 ///                              * `concurrency`: `heavy_query_limit` (int, maximum number of
 ///                                expensive traversal queries allowed to run simultaneously;
 ///                                extra queries are parked on a semaphore; also bounds SPARQL
@@ -67,13 +74,22 @@ use {
 ///                                results of a SHACL validation, split evenly across the shapes
 ///                                with targets; default 10000, null for unlimited),
 ///                                `max_shacl_validation_ms` (int, maximum time in milliseconds a
-///                                SHACL validation may run; default 30000, null for unlimited)
+///                                SHACL validation may run; default 30000, null for unlimited),
+///                                `max_concurrent_loads` (int, maximum graph loads decoding at
+///                                once; null for cores / 4, at least 2), `caching_threads` (int,
+///                                threads caching filtered graph views; null for 4 with more
+///                                than 6 cores, otherwise cores / 2), `max_concurrent_compute`
+///                                (int, maximum compute jobs at once, at least 1; null for 8
+///                                times the compute threads), `compute_stack_size` (int, stack
+///                                size in bytes of each compute thread; null for 256KB per
+///                                concurrent compute job, at least 64MB)
 ///                              * `schema`: `max_query_depth` (int), `max_query_complexity`
 ///                                (int, based on the number of fields selected),
 ///                                `max_recursive_depth` (int, safety limit against stack
 ///                                overflows from pathologically structured queries),
 ///                                `max_directives_per_field` (int),
 ///                                `disable_introspection` (bool),
+///                                `disable_ui` (bool, do not serve the browser UI),
 ///                                `disable_rdf` (bool, leave `rdfGraph` out of the schema; also
 ///                                turns off the SPARQL endpoint and SHACL),
 ///                                `disable_sparql_endpoint` (bool, do not serve `/sparql`),
@@ -82,6 +98,9 @@ use {
 ///                                parquet loading is restricted to
 ///                              * `public_dir` (str | PathLike): directory served as static
 ///                                files
+///                              * `base_path` (str): the path prefix the server is reached
+///                                under behind a reverse proxy, e.g. `/proxy/1736`; the UI
+///                                then builds its routes and requests under it
 ///
 ///                              A section naming none of the above is taken as a server
 ///                              extension's settings, so which further sections are accepted
@@ -181,7 +200,7 @@ impl PyGraphServer {
     /// Vectorise the graph name in the server working directory.
     ///
     /// Arguments:
-    ///     name (list[str]): the name of the graph to vectorise.
+    ///     name (str): the path of the graph to vectorise, relative to the server's working directory.
     ///     embeddings (OpenAIEmbeddings): the embeddings to use
     ///     nodes (bool | str): if nodes have to be embedded or not or the custom template to use if a str is provided. Defaults to True.
     ///     edges (bool | str): if edges have to be embedded or not or the custom template to use if a str is provided. Defaults to True.
@@ -253,10 +272,12 @@ impl PyGraphServer {
     ///                           If specified and the port is in use, the server will fail to start.
     ///     timeout_ms (int): wait for server to be online. Defaults to 5000.
     ///
-    /// The server is stopped if not online within timeout_ms but manages to come online as soon as timeout_ms finishes!
-    ///
     /// Returns:
     ///     RunningGraphServer: The running server
+    ///
+    /// Raises:
+    ///     RuntimeError: if the server is not online within `timeout_ms`; a server that comes online later is stopped.
+    ///     Exception: if the server fails to start, with the server's error.
     #[pyo3(
         signature = (port = None, timeout_ms = 5000)
     )]
@@ -324,7 +345,7 @@ impl PyGraphServer {
         Ok(server)
     }
 
-    /// Run the server until completion.
+    /// Run the server, blocking the calling thread until it stops (e.g. on Ctrl-C).
     ///
     /// Arguments:
     ///     port (int, optional): The port to use. If not specified, tries 1736 by default and if that is not available starts on an arbitrary port.
@@ -333,6 +354,10 @@ impl PyGraphServer {
     ///
     /// Returns:
     ///     None:
+    ///
+    /// Raises:
+    ///     RuntimeError: if the server is not online within `timeout_ms`.
+    ///     Exception: if the server fails to start or exits with an error.
     #[pyo3(
         signature = (port = None, timeout_ms = 180000)
     )]

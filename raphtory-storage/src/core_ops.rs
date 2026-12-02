@@ -1,7 +1,6 @@
 use crate::graph::{
     edges::{edge_entry::EdgeStorageEntry, edges::EdgesStorage},
     graph::GraphStorage,
-    locked::ReadLockedGraph,
     nodes::{node_entry::NodeStorageEntry, node_storage_ops::NodeStorageOps, nodes::NodesStorage},
 };
 use either::Either;
@@ -32,18 +31,16 @@ pub fn is_view_compatible(g1: &impl CoreGraphOps, g2: &impl CoreGraphOps) -> boo
 pub trait CoreGraphOps: Send + Sync {
     fn id_type(&self) -> Option<GidType> {
         match self.core_graph() {
-            GraphStorage::Locked(ReadLockedGraph { graph, .. }) | GraphStorage::Unlocked(graph) => {
-                graph.gid_resolver.dtype()
-            }
+            GraphStorage::Locked(locked) => locked.graph().gid_resolver.dtype(),
+            GraphStorage::Unlocked(graph) => graph.gid_resolver.dtype(),
         }
     }
 
     /// get the current sequence id without incrementing the counter
     fn read_event_id(&self) -> usize {
         match self.core_graph() {
-            GraphStorage::Locked(ReadLockedGraph { graph, .. }) | GraphStorage::Unlocked(graph) => {
-                graph.storage().read_event_id()
-            }
+            GraphStorage::Locked(locked) => locked.graph().storage().read_event_id(),
+            GraphStorage::Unlocked(graph) => graph.storage().read_event_id(),
         }
     }
 
@@ -63,28 +60,6 @@ pub trait CoreGraphOps: Send + Sync {
     #[inline]
     fn unfiltered_num_layers(&self) -> usize {
         self.core_graph().unfiltered_num_layers()
-    }
-
-    /// Return the id of the single layer if `layer_ids` reduces to a graph with a single layer, else None
-    fn single_layer(&self, layer_ids: &LayerIds) -> Option<LayerId> {
-        match layer_ids {
-            LayerIds::None => None,
-            LayerIds::All => {
-                if self.unfiltered_num_layers() == 1 {
-                    Some(STATIC_GRAPH_LAYER_ID)
-                } else {
-                    None
-                }
-            }
-            LayerIds::One(id) => Some(*id),
-            LayerIds::Multiple(ids) => {
-                if ids.len() == 1 {
-                    Some(ids.0[0])
-                } else {
-                    None
-                }
-            }
-        }
     }
 
     fn core_graph(&self) -> &GraphStorage;

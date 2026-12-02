@@ -8,6 +8,7 @@ use crate::{
         remote_node::PyRemoteNode,
     },
 };
+use indexmap::IndexMap;
 use pyo3::{pyclass, pymethods, PyResult};
 use raphtory::python::{filter::filter_expr::PyFilterExpr, utils::execute_async_task};
 use raphtory_api::{
@@ -17,7 +18,7 @@ use raphtory_api::{
     },
     python::timeindex::{EventTimeComponent, PyOptionalEventTime},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// A remote edge reference
 ///
@@ -76,7 +77,7 @@ impl PyRemoteEdge {
     fn add_updates(
         &self,
         t: EventTimeComponent,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         layer: Option<&str>,
         event_id: Option<usize>,
     ) -> Result<(), ClientError> {
@@ -108,7 +109,7 @@ impl PyRemoteEdge {
     ///   None:
     ///
     /// Raises:
-    ///   GraphError: If the operation fails.
+    ///   Exception: If the operation fails.
     #[pyo3(signature = (t, layer=None, event_id=None))]
     fn delete(
         &self,
@@ -141,7 +142,7 @@ impl PyRemoteEdge {
     #[pyo3(signature = (metadata, layer=None))]
     fn add_metadata(
         &self,
-        metadata: HashMap<String, Prop>,
+        metadata: IndexMap<String, Prop>,
         layer: Option<&str>,
     ) -> Result<(), ClientError> {
         let edge = Arc::clone(&self.edge);
@@ -166,7 +167,7 @@ impl PyRemoteEdge {
     #[pyo3(signature = (metadata, layer=None))]
     pub fn update_metadata(
         &self,
-        metadata: HashMap<String, Prop>,
+        metadata: IndexMap<String, Prop>,
         layer: Option<&str>,
     ) -> Result<(), ClientError> {
         let edge = Arc::clone(&self.edge);
@@ -206,8 +207,8 @@ impl PyRemoteEdge {
         PyRemoteNode::new(self.edge.nbr())
     }
 
-    /// Earliest event time on this edge under the current view. `None` if the
-    /// edge has no events in the view. Property — attribute access fires one RPC.
+    /// Earliest event time on this edge under the current view. Empty
+    /// `OptionalEventTime` if the edge has no events in the view. Property — attribute access fires one RPC.
     ///
     /// Returns:
     ///     OptionalEventTime: the earliest event time on the edge, or empty if it has no
@@ -229,12 +230,11 @@ impl PyRemoteEdge {
         Ok(execute_async_task(move || async move { edge.latest_time().await })?.into())
     }
 
-    /// The event time this exploded edge event happened at. Meaningful
-    /// primarily on `explode()`'d views. Property — attribute access fires one RPC.
+    /// The event time this exploded edge event happened at. Only valid once the
+    /// edge has been exploded; raises otherwise. Property — attribute access fires one RPC.
     ///
     /// Returns:
-    ///     OptionalEventTime: the event time of this exploded edge event, or empty if
-    ///         there is none.
+    ///     OptionalEventTime: the event time of this exploded edge event.
     #[getter]
     pub fn time(&self) -> Result<PyOptionalEventTime, ClientError> {
         let edge = Arc::clone(&self.edge);
@@ -283,11 +283,12 @@ impl PyRemoteEdge {
         execute_async_task(move || async move { edge.layer_names().await })
     }
 
-    /// Single layer name for a layer-restricted view of this edge. Raises if
-    /// the edge isn't scoped to exactly one layer. Property — fires one RPC.
+    /// Layer name of this exploded edge. Only valid once the edge has been
+    /// exploded (`explode()` or `explode_layers()`); raises otherwise, even on a
+    /// single-layer view. Property — fires one RPC.
     ///
     /// Returns:
-    ///     str: the single layer name of this view.
+    ///     str: the layer name of this exploded edge.
     #[getter]
     pub fn layer_name(&self) -> Result<String, ClientError> {
         let edge = Arc::clone(&self.edge);
@@ -305,6 +306,10 @@ impl PyRemoteEdge {
 
     /// Whether the edge is valid at the current time. Fires one RPC.
     ///
+    /// On an event graph, an edge is valid if it has an addition in the view and
+    /// deleted if it has a deletion in the view, so both can be true. On a
+    /// persistent graph, valid means alive at the end of the view.
+    ///
     /// Returns:
     ///     bool: True if the edge is valid at the current time.
     pub fn is_valid(&self) -> Result<bool, ClientError> {
@@ -313,6 +318,7 @@ impl PyRemoteEdge {
     }
 
     /// Whether the edge has been deleted at the current time. Fires one RPC.
+    /// See `is_valid`.
     ///
     /// Returns:
     ///     bool: True if the edge has been deleted at the current time.
@@ -355,7 +361,7 @@ impl PyRemoteEdge {
     }
 
     /// The event history of this edge — a `RemoteHistory` container with
-    /// terminals like `count()`, `collect()`, `earliest_time()`, and the
+    /// terminals like `len()`, `collect()`, `earliest_time()`, and the
     /// `.t` / `.dt` / `.event_id` / `.intervals` sub-container accessors.
     /// Lazy — no RPC.
     ///

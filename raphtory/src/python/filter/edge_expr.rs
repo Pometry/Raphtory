@@ -2,6 +2,7 @@ use crate::{
     db::graph::views::filter::model::{
         edge_filter::{EdgeFilter, Endpoint},
         expr::{Chain, EdgeEndpoint, EdgeLeaf},
+        node_filter::NodeFilterFactory,
         EdgeViewFilterOps, PropertyExprFactory, ViewWrapOps,
     },
     python::{
@@ -17,14 +18,15 @@ use raphtory_api::core::{entities::GID, storage::timeindex::EventTime};
 
 /// Entry point for filtering an edge endpoint (source or destination).
 ///
-/// An `EdgeEndpoint` is obtained from `Edge.src()` or `Edge.dst()` and allows
-/// you to filter on endpoint fields (id, name, type) as well as endpoint
-/// properties and metadata.
+/// An `EdgeEndpoint` is obtained from `Edge.src()` or `Edge.dst()` and offers
+/// the node terms of `Node`, read on the node at that end of the edge: fields
+/// (id, name, type), degrees, activity, existence, properties and metadata.
 ///
 /// Examples:
 ///     Edge.src().id() == 1
 ///     Edge.dst().name().starts_with("user:")
 ///     Edge.src().property("country") == "UK"
+///     Edge.src().degree() > 1
 #[pyclass(frozen, name = "EdgeEndpoint", module = "raphtory.filter")]
 pub struct PyEdgeEndpoint(EdgeEndpoint);
 
@@ -41,7 +43,7 @@ impl PyEdgeEndpoint {
     /// Selects the endpoint node ID field for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn id(&self) -> PyExpr {
         PyExpr(self.0.clone().id().into())
     }
@@ -49,7 +51,7 @@ impl PyEdgeEndpoint {
     /// Selects the endpoint node name field for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn name(&self) -> PyExpr {
         PyExpr(self.0.clone().name().into())
     }
@@ -57,9 +59,49 @@ impl PyEdgeEndpoint {
     /// Selects the endpoint node type field for filtering.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The field, to compare with a value.
     fn node_type(&self) -> PyExpr {
         PyExpr(self.0.clone().node_type().into())
+    }
+
+    /// Selects the endpoint node's total degree for filtering.
+    ///
+    /// Returns:
+    ///     filter.Expr: The field, to compare with a value.
+    fn degree(&self) -> PyExpr {
+        PyExpr(self.0.clone().degree().into())
+    }
+
+    /// Selects the endpoint node's incoming degree for filtering.
+    ///
+    /// Returns:
+    ///     filter.Expr: The field, to compare with a value.
+    fn in_degree(&self) -> PyExpr {
+        PyExpr(self.0.clone().in_degree().into())
+    }
+
+    /// Selects the endpoint node's outgoing degree for filtering.
+    ///
+    /// Returns:
+    ///     filter.Expr: The field, to compare with a value.
+    fn out_degree(&self) -> PyExpr {
+        PyExpr(self.0.clone().out_degree().into())
+    }
+
+    /// Matches edges whose endpoint node has at least one event in the current view.
+    ///
+    /// Returns:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
+    fn is_active(&self) -> PyExpr {
+        PyExpr(self.0.clone().is_active().into())
+    }
+
+    /// Matches edges whose endpoint node exists in the views written before it.
+    ///
+    /// Returns:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
+    fn exists(&self) -> PyExpr {
+        PyExpr(self.0.clone().exists().into())
     }
 
     /// Filters an endpoint node property by name.
@@ -68,7 +110,7 @@ impl PyEdgeEndpoint {
     ///     name (str): Property key.
     ///
     /// Returns:
-    ///     filter.PropertyExpr:
+    ///     filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
     fn property(&self, name: String) -> PyPropertyExpr {
         self.0.clone().property(name).into()
     }
@@ -79,7 +121,7 @@ impl PyEdgeEndpoint {
     ///     name (str): Metadata key.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The metadata field, to compare with a value.
     fn metadata(&self, name: String) -> PyExpr {
         PyExpr(self.0.clone().metadata(name).into())
     }
@@ -108,7 +150,7 @@ impl PyEdgeFilter {
     /// Selects the edge **source endpoint** for filtering.
     ///
     /// Returns:
-    ///     filter.EdgeEndpoint:
+    ///     filter.EdgeEndpoint: A builder for filters on that endpoint node.
     fn src(&self) -> PyEdgeEndpoint {
         PyEdgeEndpoint(self.0.clone().src())
     }
@@ -116,7 +158,7 @@ impl PyEdgeFilter {
     /// Selects the edge **destination endpoint** for filtering.
     ///
     /// Returns:
-    ///     filter.EdgeEndpoint:
+    ///     filter.EdgeEndpoint: A builder for filters on that endpoint node.
     fn dst(&self) -> PyEdgeEndpoint {
         PyEdgeEndpoint(self.0.clone().dst())
     }
@@ -127,7 +169,7 @@ impl PyEdgeFilter {
     ///     name (str): Property key.
     ///
     /// Returns:
-    ///     filter.PropertyExpr:
+    ///     filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
     fn property(&self, name: String) -> PyPropertyExpr {
         self.0.clone().property(name).into()
     }
@@ -138,7 +180,7 @@ impl PyEdgeFilter {
     ///     name (str): Metadata key.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The metadata field, to compare with a value.
     fn metadata(&self, name: String) -> PyExpr {
         PyExpr(self.0.clone().metadata(name).into())
     }
@@ -150,7 +192,7 @@ impl PyEdgeFilter {
     ///     end (TimeInput): End time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn window(&self, start: EventTime, end: EventTime) -> PyEdgeFilter {
         Self(self.0.clone().window(start, end))
     }
@@ -161,7 +203,7 @@ impl PyEdgeFilter {
     ///     time (TimeInput): Event time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn at(&self, time: EventTime) -> PyEdgeFilter {
         Self(self.0.clone().at(time))
     }
@@ -172,7 +214,7 @@ impl PyEdgeFilter {
     ///     time (TimeInput): Lower time bound.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn after(&self, time: EventTime) -> PyEdgeFilter {
         Self(self.0.clone().after(time))
     }
@@ -183,7 +225,7 @@ impl PyEdgeFilter {
     ///     time (TimeInput): Upper time bound.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn before(&self, time: EventTime) -> PyEdgeFilter {
         Self(self.0.clone().before(time))
     }
@@ -193,7 +235,7 @@ impl PyEdgeFilter {
     /// value there. For each edge's own last value, use `snapshot_latest()`.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn latest(&self) -> PyEdgeFilter {
         Self(self.0.clone().latest())
     }
@@ -204,7 +246,7 @@ impl PyEdgeFilter {
     ///     time (TimeInput): Snapshot time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn snapshot_at(&self, time: EventTime) -> PyEdgeFilter {
         Self(self.0.clone().snapshot_at(time))
     }
@@ -212,7 +254,7 @@ impl PyEdgeFilter {
     /// Evaluates edge predicates against the most recent snapshot of the graph.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn snapshot_latest(&self) -> PyEdgeFilter {
         Self(self.0.clone().snapshot_latest())
     }
@@ -223,7 +265,7 @@ impl PyEdgeFilter {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn layer(&self, layer: String) -> PyEdgeFilter {
         Self(self.0.clone().layers(layer))
     }
@@ -234,7 +276,7 @@ impl PyEdgeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn layers(&self, layers: FromIterable<String>) -> PyEdgeFilter {
         Self(self.0.clone().layers(Vec::<String>::from(layers)))
     }
@@ -242,7 +284,7 @@ impl PyEdgeFilter {
     /// Reads through a view of the default layer only.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn default_layer(&self) -> PyEdgeFilter {
         Self(self.0.clone().default_layer())
     }
@@ -253,7 +295,7 @@ impl PyEdgeFilter {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn exclude_layer(&self, layer: String) -> PyEdgeFilter {
         Self(self.0.clone().exclude_layers(layer))
     }
@@ -264,7 +306,7 @@ impl PyEdgeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn exclude_layers(&self, layers: FromIterable<String>) -> PyEdgeFilter {
         Self(self.0.clone().exclude_layers(Vec::<String>::from(layers)))
     }
@@ -277,7 +319,7 @@ impl PyEdgeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn valid_layers(&self, layers: FromIterable<String>) -> PyEdgeFilter {
         Self(self.0.clone().valid_layers(Vec::<String>::from(layers)))
     }
@@ -290,7 +332,7 @@ impl PyEdgeFilter {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn exclude_valid_layers(&self, layers: FromIterable<String>) -> PyEdgeFilter {
         Self(
             self.0
@@ -307,7 +349,7 @@ impl PyEdgeFilter {
     ///     start (TimeInput): New start time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn shrink_start(&self, start: EventTime) -> PyEdgeFilter {
         Self(self.0.clone().shrink_start(start))
     }
@@ -320,7 +362,7 @@ impl PyEdgeFilter {
     ///     end (TimeInput): New end time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn shrink_end(&self, end: EventTime) -> PyEdgeFilter {
         Self(self.0.clone().shrink_end(end))
     }
@@ -333,7 +375,7 @@ impl PyEdgeFilter {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn exclude_nodes(&self, nodes: FromIterable<GID>) -> PyEdgeFilter {
         Self(self.0.clone().exclude_nodes(nodes))
     }
@@ -346,7 +388,7 @@ impl PyEdgeFilter {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn subgraph(&self, nodes: FromIterable<GID>) -> PyEdgeFilter {
         Self(self.0.clone().subgraph(nodes))
     }
@@ -357,7 +399,7 @@ impl PyEdgeFilter {
     ///     node_types (list[str]): Node types.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn subgraph_node_types(&self, node_types: FromIterable<String>) -> PyEdgeFilter {
         Self(self.0.clone().subgraph_node_types(node_types))
     }
@@ -365,10 +407,11 @@ impl PyEdgeFilter {
     /// Reads through a view of the edges that are valid in the current view.
     ///
     /// On a persistent graph an edge is valid when its last update is an addition;
-    /// on an event graph when it has at least one addition. Nodes are untouched.
+    /// on an event graph when it has at least one addition. A node with no update of its own
+    /// leaves the view with its last valid edge.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     fn valid(&self) -> PyEdgeFilter {
         Self(self.0.clone().valid())
     }
@@ -376,7 +419,7 @@ impl PyEdgeFilter {
     /// Matches edges that have at least one event in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_active(&self) -> PyExpr {
         PyExpr(self.0.clone().is_active().into())
     }
@@ -384,7 +427,7 @@ impl PyEdgeFilter {
     /// Matches edges that exist in the views written before it.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn exists(&self) -> PyExpr {
         PyExpr(self.0.clone().exists().into())
     }
@@ -392,7 +435,7 @@ impl PyEdgeFilter {
     /// Matches edges that are structurally valid in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_valid(&self) -> PyExpr {
         PyExpr(self.0.clone().is_valid().into())
     }
@@ -400,7 +443,7 @@ impl PyEdgeFilter {
     /// Matches edges that have been deleted.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_deleted(&self) -> PyExpr {
         PyExpr(self.0.clone().is_deleted().into())
     }
@@ -408,7 +451,7 @@ impl PyEdgeFilter {
     /// Matches edges that are self-loops (source == destination).
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     fn is_self_loop(&self) -> PyExpr {
         PyExpr(self.0.clone().is_self_loop().into())
     }
@@ -427,7 +470,7 @@ impl PyEdge {
     /// Selects the edge **source endpoint** for filtering.
     ///
     /// Returns:
-    ///     filter.EdgeEndpoint:
+    ///     filter.EdgeEndpoint: A builder for filters on that endpoint node.
     #[staticmethod]
     fn src() -> PyEdgeEndpoint {
         PyEdgeFilter::root().src()
@@ -436,7 +479,7 @@ impl PyEdge {
     /// Selects the edge **destination endpoint** for filtering.
     ///
     /// Returns:
-    ///     filter.EdgeEndpoint:
+    ///     filter.EdgeEndpoint: A builder for filters on that endpoint node.
     #[staticmethod]
     fn dst() -> PyEdgeEndpoint {
         PyEdgeFilter::root().dst()
@@ -448,7 +491,7 @@ impl PyEdge {
     ///     name (str): Property key.
     ///
     /// Returns:
-    ///     filter.PropertyExpr:
+    ///     filter.PropertyExpr: The property, to compare with a value or qualify with `temporal()`.
     #[staticmethod]
     fn property(name: String) -> PyPropertyExpr {
         PyEdgeFilter::root().property(name)
@@ -460,7 +503,7 @@ impl PyEdge {
     ///     name (str): Metadata key.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: The metadata field, to compare with a value.
     #[staticmethod]
     fn metadata(name: String) -> PyExpr {
         PyEdgeFilter::root().metadata(name)
@@ -473,7 +516,7 @@ impl PyEdge {
     ///     end (TimeInput): End time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn window(start: EventTime, end: EventTime) -> PyEdgeFilter {
         PyEdgeFilter::root().window(start, end)
@@ -485,7 +528,7 @@ impl PyEdge {
     ///     time (TimeInput): Event time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn at(time: EventTime) -> PyEdgeFilter {
         PyEdgeFilter::root().at(time)
@@ -497,7 +540,7 @@ impl PyEdge {
     ///     time (TimeInput): Lower time bound.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn after(time: EventTime) -> PyEdgeFilter {
         PyEdgeFilter::root().after(time)
@@ -509,7 +552,7 @@ impl PyEdge {
     ///     time (TimeInput): Upper time bound.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn before(time: EventTime) -> PyEdgeFilter {
         PyEdgeFilter::root().before(time)
@@ -520,7 +563,7 @@ impl PyEdge {
     /// value there. For each edge's own last value, use `snapshot_latest()`.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn latest() -> PyEdgeFilter {
         PyEdgeFilter::root().latest()
@@ -532,7 +575,7 @@ impl PyEdge {
     ///     time (TimeInput): Snapshot time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn snapshot_at(time: EventTime) -> PyEdgeFilter {
         PyEdgeFilter::root().snapshot_at(time)
@@ -541,7 +584,7 @@ impl PyEdge {
     /// Evaluates edge predicates against the most recent snapshot of the graph.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn snapshot_latest() -> PyEdgeFilter {
         PyEdgeFilter::root().snapshot_latest()
@@ -553,7 +596,7 @@ impl PyEdge {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn layer(layer: String) -> PyEdgeFilter {
         PyEdgeFilter::root().layer(layer)
@@ -565,7 +608,7 @@ impl PyEdge {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn layers(layers: FromIterable<String>) -> PyEdgeFilter {
         PyEdgeFilter::root().layers(layers)
@@ -574,7 +617,7 @@ impl PyEdge {
     /// Reads through a view of the default layer only.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn default_layer() -> PyEdgeFilter {
         PyEdgeFilter::root().default_layer()
@@ -586,7 +629,7 @@ impl PyEdge {
     ///     layer (str): Layer name.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_layer(layer: String) -> PyEdgeFilter {
         PyEdgeFilter::root().exclude_layer(layer)
@@ -598,7 +641,7 @@ impl PyEdge {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_layers(layers: FromIterable<String>) -> PyEdgeFilter {
         PyEdgeFilter::root().exclude_layers(layers)
@@ -612,7 +655,7 @@ impl PyEdge {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn valid_layers(layers: FromIterable<String>) -> PyEdgeFilter {
         PyEdgeFilter::root().valid_layers(layers)
@@ -626,7 +669,7 @@ impl PyEdge {
     ///     layers (list[str]): Layer names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_valid_layers(layers: FromIterable<String>) -> PyEdgeFilter {
         PyEdgeFilter::root().exclude_valid_layers(layers)
@@ -640,7 +683,7 @@ impl PyEdge {
     ///     start (TimeInput): New start time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn shrink_start(start: EventTime) -> PyEdgeFilter {
         PyEdgeFilter::root().shrink_start(start)
@@ -654,7 +697,7 @@ impl PyEdge {
     ///     end (TimeInput): New end time.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn shrink_end(end: EventTime) -> PyEdgeFilter {
         PyEdgeFilter::root().shrink_end(end)
@@ -668,7 +711,7 @@ impl PyEdge {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn exclude_nodes(nodes: FromIterable<GID>) -> PyEdgeFilter {
         PyEdgeFilter::root().exclude_nodes(nodes)
@@ -682,7 +725,7 @@ impl PyEdge {
     ///     nodes (list[str | int]): Node ids or names.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn subgraph(nodes: FromIterable<GID>) -> PyEdgeFilter {
         PyEdgeFilter::root().subgraph(nodes)
@@ -694,7 +737,7 @@ impl PyEdge {
     ///     node_types (list[str]): Node types.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn subgraph_node_types(node_types: FromIterable<String>) -> PyEdgeFilter {
         PyEdgeFilter::root().subgraph_node_types(node_types)
@@ -703,10 +746,11 @@ impl PyEdge {
     /// Reads through a view of the edges that are valid in the current view.
     ///
     /// On a persistent graph an edge is valid when its last update is an addition;
-    /// on an event graph when it has at least one addition. Nodes are untouched.
+    /// on an event graph when it has at least one addition. A node with no update of its own
+    /// leaves the view with its last valid edge.
     ///
     /// Returns:
-    ///     filter.EdgeFilter:
+    ///     filter.EdgeFilter: The filter builder, scoped to that view.
     #[staticmethod]
     fn valid() -> PyEdgeFilter {
         PyEdgeFilter::root().valid()
@@ -715,16 +759,16 @@ impl PyEdge {
     /// Matches edges that have at least one event in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_active() -> PyExpr {
         PyEdgeFilter::root().is_active()
     }
 
-    /// Matches edges that exist in the views written before it.
+    /// Matches edges that exist in the graph the filter is applied to.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn exists() -> PyExpr {
         PyEdgeFilter::root().exists()
@@ -733,7 +777,7 @@ impl PyEdge {
     /// Matches edges that are structurally valid in the current view.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_valid() -> PyExpr {
         PyEdgeFilter::root().is_valid()
@@ -742,7 +786,7 @@ impl PyEdge {
     /// Matches edges that have been deleted.
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_deleted() -> PyExpr {
         PyEdgeFilter::root().is_deleted()
@@ -751,7 +795,7 @@ impl PyEdge {
     /// Matches edges that are self-loops (source == destination).
     ///
     /// Returns:
-    ///     filter.Expr:
+    ///     filter.Expr: A filter expression, which combines with others using `&`, `|` and `~`.
     #[staticmethod]
     fn is_self_loop() -> PyExpr {
         PyEdgeFilter::root().is_self_loop()

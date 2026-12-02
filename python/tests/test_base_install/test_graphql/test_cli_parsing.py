@@ -23,8 +23,6 @@ def test_raphtory_server_no_arguments():
             "server",
             "--port",
             "1737",
-            "--log-level",
-            "debug",
             "--print-config",
         ],
         capture_output=True,
@@ -48,8 +46,6 @@ def test_raphtory_server_with_config_file():
             "server",
             "--port",
             "1737",
-            "--log-level",
-            "debug",
             "--config-file",
             config_file.name,
             "--print-config",
@@ -75,8 +71,6 @@ def test_raphtory_server_with_env_variable():
             "server",
             "--port",
             "1737",
-            "--log-level",
-            "debug",
             "--config-file",
             config_file.name,
             "--print-config",
@@ -102,8 +96,6 @@ def test_raphtory_server_with_command_line_argument():
             "server",
             "--port",
             "1737",
-            "--log-level",
-            "debug",
             "--config-file",
             config_file.name,
             "--cache-capacity",
@@ -158,3 +150,18 @@ def test_sparql_limits_from_every_config_source():
     assert concurrency["max_shacl_shapes_length"] == 2000
     assert concurrency["max_shacl_results"] == 7
     assert concurrency["max_shacl_validation_ms"] == 3000
+
+
+def test_cli_reads_sys_argv():
+    script = (
+        "import sys; sys.argv = ['raphtory', 'schema']; "
+        "from raphtory.graphql import cli; cli()"
+    )
+    # the process arguments after the script are not CLI arguments
+    result = subprocess.run(
+        [sys.executable, "-c", script, "--not-a-flag"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "type QueryRoot {" in result.stdout

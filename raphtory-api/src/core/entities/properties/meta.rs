@@ -2,7 +2,7 @@ use crate::{
     core::{
         entities::{
             properties::prop::{
-                check_for_unification, unify_types, Prop, PropError, PropType, PropTypeError,
+                check_for_unification, unify_types, PropError, PropType, PropTypeError,
             },
             LayerId, LayerIds,
         },
@@ -28,9 +28,6 @@ use std::{
         Arc,
     },
 };
-
-/// A property as `(name, id, value)`, tagged with whether its id was newly created.
-pub type PropWithStatus<PN> = MaybeNew<(PN, usize, Prop)>;
 
 // Internal const props for node id and type.
 pub const NODE_ID_PROP_KEY: &str = "_raphtory_node_id";
@@ -180,11 +177,6 @@ impl Meta {
         self.layer_mapper
             .get_or_create_id(name.unwrap_or("_default"))
             .map(LayerId)
-    }
-
-    #[inline]
-    pub fn get_default_node_type_id(&self) -> usize {
-        DEFAULT_NODE_TYPE_ID
     }
 
     #[inline]
@@ -343,22 +335,6 @@ impl PropMapper {
         )
     }
 
-    /// Which prop ids are present in at least one layer, indexed by prop id.
-    ///
-    /// `false` is authoritative in the same way [`Self::layer_has`] is: the property has no values anywhere.
-    /// These "ghost" entries can exist on materialized graphs where the PropMapper was `deep_clone`d
-    pub fn props_in_any_layer(&self) -> Vec<bool> {
-        let presence = self.layer_prop_presence.read_recursive();
-        let width = presence.iter().map(|row| row.len()).max().unwrap_or(0);
-        let mut any = vec![false; width];
-        for row in presence.iter() {
-            for (prop_id, present) in row.iter().enumerate() {
-                any[prop_id] |= present;
-            }
-        }
-        any
-    }
-
     /// Mark `prop_ids` as present in `layer_id`.
     pub fn mark_props_in_layer(
         &self,
@@ -405,6 +381,24 @@ impl PropMapper {
             dtypes: Arc::new(RwLock::new(dtypes)),
             layer_prop_presence: Arc::new(RwLock::new(Vec::new())),
         }
+    }
+
+    /// `deep_clone` of the private fields and only the keys in `ids`, which get new ids in that
+    /// order: with every id, in order, it equals `deep_clone`.
+    pub fn deep_clone_ids(&self, ids: impl Iterator<Item = usize>) -> Self {
+        let private = self.num_private_fields();
+        let mapper = Self::new_with_private_fields(
+            (0..private).map(|id| self.get_name(id)),
+            (0..private).map(|id| self.get_dtype(id).unwrap_or(PropType::Empty)),
+        );
+        for id in ids {
+            if let Some(dtype) = self.get_dtype(id) {
+                mapper
+                    .get_or_create_and_validate(&self.get_name(id), dtype)
+                    .expect("a new mapper has no type to conflict with");
+            }
+        }
+        mapper
     }
 
     #[inline]

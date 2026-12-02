@@ -26,7 +26,7 @@ use std::sync::Arc;
 ///
 /// Edges are identified by `(src, dst)` pairs rather than a single-string id;
 /// the `.id` accessor returns those `(src, dst)` pairs. Terminals include
-/// `count()` and `collect()`.
+/// `len()` and `collect()`.
 #[derive(Clone)]
 #[pyclass(name = "RemoteEdges", module = "raphtory.graphql", from_py_object)]
 pub struct PyRemoteEdges {
@@ -74,8 +74,8 @@ impl PyRemoteEdges {
 
     /// Filter this collection by a filter expression. Every edge stays in the
     /// collection; the filter scopes what is reached through them and carries
-    /// through later traversals. To keep only the matching edges, use
-    /// `.select(...)`. Lazy — no RPC.
+    /// through later traversals. To keep only the matching edges, index with
+    /// the filter: `edges[filter]`. Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): a filter expression from `raphtory.filter`.
@@ -92,7 +92,7 @@ impl PyRemoteEdges {
     }
 
     /// `edges[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `Edges.__getitem__`). Edge predicates, node predicates, graph views
     /// and mixed combinations all apply. Lazy — no RPC.
     ///
@@ -236,8 +236,12 @@ impl PyRemoteEdges {
         execute_async_task(move || async move { edges.is_active().await })
     }
 
-    /// Whether each edge is valid (not deleted) at the current time. Method —
-    /// mirrors the local `Edges.is_valid`. Fires one RPC.
+    /// Whether each edge is valid at the current time. Method — mirrors the
+    /// local `Edges.is_valid`. Fires one RPC.
+    ///
+    /// On an event graph, an edge is valid if it has an addition in the view and
+    /// deleted if it has a deletion in the view, so both can be true. On a
+    /// persistent graph, valid means alive at the end of the view.
     ///
     /// Returns:
     ///   list[bool]: one flag per edge, in collection order.
@@ -247,7 +251,7 @@ impl PyRemoteEdges {
     }
 
     /// Whether each edge has been deleted at the current time. Method —
-    /// mirrors the local `Edges.is_deleted`. Fires one RPC.
+    /// mirrors the local `Edges.is_deleted`. Fires one RPC. See `is_valid`.
     ///
     /// Returns:
     ///   list[bool]: one flag per edge, in collection order.

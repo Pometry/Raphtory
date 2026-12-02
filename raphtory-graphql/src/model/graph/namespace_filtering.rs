@@ -127,7 +127,8 @@ pub struct NamespacedItemFilter {
 
 /// One sort key for a graph listing. Set exactly one of `field` or
 /// `metadataKey`. Keys are applied in order, each breaking ties left by the
-/// previous one; graphs missing the sort value sort last.
+/// previous one. Graphs missing the sort value sort last, or first when
+/// `reverse` is true.
 #[derive(InputObject, Clone, Debug)]
 pub struct MetaGraphSort {
     /// Sort on a built-in attribute.
@@ -136,8 +137,8 @@ pub struct MetaGraphSort {
     pub metadata_key: Option<String>,
     /// Explicit ordering for the values of `metadataKey`, lowest first. Values
     /// not listed sort after every listed one, among themselves by their natural
-    /// order. Use for keys holding a small vocabulary whose meaningful order
-    /// isn't alphabetical.
+    /// order; with `reverse` true they sort before them. Use for keys holding a
+    /// small vocabulary whose meaningful order isn't alphabetical.
     pub value_order: Option<Vec<Value>>,
     /// Reverse this key's direction (default ascending).
     pub reverse: Option<bool>,
@@ -585,9 +586,7 @@ impl SortValue {
                 a.cmp(b).then_with(|| a_tie.compare(b_tie))
             }
             (SortValue::Text(a), SortValue::Text(b)) => a.cmp(b),
-            (SortValue::Number(a), SortValue::Number(b)) => {
-                a.partial_cmp(b).unwrap_or(Ordering::Equal)
-            }
+            (SortValue::Number(a), SortValue::Number(b)) => a.total_cmp(b),
             // Mixed types only arise from inconsistently-typed metadata; fall
             // back to the string form so the order is at least deterministic.
             (a, b) => a.as_text().cmp(&b.as_text()),
