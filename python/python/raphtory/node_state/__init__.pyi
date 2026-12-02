@@ -295,7 +295,8 @@ class DegreeView(object):
 
     def sum(self) -> int:
         """
-        Sum of values over all nodes
+        Sum of values over all nodes. An integer total that overflows wraps around,
+        as in numpy.
 
         Returns:
              int: the sum, or 0 if empty
@@ -488,7 +489,8 @@ class NodeStateUsize(object):
 
     def sum(self) -> int:
         """
-        Sum of values over all nodes
+        Sum of values over all nodes. An integer total that overflows wraps around,
+        as in numpy.
 
         Returns:
              int: the sum, or 0 if empty
@@ -4974,7 +4976,8 @@ class EdgeHistoryCountView(object):
 
     def sum(self) -> int:
         """
-        Sum of values over all nodes
+        Sum of values over all nodes. An integer total that overflows wraps around,
+        as in numpy.
 
         Returns:
              int: the sum, or 0 if empty
@@ -5074,7 +5077,8 @@ class UsizeIterable(object):
 
     def sum(self) -> int:
         """
-        Sum of all values in the iterable.
+        Sum of all values in the iterable. An integer total that overflows wraps
+        around, as in numpy.
 
         Returns:
             int: The sum, or 0 if the iterable is empty.

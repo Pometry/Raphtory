@@ -5,28 +5,24 @@ use raphtory_api::core::{
     entities::GID,
     storage::{arc_str::ArcStr, timeindex::EventTime},
 };
-use std::iter::Sum;
 
 pub(crate) trait MeanExt<V>: Iterator<Item = V>
 where
-    V: AsPrimitive<f64> + Sum<V>,
+    V: AsPrimitive<f64>,
 {
+    /// Adds up in `f64`, so a large total cannot wrap; an empty input gives NaN.
     fn mean(self) -> f64
     where
         Self: Sized,
     {
-        let mut count: usize = 0;
-        let sum: V = self.inspect(|_| count += 1).sum();
-
-        if count > 0 {
-            sum.as_() / (count as f64)
-        } else {
-            f64::NAN
-        }
+        let (count, sum) = self.fold((0usize, 0f64), |(count, sum), value| {
+            (count + 1, sum + value.as_())
+        });
+        sum / count as f64
     }
 }
 
-impl<I: ?Sized + Iterator<Item = V>, V: AsPrimitive<f64> + Sum<V>> MeanExt<V> for I {}
+impl<I: ?Sized + Iterator<Item = V>, V: AsPrimitive<f64>> MeanExt<V> for I {}
 
 py_float_iterable!(
     /// A lazy iterable of floats.

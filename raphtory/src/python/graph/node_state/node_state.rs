@@ -301,7 +301,8 @@ macro_rules! impl_node_state_num_ops {
     ($name:ident, $value:ty, $py_value:literal) => {
         #[pymethods]
         impl $name {
-            /// Sum of values over all nodes
+            /// Sum of values over all nodes. An integer total that overflows wraps around,
+            /// as in numpy.
             ///
             /// Returns:
             #[doc = concat!("     ", $py_value, ": the sum, or 0 if empty")]

@@ -3,7 +3,8 @@ macro_rules! _py_numeric_methods {
     ($name:ident, $item:ty, $pyitem:ty, $pytype:literal) => {
         #[pymethods]
         impl $name {
-            /// Sum of all values in the iterable.
+            /// Sum of all values in the iterable. An integer total that overflows wraps
+            /// around, as in numpy.
             ///
             /// Returns:
             #[doc = concat!("    ", $pytype, ": The sum, or 0 if the iterable is empty.")]

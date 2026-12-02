@@ -290,3 +290,13 @@ def test_mean_of_an_empty_input_is_nan():
     row_means = g.nodes.neighbours.degree().mean().collect()
     assert row_means[:2] == [1.0, 1.0]
     assert math.isnan(row_means[2])
+
+
+def test_mean_does_not_wrap_on_a_large_total():
+    g = Graph()
+    for i in range(3):
+        g.add_edge(2**62 + i, "a", "b")
+
+    times = g.edges.explode().time.t
+    assert times.mean() == sum(times.collect()) / 3
+    assert g.nodes.edges.explode().time.t.mean().collect() == [times.mean()] * 2

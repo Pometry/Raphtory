@@ -57,7 +57,8 @@ macro_rules! _py_nested_numeric_methods {
     ($name:ident, $item:ty, $value_iterable:ty) => {
         #[pymethods]
         impl $name {
-            /// Per-row sum of values (one entry per outer row, 0 for empty rows).
+            /// Per-row sum of values (one entry per outer row, 0 for empty rows). An integer
+            /// total that overflows wraps around, as in numpy.
             ///
             /// Returns:
             #[doc = concat!("    ", stringify!($value_iterable), ": The sum of each row.")]

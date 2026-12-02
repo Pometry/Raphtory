@@ -225,11 +225,15 @@ pub trait NodeStateOps<'a, 'graph: 'a>:
         self.par_iter_values().sum()
     }
 
+    /// Adds up in `f64`, so a large total cannot wrap; an empty state gives NaN.
     fn mean(&'a self) -> f64
     where
-        Self::OwnedValue: Sum<Self::Value> + Sum + AsPrimitive<f64>,
+        Self::OwnedValue: AsPrimitive<f64>,
     {
-        let sum: f64 = self.sum::<Self::OwnedValue>().as_();
+        let sum: f64 = self
+            .par_iter_values()
+            .map(|value| value.to_owned_value().as_())
+            .sum();
         sum / (self.len() as f64)
     }
 }

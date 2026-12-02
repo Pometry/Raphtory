@@ -338,7 +338,8 @@ class UsizeIterable(object):
 
     def sum(self) -> int:
         """
-        Sum of all values in the iterable.
+        Sum of all values in the iterable. An integer total that overflows wraps
+        around, as in numpy.
 
         Returns:
             int: The sum, or 0 if the iterable is empty.
@@ -592,7 +593,8 @@ class NestedUsizeIterable(object):
 
     def sum(self) -> UsizeIterable:
         """
-        Per-row sum of values (one entry per outer row, 0 for empty rows).
+        Per-row sum of values (one entry per outer row, 0 for empty rows). An integer
+        total that overflows wraps around, as in numpy.
 
         Returns:
             UsizeIterable: The sum of each row.
@@ -1576,7 +1578,8 @@ class I64Iterable(object):
 
     def sum(self) -> int:
         """
-        Sum of all values in the iterable.
+        Sum of all values in the iterable. An integer total that overflows wraps
+        around, as in numpy.
 
         Returns:
             int: The sum, or 0 if the iterable is empty.
@@ -1884,7 +1887,8 @@ class NestedI64Iterable(object):
 
     def sum(self) -> I64Iterable:
         """
-        Per-row sum of values (one entry per outer row, 0 for empty rows).
+        Per-row sum of values (one entry per outer row, 0 for empty rows). An integer
+        total that overflows wraps around, as in numpy.
 
         Returns:
             I64Iterable: The sum of each row.
@@ -2938,7 +2942,8 @@ class Float64Iterable(object):
 
     def sum(self) -> float:
         """
-        Sum of all values in the iterable.
+        Sum of all values in the iterable. An integer total that overflows wraps
+        around, as in numpy.
 
         Returns:
             float: The sum, or 0 if the iterable is empty.
