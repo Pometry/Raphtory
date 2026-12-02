@@ -28,22 +28,35 @@ macro_rules! _py_numeric_methods {
 // Internal macro defining max and min on ordered iterables
 macro_rules! _py_ord_max_min_methods {
     ($name:ident, $pyitem:ty, $pytype:literal) => {
+        _py_ord_max_min_methods!($name, $pyitem, $pytype, Some, "");
+    };
+    // `present` turns an item into its value, or `None` when the value is missing
+    ($name:ident, $pyitem:ty, $pytype:literal, missing $present:expr) => {
+        _py_ord_max_min_methods!(
+            $name,
+            $pyitem,
+            $pytype,
+            $present,
+            " Missing values are left out."
+        );
+    };
+    ($name:ident, $pyitem:ty, $pytype:literal, $present:expr, $missing_doc:literal) => {
         #[pymethods]
         impl $name {
-            /// Maximum value in the iterable, or `None` if empty.
+            #[doc = concat!("Maximum value in the iterable, or `None` if empty.", $missing_doc)]
             ///
             /// Returns:
             #[doc = concat!("    Optional[", $pytype, "]: The maximum value.")]
             pub fn max(&self) -> Option<$pyitem> {
-                self.iter().max().map(|v| v.into())
+                self.iter().filter_map($present).max().map(|v| v.into())
             }
 
-            /// Minimum value in the iterable, or `None` if empty.
+            #[doc = concat!("Minimum value in the iterable, or `None` if empty.", $missing_doc)]
             ///
             /// Returns:
             #[doc = concat!("    Optional[", $pytype, "]: The minimum value.")]
             pub fn min(&self) -> Option<$pyitem> {
-                self.iter().min().map(|v| v.into())
+                self.iter().filter_map($present).min().map(|v| v.into())
             }
         }
     };

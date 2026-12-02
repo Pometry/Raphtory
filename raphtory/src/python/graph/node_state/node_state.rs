@@ -5,7 +5,7 @@ pub(crate) use crate::{
         api::{
             state::{
                 ops, ops::IntoDynNodeOp, LazyNodeState, NodeGroups, NodeOp, NodeState,
-                NodeStateGroupBy, NodeStateOps, OrderedNodeStateOps,
+                NodeStateGroupBy, NodeStateOps, OptionalOrderedNodeStateOps, OrderedNodeStateOps,
             },
             view::{DynamicGraph, GraphViewOps},
         },
@@ -202,10 +202,10 @@ macro_rules! impl_node_state_group_by_ops {
 
 #[macro_export]
 macro_rules! impl_node_state_ord_ops {
-    ($name:ident, $inner_type:ty, $to_owned:expr, $computed:literal, $py_value:literal) => {
+    ($name:ident, $inner_type:ty, $to_owned:expr, $computed:literal, $py_value:literal, $ops:ident, $sort_doc:literal, $skip_doc:literal) => {
         #[pymethods]
         impl $name {
-            /// Sort by value
+            #[doc = concat!("Sort by value", $sort_doc)]
             ///
             /// Arguments:
             ///     reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -214,10 +214,10 @@ macro_rules! impl_node_state_ord_ops {
             #[doc = concat!("     ", $computed, ": Sorted node state")]
             #[pyo3(signature = (reverse = false))]
             fn sorted<'a>(&'a self, reverse: bool) -> <$inner_type as NodeStateOps<'a, 'static>>::OutputType { //NodeState<'static, $value, DynamicGraph> {
-                self.inner.sort_by_values(reverse)
+                $ops::sort_by_values(&self.inner, reverse)
             }
 
-            /// Compute the k largest values
+            #[doc = concat!("Compute the k largest values", $skip_doc)]
             ///
             /// Arguments:
             ///     k (int): The number of values to return
@@ -225,10 +225,10 @@ macro_rules! impl_node_state_ord_ops {
             /// Returns:
             #[doc = concat!("     ", $computed, ": The k largest values as a node state")]
             fn top_k<'a>(&'a self, k: usize) -> <$inner_type as NodeStateOps<'a, 'static>>::OutputType { //NodeState<'static, $value, DynamicGraph> {
-                self.inner.top_k(k)
+                $ops::top_k(&self.inner, k)
             }
 
-            /// Compute the k smallest values
+            #[doc = concat!("Compute the k smallest values", $skip_doc)]
             ///
             /// Arguments:
             ///     k (int): The number of values to return
@@ -236,60 +236,57 @@ macro_rules! impl_node_state_ord_ops {
             /// Returns:
             #[doc = concat!("     ", $computed, ": The k smallest values as a node state")]
             fn bottom_k<'a>(&'a self, k: usize) -> <$inner_type as NodeStateOps<'a, 'static>>::OutputType { //NodeState<'static, $value, DynamicGraph> {
-                self.inner.bottom_k(k)
+                $ops::bottom_k(&self.inner, k)
             }
 
-            /// Return smallest value and corresponding node
+            #[doc = concat!("Return smallest value and corresponding node", $skip_doc)]
             ///
             /// Returns:
             #[doc = concat!("     Optional[Tuple[Node, ", $py_value,"]]: The Node and minimum value or `None` if empty")]
             fn min_item(&self) -> Option<(NodeView<'static, DynamicGraph>, <$inner_type as NodeStateOps<'_, 'static>>::OwnedValue)> {
-                self.inner
-                    .min_item()
+                $ops::min_item(&self.inner)
                     .map(|(n, v)| (n.cloned(), ($to_owned)(v)))
             }
 
-            /// Return the minimum value
+            #[doc = concat!("Return the minimum value", $skip_doc)]
             ///
             /// Returns:
             #[doc = concat!("     Optional[", $py_value, "]: The minimum value or `None` if empty")]
             fn min(&self) -> Option<<$inner_type as NodeStateOps<'_, 'static>>::OwnedValue> {
-                self.inner.min().map($to_owned)
+                $ops::min(&self.inner).map($to_owned)
             }
 
-            /// Return largest value and corresponding node
+            #[doc = concat!("Return largest value and corresponding node", $skip_doc)]
             ///
             /// Returns:
             #[doc = concat!("     Optional[Tuple[Node, ", $py_value,"]]: The Node and maximum value or `None` if empty")]
             fn max_item(&self) -> Option<(NodeView<'static, DynamicGraph>, <$inner_type as NodeStateOps<'_, 'static>>::OwnedValue)> {
-                self.inner
-                    .max_item()
+                $ops::max_item(&self.inner)
                     .map(|(n, v)| (n.cloned(), ($to_owned)(v)))
             }
 
-            /// Return the maximum value
+            #[doc = concat!("Return the maximum value", $skip_doc)]
             ///
             /// Returns:
             #[doc = concat!("     Optional[", $py_value, "]: The maximum value or `None` if empty")]
             fn max(&self) -> Option<<$inner_type as NodeStateOps<'_, 'static>>::OwnedValue> {
-                self.inner.max().map($to_owned)
+                $ops::max(&self.inner).map($to_owned)
             }
 
-            /// Return the median value (the upper of the two middle values for an even count)
+            #[doc = concat!("Return the median value (the upper of the two middle values for an even count)", $skip_doc)]
             ///
             /// Returns:
             #[doc = concat!("     Optional[", $py_value, "]: The median value or `None` if empty")]
             fn median(&self) -> Option<<$inner_type as NodeStateOps<'_, 'static>>::OwnedValue> {
-                self.inner.median().map($to_owned)
+                $ops::median(&self.inner).map($to_owned)
             }
 
-            /// Return median value and corresponding node
+            #[doc = concat!("Return median value and corresponding node", $skip_doc)]
             ///
             /// Returns:
             #[doc = concat!("     Optional[Tuple[Node, ", $py_value,"]]: The median value or `None` if empty")]
             fn median_item(&self) -> Option<(NodeView<'static, DynamicGraph>, <$inner_type as NodeStateOps<'_, 'static>>::OwnedValue)> {
-                self.inner
-                    .median_item()
+                $ops::median_item(&self.inner)
                     .map(|(n, v)| (n.cloned(), ($to_owned)(v)))
             }
 
@@ -459,13 +456,31 @@ macro_rules! impl_node_state {
 #[macro_export]
 macro_rules! impl_lazy_node_state_ord {
     ($(#[$meta:meta])* $name:ident<$value:ty>, $computed:literal, $py_value:literal) => {
+        impl_lazy_node_state_ord!(
+            $(#[$meta])* $name<$value>, $computed, $py_value, OrderedNodeStateOps, "", ""
+        );
+    };
+    ($(#[$meta:meta])* $name:ident<$value:ty>, $computed:literal, $py_value:literal, optional) => {
+        impl_lazy_node_state_ord!(
+            $(#[$meta])* $name<$value>,
+            $computed,
+            $py_value,
+            OptionalOrderedNodeStateOps,
+            " (missing values come last, in either order)",
+            " (missing values are left out)"
+        );
+    };
+    ($(#[$meta:meta])* $name:ident<$value:ty>, $computed:literal, $py_value:literal, $ops:ident, $sort_doc:literal, $skip_doc:literal) => {
         impl_lazy_node_state!($(#[$meta])* $name<$value>, $computed, $py_value);
         impl_node_state_ord_ops!(
             $name,
             LazyNodeState<'static, $value, DynamicGraph, DynamicGraph, DynNodeFilter>, //<$value as NodeOp>::Output,
             |v: <$value as NodeOp>::Output| v,
             $computed,
-            $py_value
+            $py_value,
+            $ops,
+            $sort_doc,
+            $skip_doc
         );
     };
 }
@@ -473,13 +488,36 @@ macro_rules! impl_lazy_node_state_ord {
 #[macro_export]
 macro_rules! impl_node_state_ord {
     ($name:ident<$value:ty>, $computed:literal, $py_value:literal) => {
+        impl_node_state_ord!(
+            $name<$value>,
+            $computed,
+            $py_value,
+            OrderedNodeStateOps,
+            "",
+            ""
+        );
+    };
+    ($name:ident<$value:ty>, $computed:literal, $py_value:literal, optional) => {
+        impl_node_state_ord!(
+            $name<$value>,
+            $computed,
+            $py_value,
+            OptionalOrderedNodeStateOps,
+            " (missing values come last, in either order)",
+            " (missing values are left out)"
+        );
+    };
+    ($name:ident<$value:ty>, $computed:literal, $py_value:literal, $ops:ident, $sort_doc:literal, $skip_doc:literal) => {
         impl_node_state!($name<$value>, $computed, $py_value);
         impl_node_state_ord_ops!(
             $name,
             NodeState<'static, $value, DynamicGraph>,
             |v: &$value| v.clone(),
             $computed,
-            $py_value
+            $py_value,
+            $ops,
+            $sort_doc,
+            $skip_doc
         );
     };
 }
@@ -518,20 +556,23 @@ impl_node_state_ord!(NodeStateGID<GID>, "NodeStateGID", "GID");
 impl_node_state_ord!(
     NodeStateOptionEventTime<Option<EventTime>>,
     "NodeStateOptionEventTime",
-    "Optional[EventTime]"
+    "Optional[EventTime]",
+    optional
 );
 impl_node_state_group_by_ops!(NodeStateOptionEventTime, Option<EventTime>);
 
 impl_node_state_ord!(
     NodeStateOptionI64<Option<i64>>,
     "NodeStateOptionI64",
-    "Optional[int]"
+    "Optional[int]",
+    optional
 );
 impl_node_state_group_by_ops!(NodeStateOptionI64, Option<i64>);
 impl_node_state_ord!(
     NodeStateOptionUsize<Option<usize>>,
     "NodeStateOptionUsize",
-    "Optional[int]"
+    "Optional[int]",
+    optional
 ); // usize gets converted to int in python
 impl_node_state_group_by_ops!(NodeStateOptionUsize, Option<usize>);
 
@@ -548,7 +589,8 @@ impl_node_state_group_by_ops!(NodeStateString, String);
 impl_node_state_ord!(
     NodeStateOptionDateTime<Option<DateTime<Utc>>>,
     "NodeStateOptionDateTime",
-    "Optional[datetime]"
+    "Optional[datetime]",
+    optional
 );
 impl_node_state_group_by_ops!(NodeStateOptionDateTime, Option<DateTime<Utc>>);
 
@@ -562,17 +604,20 @@ impl_lazy_node_state_ord!(
     /// A lazy view over the node type of each node.
     NodeTypeView<ops::Type>,
     "NodeStateOptionStr",
-    "Optional[str]"
+    "Optional[str]",
+    optional
 );
 impl_node_state_group_by_ops!(NodeTypeView, Option<ArcStr>);
 impl_node_state_ord!(
     NodeStateOptionStr<Option<ArcStr>>,
     "NodeStateOptionStr",
-    "Optional[str]"
+    "Optional[str]",
+    optional
 );
 impl_node_state_group_by_ops!(NodeStateOptionStr, Option<ArcStr>);
 impl_node_state_ord!(
     NodeStateOptionF64<Option<f64>>,
     "NodeStateOptionF64",
-    "Optional[float]"
+    "Optional[float]",
+    optional
 );

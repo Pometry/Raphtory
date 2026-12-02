@@ -32,7 +32,7 @@ use std::{cmp::Ordering, collections::HashMap};
 use crate::db::{api::state::OutputTypedNodeState, graph::nodes::IntoDynNodes};
 pub(crate) use crate::{
     db::api::{
-        state::{ops::IntoDynNodeOp, NodeStateGroupBy, NodeStateOps, OrderedNodeStateOps},
+        state::{ops::IntoDynNodeOp, NodeStateGroupBy, NodeStateOps, OptionalOrderedNodeStateOps},
         view::GraphViewOps,
     },
     prelude::*,
@@ -43,7 +43,8 @@ impl_lazy_node_state_ord!(
     /// A lazy view over the latest time of each node.
     LatestTimeView<ops::LatestTime<DynamicGraph>>,
     "NodeStateOptionEventTime",
-    "Optional[EventTime]"
+    "Optional[EventTime]",
+    optional
 );
 impl_node_state_group_by_ops!(LatestTimeView, Option<EventTime>);
 // Custom time functions for LazyNodeState<LatestTime>
@@ -111,14 +112,16 @@ impl_lazy_node_state_ord!(
     /// A lazy view over the latest time of each node as a timestamp in milliseconds.
     LatestTimestampView<LatestTimestamp<DynamicGraph>>,
     "NodeStateOptionI64",
-    "Optional[int]"
+    "Optional[int]",
+    optional
 );
 impl_node_state_group_by_ops!(LatestTimestampView, Option<i64>);
 impl_lazy_node_state_ord!(
     /// A lazy view over the event id of the latest time of each node.
     LatestEventIdView<LatestEventId<DynamicGraph>>,
     "NodeStateOptionUsize",
-    "Optional[int]"
+    "Optional[int]",
+    optional
 ); // usize gets converted to int in python
 impl_node_state_group_by_ops!(LatestEventIdView, Option<usize>);
 

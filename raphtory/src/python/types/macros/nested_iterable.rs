@@ -90,29 +90,44 @@ macro_rules! _py_nested_numeric_methods {
 // Internal macro implementing max and min for a nested iterable of ordered values
 macro_rules! _py_nested_ord_max_min_methods {
     ($name:ident, $item:ty, $option_value_iterable:ty) => {
+        _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable, Some, "");
+    };
+    // `present` turns an item into its value, or `None` when the value is missing
+    ($name:ident, $item:ty, $option_value_iterable:ty, missing $present:expr) => {
+        _py_nested_ord_max_min_methods!(
+            $name,
+            $item,
+            $option_value_iterable,
+            $present,
+            " Missing values are left out."
+        );
+    };
+    ($name:ident, $item:ty, $option_value_iterable:ty, $present:expr, $missing_doc:literal) => {
         #[pymethods]
         impl $name {
-            /// Per-row maximum value (or None for empty rows).
+            #[doc = concat!("Per-row maximum value (or None for empty rows).", $missing_doc)]
             ///
             /// Returns:
             #[doc = concat!("    ", stringify!($option_value_iterable), ": The maximum of each row.")]
             fn max(&self) -> $option_value_iterable {
                 let builder = self.builder.clone();
                 (move || {
-                    let iter: BoxedIter<Option<$item>> = Box::new(builder().map(|it| it.max()));
+                    let iter: BoxedIter<Option<$item>> =
+                        Box::new(builder().map(|it| it.filter_map($present).max().map(Into::into)));
                     iter
                 })
                 .into()
             }
 
-            /// Per-row minimum value (or None for empty rows).
+            #[doc = concat!("Per-row minimum value (or None for empty rows).", $missing_doc)]
             ///
             /// Returns:
             #[doc = concat!("    ", stringify!($option_value_iterable), ": The minimum of each row.")]
             fn min(&self) -> $option_value_iterable {
                 let builder = self.builder.clone();
                 (move || {
-                    let iter: BoxedIter<Option<$item>> = Box::new(builder().map(|it| it.min()));
+                    let iter: BoxedIter<Option<$item>> =
+                        Box::new(builder().map(|it| it.filter_map($present).min().map(Into::into)));
                     iter
                 })
                 .into()
@@ -190,6 +205,10 @@ macro_rules! py_nested_ordered_iterable {
     ($(#[$meta:meta])* $name:ident, $item:ty, $option_value_iterable:ty => $pytype:literal) => {
         py_nested_iterable!($(#[$meta])* $name, $item => $pytype);
         _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable);
+    };
+    ($(#[$meta:meta])* $name:ident, $item:ty, $option_value_iterable:ty => $pytype:literal, missing) => {
+        py_nested_iterable!($(#[$meta])* $name, $item => $pytype);
+        _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable, missing std::convert::identity);
     };
 }
 

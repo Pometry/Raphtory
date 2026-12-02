@@ -300,3 +300,21 @@ def test_mean_does_not_wrap_on_a_large_total():
     times = g.edges.explode().time.t
     assert times.mean() == sum(times.collect()) / 3
     assert g.nodes.edges.explode().time.t.mean().collect() == [times.mean()] * 2
+
+
+def test_min_and_max_of_an_iterable_leave_missing_values_out():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    g.add_edge(2, "a", "c")
+    g.add_edge(3, "b", "c")
+    g.add_node(4, "z")
+
+    # z has no neighbours, so its largest neighbour degree is missing
+    largest = g.nodes.neighbours.degree().max()
+    assert largest.collect() == [2, 2, 2, None]
+    assert largest.min() == 2
+
+    # z has no edges, so its earliest edge time is missing
+    earliest = g.nodes.edges.earliest_time.min()
+    assert earliest.min().t == 1
+    assert earliest.max().t == 2

@@ -96,3 +96,44 @@ def test_groups_come_in_the_order_of_their_first_node():
         groups = degree.groups()
         assert [groups.group(i)[0] for i in range(len(groups))] == [4, 1, 2, 0]
         assert groups.group(1)[1].name.collect() == degree_one
+
+
+def test_ordering_ops_leave_missing_values_out():
+    g = Graph()
+    for time, name in (
+        (1, "a"),
+        (5, "a"),
+        (6, "a"),
+        (3, "b"),
+        (2, "c"),
+        (12, "c"),
+        (7, "d"),
+    ):
+        g.add_node(time, name)
+    # the smallest gap between a node's updates; b and d have one update, so no gap
+    gaps = g.nodes.history.intervals.min()
+
+    for state in (gaps, gaps.compute()):
+        assert state.min() == 1
+        assert state.max() == 10
+        assert state.median() == 10
+        assert state.min_item()[0].name == "a"
+        assert state.max_item()[0].name == "c"
+        assert state.bottom_k(2).nodes().name.collect() == ["a", "c"]
+        assert state.top_k(5).nodes().name.collect() == ["c", "a"]
+        assert state.sorted().nodes().name.collect() == ["a", "c", "b", "d"]
+        assert state.sorted(reverse=True).nodes().name.collect() == ["c", "a", "b", "d"]
+
+    no_gaps = g.window(7, 8).nodes.history.intervals.min()
+    assert no_gaps.min() is None
+    assert no_gaps.min_item() is None
+    assert no_gaps.top_k(1).nodes().name.collect() == []
+
+
+def test_node_type_ordering_leaves_untyped_nodes_out():
+    g = Graph()
+    g.add_node(1, "x", node_type="person")
+    g.add_node(1, "y")
+
+    assert g.nodes.node_type.min() == "person"
+    assert g.nodes.node_type.bottom_k(1).nodes().name.collect() == ["x"]
