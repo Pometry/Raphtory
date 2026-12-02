@@ -10,7 +10,6 @@ use raphtory::{
     errors::GraphError,
     prelude::*,
 };
-use std::assert_matches;
 
 fn test_graph() -> Graph {
     let g = Graph::new();
