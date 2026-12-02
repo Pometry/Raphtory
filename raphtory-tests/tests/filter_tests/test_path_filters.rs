@@ -431,5 +431,10 @@ fn test_node_select_with_edge_filter_is_err() {
                 .or(GraphFilter.window(0, 2))
                 .not()
         )
+        .is_err());
+
+    assert!(g
+        .nodes()
+        .select((EdgeFilter.property("p2").gt(5).or(GraphFilter.window(0, 2))).not())
         .is_err())
 }
