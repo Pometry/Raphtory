@@ -1,8 +1,8 @@
 """How filters combine, at every place a filter is applied.
 
 For each shape from `filter_matrix` at each site, this file checks whether it is
-accepted or refused (`ACCEPTANCE`), what an accepted shape keeps (`KEPT`), and that
-the negation and distribution laws hold wherever both sides are accepted.
+accepted or refused and what an accepted shape keeps (`EXPECTED`), and that the
+negation and distribution laws hold wherever both sides are accepted.
 `COMBINATIONS` gives the same answer for every kind of block, alone and in pairs,
 so every test and view is checked at every site. The fixture is drawn in
 `filter_matrix`.
@@ -15,10 +15,9 @@ from raphtory import Graph
 
 from filter_matrix import (
     BLOCKS,
-    EDGE_SELECT,
-    FILTER,
-    NODE_SELECT,
-    PLACE,
+    ON_EDGES,
+    ON_FILTER,
+    ON_NODES,
     SHAPES,
     SITES,
     Edge,
@@ -38,73 +37,219 @@ from filter_matrix import (
 )
 from utils import with_variants
 
-NOT_A_NODE_FILTER = "Expression is not a node filter"
-VIEW_BESIDE_A_TEST = (
+
+class Refusal(str):
+    """The message a filter is refused with."""
+
+
+NOT_A_NODE_FILTER = Refusal("Expression is not a node filter")
+VIEW_BESIDE_A_TEST = Refusal(
     "a view under `or`, or under `not` of an `and`, combines only with other views"
 )
-ONLY_TIME_AND_LAYER = "only time and layer views combine under `or` or `not`"
-OR_OF_TIME_AND_LAYER = (
+ONLY_TIME_AND_LAYER = Refusal("only time and layer views combine under `or` or `not`")
+OR_OF_TIME_AND_LAYER = Refusal(
     "an `or` of views that restrict both time and layers differently is not one view"
 )
-NOT_OF_TIME_AND_LAYER = (
+NOT_OF_TIME_AND_LAYER = Refusal(
     "a `not` of a view that restricts both time and layers is not one view"
 )
 
-# What each shape does on `filter()`, on `nodes[]` and `neighbours[]`, and on
-# `edges[]` and `explode()[]`: None where it is accepted, else the refusal.
-ACCEPTANCE = {
-    "score": (None, None, None),
-    "heavy": (None, NOT_A_NODE_FILTER, None),
-    "update": (None, NOT_A_NODE_FILTER, None),
-    "window": (None, None, None),
-    "abc": (None, None, None),
-    "~score": (None, None, None),
-    "~heavy": (None, NOT_A_NODE_FILTER, None),
-    "~update": (None, NOT_A_NODE_FILTER, None),
-    "~window": (None, None, None),
-    "~abc": (ONLY_TIME_AND_LAYER, ONLY_TIME_AND_LAYER, ONLY_TIME_AND_LAYER),
-    "score & person": (None, None, None),
-    "score | person": (None, None, None),
-    "score & heavy": (None, NOT_A_NODE_FILTER, None),
-    "score | heavy": (None, NOT_A_NODE_FILTER, None),
-    "score & update": (None, NOT_A_NODE_FILTER, None),
-    "heavy & update": (None, NOT_A_NODE_FILTER, None),
-    "heavy | update": (None, NOT_A_NODE_FILTER, None),
-    "score & window": (None, None, None),
-    "score | window": (VIEW_BESIDE_A_TEST, None, None),
-    "window & work": (None, None, None),
-    "window | work": (OR_OF_TIME_AND_LAYER, None, None),
-    "heavy | window": (VIEW_BESIDE_A_TEST, NOT_A_NODE_FILTER, None),
-    "abc | window": (ONLY_TIME_AND_LAYER, None, None),
-    "~(score & person)": (None, None, None),
-    "~(score | window)": (None, None, None),
-    "~(score & window)": (VIEW_BESIDE_A_TEST, VIEW_BESIDE_A_TEST, VIEW_BESIDE_A_TEST),
-    "~score | ~window": (VIEW_BESIDE_A_TEST, None, None),
-    "~score & ~window": (None, None, None),
-    "~(heavy | window)": (None, NOT_A_NODE_FILTER, None),
-    "~(window & work)": (
-        NOT_OF_TIME_AND_LAYER,
-        NOT_OF_TIME_AND_LAYER,
-        NOT_OF_TIME_AND_LAYER,
-    ),
-    "~(window | work)": (
-        OR_OF_TIME_AND_LAYER,
-        OR_OF_TIME_AND_LAYER,
-        OR_OF_TIME_AND_LAYER,
-    ),
-    "score & (person | window)": (VIEW_BESIDE_A_TEST, None, None),
-    "score | (person & window)": (VIEW_BESIDE_A_TEST, None, None),
-    "~(score & (person | heavy))": (None, NOT_A_NODE_FILTER, None),
-    "(score | window) & heavy": (VIEW_BESIDE_A_TEST, NOT_A_NODE_FILTER, None),
-    "~(~score & ~window)": (VIEW_BESIDE_A_TEST, VIEW_BESIDE_A_TEST, VIEW_BESIDE_A_TEST),
-    "score & ~(person | window)": (None, None, None),
-    "(window | work) & score": (OR_OF_TIME_AND_LAYER, None, None),
-    "~(score | (person & heavy))": (None, NOT_A_NODE_FILTER, None),
-    "(score & heavy) | (person & update)": (None, NOT_A_NODE_FILTER, None),
-}
 
-# Which column of ACCEPTANCE and COMBINATIONS each site reads.
-COLUMN = {site: (FILTER, NODE_SELECT, EDGE_SELECT).index(PLACE[site]) for site in SITES}
+def refused(on_filter=None, on_nodes=None, on_edges=None, everywhere=None):
+    """The refusal at every site, None where the filter is accepted: `on_filter` at
+    the sites of `filter()`, `on_nodes` at `nodes[]` and `neighbours[]`, `on_edges`
+    at `edges[]` and `explode()[]`."""
+    groups = ((ON_FILTER, on_filter), (ON_NODES, on_nodes), (ON_EDGES, on_edges))
+    return {site: refusal or everywhere for sites, refusal in groups for site in sites}
+
+
+ACCEPTED = refused()
+
+
+def expected(filter_nodes, nodes, edges, updates):
+    """What a shape keeps on the event graph, or its refusal, at `filter(f).nodes`,
+    `nodes[f]`, `edges[f]` and `edges.explode()[f]`."""
+    return {
+        "filter.nodes": filter_nodes,
+        "nodes[]": nodes,
+        "edges[]": edges,
+        "explode[]": updates,
+    }
+
+
+def _refusal(cell):
+    return cell if isinstance(cell, Refusal) else None
+
+
+def _refusals(row):
+    """The refusal at every site, read off a row of `EXPECTED`."""
+    return refused(
+        on_filter=_refusal(row["filter.nodes"]),
+        on_nodes=_refusal(row["nodes[]"]),
+        on_edges=_refusal(row["edges[]"]),
+    )
+
+
+# Each shape at four sites. The other sites accept or refuse it as the site of
+# their group here does.
+# Node d exists only through a→d, so a filtered graph that hides a→d has no d.
+# An edge test on `explode()[]` is asked of each update.
+EXPECTED = {
+    "score": expected(filter_nodes="a b", nodes="a b", edges="ab", updates="ab@1 ab@6"),
+    "heavy": expected(
+        filter_nodes="a b c e",
+        nodes=NOT_A_NODE_FILTER,
+        edges="ab cc",
+        updates="ab@6 bc@3 cc@8",
+    ),
+    "update": expected(
+        filter_nodes="a b c e",
+        nodes=NOT_A_NODE_FILTER,
+        edges="ab bc cc",
+        updates="ab@6 bc@3 cc@8",
+    ),
+    "window": expected(
+        filter_nodes="a b c d",
+        nodes="a b c d",
+        edges="ab ad bc",
+        updates="ab@6 ad@2 bc@3",
+    ),
+    "abc": expected(
+        filter_nodes="a b c",
+        nodes="a b c",
+        edges="ab bc cc",
+        updates="ab@1 ab@6 bc@10 bc@3 cc@8",
+    ),
+    "~score": expected(filter_nodes="c e", nodes="c d e", edges="cc", updates="cc@8"),
+    "~heavy": expected(
+        filter_nodes="a b c d e",
+        nodes=NOT_A_NODE_FILTER,
+        edges="ad bc",
+        updates="ab@1 ad@2 bc@10",
+    ),
+    "~update": expected(
+        filter_nodes="a b c d e",
+        nodes=NOT_A_NODE_FILTER,
+        edges="ab ad bc",
+        updates="ab@1 ad@2 bc@10",
+    ),
+    "~window": expected(
+        filter_nodes="a b c e",
+        nodes="a b c e",
+        edges="ab bc cc",
+        updates="ab@1 bc@10 cc@8",
+    ),
+    "~abc": refused(everywhere=ONLY_TIME_AND_LAYER),
+    "score & person": expected(
+        filter_nodes="a b", nodes="a b", edges="ab", updates="ab@1 ab@6"
+    ),
+    "score | person": expected(
+        filter_nodes="a b", nodes="a b", edges="ab", updates="ab@1 ab@6"
+    ),
+    "score & heavy": expected(
+        filter_nodes="a b", nodes=NOT_A_NODE_FILTER, edges="ab", updates="ab@6"
+    ),
+    "score | heavy": expected(
+        filter_nodes="a b c e",
+        nodes=NOT_A_NODE_FILTER,
+        edges="ab cc",
+        updates="ab@1 ab@6 bc@3 cc@8",
+    ),
+    "score & update": expected(
+        filter_nodes="a b", nodes=NOT_A_NODE_FILTER, edges="ab", updates="ab@6"
+    ),
+    "heavy & update": expected(
+        filter_nodes="a b c e",
+        nodes=NOT_A_NODE_FILTER,
+        edges="ab cc",
+        updates="ab@6 bc@3 cc@8",
+    ),
+    "heavy | update": expected(
+        filter_nodes="a b c e",
+        nodes=NOT_A_NODE_FILTER,
+        edges="ab bc cc",
+        updates="ab@6 bc@3 cc@8",
+    ),
+    "score & window": expected(
+        filter_nodes="a b", nodes="a b", edges="ab", updates="ab@6"
+    ),
+    "score | window": expected(
+        filter_nodes=VIEW_BESIDE_A_TEST,
+        nodes="a b c d",
+        edges="ab ad bc",
+        updates="ab@1 ab@6 ad@2 bc@3",
+    ),
+    "window & work": expected(
+        filter_nodes="a b c", nodes="a b c", edges="ab bc", updates="ab@6 bc@3"
+    ),
+    "window | work": expected(
+        filter_nodes=OR_OF_TIME_AND_LAYER,
+        nodes="a b c d e",
+        edges="ab ad bc",
+        updates="ab@6 ad@2 bc@3",
+    ),
+    "heavy | window": expected(
+        filter_nodes=VIEW_BESIDE_A_TEST,
+        nodes=NOT_A_NODE_FILTER,
+        edges="ab ad bc cc",
+        updates="ab@6 ad@2 bc@3 cc@8",
+    ),
+    "abc | window": expected(
+        filter_nodes=ONLY_TIME_AND_LAYER,
+        nodes="a b c d",
+        edges="ab ad bc cc",
+        updates="ab@1 ab@6 ad@2 bc@10 bc@3 cc@8",
+    ),
+    "~(score & person)": expected(
+        filter_nodes="c e", nodes="c d e", edges="cc", updates="cc@8"
+    ),
+    "~(score | window)": expected(
+        filter_nodes="c e", nodes="c e", edges="cc", updates="cc@8"
+    ),
+    "~(score & window)": refused(everywhere=VIEW_BESIDE_A_TEST),
+    "~score | ~window": expected(
+        filter_nodes=VIEW_BESIDE_A_TEST,
+        nodes="a b c d e",
+        edges="ab bc cc",
+        updates="ab@1 bc@10 cc@8",
+    ),
+    "~score & ~window": expected(
+        filter_nodes="c e", nodes="c e", edges="cc", updates="cc@8"
+    ),
+    "~(heavy | window)": expected(
+        filter_nodes="a b c e", nodes=NOT_A_NODE_FILTER, edges="bc", updates="bc@10"
+    ),
+    "~(window & work)": refused(everywhere=NOT_OF_TIME_AND_LAYER),
+    "~(window | work)": refused(everywhere=OR_OF_TIME_AND_LAYER),
+    "score & (person | window)": expected(
+        filter_nodes=VIEW_BESIDE_A_TEST, nodes="a b", edges="ab", updates="ab@1 ab@6"
+    ),
+    "score | (person & window)": expected(
+        filter_nodes=VIEW_BESIDE_A_TEST, nodes="a b", edges="ab", updates="ab@1 ab@6"
+    ),
+    "~(score & (person | heavy))": expected(
+        filter_nodes="c e", nodes=NOT_A_NODE_FILTER, edges="cc", updates="cc@8"
+    ),
+    "(score | window) & heavy": expected(
+        filter_nodes=VIEW_BESIDE_A_TEST,
+        nodes=NOT_A_NODE_FILTER,
+        edges="ab",
+        updates="ab@6 bc@3",
+    ),
+    "~(~score & ~window)": refused(everywhere=VIEW_BESIDE_A_TEST),
+    "score & ~(person | window)": expected(
+        filter_nodes="", nodes="", edges="", updates=""
+    ),
+    "(window | work) & score": expected(
+        filter_nodes=OR_OF_TIME_AND_LAYER, nodes="a b", edges="ab", updates="ab@6"
+    ),
+    "~(score | (person & heavy))": expected(
+        filter_nodes="c e", nodes=NOT_A_NODE_FILTER, edges="cc", updates="cc@8"
+    ),
+    "(score & heavy) | (person & update)": expected(
+        filter_nodes="a b", nodes=NOT_A_NODE_FILTER, edges="ab", updates="ab@6"
+    ),
+}
 
 # How a pair of blocks `a` and `b` combine. Each key is a form and the kinds of
 # block it is filled with; the order of the two kinds does not matter.
@@ -117,263 +262,168 @@ FORMS = {
     "~({a} | {b})": lambda a, b: ~(a() | b()),
 }
 
-# What each form does with each kind of block on `filter()`, on `nodes[]` and
-# `neighbours[]`, and on `edges[]` and `explode()[]`: None where it is accepted,
-# else the refusal.
+# Where each form is refused, for each kind of block it is filled with.
 COMBINATIONS = {
-    ("{a}", "node test"): (None, None, None),
-    ("{a}", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a}", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a}", "time view"): (None, None, None),
-    ("{a}", "layer view"): (None, None, None),
-    ("{a}", "other view"): (None, None, None),
-    ("~{a}", "node test"): (None, None, None),
-    ("~{a}", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("~{a}", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("~{a}", "time view"): (None, None, None),
-    ("~{a}", "layer view"): (None, None, None),
-    ("~{a}", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
+    ("{a}", "node test"): ACCEPTED,
+    ("{a}", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a}", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a}", "time view"): ACCEPTED,
+    ("{a}", "layer view"): ACCEPTED,
+    ("{a}", "other view"): ACCEPTED,
+    ("~{a}", "node test"): ACCEPTED,
+    ("~{a}", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~{a}", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~{a}", "time view"): ACCEPTED,
+    ("~{a}", "layer view"): ACCEPTED,
+    ("~{a}", "other view"): refused(everywhere=ONLY_TIME_AND_LAYER),
+    ("{a} & {b}", "node test", "node test"): ACCEPTED,
+    ("{a} & {b}", "node test", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "node test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "node test", "time view"): ACCEPTED,
+    ("{a} & {b}", "node test", "layer view"): ACCEPTED,
+    ("{a} & {b}", "node test", "other view"): ACCEPTED,
+    ("{a} & {b}", "edge test", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "edge test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "edge test", "time view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "edge test", "layer view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "edge test", "other view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "update test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "update test", "time view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "update test", "layer view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "update test", "other view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} & {b}", "time view", "time view"): ACCEPTED,
+    ("{a} & {b}", "time view", "layer view"): ACCEPTED,
+    ("{a} & {b}", "time view", "other view"): ACCEPTED,
+    ("{a} & {b}", "layer view", "layer view"): ACCEPTED,
+    ("{a} & {b}", "layer view", "other view"): ACCEPTED,
+    ("{a} & {b}", "other view", "other view"): ACCEPTED,
+    ("{a} | {b}", "node test", "node test"): ACCEPTED,
+    ("{a} | {b}", "node test", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} | {b}", "node test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} | {b}", "node test", "time view"): refused(on_filter=VIEW_BESIDE_A_TEST),
+    ("{a} | {b}", "node test", "layer view"): refused(on_filter=VIEW_BESIDE_A_TEST),
+    ("{a} | {b}", "node test", "other view"): refused(on_filter=VIEW_BESIDE_A_TEST),
+    ("{a} | {b}", "edge test", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} | {b}", "edge test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} | {b}", "edge test", "time view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST, on_nodes=NOT_A_NODE_FILTER
     ),
-    ("{a} & {b}", "node test", "node test"): (None, None, None),
-    ("{a} & {b}", "node test", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "node test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "node test", "time view"): (None, None, None),
-    ("{a} & {b}", "node test", "layer view"): (None, None, None),
-    ("{a} & {b}", "node test", "other view"): (None, None, None),
-    ("{a} & {b}", "edge test", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "edge test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "edge test", "time view"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "edge test", "layer view"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "edge test", "other view"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "update test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "update test", "time view"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "update test", "layer view"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "update test", "other view"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} & {b}", "time view", "time view"): (None, None, None),
-    ("{a} & {b}", "time view", "layer view"): (None, None, None),
-    ("{a} & {b}", "time view", "other view"): (None, None, None),
-    ("{a} & {b}", "layer view", "layer view"): (None, None, None),
-    ("{a} & {b}", "layer view", "other view"): (None, None, None),
-    ("{a} & {b}", "other view", "other view"): (None, None, None),
-    ("{a} | {b}", "node test", "node test"): (None, None, None),
-    ("{a} | {b}", "node test", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} | {b}", "node test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} | {b}", "node test", "time view"): (VIEW_BESIDE_A_TEST, None, None),
-    ("{a} | {b}", "node test", "layer view"): (VIEW_BESIDE_A_TEST, None, None),
-    ("{a} | {b}", "node test", "other view"): (VIEW_BESIDE_A_TEST, None, None),
-    ("{a} | {b}", "edge test", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} | {b}", "edge test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} | {b}", "edge test", "time view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        None,
+    ("{a} | {b}", "edge test", "layer view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST, on_nodes=NOT_A_NODE_FILTER
     ),
-    ("{a} | {b}", "edge test", "layer view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        None,
+    ("{a} | {b}", "edge test", "other view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST, on_nodes=NOT_A_NODE_FILTER
     ),
-    ("{a} | {b}", "edge test", "other view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        None,
+    ("{a} | {b}", "update test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("{a} | {b}", "update test", "time view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST, on_nodes=NOT_A_NODE_FILTER
     ),
-    ("{a} | {b}", "update test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("{a} | {b}", "update test", "time view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        None,
+    ("{a} | {b}", "update test", "layer view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST, on_nodes=NOT_A_NODE_FILTER
     ),
-    ("{a} | {b}", "update test", "layer view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        None,
+    ("{a} | {b}", "update test", "other view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST, on_nodes=NOT_A_NODE_FILTER
     ),
-    ("{a} | {b}", "update test", "other view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        None,
+    ("{a} | {b}", "time view", "time view"): ACCEPTED,
+    ("{a} | {b}", "time view", "layer view"): refused(on_filter=OR_OF_TIME_AND_LAYER),
+    ("{a} | {b}", "time view", "other view"): refused(on_filter=ONLY_TIME_AND_LAYER),
+    ("{a} | {b}", "layer view", "layer view"): ACCEPTED,
+    ("{a} | {b}", "layer view", "other view"): refused(on_filter=ONLY_TIME_AND_LAYER),
+    ("{a} | {b}", "other view", "other view"): refused(on_filter=ONLY_TIME_AND_LAYER),
+    ("~({a} & {b})", "node test", "node test"): ACCEPTED,
+    ("~({a} & {b})", "node test", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} & {b})", "node test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} & {b})", "node test", "time view"): refused(everywhere=VIEW_BESIDE_A_TEST),
+    ("~({a} & {b})", "node test", "layer view"): refused(everywhere=VIEW_BESIDE_A_TEST),
+    ("~({a} & {b})", "node test", "other view"): refused(everywhere=VIEW_BESIDE_A_TEST),
+    ("~({a} & {b})", "edge test", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} & {b})", "edge test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} & {b})", "edge test", "time view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST,
+        on_nodes=NOT_A_NODE_FILTER,
+        on_edges=VIEW_BESIDE_A_TEST,
     ),
-    ("{a} | {b}", "time view", "time view"): (None, None, None),
-    ("{a} | {b}", "time view", "layer view"): (OR_OF_TIME_AND_LAYER, None, None),
-    ("{a} | {b}", "time view", "other view"): (ONLY_TIME_AND_LAYER, None, None),
-    ("{a} | {b}", "layer view", "layer view"): (None, None, None),
-    ("{a} | {b}", "layer view", "other view"): (ONLY_TIME_AND_LAYER, None, None),
-    ("{a} | {b}", "other view", "other view"): (ONLY_TIME_AND_LAYER, None, None),
-    ("~({a} & {b})", "node test", "node test"): (None, None, None),
-    ("~({a} & {b})", "node test", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} & {b})", "node test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} & {b})", "node test", "time view"): (
-        VIEW_BESIDE_A_TEST,
-        VIEW_BESIDE_A_TEST,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "edge test", "layer view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST,
+        on_nodes=NOT_A_NODE_FILTER,
+        on_edges=VIEW_BESIDE_A_TEST,
     ),
-    ("~({a} & {b})", "node test", "layer view"): (
-        VIEW_BESIDE_A_TEST,
-        VIEW_BESIDE_A_TEST,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "edge test", "other view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST,
+        on_nodes=NOT_A_NODE_FILTER,
+        on_edges=VIEW_BESIDE_A_TEST,
     ),
-    ("~({a} & {b})", "node test", "other view"): (
-        VIEW_BESIDE_A_TEST,
-        VIEW_BESIDE_A_TEST,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "update test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} & {b})", "update test", "time view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST,
+        on_nodes=NOT_A_NODE_FILTER,
+        on_edges=VIEW_BESIDE_A_TEST,
     ),
-    ("~({a} & {b})", "edge test", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} & {b})", "edge test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} & {b})", "edge test", "time view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "update test", "layer view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST,
+        on_nodes=NOT_A_NODE_FILTER,
+        on_edges=VIEW_BESIDE_A_TEST,
     ),
-    ("~({a} & {b})", "edge test", "layer view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "update test", "other view"): refused(
+        on_filter=VIEW_BESIDE_A_TEST,
+        on_nodes=NOT_A_NODE_FILTER,
+        on_edges=VIEW_BESIDE_A_TEST,
     ),
-    ("~({a} & {b})", "edge test", "other view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "time view", "time view"): ACCEPTED,
+    ("~({a} & {b})", "time view", "layer view"): refused(
+        everywhere=NOT_OF_TIME_AND_LAYER
     ),
-    ("~({a} & {b})", "update test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} & {b})", "update test", "time view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "time view", "other view"): refused(
+        everywhere=ONLY_TIME_AND_LAYER
     ),
-    ("~({a} & {b})", "update test", "layer view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "layer view", "layer view"): ACCEPTED,
+    ("~({a} & {b})", "layer view", "other view"): refused(
+        everywhere=ONLY_TIME_AND_LAYER
     ),
-    ("~({a} & {b})", "update test", "other view"): (
-        VIEW_BESIDE_A_TEST,
-        NOT_A_NODE_FILTER,
-        VIEW_BESIDE_A_TEST,
+    ("~({a} & {b})", "other view", "other view"): refused(
+        everywhere=ONLY_TIME_AND_LAYER
     ),
-    ("~({a} & {b})", "time view", "time view"): (None, None, None),
-    ("~({a} & {b})", "time view", "layer view"): (
-        NOT_OF_TIME_AND_LAYER,
-        NOT_OF_TIME_AND_LAYER,
-        NOT_OF_TIME_AND_LAYER,
+    ("~({a} | {b})", "node test", "node test"): ACCEPTED,
+    ("~({a} | {b})", "node test", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "node test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "node test", "time view"): ACCEPTED,
+    ("~({a} | {b})", "node test", "layer view"): ACCEPTED,
+    ("~({a} | {b})", "node test", "other view"): refused(
+        everywhere=ONLY_TIME_AND_LAYER
     ),
-    ("~({a} & {b})", "time view", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
+    ("~({a} | {b})", "edge test", "edge test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "edge test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "edge test", "time view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "edge test", "layer view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "edge test", "other view"): refused(
+        on_filter=ONLY_TIME_AND_LAYER,
+        on_nodes=NOT_A_NODE_FILTER,
+        on_edges=ONLY_TIME_AND_LAYER,
     ),
-    ("~({a} & {b})", "layer view", "layer view"): (None, None, None),
-    ("~({a} & {b})", "layer view", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
+    ("~({a} | {b})", "update test", "update test"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "update test", "time view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "update test", "layer view"): refused(on_nodes=NOT_A_NODE_FILTER),
+    ("~({a} | {b})", "update test", "other view"): refused(
+        on_filter=ONLY_TIME_AND_LAYER,
+        on_nodes=NOT_A_NODE_FILTER,
+        on_edges=ONLY_TIME_AND_LAYER,
     ),
-    ("~({a} & {b})", "other view", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
+    ("~({a} | {b})", "time view", "time view"): ACCEPTED,
+    ("~({a} | {b})", "time view", "layer view"): refused(
+        everywhere=OR_OF_TIME_AND_LAYER
     ),
-    ("~({a} | {b})", "node test", "node test"): (None, None, None),
-    ("~({a} | {b})", "node test", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "node test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "node test", "time view"): (None, None, None),
-    ("~({a} | {b})", "node test", "layer view"): (None, None, None),
-    ("~({a} | {b})", "node test", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
+    ("~({a} | {b})", "time view", "other view"): refused(
+        everywhere=ONLY_TIME_AND_LAYER
     ),
-    ("~({a} | {b})", "edge test", "edge test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "edge test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "edge test", "time view"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "edge test", "layer view"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "edge test", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        NOT_A_NODE_FILTER,
-        ONLY_TIME_AND_LAYER,
+    ("~({a} | {b})", "layer view", "layer view"): ACCEPTED,
+    ("~({a} | {b})", "layer view", "other view"): refused(
+        everywhere=ONLY_TIME_AND_LAYER
     ),
-    ("~({a} | {b})", "update test", "update test"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "update test", "time view"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "update test", "layer view"): (None, NOT_A_NODE_FILTER, None),
-    ("~({a} | {b})", "update test", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        NOT_A_NODE_FILTER,
-        ONLY_TIME_AND_LAYER,
-    ),
-    ("~({a} | {b})", "time view", "time view"): (None, None, None),
-    ("~({a} | {b})", "time view", "layer view"): (
-        OR_OF_TIME_AND_LAYER,
-        OR_OF_TIME_AND_LAYER,
-        OR_OF_TIME_AND_LAYER,
-    ),
-    ("~({a} | {b})", "time view", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-    ),
-    ("~({a} | {b})", "layer view", "layer view"): (None, None, None),
-    ("~({a} | {b})", "layer view", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-    ),
-    ("~({a} | {b})", "other view", "other view"): (
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
-        ONLY_TIME_AND_LAYER,
+    ("~({a} | {b})", "other view", "other view"): refused(
+        everywhere=ONLY_TIME_AND_LAYER
     ),
 }
 
-
-# What each accepted shape keeps on the event graph, at `filter(f).nodes`,
-# `nodes[f]`, `edges[f]` and `edges.explode()[f]`; None where it is refused.
-# Node d exists only through a→d, so a filtered graph that hides a→d has no d.
-# An edge test on `explode()[]` is asked of each update.
-KEPT = {
-    "score": ("a b", "a b", "ab", "ab@1 ab@6"),
-    "heavy": ("a b c e", None, "ab cc", "ab@6 bc@3 cc@8"),
-    "update": ("a b c e", None, "ab bc cc", "ab@6 bc@3 cc@8"),
-    "window": ("a b c d", "a b c d", "ab ad bc", "ab@6 ad@2 bc@3"),
-    "abc": ("a b c", "a b c", "ab bc cc", "ab@1 ab@6 bc@10 bc@3 cc@8"),
-    "~score": ("c e", "c d e", "cc", "cc@8"),
-    "~heavy": ("a b c d e", None, "ad bc", "ab@1 ad@2 bc@10"),
-    "~update": ("a b c d e", None, "ab ad bc", "ab@1 ad@2 bc@10"),
-    "~window": ("a b c e", "a b c e", "ab bc cc", "ab@1 bc@10 cc@8"),
-    "score & person": ("a b", "a b", "ab", "ab@1 ab@6"),
-    "score | person": ("a b", "a b", "ab", "ab@1 ab@6"),
-    "score & heavy": ("a b", None, "ab", "ab@6"),
-    "score | heavy": ("a b c e", None, "ab cc", "ab@1 ab@6 bc@3 cc@8"),
-    "score & update": ("a b", None, "ab", "ab@6"),
-    "heavy & update": ("a b c e", None, "ab cc", "ab@6 bc@3 cc@8"),
-    "heavy | update": ("a b c e", None, "ab bc cc", "ab@6 bc@3 cc@8"),
-    "score & window": ("a b", "a b", "ab", "ab@6"),
-    "score | window": (None, "a b c d", "ab ad bc", "ab@1 ab@6 ad@2 bc@3"),
-    "window & work": ("a b c", "a b c", "ab bc", "ab@6 bc@3"),
-    "window | work": (None, "a b c d e", "ab ad bc", "ab@6 ad@2 bc@3"),
-    "heavy | window": (None, None, "ab ad bc cc", "ab@6 ad@2 bc@3 cc@8"),
-    "abc | window": (
-        None,
-        "a b c d",
-        "ab ad bc cc",
-        "ab@1 ab@6 ad@2 bc@10 bc@3 cc@8",
-    ),
-    "~(score & person)": ("c e", "c d e", "cc", "cc@8"),
-    "~(score | window)": ("c e", "c e", "cc", "cc@8"),
-    "~score | ~window": (None, "a b c d e", "ab bc cc", "ab@1 bc@10 cc@8"),
-    "~score & ~window": ("c e", "c e", "cc", "cc@8"),
-    "~(heavy | window)": ("a b c e", None, "bc", "bc@10"),
-    "score & (person | window)": (None, "a b", "ab", "ab@1 ab@6"),
-    "score | (person & window)": (None, "a b", "ab", "ab@1 ab@6"),
-    "~(score & (person | heavy))": ("c e", None, "cc", "cc@8"),
-    "(score | window) & heavy": (None, None, "ab", "ab@6 bc@3"),
-    "score & ~(person | window)": ("", "", "", ""),
-    "(window | work) & score": (None, "a b", "ab", "ab@6"),
-    "~(score | (person & heavy))": ("c e", None, "cc", "cc@8"),
-    "(score & heavy) | (person & update)": ("a b", None, "ab", "ab@6"),
-}
 
 REFUSED = object()
 
@@ -386,7 +436,6 @@ def _apply(graph, site, expr):
 
 
 def test_every_shape_is_in_the_tables():
-    assert set(PLACE) == set(SITES)
     pairs = {(form, *kinds) for form, *kinds in COMBINATIONS}
     for form in FORMS:
         if "{b}" in form:
@@ -396,22 +445,21 @@ def test_every_shape_is_in_the_tables():
             ), form
         else:
             assert all((form, kind) in pairs for kind in BLOCKS), form
-    assert set(ACCEPTANCE) == set(SHAPES)
-    assert {
-        name for name, row in ACCEPTANCE.items() if any(r is None for r in row)
-    } == set(KEPT)
+    assert set(EXPECTED) == set(SHAPES)
+    for name, row in EXPECTED.items():
+        assert _refusal(row["edges[]"]) == _refusal(row["explode[]"]), name
 
 
 @with_variants(build)
 def test_each_shape_is_accepted_or_refused_where_the_table_says():
     def check(graph):
-        for (name, make), site in product(SHAPES.items(), SITES):
-            refusal = ACCEPTANCE[name][COLUMN[site]]
-            if refusal is None:
-                SITES[site](graph, make())
-            else:
-                with pytest.raises(Exception, match=refusal.replace("|", r"\|")):
+        for name, make in SHAPES.items():
+            for site, refusal in _refusals(EXPECTED[name]).items():
+                if refusal is None:
                     SITES[site](graph, make())
+                else:
+                    with pytest.raises(Exception, match=refusal.replace("|", r"\|")):
+                        SITES[site](graph, make())
 
     return check
 
@@ -419,13 +467,11 @@ def test_each_shape_is_accepted_or_refused_where_the_table_says():
 @with_variants(build, variants=["graph"])
 def test_each_accepted_shape_keeps_what_the_table_says():
     def check(graph):
-        for name, row in KEPT.items():
-            for site, want in zip(
-                ("filter.nodes", "nodes[]", "edges[]", "explode[]"), row
-            ):
-                if want is not None:
+        for name, row in EXPECTED.items():
+            for site, cell in row.items():
+                if not isinstance(cell, Refusal):
                     got = " ".join(SITES[site](graph, SHAPES[name]()))
-                    assert got == want, f"{name} at {site}"
+                    assert got == cell, f"{name} at {site}"
 
     return check
 
@@ -444,7 +490,7 @@ def test_every_block_combines_as_the_table_says():
                 orders = [(a, b), (b, a)] if b else [(a, b)]
                 for left, right in orders:
                     for site in SITES:
-                        refusal = refusals[COLUMN[site]]
+                        refusal = refusals[site]
                         try:
                             SITES[site](graph, FORMS[form](left, right))
                             got = None

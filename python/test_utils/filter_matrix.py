@@ -154,8 +154,10 @@ def nested_names(nested):
 
 
 # Each site applies a filter and names what it keeps. `.filter(f)` keeps every
-# member it is called on, so its sites name what lies to its right.
-SITES = {
+# member it is called on, so its sites name what lies to its right. A filter is
+# accepted or refused alike at every site of a group: `.filter(f)`, `[f]` on
+# nodes, and `[f]` on edges.
+ON_FILTER = {
     "filter.nodes": lambda graph, expr: node_names(graph.filter(expr).nodes),
     "filter.edges": lambda graph, expr: edge_names(graph.filter(expr).edges),
     "nodes.filter": lambda graph, expr: what_each_node_sees(graph.nodes.filter(expr)),
@@ -171,11 +173,15 @@ SITES = {
     "edge.filter": lambda graph, expr: update_names(
         graph.edge("a", "b").filter(expr).explode()
     ),
+}
+ON_NODES = {
     "nodes[]": lambda graph, expr: node_names(graph.nodes[expr]),
     "neighbours[]": neighbour_names,
     "node.neighbours[]": lambda graph, expr: node_names(
         graph.node("a").neighbours[expr]
     ),
+}
+ON_EDGES = {
     "edges[]": lambda graph, expr: edge_names(graph.edges[expr]),
     "node.edges[]": lambda graph, expr: edge_names(graph.node("a").edges[expr]),
     "nodes.edges[]": lambda graph, expr: sorted(
@@ -186,27 +192,7 @@ SITES = {
         graph.edge("a", "b").explode()[expr]
     ),
 }
-
-# Every site behaves like one of three places: `.filter(f)`, `[f]` on nodes, or
-# `[f]` on edges.
-FILTER, NODE_SELECT, EDGE_SELECT = "filter", "node select", "edge select"
-PLACE = {
-    "filter.nodes": FILTER,
-    "filter.edges": FILTER,
-    "nodes.filter": FILTER,
-    "node.filter": FILTER,
-    "neighbours.filter": FILTER,
-    "edges.filter": FILTER,
-    "edge.filter": FILTER,
-    "nodes[]": NODE_SELECT,
-    "neighbours[]": NODE_SELECT,
-    "node.neighbours[]": NODE_SELECT,
-    "edges[]": EDGE_SELECT,
-    "node.edges[]": EDGE_SELECT,
-    "nodes.edges[]": EDGE_SELECT,
-    "explode[]": EDGE_SELECT,
-    "edge.explode[]": EDGE_SELECT,
-}
+SITES = {**ON_FILTER, **ON_NODES, **ON_EDGES}
 
 # Every test and view a filter can be built from, by kind.
 BLOCKS = {
