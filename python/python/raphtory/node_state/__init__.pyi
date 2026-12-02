@@ -70,7 +70,12 @@ __all__ = [
 ]
 
 class NodeGroups(object):
-    """Nodes grouped by their value in a node state. Each group is a (value, nodes) tuple."""
+    """
+    Nodes grouped by their value in a node state. Each group is a (value, nodes) tuple.
+
+    Groups are ordered by their first node, and the nodes of a group are in
+    node order, so a group index names the same group on every call.
+    """
 
     def __bool__(self):
         """True if self else False"""

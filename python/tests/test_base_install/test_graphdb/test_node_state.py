@@ -82,3 +82,17 @@ def test_valid_datetime_states_keep_only_the_nodes_with_a_value():
     for state in (g.nodes.earliest_time.dt, g.nodes.latest_time.dt):
         assert list(state.sorted_by_id_valid().nodes().name) == ["a"]
         assert list(state.compute_valid().nodes().name) == ["a"]
+
+
+def test_groups_come_in_the_order_of_their_first_node():
+    g = Graph()
+    for src, dst in [("a", "b"), ("a", "c"), ("d", "e"), ("a", "d"), ("f", "a")]:
+        g.add_edge(1, src, dst)
+    g.add_node(1, "z")
+    degree = g.nodes.degree()
+    degree_one = [node.name for node, value in degree.items() if value == 1]
+
+    for _ in range(20):
+        groups = degree.groups()
+        assert [groups.group(i)[0] for i in range(len(groups))] == [4, 1, 2, 0]
+        assert groups.group(1)[1].name.collect() == degree_one
