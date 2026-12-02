@@ -78,7 +78,7 @@ impl PyRemotePathFromGraph {
     ///     RemotePathFromGraph: a new collection narrowed to matching nodes.
     ///
     /// Raises:
-    ///     Exception: if the expression tests edges rather than nodes — the
+    ///     Exception: if the expression tests exploded edges rather than nodes or edges — the
     ///         same error the local `PathFromGraph.__getitem__` raises.
     ///     ValueError: if the filter has no server-side form because it reads
     ///         in-process state (`by_state_column`).
