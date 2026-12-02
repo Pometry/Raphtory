@@ -50,7 +50,11 @@ use std::{
 ///
 /// Arguments:
 ///     path (str | PathLike, optional): The path for persisting the graph (only works with disk storage enabled)
-///     config (dict[str, Any], optional): The configuration options for the graph
+///     config (dict[str, Any], optional): The configuration options for the graph, as nested
+///         sections: `base` (page sizes), `persistence`, `merge` and `index`. `index.time`
+///         sets the time index: `bucket_updates` (int, default 4096), `max_buckets` (int,
+///         default 16384), `checkpoint` (int, default the square root of a part's bucket
+///         count) and `reads` (bool, answer windows from the index; default on with a path)
 #[derive(Clone)]
 #[pyclass(name = "Graph", extends = PyGraphView, module = "raphtory", frozen, from_py_object)]
 pub struct PyGraph {
@@ -184,7 +188,8 @@ impl PyGraph {
     /// Arguments:
     ///     path (str | PathLike): the path of the graph folder
     ///     config (dict[str, Any], optional): specify a new config to override the values saved for the graph
-    ///                                (note that page sizes cannot be overridden; providing them raises an error)
+    ///                                (note that page sizes cannot be overridden; providing them raises an error;
+    ///                                 the `index` settings can, and new values apply to the parts built from then on)
     ///     read_only (bool): open as a read-only snapshot. Defaults to False.
     ///                       Multiple processes can hold a read-only handle to the same graph
     ///                       directory concurrently. Mutating the returned graph will fail.
