@@ -218,7 +218,7 @@ impl GraphStorage {
         let layers = || self.layer_ids_iter(layers);
         Some(match self {
             // the snapshot this graph already holds
-            GraphStorage::Locked(storage) => storage.nodes.window_rows(window, layers),
+            GraphStorage::Locked(storage) => storage.nodes().window_rows(window, layers),
             // one segment locked at a time: holding them all would wait on a writer that
             // holds one segment while it waits for another
             GraphStorage::Unlocked(storage) => {

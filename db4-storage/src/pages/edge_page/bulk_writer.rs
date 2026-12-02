@@ -59,11 +59,15 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment> + std::fmt::Debug, ES: EdgeSegmen
             self.increment_layer_num_edges(STATIC_GRAPH_LAYER_ID);
         }
 
-        if self
-            .edge_writer
-            .head
-            .insert_edge_internal(t, edge_pos, src, dst, layer_id, t_props, WriteMode::Bulk)
-            && !self.edge_writer.segment.immut_has_edge(edge_pos, layer_id)
+        if self.edge_writer.head.insert_edge_with(
+            t,
+            edge_pos,
+            src,
+            dst,
+            layer_id,
+            t_props,
+            WriteMode::Bulk,
+        ) && !self.edge_writer.segment.immut_has_edge(edge_pos, layer_id)
         {
             self.increment_layer_num_edges(layer_id);
         }
@@ -99,7 +103,7 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment> + std::fmt::Debug, ES: EdgeSegmen
         if self
             .edge_writer
             .head
-            .delete_edge_internal(t, edge_pos, src, dst, layer_id, WriteMode::Bulk)
+            .delete_edge_with(t, edge_pos, src, dst, layer_id, WriteMode::Bulk)
             && !self.edge_writer.segment.immut_has_edge(edge_pos, layer_id)
         {
             self.increment_layer_num_edges(layer_id);

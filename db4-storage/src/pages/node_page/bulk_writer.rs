@@ -91,10 +91,16 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
         dst: impl Into<VID>,
         e_id: impl Into<ELID>,
     ) {
-        self.node_writer
-            .add_outbound_edge_inner(t, src_pos, dst, e_id, WriteMode::Bulk, |layer_id| {
+        self.node_writer.add_outbound_edge_inner(
+            t,
+            src_pos,
+            dst,
+            e_id,
+            WriteMode::Bulk,
+            |layer_id| {
                 Self::update_layer_count(layer_id, &mut self.layers);
-            });
+            },
+        );
     }
 
     pub fn add_inbound_edge<T: AsTime>(
@@ -104,10 +110,16 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
         src: impl Into<VID>,
         e_id: impl Into<ELID>,
     ) {
-        self.node_writer
-            .add_inbound_edge_inner(t, dst_pos, src, e_id, WriteMode::Bulk, |layer_id| {
+        self.node_writer.add_inbound_edge_inner(
+            t,
+            dst_pos,
+            src,
+            e_id,
+            WriteMode::Bulk,
+            |layer_id| {
                 Self::update_layer_count(layer_id, &mut self.layers);
-            });
+            },
+        );
     }
 
     fn update_layer_count(layer_id: LayerId, layers: &mut Vec<usize>) {
@@ -119,7 +131,8 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
 
     #[inline(always)]
     pub fn update_timestamp<T: AsTime>(&mut self, t: T, pos: LocalPOS, e_id: ELID) {
-        self.node_writer.update_timestamp(t, pos, e_id, WriteMode::Bulk);
+        self.node_writer
+            .update_timestamp_inner(t, pos, e_id, WriteMode::Bulk);
     }
 
     #[inline(always)]
