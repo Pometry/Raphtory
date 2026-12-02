@@ -5,20 +5,22 @@
 //! tree is small — realistic graphs have a bounded set of node types and
 //! layers — and users always want the full descriptor at once.
 //!
-//! The five types here are pure data (no `expr` / `base_graph` fields, no
+//! The four types here are pure data (no `expr` / `base_graph` fields, no
 //! transport handle). They're built from a single response payload by
 //! walking the nested `Prop::Map` / `Prop::List` tree that
 //! `parse_read` decoded.
 
 use crate::client::{
-    transport::{prop_list, prop_map_get, prop_str},
+    transport::{expect_list, expect_prop_type, expect_string_list, expect_typed, extract_element},
     ClientError,
 };
-use raphtory_api::core::entities::properties::prop::{Prop, PropMap, PropType};
+use raphtory_api::core::entities::properties::prop::PropType;
+use serde_json::Map;
 
 /// A single property schema entry — one key on a node/edge type, with its
-/// observed property type and (for string-valued properties) the set of
-/// distinct values seen.
+/// observed property type and the distinct latest values seen, of any type,
+/// as text (empty above 20 values, or when the graph (nodes) or layer (edges)
+/// has more than 1000 entities).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemotePropertySchema {
     pub key: String,
@@ -26,22 +28,13 @@ pub struct RemotePropertySchema {
     pub variants: Vec<String>,
 }
 
-/// Schema for edges between a specific `(src_type, dst_type)` pair within
-/// one layer.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RemoteEdgeSchema {
-    pub src_type: String,
-    pub dst_type: String,
-    pub properties: Vec<RemotePropertySchema>,
-    pub metadata: Vec<RemotePropertySchema>,
-}
-
-/// Schema for a single edge layer — its name and the per `(srcType, dstType)`
-/// edge schemas observed within it.
+/// Schema for a single edge layer — its name and the property and metadata
+/// keys observed on edges in it, with their types.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemoteLayerSchema {
     pub name: String,
-    pub edges: Vec<RemoteEdgeSchema>,
+    pub properties: Vec<RemotePropertySchema>,
+    pub metadata: Vec<RemotePropertySchema>,
 }
 
 /// Schema for nodes of a specific type — its property and metadata keys
@@ -66,90 +59,82 @@ pub struct RemoteGraphSchema {
 impl RemoteGraphSchema {
     /// Decode a `Prop`-shaped tree (produced by `parse_read` on the `Schema`
     /// terminal) into a typed schema tree.
-    pub(crate) fn from_prop(prop: Prop) -> Result<Self, ClientError> {
-        let map = expect_map(prop, "schema")?;
+    pub(crate) fn from_query(prop: serde_json::Value) -> Result<Self, ClientError> {
+        let mut map = expect_map(prop, "schema")?;
         Ok(Self {
-            nodes: prop_list(prop_map_get(&map, "nodes")?, "schema.nodes")?
+            nodes: expect_list(extract_element(&mut map, "nodes")?, "schema.nodes")?
                 .into_iter()
-                .map(RemoteNodeSchema::from_prop)
+                .map(RemoteNodeSchema::from_query)
                 .collect::<Result<_, _>>()?,
-            layers: prop_list(prop_map_get(&map, "layers")?, "schema.layers")?
+            layers: expect_list(extract_element(&mut map, "layers")?, "schema.layers")?
                 .into_iter()
-                .map(RemoteLayerSchema::from_prop)
+                .map(RemoteLayerSchema::from_query)
                 .collect::<Result<_, _>>()?,
         })
     }
 }
 
 impl RemoteNodeSchema {
-    fn from_prop(prop: Prop) -> Result<Self, ClientError> {
-        let map = expect_map(prop, "nodeSchema")?;
+    fn from_query(value: serde_json::Value) -> Result<Self, ClientError> {
+        let mut map = expect_map(value, "nodeSchema")?;
         Ok(Self {
-            type_name: prop_str(prop_map_get(&map, "typeName")?, "nodeSchema.typeName")?,
-            properties: decode_property_schemas(prop_map_get(&map, "properties")?)?,
-            metadata: decode_property_schemas(prop_map_get(&map, "metadata")?)?,
+            type_name: expect_typed(
+                extract_element(&mut map, "typeName")?,
+                "nodeSchema.typeName",
+            )?,
+            properties: decode_property_schemas(extract_element(&mut map, "properties")?)?,
+            metadata: decode_property_schemas(extract_element(&mut map, "metadata")?)?,
         })
     }
 }
 
 impl RemoteLayerSchema {
-    fn from_prop(prop: Prop) -> Result<Self, ClientError> {
-        let map = expect_map(prop, "layerSchema")?;
+    fn from_query(value: serde_json::Value) -> Result<Self, ClientError> {
+        let mut map = expect_map(value, "layerSchema")?;
         Ok(Self {
-            name: prop_str(prop_map_get(&map, "name")?, "layerSchema.name")?,
-            edges: prop_list(prop_map_get(&map, "edges")?, "layerSchema.edges")?
-                .into_iter()
-                .map(RemoteEdgeSchema::from_prop)
-                .collect::<Result<_, _>>()?,
-        })
-    }
-}
-
-impl RemoteEdgeSchema {
-    fn from_prop(prop: Prop) -> Result<Self, ClientError> {
-        let map = expect_map(prop, "edgeSchema")?;
-        Ok(Self {
-            src_type: prop_str(prop_map_get(&map, "srcType")?, "edgeSchema.srcType")?,
-            dst_type: prop_str(prop_map_get(&map, "dstType")?, "edgeSchema.dstType")?,
-            properties: decode_property_schemas(prop_map_get(&map, "properties")?)?,
-            metadata: decode_property_schemas(prop_map_get(&map, "metadata")?)?,
+            name: expect_typed(extract_element(&mut map, "name")?, "layerSchema.name")?,
+            properties: decode_property_schemas(extract_element(&mut map, "properties")?)?,
+            metadata: decode_property_schemas(extract_element(&mut map, "metadata")?)?,
         })
     }
 }
 
 impl RemotePropertySchema {
-    fn from_prop(prop: Prop) -> Result<Self, ClientError> {
-        let map = expect_map(prop, "propertySchema")?;
+    fn from_query(result: serde_json::Value) -> Result<Self, ClientError> {
+        let mut map = expect_map(result, "propertySchema")?;
         Ok(Self {
-            key: prop_str(prop_map_get(&map, "key")?, "propertySchema.key")?,
-            property_type: {
-                let json = prop_str(prop_map_get(&map, "dtype")?, "propertySchema.dtype")?;
-                serde_json::from_str(&json).map_err(|e| {
-                    ClientError::InvalidResponse(format!("propertySchema.dtype: {e}"))
-                })?
-            },
-            variants: prop_list(prop_map_get(&map, "variants")?, "propertySchema.variants")?
-                .into_iter()
-                .map(|p| prop_str(p, "propertySchema.variants[]"))
-                .collect::<Result<_, _>>()?,
+            key: expect_typed(extract_element(&mut map, "key")?, "propertySchema.key")?,
+            property_type: expect_prop_type(
+                extract_element(&mut map, "dtype")?,
+                "propertySchema.dtype",
+            )?,
+            variants: expect_string_list(
+                extract_element(&mut map, "variants")?,
+                "propertySchema.variants",
+            )?,
         })
     }
 }
 
-fn decode_property_schemas(prop: Prop) -> Result<Vec<RemotePropertySchema>, ClientError> {
-    prop_list(prop, "propertySchemas")?
+fn decode_property_schemas(
+    value: serde_json::Value,
+) -> Result<Vec<RemotePropertySchema>, ClientError> {
+    expect_list(value, "propertySchemas")?
         .into_iter()
-        .map(RemotePropertySchema::from_prop)
+        .map(RemotePropertySchema::from_query)
         .collect()
 }
 
 // ============ Prop tree helpers ============
 
-fn expect_map(prop: Prop, context: &str) -> Result<std::sync::Arc<PropMap>, ClientError> {
-    match prop {
-        Prop::Map(m) => Ok(m),
+fn expect_map(
+    result: serde_json::Value,
+    context: &str,
+) -> Result<Map<String, serde_json::Value>, ClientError> {
+    match result {
+        serde_json::Value::Object(m) => Ok(m),
         _ => Err(ClientError::InvalidResponse(format!(
-            "`{}` expected Prop::Map",
+            "`{}` expected map",
             context
         ))),
     }

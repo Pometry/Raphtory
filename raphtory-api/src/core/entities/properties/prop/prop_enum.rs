@@ -1,7 +1,8 @@
 use crate::core::{
     entities::{
         properties::prop::{
-            prop_array::*, prop_ref_enum::PropRef, ArrowRow, PropNum, PropType, PropUnwrap,
+            check_for_unification, prop_array::*, prop_ref_enum::PropRef, ArrowRow, PropNum,
+            PropType, PropTypeError, PropUnwrap,
         },
         GidRef,
     },
@@ -17,14 +18,15 @@ use arrow_array::{
     Array, ArrayRef, LargeListArray, StructArray,
 };
 use arrow_schema::{DataType, Field, FieldRef, Fields, TimeUnit, DECIMAL128_MAX_PRECISION};
-use bigdecimal::{num_bigint::BigInt, BigDecimal};
+use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use indexmap::IndexMap;
 use itertools::Itertools;
-use num_traits::{Bounded, FromPrimitive, ToPrimitive, Zero};
+use num_traits::{Bounded, Float, FromPrimitive, PrimInt, ToPrimitive, Zero};
 use ordered_float::OrderedFloat;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use serde::{
+    de,
     de::{MapAccess, SeqAccess, Visitor},
     ser::{Error, SerializeMap, SerializeSeq},
     Deserialize, Deserializer, Serialize, Serializer,
@@ -37,6 +39,7 @@ use std::{
     fmt::{Display, Formatter},
     hash::{DefaultHasher, Hash, Hasher},
     num::Wrapping,
+    ops::{Add, Div, Mul, Sub},
     sync::Arc,
 };
 use thiserror::Error;
@@ -126,7 +129,7 @@ impl<'de> Deserialize<'de> for PropUntagged {
             PropUntaggedHelper::F64(v) => Prop::F64(v),
             PropUntaggedHelper::F32(v) => Prop::F32(v),
             PropUntaggedHelper::Str(v) => Prop::Str(v),
-            PropUntaggedHelper::List(v) => Prop::list(v),
+            PropUntaggedHelper::List(v) => Prop::list(v).map_err(de::Error::custom)?,
             PropUntaggedHelper::Map(v) => {
                 Prop::Map(Arc::new(v.into_iter().map(|(k, p)| (k, p.0)).collect()))
             }
@@ -149,11 +152,21 @@ impl PartialEq<Prop> for PropUntagged {
 
 /// Preserves the exact numeric width reported by the deserializer, unlike untagged
 /// deserialization which coerces (e.g. f32 -> f64) and narrows in-range integers.
+#[derive(Debug, Clone, PartialEq)]
 pub struct PropExact(pub Prop);
 
 impl From<PropExact> for Prop {
     fn from(p: PropExact) -> Self {
         p.0
+    }
+}
+
+impl Serialize for PropExact {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        SerdeArrowProp(&self.0).serialize(serializer)
     }
 }
 
@@ -215,7 +228,7 @@ impl<'de> Deserialize<'de> for PropExact {
                 while let Some(v) = seq.next_element::<PropExact>()? {
                     values.push(v.0);
                 }
-                Ok(Prop::list(values))
+                Prop::list(values).map_err(de::Error::custom)
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Prop, A::Error> {
                 let mut values = PropMap::default();
@@ -248,6 +261,12 @@ pub enum Prop {
     NDTime(NaiveDateTime),
     DTime(DateTime<Utc>),
     Decimal(BigDecimal),
+}
+
+impl From<usize> for Prop {
+    fn from(value: usize) -> Self {
+        Prop::U64(value as u64)
+    }
 }
 
 impl From<GidRef<'_>> for Prop {
@@ -310,11 +329,13 @@ impl Hash for Prop {
             Prop::U32(u) => u.hash(state),
             Prop::U64(u) => u.hash(state),
             Prop::F32(f) => {
-                let bits = f.to_bits();
+                // 0.0 and -0.0 are equal but have different bits, so coerce them to the same hash.
+                let bits = if *f == 0.0 { 0.0f32 } else { *f }.to_bits();
                 bits.hash(state);
             }
             Prop::F64(f) => {
-                let bits = f.to_bits();
+                // 0.0 and -0.0 are equal but have different bits, so coerce them to the same hash.
+                let bits = if *f == 0.0 { 0.0f64 } else { *f }.to_bits();
                 bits.hash(state);
             }
             Prop::Bool(b) => b.hash(state),
@@ -384,6 +405,12 @@ pub struct SerdeArrowMap<'a>(pub &'a PropMap);
 #[derive(Clone, Copy, Serialize)]
 pub struct SerdeRow<P: Serialize> {
     value: Option<P>,
+}
+
+impl<P: Serialize> From<Option<P>> for SerdeRow<P> {
+    fn from(value: Option<P>) -> Self {
+        Self { value }
+    }
 }
 
 impl<'a> Serialize for SerdeArrowList<'a> {
@@ -610,13 +637,28 @@ impl<'a> Serialize for SerdeArrowArray<'a> {
     }
 }
 
-pub fn validate_bd(bd: &BigDecimal) -> Result<(), InvalidBigDecimal> {
-    let (bint, scale) = bd.as_bigint_and_exponent();
-    if bint <= BigInt::from(DECIMAL_MAX) && scale <= 38 {
-        Ok(())
-    } else {
-        Err(InvalidBigDecimal(bd.clone()))
-    }
+/// The unscaled value and the scale of a decimal as it is stored, or an error for one that
+/// cannot be stored.
+pub(crate) fn decimal_parts(bd: &BigDecimal) -> Result<(i128, i8), InvalidBigDecimal> {
+    let (num, scale) = bd.as_bigint_and_exponent();
+    // storage is Arrow Decimal128(38, scale): fitting in an i128 is not enough, as that holds
+    // 39 digits. A negative scale is a positive exponent.
+    num.to_i128()
+        .filter(|num| num.unsigned_abs() <= DECIMAL_MAX as u128)
+        .zip(i8::try_from(scale).ok().filter(|scale| *scale <= 38))
+        .ok_or_else(|| InvalidBigDecimal(bd.clone()))
+}
+
+/// The result of upper/lower bound casting
+pub enum CastBound {
+    /// The value is exactly equivalent to the input numerically
+    Exact(Prop),
+    /// The value was clamped to the maximum of the target type
+    ClampedMax(Prop),
+    /// The value was clamped to the minimum of the target type
+    ClampedMin(Prop),
+    /// The value was in range for the target type but rounded (up or down depending on the method)
+    Rounded(Prop),
 }
 
 impl Prop {
@@ -648,6 +690,394 @@ impl Prop {
     /// convert prop into another prop type (primarily for numerical conversions)
     pub fn cast(self, prop_type: PropType) -> Option<Prop> {
         self.try_cast(prop_type).ok()
+    }
+
+    /// next numerically larger value of the same type, saturating (None if not numeric)
+    pub fn next_up(self) -> Option<Prop> {
+        match self {
+            Prop::U8(v) => Some(Prop::U8(v.saturating_add(1))),
+            Prop::U16(v) => Some(Prop::U16(v.saturating_add(1))),
+            Prop::I32(v) => Some(Prop::I32(v.saturating_add(1))),
+            Prop::I64(v) => Some(Prop::I64(v.saturating_add(1))),
+            Prop::U32(v) => Some(Prop::U32(v.saturating_add(1))),
+            Prop::U64(v) => Some(Prop::U64(v.saturating_add(1))),
+            Prop::F64(v) => Some(Prop::F64(v.next_up())),
+            Prop::F32(v) => Some(Prop::F32(v.next_up())),
+            Prop::Decimal(v) => {
+                let (v, scale) = v.into_bigint_and_scale();
+                Some(Prop::Decimal(BigDecimal::from_bigint(v + 1, scale)))
+            }
+            _ => None,
+        }
+    }
+
+    /// next numerically smaller value of the same type, saturating (None if not numeric)
+    pub fn next_down(self) -> Option<Prop> {
+        match self {
+            Prop::U8(v) => Some(Prop::U8(v.saturating_sub(1))),
+            Prop::U16(v) => Some(Prop::U16(v.saturating_sub(1))),
+            Prop::I32(v) => Some(Prop::I32(v.saturating_sub(1))),
+            Prop::I64(v) => Some(Prop::I64(v.saturating_sub(1))),
+            Prop::U32(v) => Some(Prop::U32(v.saturating_sub(1))),
+            Prop::U64(v) => Some(Prop::U64(v.saturating_sub(1))),
+            Prop::F64(v) => Some(Prop::F64(v.next_down())),
+            Prop::F32(v) => Some(Prop::F32(v.next_down())),
+            Prop::Decimal(v) => {
+                let (v, scale) = v.into_bigint_and_scale();
+                Some(Prop::Decimal(BigDecimal::from_bigint(v - 1, scale)))
+            }
+            _ => None,
+        }
+    }
+
+    /// cast prop to given type, converting numeric values only if no rounding takes place
+    pub fn cast_exact(self, prop_type: &PropType) -> Option<Prop> {
+        fn cast_int_exact<T: num_traits::PrimInt + FromPrimitive + Into<BigDecimal>>(
+            v: T,
+            prop_type: &PropType,
+        ) -> Option<Prop> {
+            match prop_type {
+                PropType::U8 => Some(Prop::U8(v.to_u8()?)),
+                PropType::U16 => Some(Prop::U16(v.to_u16()?)),
+                PropType::I32 => Some(Prop::I32(v.to_i32()?)),
+                PropType::I64 => Some(Prop::I64(v.to_i64()?)),
+                PropType::U32 => Some(Prop::U32(v.to_u32()?)),
+                PropType::U64 => Some(Prop::U64(v.to_u64()?)),
+                PropType::F32 => {
+                    let converted = v.to_f32()?;
+                    let roundtrip = T::from_f32(converted)?;
+                    if roundtrip == v {
+                        Some(Prop::F32(converted))
+                    } else {
+                        None
+                    }
+                }
+                PropType::F64 => {
+                    let converted = v.to_f64()?;
+                    let roundtrip = T::from_f64(converted)?;
+                    if roundtrip == v {
+                        Some(Prop::F64(converted))
+                    } else {
+                        None
+                    }
+                }
+                PropType::Decimal { .. } => Some(Prop::Decimal(v.into())),
+                _ => None,
+            }
+        }
+
+        fn cast_float_exact<T: Float>(v: T, prop_type: &PropType) -> Option<Prop>
+        where
+            BigDecimal: TryFrom<T>,
+        {
+            if prop_type.is_int() {
+                if !v.fract().is_zero() {
+                    return None;
+                }
+            }
+            match prop_type {
+                PropType::U8 => Some(Prop::U8(v.to_u8()?)),
+                PropType::U16 => Some(Prop::U16(v.to_u16()?)),
+                PropType::I32 => Some(Prop::I32(v.to_i32()?)),
+                PropType::I64 => Some(Prop::I64(v.to_i64()?)),
+                PropType::U32 => Some(Prop::U32(v.to_u32()?)),
+                PropType::U64 => Some(Prop::U64(v.to_u64()?)),
+                PropType::F32 => {
+                    let converted = v.to_f32()?;
+                    let roundtrip = T::from(converted)?;
+                    if roundtrip == v {
+                        Some(Prop::F32(converted))
+                    } else {
+                        None
+                    }
+                }
+                PropType::F64 => Some(Prop::F64(v.to_f64()?)),
+                PropType::Decimal { .. } => Some(Prop::Decimal(BigDecimal::try_from(v).ok()?)),
+                _ => None,
+            }
+        }
+        match self {
+            Prop::Str(_) => matches!(prop_type, PropType::Str).then_some(self),
+            Prop::U8(v) => cast_int_exact(v, prop_type),
+            Prop::U16(v) => cast_int_exact(v, prop_type),
+            Prop::I32(v) => cast_int_exact(v, prop_type),
+            Prop::I64(v) => cast_int_exact(v, prop_type),
+            Prop::U32(v) => cast_int_exact(v, prop_type),
+            Prop::U64(v) => cast_int_exact(v, prop_type),
+            Prop::F64(v) => cast_float_exact(v, prop_type),
+            Prop::F32(v) => cast_float_exact(v, prop_type),
+            Prop::Decimal(v) => match prop_type {
+                PropType::U8 => {
+                    let converted = v.to_u8()?;
+                    (v.fractional_digit_count() <= 0).then_some(Prop::U8(converted))
+                }
+                PropType::U16 => {
+                    let converted = v.to_u16()?;
+                    (v.fractional_digit_count() <= 0).then_some(Prop::U16(converted))
+                }
+                PropType::I32 => {
+                    let converted = v.to_i32()?;
+                    (v.fractional_digit_count() <= 0).then_some(Prop::I32(converted))
+                }
+                PropType::I64 => {
+                    let converted = v.to_i64()?;
+                    (v.fractional_digit_count() <= 0).then_some(Prop::I64(converted))
+                }
+                PropType::U32 => {
+                    let converted = v.to_u32()?;
+                    (v.fractional_digit_count() <= 0).then_some(Prop::U32(converted))
+                }
+                PropType::U64 => {
+                    let converted = v.to_u64()?;
+                    (v.fractional_digit_count() <= 0).then_some(Prop::U64(converted))
+                }
+                PropType::F32 => {
+                    let converted = v.to_f32()?;
+                    let roundtrip = BigDecimal::from_f32(converted)?;
+                    (v == roundtrip).then_some(Prop::F32(converted))
+                }
+                PropType::F64 => {
+                    let converted = v.to_f64()?;
+                    let roundtrip = BigDecimal::from_f64(converted)?;
+                    (v == roundtrip).then_some(Prop::F64(converted))
+                }
+                PropType::Decimal { .. } => Some(Prop::Decimal(v)),
+                _ => None,
+            },
+            Prop::Bool(_) => matches!(prop_type, PropType::Bool).then_some(self),
+            Prop::List(_) => check_for_unification(prop_type, &self.dtype())
+                .unwrap_or(true)
+                .then_some(self),
+            Prop::Map(_) => check_for_unification(prop_type, &self.dtype())
+                .unwrap_or(true)
+                .then_some(self),
+            Prop::NDTime(_) => matches!(prop_type, PropType::NDTime).then_some(self),
+            Prop::DTime(_) => matches!(prop_type, PropType::DTime).then_some(self),
+        }
+    }
+
+    /// convert `Prop` into another type, numeric values that are larger than the maximum value for the target
+    /// type are clamped. Any rounding will always round up. Returns `Some(CastBound)` if the value
+    /// was cast successfully. If the value was smaller than the minimum target value or
+    /// not numeric, `None`.
+    pub fn cast_bound(self, prop_type: &PropType, round_up: bool) -> Option<CastBound> {
+        let max_value = prop_type.max_value()?; // maximum representable value for output type
+        if self.compare(&max_value)?.is_gt() {
+            // clamp to maximum value for output
+            return Some(CastBound::ClampedMax(max_value));
+        }
+        let min_value = prop_type.min_value()?;
+        if self.compare(&min_value)?.is_lt() {
+            return Some(CastBound::ClampedMin(min_value));
+        }
+        fn cast_int_bound<T: num_traits::PrimInt + FromPrimitive + Into<BigDecimal>>(
+            v: T,
+            prop_type: &PropType,
+            round_up: bool,
+        ) -> Option<CastBound> {
+            match prop_type {
+                PropType::U8 => Some(CastBound::Exact(Prop::U8(
+                    v.to_u8().expect("should be in bounds"),
+                ))),
+                PropType::U16 => Some(CastBound::Exact(Prop::U16(
+                    v.to_u16().expect("should be in bounds"),
+                ))),
+                PropType::I32 => Some(CastBound::Exact(Prop::I32(
+                    v.to_i32().expect("should be in bounds"),
+                ))),
+                PropType::I64 => Some(CastBound::Exact(Prop::I64(
+                    v.to_i64().expect("should be in bounds"),
+                ))),
+                PropType::U32 => Some(CastBound::Exact(Prop::U32(
+                    v.to_u32().expect("should be in bounds"),
+                ))),
+                PropType::U64 => Some(CastBound::Exact(Prop::U64(
+                    v.to_u64().expect("should be in bounds"),
+                ))),
+                PropType::F32 => {
+                    let converted = v.to_f32()?;
+                    let roundtrip = T::from_f32(converted)?;
+                    if roundtrip == v {
+                        Some(CastBound::Exact(Prop::F32(converted)))
+                    } else {
+                        if round_up {
+                            if roundtrip < v {
+                                Some(CastBound::Rounded(Prop::F32(converted.next_up())))
+                            } else {
+                                Some(CastBound::Rounded(Prop::F32(converted)))
+                            }
+                        } else {
+                            if roundtrip > v {
+                                Some(CastBound::Rounded(Prop::F32(converted.next_down())))
+                            } else {
+                                Some(CastBound::Rounded(Prop::F32(converted)))
+                            }
+                        }
+                    }
+                }
+                PropType::F64 => {
+                    let converted = v.to_f64()?;
+                    let roundtrip = T::from_f64(converted)?;
+                    if roundtrip == v {
+                        Some(CastBound::Exact(Prop::F64(converted)))
+                    } else {
+                        if round_up {
+                            if roundtrip < v {
+                                Some(CastBound::Rounded(Prop::F64(converted.next_up())))
+                            } else {
+                                Some(CastBound::Rounded(Prop::F64(converted)))
+                            }
+                        } else {
+                            if roundtrip > v {
+                                Some(CastBound::Rounded(Prop::F64(converted.next_down())))
+                            } else {
+                                Some(CastBound::Rounded(Prop::F64(converted)))
+                            }
+                        }
+                    }
+                }
+                PropType::Decimal { .. } => Some(CastBound::Exact(Prop::Decimal(v.into()))),
+                _ => None,
+            }
+        }
+
+        fn cast_float_bound<T: Float>(
+            v: T,
+            prop_type: &PropType,
+            round_up: bool,
+        ) -> Option<CastBound>
+        where
+            BigDecimal: TryFrom<T>,
+        {
+            let (roundtrip, value) = match prop_type {
+                PropType::U8 => {
+                    let int = v.to_u8()?;
+                    let roundtrip = T::from(int)?;
+                    (roundtrip, Prop::U8(int))
+                }
+                PropType::U16 => {
+                    let int = v.to_u16()?;
+                    let roundtrip = T::from(int)?;
+                    (roundtrip, Prop::U16(int))
+                }
+                PropType::I32 => {
+                    let int = v.to_i32()?;
+                    let roundtrip = T::from(int)?;
+                    (roundtrip, Prop::I32(int))
+                }
+                PropType::I64 => {
+                    let int = v.to_i64()?;
+                    let roundtrip = T::from(int)?;
+                    (roundtrip, Prop::I64(int))
+                }
+                PropType::U32 => {
+                    let int = v.to_u32()?;
+                    let roundtrip = T::from(int)?;
+                    (roundtrip, Prop::U32(int))
+                }
+                PropType::U64 => {
+                    let int = v.to_u64()?;
+                    let roundtrip = T::from(int)?;
+                    (roundtrip, Prop::U64(int))
+                }
+                PropType::F32 => {
+                    let converted = v.to_f32()?;
+                    let roundtrip = T::from(converted)?;
+                    (roundtrip, Prop::F32(converted))
+                }
+                PropType::F64 => {
+                    let converted = v.to_f64()?;
+                    let roundtrip = T::from(converted)?;
+                    (roundtrip, Prop::F64(converted))
+                }
+                PropType::Decimal { .. } => {
+                    let decimal = BigDecimal::try_from(v).ok()?;
+                    let roundtrip = T::from(decimal.clone())?;
+                    (roundtrip, Prop::Decimal(decimal))
+                }
+                _ => return None,
+            };
+            if round_up {
+                let cast = match v.partial_cmp(&roundtrip)? {
+                    Ordering::Less => CastBound::Rounded(value),
+                    Ordering::Equal => CastBound::Exact(value),
+                    Ordering::Greater => CastBound::Rounded(value.next_up()?),
+                };
+                Some(cast)
+            } else {
+                let cast = match v.partial_cmp(&roundtrip)? {
+                    Ordering::Less => CastBound::Rounded(value.next_down()?),
+                    Ordering::Equal => CastBound::Exact(value),
+                    Ordering::Greater => CastBound::Rounded(value),
+                };
+                Some(cast)
+            }
+        }
+
+        match self {
+            Prop::U8(v) => cast_int_bound(v, prop_type, round_up),
+            Prop::U16(v) => cast_int_bound(v, prop_type, round_up),
+            Prop::I32(v) => cast_int_bound(v, prop_type, round_up),
+            Prop::I64(v) => cast_int_bound(v, prop_type, round_up),
+            Prop::U32(v) => cast_int_bound(v, prop_type, round_up),
+            Prop::U64(v) => cast_int_bound(v, prop_type, round_up),
+            Prop::F64(v) => cast_float_bound(v, prop_type, round_up),
+            Prop::F32(v) => cast_float_bound(v, prop_type, round_up),
+            Prop::Decimal(v) => {
+                let (roundtrip, value) = match prop_type {
+                    PropType::U8 => {
+                        let value = v.to_u8()?;
+                        (BigDecimal::from_u8(value)?, Prop::U8(value))
+                    }
+                    PropType::U16 => {
+                        let value = v.to_u16()?;
+                        (BigDecimal::from_u16(value)?, Prop::U16(value))
+                    }
+                    PropType::I32 => {
+                        let value = v.to_i32()?;
+                        (BigDecimal::from_i32(value)?, Prop::I32(value))
+                    }
+                    PropType::I64 => {
+                        let value = v.to_i64()?;
+                        (BigDecimal::from_i64(value)?, Prop::I64(value))
+                    }
+                    PropType::U32 => {
+                        let value = v.to_u32()?;
+                        (BigDecimal::from_u32(value)?, Prop::U32(value))
+                    }
+                    PropType::U64 => {
+                        let value = v.to_u64()?;
+                        (BigDecimal::from_u64(value)?, Prop::U64(value))
+                    }
+                    PropType::F32 => {
+                        let value = v.to_f32()?;
+                        (BigDecimal::from_f32(value)?, Prop::F32(value))
+                    }
+                    PropType::F64 => {
+                        let value = v.to_f64()?;
+                        (BigDecimal::from_f64(value)?, Prop::F64(value))
+                    }
+                    PropType::Decimal { .. } => return Some(CastBound::Exact(Prop::Decimal(v))),
+                    _ => return None,
+                };
+                if round_up {
+                    let cast = match v.cmp(&roundtrip) {
+                        Ordering::Less => CastBound::Rounded(value),
+                        Ordering::Equal => CastBound::Exact(value),
+                        Ordering::Greater => CastBound::Rounded(value.next_up()?),
+                    };
+                    Some(cast)
+                } else {
+                    let cast = match v.cmp(&roundtrip) {
+                        Ordering::Less => CastBound::Rounded(value.next_down()?),
+                        Ordering::Equal => CastBound::Exact(value),
+                        Ordering::Greater => CastBound::Rounded(value),
+                    };
+                    Some(cast)
+                }
+            }
+            _ => None,
+        }
     }
 
     /// convert `Prop` into another prop type (primarily for numerical conversions) or return `self` on failure
@@ -769,6 +1199,7 @@ impl Prop {
         }
     }
 
+    #[allow(clippy::wrong_self_convention)]
     fn as_signed_int(self) -> Option<Prop> {
         match self {
             Prop::U8(v) => Some(Prop::I32(v as i32)),
@@ -854,7 +1285,7 @@ impl Prop {
     }
 
     pub fn try_from_bd(bd: BigDecimal) -> Result<Prop, InvalidBigDecimal> {
-        validate_bd(&bd)?;
+        decimal_parts(&bd)?;
         Ok(Prop::Decimal(bd))
     }
 
@@ -899,10 +1330,14 @@ impl Prop {
         Prop::Str(s.into())
     }
 
-    pub fn list<P: Into<Prop>, I: IntoIterator<Item = P>>(vals: I) -> Prop {
-        Prop::List(PropArray::Vec(
-            vals.into_iter().map_into().collect::<Vec<_>>().into(),
-        ))
+    pub fn list<P: Into<Prop>, I: IntoIterator<Item = P>>(vals: I) -> Result<Prop, PropTypeError> {
+        Ok(Prop::List(PropArray::try_from(
+            vals.into_iter().map_into().collect::<Vec<_>>(),
+        )?))
+    }
+
+    pub fn list_unchecked<P: Into<Prop>, I: IntoIterator<Item = P>>(vals: I) -> Prop {
+        Self::list(vals).unwrap_or_else(|e| panic!("Failed to construct list {e}"))
     }
 
     /// Consume a numeric prop into a `BigDecimal` — exact for integers and existing decimals, the
@@ -929,158 +1364,6 @@ impl Prop {
 
     pub fn is_int(&self) -> bool {
         self.is_unsigned_int() || self.is_signed_int()
-    }
-
-    /// Add two props. Same-type integer sums keep their type, bumping one size up on overflow
-    /// (`u8`→`u16`→…→`u64`→`Decimal`, `i32`→`i64`→`Decimal`). A *cross-type* numeric pair widens to
-    /// the widest type in the common family — two unsigned → `U64`, any signed → `I64`, any float →
-    /// `F64`, any `Decimal` → `Decimal` — spilling to `Decimal` past `u64`/`i64`, so the result is
-    /// never narrower than either operand. Strings and lists concatenate; other types return `None`.
-    pub fn add(self, other: Prop) -> Option<Prop> {
-        use Prop::*;
-        match (self, other) {
-            // Same integer type: checked add is the fast path; on overflow the sum always fits
-            // exactly one size up (two `u16`s fit a `u32`, …), so bump deterministically — no range
-            // checks. `u64`/`i64` have no wider integer, so they spill to exact `Decimal`.
-            (U8(a), U8(b)) => Some(match a.checked_add(b) {
-                Some(v) => U8(v),
-                None => U16(a as u16 + b as u16),
-            }),
-            (U16(a), U16(b)) => Some(match a.checked_add(b) {
-                Some(v) => U16(v),
-                None => U32(a as u32 + b as u32),
-            }),
-            (U32(a), U32(b)) => Some(match a.checked_add(b) {
-                Some(v) => U32(v),
-                None => U64(a as u64 + b as u64),
-            }),
-            (U64(a), U64(b)) => Some(match a.checked_add(b) {
-                Some(v) => U64(v),
-                None => Decimal(BigDecimal::from(a as u128 + b as u128)),
-            }),
-            (I32(a), I32(b)) => Some(match a.checked_add(b) {
-                Some(v) => I32(v),
-                None => I64(a as i64 + b as i64),
-            }),
-            (I64(a), I64(b)) => Some(match a.checked_add(b) {
-                Some(v) => I64(v),
-                None => Decimal(BigDecimal::from(a as i128 + b as i128)),
-            }),
-            (F32(a), F32(b)) => Some(F32(a + b)),
-            (F64(a), F64(b)) => Some(F64(a + b)),
-            (Str(a), Str(b)) => Some(Str((a.to_string() + b.as_ref()).into())),
-            (Decimal(a), Decimal(b)) => Some(Decimal(a + b)),
-            (List(a), List(b)) if a.dtype() == b.dtype() => Some(List(PropArray::Vec(
-                a.iter().chain(b.iter()).collect::<Vec<_>>().into(),
-            ))),
-            // Cross-type numeric pair: cast to a common compatible dtype, non-numeric fails
-            (a, b) => {
-                let (left, right) = a.try_cast_compatible_numeric(b)?;
-                left.add(right)
-            }
-        }
-    }
-
-    /// Subtract two numeric props, widening to the common family like [`add`](Prop::add). An
-    /// unsigned difference that goes negative drops to the signed family. `None` for non-numerics.
-    pub fn sub(self, other: Prop) -> Option<Prop> {
-        use Prop::*;
-        match (self, other) {
-            (U8(a), U8(b)) => match a.checked_sub(b) {
-                Some(v) => Some(U8(v)),
-                None => U8(a).as_signed_int()?.sub(U8(b).as_signed_int()?),
-            },
-            (U16(a), U16(b)) => match a.checked_sub(b) {
-                Some(v) => Some(U16(v)),
-                None => U16(a).as_signed_int()?.sub(U16(b).as_signed_int()?),
-            },
-            (U32(a), U32(b)) => match a.checked_sub(b) {
-                Some(v) => Some(U32(v)),
-                None => U32(a).as_signed_int()?.sub(U32(b).as_signed_int()?),
-            },
-            (U64(a), U64(b)) => match a.checked_sub(b) {
-                Some(v) => Some(U64(v)),
-                None => U64(a).as_signed_int()?.sub(U64(b).as_signed_int()?),
-            },
-            (I32(a), I32(b)) => Some(match a.checked_sub(b) {
-                Some(v) => I32(v),
-                None => I64(a as i64 - b as i64),
-            }),
-            (I64(a), I64(b)) => Some(match a.checked_sub(b) {
-                Some(v) => I64(v),
-                None => Decimal(BigDecimal::from(a as i128 - b as i128)),
-            }),
-            (F32(a), F32(b)) => Some(F32(a - b)),
-            (F64(a), F64(b)) => Some(F64(a - b)),
-            (Decimal(a), Decimal(b)) => Some(Decimal(a - b)),
-            (a, b) => {
-                let (a, b) = a.try_cast_compatible_numeric(b)?;
-                a.sub(b)
-            }
-        }
-    }
-
-    /// Multiply two numeric props, widening to the common family like [`add`](Prop::add) (spilling
-    /// to an exact `Decimal` past `u64`/`i64`). `None` for non-numerics.
-    pub fn mul(self, other: Prop) -> Option<Prop> {
-        use Prop::*;
-        match (self, other) {
-            (U8(a), U8(b)) => match a.checked_mul(b) {
-                Some(v) => Some(U8(v)),
-                None => U16(a as u16).mul(U16(b as u16)),
-            },
-            (U16(a), U16(b)) => match a.checked_mul(b) {
-                Some(v) => Some(U16(v)),
-                None => U32(a as u32).mul(U32(b as u32)),
-            },
-            (U32(a), U32(b)) => match a.checked_mul(b) {
-                Some(v) => Some(U32(v)),
-                None => U64(a as u64).mul(U64(b as u64)),
-            },
-            (U64(a), U64(b)) => match a.checked_mul(b) {
-                Some(v) => Some(U64(v)),
-                None => {
-                    Decimal(BigDecimal::from(a as i128)).mul(Decimal(BigDecimal::from(b as i128)))
-                }
-            },
-            (I32(a), I32(b)) => match a.checked_mul(b) {
-                Some(v) => Some(I32(v)),
-                None => I64(a as i64).mul(I64(b as i64)),
-            },
-            (I64(a), I64(b)) => match a.checked_mul(b) {
-                Some(v) => Some(I64(v)),
-                None => {
-                    Decimal(BigDecimal::from(a as i128)).mul(Decimal(BigDecimal::from(b as i128)))
-                }
-            },
-            (F32(a), F32(b)) => Some(F32(a * b)),
-            (F64(a), F64(b)) => Some(F64(a * b)),
-            (Decimal(a), Decimal(b)) => Some(Decimal(a * b)),
-            (a, b) => {
-                let (a, b) = a.try_cast_compatible_numeric(b)?;
-                a.mul(b)
-            }
-        }
-    }
-
-    /// Divide two numeric props by true division: integers divide as `f64` (`5 / 2 == 2.5`),
-    /// decimals divide exactly in `Decimal`. Division by zero is `None` for `Decimal` and otherwise
-    /// follows floating point division semantics.
-    pub fn div(self, other: Prop) -> Option<Prop> {
-        use Prop::*;
-        match self {
-            F64(v) => Some(F64(v / other.as_f64()?)),
-            F32(v) => Some(F32(v / other.as_f32()?)),
-            Decimal(v) => {
-                let other = other.into_big_decimal().ok()?;
-                if !other.is_zero() {
-                    Some(Decimal(v / other))
-                } else {
-                    None
-                }
-            }
-            _ => Some(F64(self.as_f64()? / other.as_f64()?)),
-        }
     }
 
     pub fn min(self, other: Prop) -> Option<Prop> {
@@ -1126,30 +1409,91 @@ impl Prop {
         )
     }
 
+    /// [`PartialOrd`] with floats, also inside lists, in their total order (`f64::total_cmp`),
+    /// for sorting: NaN equal to everything is not an order, and `sort_by` panics on one.
+    pub fn total_cmp(&self, other: &Prop) -> Option<Ordering> {
+        match (self, other) {
+            (Prop::F32(a), Prop::F32(b)) => Some(a.total_cmp(b)),
+            (Prop::F64(a), Prop::F64(b)) => Some(a.total_cmp(b)),
+            (Prop::List(a), Prop::List(b)) => {
+                for (a, b) in a.iter_all().zip(b.iter_all()) {
+                    let ord = match (a, b) {
+                        (Some(a), Some(b)) => a.total_cmp(&b)?,
+                        (a, b) => a.is_some().cmp(&b.is_some()),
+                    };
+                    if ord.is_ne() {
+                        return Some(ord);
+                    }
+                }
+                Some(a.len().cmp(&b.len()))
+            }
+            _ => self.partial_cmp(other),
+        }
+    }
+
     /// Order two props, widening across every numeric variant: two integers compare exactly (via
     /// `i128`), a `Decimal` on either side compares exactly in `Decimal`, and any remaining mix
     /// compares via `f64`. Non-numeric variants fall back to the same-type ordering ([`PartialOrd`]);
     /// incomparable pairs return `None`.
     pub fn compare(&self, other: &Prop) -> Option<Ordering> {
-        // A `Decimal` on either side: compare exactly in `Decimal` rather than losing precision
-        // through `f64`.
-        if matches!(self, Prop::Decimal(_)) || matches!(other, Prop::Decimal(_)) {
-            if let (Some(a), Some(b)) = (
-                self.clone().into_big_decimal().ok(),
-                other.clone().into_big_decimal().ok(),
-            ) {
+        self.partial_cmp(other).or_else(|| {
+            // A `Decimal` on either side: compare exactly in `Decimal` rather than losing precision
+            // through `f64`.
+            if matches!(self, Prop::Decimal(_)) || matches!(other, Prop::Decimal(_)) {
+                if let (Some(a), Some(b)) = (
+                    self.clone().into_big_decimal().ok(),
+                    other.clone().into_big_decimal().ok(),
+                ) {
+                    return a.partial_cmp(&b);
+                }
+            }
+            if let (Some(a), Some(b)) = (self.as_i128(), other.as_i128()) {
                 return a.partial_cmp(&b);
             }
-        }
 
-        if let (Some(a), Some(b)) = (self.as_i128(), other.as_i128()) {
-            return a.partial_cmp(&b);
-        }
+            if let (Some((a, a_error)), Some((b, b_error))) =
+                (self.as_f64_and_error(), other.as_f64_and_error())
+            {
+                // at most one error can actually be non-trivial, otherwise it would have been handled by another case
+                let cmp = a.partial_cmp(&b)?;
+                return Some(cmp.then(b_error).then(a_error.reverse()));
+            }
+            None
+        })
+    }
 
-        if let (Some(a), Some(b)) = (self.as_f64(), other.as_f64()) {
-            return a.partial_cmp(&b);
+    /// convert to float and return roundtrip error direction
+    fn as_f64_and_error(&self) -> Option<(f64, Ordering)> {
+        fn small_int<T: PrimInt>(v: &T) -> Option<(f64, Ordering)> {
+            Some((v.to_f64()?, Ordering::Equal))
         }
-        self.partial_cmp(other)
+        fn with_error<T: FromPrimitive + ToPrimitive + Ord>(v: &T) -> Option<(f64, Ordering)> {
+            let f = v.to_f64()?;
+            match T::from_f64(f) {
+                Some(r) => Some((f, r.cmp(v))),
+                None => {
+                    // out of range for type we started with due to rounding
+                    if f < 0.0 {
+                        // negative, round trip would be smaller than minimum value for type
+                        Some((f, Ordering::Less))
+                    } else {
+                        Some((f, Ordering::Greater))
+                    }
+                }
+            }
+        }
+        match self {
+            Prop::U8(v) => small_int(v),
+            Prop::U16(v) => small_int(v),
+            Prop::I32(v) => small_int(v),
+            Prop::I64(v) => with_error(v),
+            Prop::U32(v) => small_int(v),
+            Prop::U64(v) => with_error(v),
+            Prop::F64(v) => Some((*v, Ordering::Equal)),
+            Prop::F32(v) => Some((*v as f64, Ordering::Equal)),
+            Prop::Decimal(v) => with_error(v),
+            _ => None,
+        }
     }
 
     /// True if two props are equal. Every numeric variant is widened (`1i64 == 1.0f64 ==
@@ -1193,6 +1537,172 @@ impl Prop {
             (vals[n / 2 - 1].as_f64()? + vals[n / 2].as_f64()?) / 2.0
         };
         Some(Prop::F64(m))
+    }
+}
+
+impl Add for Prop {
+    type Output = Option<Prop>;
+
+    /// Add two props. Same-type integer sums keep their type, bumping one size up on overflow
+    /// (`u8`→`u16`→…→`u64`→`Decimal`, `i32`→`i64`→`Decimal`). A *cross-type* numeric pair widens to
+    /// the widest type in the common family — two unsigned → `U64`, any signed → `I64`, any float →
+    /// `F64`, any `Decimal` → `Decimal` — spilling to `Decimal` past `u64`/`i64`, so the result is
+    /// never narrower than either operand. Strings and lists concatenate; other types return `None`.
+    fn add(self, other: Prop) -> Self::Output {
+        use Prop::*;
+        match (self, other) {
+            // Same integer type: checked add is the fast path; on overflow the sum always fits
+            // exactly one size up (two `u16`s fit a `u32`, …), so bump deterministically — no range
+            // checks. `u64`/`i64` have no wider integer, so they spill to exact `Decimal`.
+            (U8(a), U8(b)) => Some(match a.checked_add(b) {
+                Some(v) => U8(v),
+                None => U16(a as u16 + b as u16),
+            }),
+            (U16(a), U16(b)) => Some(match a.checked_add(b) {
+                Some(v) => U16(v),
+                None => U32(a as u32 + b as u32),
+            }),
+            (U32(a), U32(b)) => Some(match a.checked_add(b) {
+                Some(v) => U32(v),
+                None => U64(a as u64 + b as u64),
+            }),
+            (U64(a), U64(b)) => Some(match a.checked_add(b) {
+                Some(v) => U64(v),
+                None => Decimal(BigDecimal::from(a as u128 + b as u128)),
+            }),
+            (I32(a), I32(b)) => Some(match a.checked_add(b) {
+                Some(v) => I32(v),
+                None => I64(a as i64 + b as i64),
+            }),
+            (I64(a), I64(b)) => Some(match a.checked_add(b) {
+                Some(v) => I64(v),
+                None => Decimal(BigDecimal::from(a as i128 + b as i128)),
+            }),
+            (F32(a), F32(b)) => Some(F32(a + b)),
+            (F64(a), F64(b)) => Some(F64(a + b)),
+            (Str(a), Str(b)) => Some(Str((a.to_string() + b.as_ref()).into())),
+            (Decimal(a), Decimal(b)) => Some(Decimal(a + b)),
+            (List(a), List(b)) => Some(List(a.join(&b).ok()?)),
+            // Cross-type numeric pair: cast to a common compatible dtype, non-numeric fails
+            (a, b) => {
+                let (left, right) = a.try_cast_compatible_numeric(b)?;
+                left.add(right)
+            }
+        }
+    }
+}
+
+impl Sub for Prop {
+    type Output = Option<Prop>;
+
+    /// Subtract two numeric props, widening to the common family like the [`Add`] impl. An
+    /// unsigned difference that goes negative drops to the signed family. `None` for non-numerics.
+    fn sub(self, other: Prop) -> Self::Output {
+        use Prop::*;
+        match (self, other) {
+            (U8(a), U8(b)) => match a.checked_sub(b) {
+                Some(v) => Some(U8(v)),
+                None => U8(a).as_signed_int()?.sub(U8(b).as_signed_int()?),
+            },
+            (U16(a), U16(b)) => match a.checked_sub(b) {
+                Some(v) => Some(U16(v)),
+                None => U16(a).as_signed_int()?.sub(U16(b).as_signed_int()?),
+            },
+            (U32(a), U32(b)) => match a.checked_sub(b) {
+                Some(v) => Some(U32(v)),
+                None => U32(a).as_signed_int()?.sub(U32(b).as_signed_int()?),
+            },
+            (U64(a), U64(b)) => match a.checked_sub(b) {
+                Some(v) => Some(U64(v)),
+                None => U64(a).as_signed_int()?.sub(U64(b).as_signed_int()?),
+            },
+            (I32(a), I32(b)) => Some(match a.checked_sub(b) {
+                Some(v) => I32(v),
+                None => I64(a as i64 - b as i64),
+            }),
+            (I64(a), I64(b)) => Some(match a.checked_sub(b) {
+                Some(v) => I64(v),
+                None => Decimal(BigDecimal::from(a as i128 - b as i128)),
+            }),
+            (F32(a), F32(b)) => Some(F32(a - b)),
+            (F64(a), F64(b)) => Some(F64(a - b)),
+            (Decimal(a), Decimal(b)) => Some(Decimal(a - b)),
+            (a, b) => {
+                let (a, b) = a.try_cast_compatible_numeric(b)?;
+                a.sub(b)
+            }
+        }
+    }
+}
+
+impl Mul for Prop {
+    type Output = Option<Prop>;
+
+    /// Multiply two numeric props, widening to the common family like the [`Add`] impl (spilling
+    /// to an exact `Decimal` past `u64`/`i64`). `None` for non-numerics.
+    fn mul(self, other: Prop) -> Self::Output {
+        use Prop::*;
+        match (self, other) {
+            (U8(a), U8(b)) => match a.checked_mul(b) {
+                Some(v) => Some(U8(v)),
+                None => U16(a as u16).mul(U16(b as u16)),
+            },
+            (U16(a), U16(b)) => match a.checked_mul(b) {
+                Some(v) => Some(U16(v)),
+                None => U32(a as u32).mul(U32(b as u32)),
+            },
+            (U32(a), U32(b)) => match a.checked_mul(b) {
+                Some(v) => Some(U32(v)),
+                None => U64(a as u64).mul(U64(b as u64)),
+            },
+            (U64(a), U64(b)) => match a.checked_mul(b) {
+                Some(v) => Some(U64(v)),
+                None => {
+                    Decimal(BigDecimal::from(a as i128)).mul(Decimal(BigDecimal::from(b as i128)))
+                }
+            },
+            (I32(a), I32(b)) => match a.checked_mul(b) {
+                Some(v) => Some(I32(v)),
+                None => I64(a as i64).mul(I64(b as i64)),
+            },
+            (I64(a), I64(b)) => match a.checked_mul(b) {
+                Some(v) => Some(I64(v)),
+                None => {
+                    Decimal(BigDecimal::from(a as i128)).mul(Decimal(BigDecimal::from(b as i128)))
+                }
+            },
+            (F32(a), F32(b)) => Some(F32(a * b)),
+            (F64(a), F64(b)) => Some(F64(a * b)),
+            (Decimal(a), Decimal(b)) => Some(Decimal(a * b)),
+            (a, b) => {
+                let (a, b) = a.try_cast_compatible_numeric(b)?;
+                a.mul(b)
+            }
+        }
+    }
+}
+
+impl Div for Prop {
+    type Output = Option<Prop>;
+
+    /// Divide two numeric props by true division: integers divide as `f64` (`5 / 2 == 2.5`),
+    /// decimals divide exactly in `Decimal`. Division by zero is `None` for `Decimal` and otherwise
+    /// follows floating point division semantics.
+    fn div(self, other: Prop) -> Self::Output {
+        use Prop::*;
+        match self {
+            F64(v) => Some(F64(v / other.as_f64()?)),
+            F32(v) => Some(F32(v / other.as_f32()?)),
+            Decimal(v) => {
+                let other = other.into_big_decimal().ok()?;
+                if !other.is_zero() {
+                    Some(Decimal(v / other))
+                } else {
+                    None
+                }
+            }
+            _ => Some(F64(self.as_f64()? / other.as_f64()?)),
+        }
     }
 }
 
@@ -1281,7 +1791,7 @@ impl Display for Prop {
                         .join(", ")
                 )
             }
-            Prop::Decimal(d) => write!(f, "Decimal({})", d.as_bigint_and_scale().1),
+            Prop::Decimal(d) => write!(f, "{d}"),
         }
     }
 }
@@ -1316,9 +1826,11 @@ impl From<PropMap> for Prop {
     }
 }
 
-impl From<Vec<Prop>> for Prop {
-    fn from(value: Vec<Prop>) -> Self {
-        Prop::List(value.into())
+impl TryFrom<Vec<Prop>> for Prop {
+    type Error = PropTypeError;
+
+    fn try_from(value: Vec<Prop>) -> Result<Self, Self::Error> {
+        Ok(Prop::List(value.try_into()?))
     }
 }
 
@@ -1349,13 +1861,13 @@ impl<I: IntoIterator<Item = (K, V)>, K: Into<ArcStr>, V: Into<Prop>> IntoPropMap
 }
 
 pub trait IntoPropList {
-    fn into_prop_list(self) -> Prop;
+    fn into_prop_list(self) -> Result<Prop, PropTypeError>;
 }
 
 impl<I: IntoIterator<Item = K>, K: Into<Prop>> IntoPropList for I {
-    fn into_prop_list(self) -> Prop {
+    fn into_prop_list(self) -> Result<Prop, PropTypeError> {
         let vec = self.into_iter().map(|v| v.into()).collect::<Vec<_>>();
-        Prop::List(vec.into())
+        Prop::try_from(vec)
     }
 }
 
@@ -1393,7 +1905,7 @@ pub fn sort_comparable_props(props: Vec<&Prop>) -> Vec<&Prop> {
         .collect();
 
     // Sort the comparable props
-    comparable_props.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    comparable_props.sort_by(|a, b| a.total_cmp(b).unwrap_or(Ordering::Equal));
 
     comparable_props
 }
@@ -1401,6 +1913,17 @@ pub fn sort_comparable_props(props: Vec<&Prop>) -> Vec<&Prop> {
 #[cfg(test)]
 mod agg_arith_tests {
     use super::*;
+
+    #[test]
+    fn total_cmp_orders_nan_inside_lists() {
+        let nan = Prop::list([1.0, f64::NAN]).unwrap();
+        let two = Prop::list([1.0, 2.0]).unwrap();
+        assert_eq!(nan.partial_cmp(&two), None);
+        assert_eq!(nan.total_cmp(&two), Some(Ordering::Greater));
+        assert_eq!(nan.total_cmp(&nan), Some(Ordering::Equal));
+        let short = Prop::list([1.0]).unwrap();
+        assert_eq!(short.total_cmp(&two), Some(Ordering::Less));
+    }
 
     #[test]
     fn add_keeps_type_without_overflow() {
@@ -1463,7 +1986,7 @@ mod agg_arith_tests {
             Prop::U64(u64::MAX),
         ]
         .into_iter()
-        .reduce(|a, b| a.add(b).expect("integer sum is always addable"));
+        .reduce(|a, b| (a + b).expect("integer sum is always addable"));
         assert_eq!(
             sum,
             Some(Prop::Decimal(BigDecimal::from(3u128 * u64::MAX as u128)))
@@ -1555,18 +2078,18 @@ mod agg_arith_tests {
             Prop::str("ab").add(Prop::str("cd")),
             Some(Prop::str("abcd"))
         );
-        let a = Prop::list([Prop::I64(1), Prop::I64(2)]);
-        let b = Prop::list([Prop::I64(3)]);
+        let a = Prop::list([Prop::I64(1), Prop::I64(2)]).unwrap();
+        let b = Prop::list([Prop::I64(3)]).unwrap();
         assert_eq!(
             a.add(b),
-            Some(Prop::list([Prop::I64(1), Prop::I64(2), Prop::I64(3)]))
+            Some(Prop::list([Prop::I64(1), Prop::I64(2), Prop::I64(3)]).unwrap())
         );
     }
 
     #[test]
     fn add_rejects_lists_with_different_inner_types() {
-        let a = Prop::list([1i64, 2, 3]);
-        let b = Prop::list(["hi", "there"]);
+        let a = Prop::list([1i64, 2, 3]).unwrap();
+        let b = Prop::list(["hi", "there"]).unwrap();
 
         assert_eq!(a.add(b), None);
     }

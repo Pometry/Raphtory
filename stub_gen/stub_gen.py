@@ -1,12 +1,13 @@
 import ast
 import builtins
+import importlib
+import re
 import inspect
 import logging
 import textwrap
 import types
 from importlib.machinery import ExtensionFileLoader
 from itertools import chain
-from logging import ERROR
 from pathlib import Path
 from types import (
     BuiltinFunctionType,
@@ -218,7 +219,7 @@ def cls_signature(cls: type) -> Optional[inspect.Signature]:
     try:
         return inspect.signature(cls)
     except ValueError:
-        pass
+        return None
 
 
 def from_module(obj, obj_name: str, name: str) -> bool:
@@ -379,7 +380,7 @@ def gen_class(cls: type, name) -> str:
             obj_name == "__init__" or obj_name == "__new__"
         ):
             # Cannot get doc strings for __ methods (except for __new__ which we special-case by passing in the class docstring)
-            fn_logger.setLevel(ERROR)
+            fn_logger.setLevel(logging.ERROR)
         entity = inspect.unwrap(entity)
         if obj_name == "__init__" or obj_name == "__new__":
             # Get __init__ signature from class info
@@ -428,6 +429,40 @@ def not_this_module_import(line: str, full_name: str) -> bool:
     )
 
 
+def shadow_free_import(
+    line: str, module: ModuleType, defined: list[str], body: str
+) -> str:
+    """A `from X import *` that carries a name this module binds to a different
+    object is a redefinition to the type checker, which keeps the imported one
+    and types every use of the local class as the foreign one. Such an import
+    is spelled out as the names the stub actually uses, minus the clashing
+    ones. A name both modules bind to the same object (a class re-exported
+    from two places) is not a clash.
+    """
+    star = re.fullmatch(r"from ([\w.]+) import \*", line)
+    if star is None:
+        return line
+    source = importlib.import_module(star[1])
+    exported = getattr(source, "__all__", None)
+    if exported is None:
+        return line
+    clashing = {
+        n
+        for n in defined
+        if n in exported and getattr(source, n, None) is not getattr(module, n)
+    }
+    if not clashing:
+        return line
+    used = [
+        n
+        for n in exported
+        if n not in clashing and re.search(rf"\b{re.escape(n)}\b", body)
+    ]
+    if not used:
+        return ""
+    return f"from {star[1]} import {', '.join(used)}"
+
+
 def gen_module(
     module: ModuleType, name: str, path: Path, log_path, full_name=None
 ) -> None:
@@ -457,8 +492,11 @@ def gen_module(
                 loader = getattr(obj, "__loader__", None)
                 if loader is None or isinstance(loader, ExtensionFileLoader):
                     modules.append((obj, obj_name))
+    body = "\n".join(stubs)
     valid_imports = (
-        f"{line}" for line in imports if not_this_module_import(line, full_name)
+        shadow_free_import(line, module, all_names, body)
+        for line in imports
+        if not_this_module_import(line, full_name)
     )
     doc_str = getattr(module, "__doc__", None)
     if doc_str:

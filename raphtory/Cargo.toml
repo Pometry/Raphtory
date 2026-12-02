@@ -14,6 +14,11 @@ readme.workspace = true
 homepage.workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+# Unit tests live in raphtory-tests (tests/lib_tests); building a test harness for the lib
+# would compile all of raphtory a second time.
+[lib]
+test = false
+
 [dependencies]
 raphtory-api.workspace = true
 raphtory-core.workspace = true
@@ -67,24 +72,12 @@ datafusion-physical-plan = { workspace = true, optional = true }
 datafusion-expr-common = { workspace = true, optional = true }
 
 # io optional dependencies
-csv = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }
 bzip2 = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["blocking"], optional = true }
 tokio = { workspace = true, optional = true }
 kdam = { workspace = true, optional = true }
-
-# vectors optional dependencies
-futures-util = { workspace = true, optional = true }
-async-trait = { workspace = true, optional = true }
-async-openai = { workspace = true, optional = true }
-minijinja = { workspace = true, optional = true }
-minijinja-contrib = { workspace = true, optional = true }
-heed = { workspace = true, optional = true }
-moka = { workspace = true, optional = true, features = ["future"] }
-lancedb = { workspace = true, optional = true }
-axum = { workspace = true, optional = true }
 
 # python binding optional dependencies
 pyo3 = { workspace = true, optional = true }
@@ -97,19 +90,16 @@ pythonize = { workspace = true, optional = true }
 
 
 [dev-dependencies]
-csv = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true } # for vector testing
-dotenvy = { workspace = true } # for vector testing
-streaming-stats = { workspace = true }
-indoc = { workspace = true }
-proptest.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tikv-jemallocator.workspace = true
 
 [features]
 default = ["datafusion"]
+
+vectors = []
 
 # enables progress bars
 progress = ["dep:kdam"]
@@ -118,7 +108,6 @@ progress = ["dep:kdam"]
 io = [
     "dep:bzip2",
     "dep:flate2",
-    "dep:csv",
     "dep:reqwest",
     "dep:tokio",
     "dep:tempfile",
@@ -132,22 +121,6 @@ datafusion = [
     "dep:datafusion-physical-expr",
     "dep:datafusion-physical-plan",
     "dep:datafusion-expr-common",
-]
-
-# vectors
-vectors = [
-    "dep:futures-util",
-    "dep:async-trait",
-    "dep:async-openai",
-    "dep:minijinja",
-    "dep:minijinja-contrib",
-    "raphtory-api/template",
-    "dep:heed",
-    "dep:moka",
-    "dep:lancedb",
-    "dep:tokio", # also used for the io feature
-    "dep:tempfile",
-    "dep:axum"
 ]
 
 # Enables generating the pyo3 python bindings

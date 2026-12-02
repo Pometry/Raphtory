@@ -136,7 +136,6 @@ impl AsRef<HashableProp> for Prop {
 #[cfg(test)]
 mod tests {
     use crate::core::entities::properties::prop::{prop_hashable::HashableProp, Prop};
-    use proptest::{arbitrary::any, proptest};
     use std::collections::HashSet;
 
     #[test]
@@ -172,6 +171,95 @@ mod tests {
 
         // decimal is equivalent to floats
         assert!(set.contains(Prop::Decimal(1.into()).as_ref()));
+    }
+
+    #[test]
+    fn test_zero() {
+        let members = [
+            Prop::F64(0.0),
+            Prop::F32(0.0),
+            Prop::F64(-0.0),
+            Prop::F32(-0.0),
+            Prop::U8(0),
+            Prop::U16(0),
+            Prop::U32(0),
+            Prop::I32(0),
+            Prop::I64(0),
+            Prop::Decimal(0.into()),
+        ];
+
+        let set: HashSet<HashableProp> = members.iter().cloned().map(HashableProp::from).collect();
+
+        assert_eq!(set.len(), 1); // all zeros should be the same
+        for v in members {
+            assert!(set.contains(v.as_ref())); // all zeros should be in the set
+        }
+    }
+
+    /// Pairs that differ only in the sign of a zero, bare and nested in maps and lists.
+    fn signed_zero_pairs() -> Vec<(Prop, Prop)> {
+        vec![
+            (Prop::F32(0.0), Prop::F32(-0.0)),
+            (Prop::F64(0.0), Prop::F64(-0.0)),
+            (
+                Prop::map([("k", Prop::F32(0.0))]),
+                Prop::map([("k", Prop::F32(-0.0))]),
+            ),
+            (
+                Prop::map([("k", Prop::F64(0.0))]),
+                Prop::map([("k", Prop::F64(-0.0))]),
+            ),
+            (
+                Prop::list_unchecked([Prop::F32(1.0), Prop::F32(0.0)]),
+                Prop::list_unchecked([Prop::F32(1.0), Prop::F32(-0.0)]),
+            ),
+            (
+                Prop::map([("k", Prop::list_unchecked([Prop::F64(-0.0)]))]),
+                Prop::map([("k", Prop::list_unchecked([Prop::F64(0.0)]))]),
+            ),
+        ]
+    }
+
+    #[test]
+    fn test_prop_hash_signed_zero() {
+        // `Prop`'s `PartialEq` says these are equal, so `Hash` must agree
+        for (pos, neg) in signed_zero_pairs() {
+            assert_eq!(pos, neg);
+            let set: HashSet<Prop> = [neg.clone()].into_iter().collect();
+            assert!(set.contains(&pos), "{pos} not found in {{{neg}}}");
+        }
+    }
+
+    #[test]
+    fn test_hashable_prop_signed_zero_nested() {
+        // the `is_in` / `is_not_in` filters look values up in a `HashSet<HashableProp>`
+        for (pos, neg) in signed_zero_pairs() {
+            assert_eq!(HashableProp(pos.clone()), HashableProp(neg.clone()));
+            let set: HashSet<HashableProp> = [HashableProp(neg.clone())].into_iter().collect();
+            assert!(set.contains(pos.as_ref()), "{pos} not found in {{{neg}}}");
+        }
+    }
+
+    #[test]
+    fn test_inf_and_nan() {
+        let members = [
+            Prop::F64(f64::INFINITY),
+            Prop::F64(f64::NEG_INFINITY),
+            Prop::F32(f32::INFINITY),
+            Prop::F32(f32::NEG_INFINITY),
+        ];
+        let set: HashSet<HashableProp> = members.iter().cloned().map(HashableProp::from).collect();
+        assert_eq!(set.len(), 2); // the float types should be equivalent
+        for v in members {
+            assert!(set.contains(v.as_ref()))
+        }
+
+        let nans = [Prop::F64(f64::NAN), Prop::F32(f32::NAN)];
+        let set: HashSet<HashableProp> = nans.iter().cloned().map(HashableProp::from).collect();
+        assert_eq!(set.len(), 2); // Nan are never equal
+        for n in nans {
+            assert!(!set.contains(n.as_ref())); // Nan is never in the set
+        }
     }
 
     #[test]

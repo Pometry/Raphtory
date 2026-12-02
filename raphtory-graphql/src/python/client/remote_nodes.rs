@@ -9,7 +9,7 @@ use crate::{
         remote_path_from_graph::PyRemotePathFromGraph,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyRef, PyRefMut, PyResult};
+use pyo3::{pyclass, pymethods, PyRef, PyRefMut, PyResult};
 use raphtory::python::{
     filter::filter_expr::PyFilterExpr, graph::sorting::PyNodeSortBy, utils::execute_async_task,
 };
@@ -22,9 +22,8 @@ use std::sync::Arc;
 /// A handle to a remote collection of nodes.
 ///
 /// Returned by [RemoteGraph.nodes][raphtory.graphql.RemoteGraph.nodes] and by
-/// [RemoteNode.neighbours][raphtory.graphql.RemoteNode.neighbours] /
-/// [RemoteNode.in_neighbours][raphtory.graphql.RemoteNode.in_neighbours] /
-/// [RemoteNode.out_neighbours][raphtory.graphql.RemoteNode.out_neighbours].
+/// [RemoteNode.in_component][raphtory.graphql.RemoteNode.in_component] /
+/// [RemoteNode.out_component][raphtory.graphql.RemoteNode.out_component].
 #[derive(Clone)]
 #[pyclass(name = "RemoteNodes", module = "raphtory.graphql", from_py_object)]
 pub struct PyRemoteNodes {
@@ -55,10 +54,11 @@ impl PyRemoteNodes {
     }
 
     /// Filter this collection by a filter expression from `raphtory.filter`
-    /// (the same builder used by local graphs). The filter **propagates**:
-    /// it narrows the current collection AND applies to downstream
-    /// traversals from the matching nodes (e.g. their `.neighbours`,
-    /// `.edges`). For a narrow-here-only variant, use `.select(...)`.
+    /// (the same builder used by local graphs). Every node stays in the
+    /// collection; the filter scopes what is reached through them (their
+    /// `.neighbours`, `.edges`, properties) and carries through later
+    /// traversals. To keep only the matching nodes, index with the filter:
+    /// `nodes[filter]`.
     /// Lazy — no RPC.
     ///
     /// Arguments:
@@ -68,17 +68,15 @@ impl PyRemoteNodes {
     ///     RemoteNodes: a new collection with the filter applied.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `NodeFilter` (e.g. references edge fields).
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteNodes> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteNodes::new(self.nodes.filter(tree)?))
     }
 
     /// `nodes[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `Nodes.__getitem__`). Node predicates, graph views (which narrow
     /// membership to the nodes present in the view), and combinations all
     /// apply. Lazy — no RPC.
@@ -92,10 +90,11 @@ impl PyRemoteNodes {
     /// Raises:
     ///     Exception: if the expression tests edges rather than nodes — the
     ///         same error the local `Nodes.__getitem__` raises.
-    ///     ValueError: if the filter cannot be sent over the wire.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     fn __getitem__(&self, filter: PyFilterExpr) -> PyResult<PyRemoteNodes> {
         Ok(PyRemoteNodes::new(
-            self.nodes.select(node_subscript(&filter)?)?,
+            self.nodes.select(node_subscript(filter)?)?,
         ))
     }
 

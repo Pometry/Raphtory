@@ -34,8 +34,10 @@ pub(crate) use crate::{
     python::graph::node_state::node_state::ops::NodeFilterOp,
 };
 
-type HistoryIntervals<G> = ArrowMap<Map<HistoryOp<'static, G>, PyIntervals>, IntervalsStruct>;
+pub(super) type HistoryIntervals<G> =
+    ArrowMap<Map<HistoryOp<'static, G>, PyIntervals>, IntervalsStruct>;
 impl_lazy_node_state!(
+    /// A lazy view over the intervals between consecutive history timestamps of each node.
     IntervalsView<HistoryIntervals<DynamicGraph>>,
     "NodeStateIntervals",
     "Intervals"
@@ -57,7 +59,7 @@ impl IntervalsView {
         &self,
     ) -> LazyNodeState<
         'static,
-        ArrowMap<Map<HistoryIntervals<DynamicGraph>, Option<f64>>, AvgIntervalStruct>,
+        IntervalsFloat<DynamicGraph>,
         DynamicGraph,
         DynamicGraph,
         DynNodeFilter,
@@ -72,13 +74,8 @@ impl IntervalsView {
     ///     IntervalsIntegerView: A lazy view over the median interval between consecutive timestamps for each node. The median is None if there is fewer than 1 interval.
     pub fn median(
         &self,
-    ) -> LazyNodeState<
-        'static,
-        ArrowMap<Map<HistoryIntervals<DynamicGraph>, Option<i64>>, IntervalStruct>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    ) -> LazyNodeState<'static, IntervalsI64<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
+    {
         let op = self.inner.op.clone().map(|v| v.median());
         LazyNodeState::new(op.into_arrow_node_op(), self.inner.nodes())
     }
@@ -89,13 +86,8 @@ impl IntervalsView {
     ///     IntervalsIntegerView: A lazy view over the maximum interval between consecutive timestamps for each node. The maximum is None if there is fewer than 1 interval.
     pub fn max(
         &self,
-    ) -> LazyNodeState<
-        'static,
-        ArrowMap<Map<HistoryIntervals<DynamicGraph>, Option<i64>>, IntervalStruct>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    ) -> LazyNodeState<'static, IntervalsI64<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
+    {
         let op = self.inner.op.clone().map(|v| v.max());
         LazyNodeState::new(op.into_arrow_node_op(), self.inner.nodes())
     }
@@ -106,13 +98,8 @@ impl IntervalsView {
     ///     IntervalsIntegerView: A lazy view over the minimum interval between consecutive timestamps for each node. The minimum is None if there is fewer than 1 interval.
     pub fn min(
         &self,
-    ) -> LazyNodeState<
-        'static,
-        ArrowMap<Map<HistoryIntervals<DynamicGraph>, Option<i64>>, IntervalStruct>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    ) -> LazyNodeState<'static, IntervalsI64<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
+    {
         let op = self.inner.op.clone().map(|v| v.min());
         LazyNodeState::new(op.into_arrow_node_op(), self.inner.nodes())
     }
@@ -121,6 +108,7 @@ impl IntervalsView {
 // types needed for LazyNodeStates generated above.
 type IntervalsFloat<G> = ArrowMap<Map<HistoryIntervals<G>, Option<f64>>, AvgIntervalStruct>;
 impl_lazy_node_state_ord!(
+    /// A lazy view over a float interval statistic (in milliseconds) of each node, such as the mean.
     IntervalsFloatView<IntervalsFloat<DynamicGraph>>,
     "NodeStateOptionF64",
     "Optional[float]"
@@ -128,6 +116,7 @@ impl_lazy_node_state_ord!(
 
 type IntervalsI64<G> = ArrowMap<Map<HistoryIntervals<G>, Option<i64>>, IntervalStruct>;
 impl_lazy_node_state_ord!(
+    /// A lazy view over an integer interval statistic (in milliseconds) of each node, such as the median, minimum or maximum.
     IntervalsIntegerView<IntervalsI64<DynamicGraph>>,
     "NodeStateOptionI64",
     "Optional[int]"

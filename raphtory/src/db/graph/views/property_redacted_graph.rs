@@ -1,7 +1,7 @@
 use crate::db::api::{
     properties::internal::{
-        EdgePropertySchemaOps, InheritTemporalPropertyViewOps, InternalMetadataOps,
-        InternalTemporalPropertiesOps, NodePropertySchemaOps,
+        EdgePropertySchemaOps, InternalMetadataOps, InternalTemporalPropertiesOps,
+        InternalTemporalPropertyViewOps, NodePropertySchemaOps,
     },
     view::{
         internal::{
@@ -13,7 +13,13 @@ use crate::db::api::{
     },
 };
 use raphtory_api::{
-    core::{entities::properties::prop::Prop, storage::arc_str::ArcStr},
+    core::{
+        entities::{
+            properties::prop::{Prop, PropType},
+            LayerId,
+        },
+        storage::{arc_str::ArcStr, timeindex::EventTime},
+    },
     inherit::Base,
 };
 use raphtory_storage::layer_ops::InheritLayerOps;
@@ -195,9 +201,42 @@ impl<G: GraphView> InheritNodeFilterOps for PropertyRedactedGraph<G> {}
 impl<G: GraphView> InheritAllEdgeFilterOps for PropertyRedactedGraph<G> {}
 impl<G: GraphView> InheritLayerOps for PropertyRedactedGraph<G> {}
 
-// Temporal property view ops (dtype, history iteration) are delegated to the base graph —
-// redaction only affects which IDs are visible, not the values themselves.
-impl<G: GraphView> InheritTemporalPropertyViewOps for PropertyRedactedGraph<G> {}
+// Graph-level temporal properties read by id: a hidden id reads as a property with no values.
+impl<G: GraphView> InternalTemporalPropertyViewOps for PropertyRedactedGraph<G> {
+    fn dtype(&self, id: usize) -> PropType {
+        if is_visible(&self.redaction.graph_props_visible, id) {
+            self.graph.dtype(id)
+        } else {
+            PropType::Empty
+        }
+    }
+
+    fn temporal_iter(&self, id: usize) -> BoxedLIter<'_, (EventTime, Prop)> {
+        if !is_visible(&self.redaction.graph_props_visible, id) {
+            return Box::new(std::iter::empty());
+        }
+        self.graph.temporal_iter(id)
+    }
+
+    fn temporal_iter_rev(&self, id: usize) -> BoxedLIter<'_, (EventTime, Prop)> {
+        if !is_visible(&self.redaction.graph_props_visible, id) {
+            return Box::new(std::iter::empty());
+        }
+        self.graph.temporal_iter_rev(id)
+    }
+
+    fn temporal_value(&self, id: usize) -> Option<Prop> {
+        is_visible(&self.redaction.graph_props_visible, id)
+            .then(|| self.graph.temporal_value(id))
+            .flatten()
+    }
+
+    fn temporal_value_at(&self, id: usize, t: EventTime) -> Option<Prop> {
+        is_visible(&self.redaction.graph_props_visible, id)
+            .then(|| self.graph.temporal_value_at(id, t))
+            .flatten()
+    }
+}
 
 // PropertyRedactedGraph overrides NodePropertySchemaOps and EdgePropertySchemaOps to filter
 // hidden keys. It does NOT implement the inherit markers — it provides its own implementations.
@@ -221,6 +260,12 @@ impl<G: GraphView> NodePropertySchemaOps for PropertyRedactedGraph<G> {
         is_visible(&self.redaction.node_props_visible, id).then_some(id)
     }
 
+    fn node_visible_temporal_prop_id_and_type(&self, name: &str) -> Option<(usize, PropType)> {
+        self.graph
+            .node_visible_temporal_prop_id_and_type(name)
+            .filter(|(id, _)| is_visible(&self.redaction.node_props_visible, *id))
+    }
+
     fn node_visible_temporal_prop_name(&self, id: usize) -> Option<ArcStr> {
         if !is_visible(&self.redaction.node_props_visible, id) {
             return None;
@@ -241,11 +286,37 @@ impl<G: GraphView> NodePropertySchemaOps for PropertyRedactedGraph<G> {
         is_visible(&self.redaction.node_meta_visible, id).then_some(id)
     }
 
+    fn node_visible_metadata_id_and_type(&self, name: &str) -> Option<(usize, PropType)> {
+        self.graph
+            .node_visible_metadata_id_and_type(name)
+            .filter(|(id, _)| is_visible(&self.redaction.node_meta_visible, *id))
+    }
+
     fn node_visible_metadata_name(&self, id: usize) -> Option<ArcStr> {
         if !is_visible(&self.redaction.node_meta_visible, id) {
             return None;
         }
         self.graph.node_visible_metadata_name(id)
+    }
+
+    fn node_layer_has_temporal_prop(&self, layer_id: LayerId, prop_id: usize) -> bool {
+        is_visible(&self.redaction.node_props_visible, prop_id)
+            && self.graph.node_layer_has_temporal_prop(layer_id, prop_id)
+    }
+
+    fn node_layer_has_metadata(&self, layer_id: LayerId, prop_id: usize) -> bool {
+        is_visible(&self.redaction.node_meta_visible, prop_id)
+            && self.graph.node_layer_has_metadata(layer_id, prop_id)
+    }
+
+    fn node_shows_temporal_prop(&self, prop_id: usize) -> bool {
+        is_visible(&self.redaction.node_props_visible, prop_id)
+            && self.graph.node_shows_temporal_prop(prop_id)
+    }
+
+    fn node_shows_metadata(&self, prop_id: usize) -> bool {
+        is_visible(&self.redaction.node_meta_visible, prop_id)
+            && self.graph.node_shows_metadata(prop_id)
     }
 }
 
@@ -261,6 +332,12 @@ impl<G: GraphView> EdgePropertySchemaOps for PropertyRedactedGraph<G> {
     fn edge_visible_temporal_prop_id(&self, name: &str) -> Option<usize> {
         let id = self.graph.edge_visible_temporal_prop_id(name)?;
         is_visible(&self.redaction.edge_props_visible, id).then_some(id)
+    }
+
+    fn edge_visible_temporal_prop_id_and_type(&self, name: &str) -> Option<(usize, PropType)> {
+        self.graph
+            .edge_visible_temporal_prop_id_and_type(name)
+            .filter(|(id, _)| is_visible(&self.redaction.edge_props_visible, *id))
     }
 
     fn edge_visible_temporal_prop_name(&self, id: usize) -> Option<ArcStr> {
@@ -289,6 +366,26 @@ impl<G: GraphView> EdgePropertySchemaOps for PropertyRedactedGraph<G> {
         }
         self.graph.edge_visible_metadata_name(id)
     }
+
+    fn edge_layer_has_temporal_prop(&self, layer_id: LayerId, prop_id: usize) -> bool {
+        is_visible(&self.redaction.edge_props_visible, prop_id)
+            && self.graph.edge_layer_has_temporal_prop(layer_id, prop_id)
+    }
+
+    fn edge_layer_has_metadata(&self, layer_id: LayerId, prop_id: usize) -> bool {
+        is_visible(&self.redaction.edge_meta_visible, prop_id)
+            && self.graph.edge_layer_has_metadata(layer_id, prop_id)
+    }
+
+    fn edge_shows_temporal_prop(&self, prop_id: usize) -> bool {
+        is_visible(&self.redaction.edge_props_visible, prop_id)
+            && self.graph.edge_shows_temporal_prop(prop_id)
+    }
+
+    fn edge_shows_metadata(&self, prop_id: usize) -> bool {
+        is_visible(&self.redaction.edge_meta_visible, prop_id)
+            && self.graph.edge_shows_metadata(prop_id)
+    }
 }
 
 // Graph-level property redaction: override InternalTemporalPropertiesOps and InternalMetadataOps
@@ -302,6 +399,9 @@ impl<G: GraphView> InternalTemporalPropertiesOps for PropertyRedactedGraph<G> {
     }
 
     fn get_temporal_prop_name(&self, id: usize) -> ArcStr {
+        if !is_visible(&self.redaction.graph_props_visible, id) {
+            return ArcStr::default();
+        }
         self.graph.get_temporal_prop_name(id)
     }
 
@@ -321,6 +421,9 @@ impl<G: GraphView> InternalMetadataOps for PropertyRedactedGraph<G> {
     }
 
     fn get_metadata_name(&self, id: usize) -> ArcStr {
+        if !is_visible(&self.redaction.graph_meta_visible, id) {
+            return ArcStr::default();
+        }
         self.graph.get_metadata_name(id)
     }
 
@@ -337,288 +440,5 @@ impl<G: GraphView> InternalMetadataOps for PropertyRedactedGraph<G> {
             return None;
         }
         self.graph.get_metadata(id)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{db::graph::graph::Graph, prelude::*};
-
-    fn make_graph() -> Graph {
-        let g = Graph::new();
-        // node with temporal prop "salary" and metadata "ssn"
-        let n = g
-            .add_node(
-                1,
-                "alice",
-                [
-                    ("salary", Prop::I64(100_000)),
-                    ("region", Prop::str("us-west")),
-                ],
-                None,
-                None,
-            )
-            .unwrap();
-        n.add_metadata([
-            ("ssn", Prop::str("123-45-6789")),
-            ("dept", Prop::str("eng")),
-        ])
-        .unwrap();
-        // edge with temporal prop "amount" and metadata "ref"
-        let e = g
-            .add_edge(
-                1,
-                "alice",
-                "bob",
-                [("amount", Prop::I64(50)), ("kind", Prop::str("transfer"))],
-                None,
-            )
-            .unwrap();
-        e.add_metadata(
-            [("ref", Prop::str("REF001")), ("channel", Prop::str("web"))],
-            None,
-        )
-        .unwrap();
-        // graph-level temporal prop and metadata
-        g.add_properties(
-            1,
-            [("env", Prop::str("prod")), ("version", Prop::str("1.0"))],
-        )
-        .unwrap();
-        g.add_metadata([("secret", Prop::str("s3cr3t")), ("org", Prop::str("acme"))])
-            .unwrap();
-        g
-    }
-
-    #[test]
-    fn test_exclude_node_temporal_property() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_node_props(["salary"]));
-        let alice = view.node("alice").unwrap();
-        assert!(
-            alice.properties().get("salary").is_none(),
-            "salary should be hidden"
-        );
-        assert!(
-            alice.properties().get("region").is_some(),
-            "region should be visible"
-        );
-    }
-
-    #[test]
-    fn test_exclude_node_metadata() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_node_meta(["ssn"]));
-        let alice = view.node("alice").unwrap();
-        assert!(
-            alice.metadata().get("ssn").is_none(),
-            "ssn metadata should be hidden"
-        );
-        assert!(
-            alice.metadata().get("dept").is_some(),
-            "dept should be visible"
-        );
-        assert!(
-            alice.properties().get("salary").is_some(),
-            "salary temporal prop should still be visible"
-        );
-    }
-
-    #[test]
-    fn test_exclude_node_properties_does_not_hide_metadata() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_node_props(["salary"]));
-        let alice = view.node("alice").unwrap();
-        assert!(
-            alice.properties().get("salary").is_none(),
-            "salary temporal prop should be hidden"
-        );
-        assert!(
-            alice.metadata().get("ssn").is_some(),
-            "ssn metadata should still be visible"
-        );
-    }
-
-    #[test]
-    fn test_exclude_edge_properties() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_edge_props(["amount"]));
-        let e = view.edge("alice", "bob").unwrap();
-        assert!(
-            e.properties().get("amount").is_none(),
-            "amount should be hidden"
-        );
-        assert!(
-            e.properties().get("kind").is_some(),
-            "kind should be visible"
-        );
-        assert!(
-            e.metadata().get("ref").is_some(),
-            "ref metadata should still be visible"
-        );
-    }
-
-    #[test]
-    fn test_exclude_edge_metadata() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_edge_meta(["ref"]));
-        let e = view.edge("alice", "bob").unwrap();
-        assert!(
-            e.metadata().get("ref").is_none(),
-            "ref metadata should be hidden"
-        );
-        assert!(
-            e.metadata().get("channel").is_some(),
-            "channel should be visible"
-        );
-        assert!(
-            e.properties().get("amount").is_some(),
-            "amount temporal prop should still be visible"
-        );
-    }
-
-    #[test]
-    fn test_exclude_graph_properties() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_graph_props(["env"]));
-        assert!(
-            view.properties().get("env").is_none(),
-            "env should be hidden"
-        );
-        assert!(
-            view.properties().get("version").is_some(),
-            "version should be visible"
-        );
-        assert!(
-            view.metadata().get("secret").is_some(),
-            "secret metadata should still be visible"
-        );
-    }
-
-    #[test]
-    fn test_exclude_graph_metadata() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_graph_meta(["secret"]));
-        assert!(
-            view.metadata().get("secret").is_none(),
-            "secret metadata should be hidden"
-        );
-        assert!(
-            view.metadata().get("org").is_some(),
-            "org should be visible"
-        );
-        assert!(
-            view.properties().get("env").is_some(),
-            "env temporal prop should still be visible"
-        );
-    }
-
-    #[test]
-    fn test_chaining_node_and_edge() {
-        let g = make_graph();
-        let view = g.exclude_properties(
-            &PropertyRedaction::default()
-                .with_node_props(["salary"])
-                .with_edge_props(["amount"]),
-        );
-        let alice = view.node("alice").unwrap();
-        let e = view.edge("alice", "bob").unwrap();
-        assert!(
-            alice.properties().get("salary").is_none(),
-            "salary should be hidden"
-        );
-        assert!(
-            alice.properties().get("region").is_some(),
-            "region should be visible"
-        );
-        assert!(
-            e.properties().get("amount").is_none(),
-            "amount should be hidden"
-        );
-        assert!(
-            e.properties().get("kind").is_some(),
-            "kind should be visible"
-        );
-    }
-
-    #[test]
-    fn test_materialize_redacts_node_temporal_property() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_node_props(["salary"]));
-        let materialized = view.materialize().unwrap();
-        let alice = materialized.node("alice").unwrap();
-        assert!(
-            alice.properties().get("salary").is_none(),
-            "salary should be absent from materialized graph"
-        );
-        assert!(
-            alice.properties().get("region").is_some(),
-            "region should be in materialized graph"
-        );
-    }
-
-    #[test]
-    fn test_materialize_redacts_node_metadata() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_node_meta(["ssn"]));
-        let materialized = view.materialize().unwrap();
-        let alice = materialized.node("alice").unwrap();
-        assert!(
-            alice.metadata().get("ssn").is_none(),
-            "ssn should be absent from materialized graph"
-        );
-        assert!(
-            alice.metadata().get("dept").is_some(),
-            "dept should be in materialized graph"
-        );
-    }
-
-    #[test]
-    fn test_materialize_redacts_edge_metadata() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_edge_meta(["ref"]));
-        let materialized = view.materialize().unwrap();
-        let e = materialized.edge("alice", "bob").unwrap();
-        assert!(
-            e.metadata().get("ref").is_none(),
-            "ref should be absent from materialized graph"
-        );
-        assert!(
-            e.metadata().get("channel").is_some(),
-            "channel should be in materialized graph"
-        );
-    }
-
-    #[test]
-    fn test_materialize_redacts_graph_metadata() {
-        let g = make_graph();
-        let view = g.exclude_properties(&PropertyRedaction::default().with_graph_meta(["secret"]));
-        let materialized = view.materialize().unwrap();
-        assert!(
-            materialized.metadata().get("secret").is_none(),
-            "secret should be absent from materialized graph"
-        );
-        assert!(
-            materialized.metadata().get("org").is_some(),
-            "org should be in materialized graph"
-        );
-    }
-
-    #[test]
-    fn test_window_then_exclude() {
-        let g = make_graph();
-        let view = g
-            .window(0, 2)
-            .exclude_properties(&PropertyRedaction::default().with_node_props(["salary"]));
-        let alice = view.node("alice").unwrap();
-        assert!(
-            alice.properties().get("salary").is_none(),
-            "salary should be hidden in windowed+redacted view"
-        );
-        assert!(
-            alice.properties().get("region").is_some(),
-            "region should still be visible"
-        );
     }
 }

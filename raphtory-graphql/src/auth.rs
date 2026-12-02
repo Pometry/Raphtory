@@ -1,13 +1,10 @@
-use crate::{
-    config::app_config::AppConfig,
-    data::{gql_error_with_code, CODE_ACCESS_DENIED},
-};
+use crate::config::app_config::AppConfig;
 use async_graphql::{
     async_trait,
     extensions::{Extension, ExtensionContext, ExtensionFactory, NextParseQuery},
     http::{create_multipart_mixed_stream, is_accept_multipart_mixed},
     parser::types::{ExecutableDocument, OperationType},
-    BatchRequest, Context, Executor, ServerError, ServerResult, Variables,
+    BatchRequest, BatchResponse, Context, Executor, ServerError, ServerResult, Variables,
 };
 use async_graphql_poem::{GraphQLBatchRequest, GraphQLBatchResponse, GraphQLRequest};
 use futures_util::{future::BoxFuture, StreamExt};
@@ -172,6 +169,12 @@ impl<E> AuthenticatedGraphQL<E> {
                 )) as Arc<dyn KeyResolver>
             })
         });
+        if key_resolver.is_none() {
+            warn!(
+                "No auth.public_key or token key resolver is configured: every caller, with or \
+                 without a token, can create, write and delete graphs"
+            );
+        }
         Self {
             executor,
             config,
@@ -186,11 +189,11 @@ impl<E> AuthenticatedGraphQL<E>
 where
     E: Executor,
 {
-    async fn execute(&self, request: BatchRequest) -> Response {
-        GraphQLBatchResponse(self.executor.execute_batch(request).await).into_response()
+    async fn execute(&self, request: BatchRequest) -> BatchResponse {
+        self.executor.execute_batch(request).await
     }
 
-    async fn execute_read_query(&self, req: BatchRequest) -> Result<Response> {
+    async fn execute_read_query(&self, req: BatchRequest) -> Result<BatchResponse> {
         let is_heavy = match &req {
             BatchRequest::Single(request) => is_query_heavy(&request.query),
             BatchRequest::Batch(requests) => requests
@@ -209,6 +212,21 @@ where
         } else {
             Ok(self.execute(req).await)
         }
+    }
+
+    /// Runs a read query as the caller [`authenticate`](Self::authenticate) let in, as `call` does.
+    #[cfg(feature = "rdf")]
+    pub(crate) async fn execute_read_as(
+        &self,
+        (access, roles, claim_values): (Access, Roles, TokenClaimValues),
+        query: BatchRequest,
+    ) -> Result<BatchResponse> {
+        let query = query.data(access).data(roles).data(claim_values);
+        let _guard = match &self.lock {
+            Some(lock) => Some(lock.read().await),
+            None => None,
+        };
+        self.execute_read_query(query).await
     }
 }
 
@@ -235,16 +253,17 @@ impl From<AuthError> for ServerError {
 // So either:
 // - I have access to headers and can include the role in the data, but then gets lost along the way
 // - or I hook into async_graphql by implementing Extension::prepare_request, where I can actually include data into the request, but don't have access to any headers there
-impl<E> Endpoint for AuthenticatedGraphQL<E>
+impl<E> AuthenticatedGraphQL<E>
 where
     E: Executor,
 {
-    type Output = Response;
-
-    async fn call(&self, req: Request) -> Result<Self::Output> {
+    pub(crate) async fn authenticate(
+        &self,
+        req: &Request,
+    ) -> Result<(Access, Roles, TokenClaimValues)> {
         // here ANY error when trying to validate the Authorization header is equivalent to it not being present at all
         let auth = &self.config.auth;
-        let (access, roles, claim_values) = match &self.key_resolver {
+        Ok(match &self.key_resolver {
             // if auth is not setup, we give write access to all requests
             None => (Access::Rw, Roles::default(), TokenClaimValues::default()),
             Some(resolver) => {
@@ -277,7 +296,18 @@ where
                     }
                 }
             }
-        };
+        })
+    }
+}
+
+impl<E> Endpoint for AuthenticatedGraphQL<E>
+where
+    E: Executor,
+{
+    type Output = Response;
+
+    async fn call(&self, req: Request) -> Result<Self::Output> {
+        let (access, roles, claim_values) = self.authenticate(&req).await?;
 
         let is_accept_multipart_mixed = req
             .header("accept")
@@ -322,16 +352,16 @@ where
             if contains_update {
                 if let Some(lock) = &self.lock {
                     let _guard = lock.write().await;
-                    Ok(self.execute(req).await)
+                    Ok(GraphQLBatchResponse(self.execute(req).await).into_response())
                 } else {
-                    Ok(self.execute(req).await)
+                    Ok(GraphQLBatchResponse(self.execute(req).await).into_response())
                 }
             } else {
                 if let Some(lock) = &self.lock {
                     let _guard = lock.read().await;
-                    self.execute_read_query(req).await
+                    Ok(GraphQLBatchResponse(self.execute_read_query(req).await?).into_response())
                 } else {
-                    self.execute_read_query(req).await
+                    Ok(GraphQLBatchResponse(self.execute_read_query(req).await?).into_response())
                 }
             }
         }
@@ -469,10 +499,6 @@ pub trait ContextValidation {
 /// It also keeps the guarantee true for fields added later, which a text check would silently miss.
 #[derive(Clone, Copy, Debug)]
 pub struct ReadOnly;
-
-pub(crate) fn is_read_only(ctx: &Context<'_>) -> bool {
-    ctx.data::<ReadOnly>().is_ok()
-}
 
 impl<'a> ContextValidation for Context<'a> {
     /// Whether this context is marked [`ReadOnly`].

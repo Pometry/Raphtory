@@ -1,9 +1,10 @@
 // Internal macro to create the struct for a nested iterable
 macro_rules! py_nested_iterable_base {
-    ($name:ident, $item:ty) => {
-        py_nested_iterable_base!($name, $item, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty) => {
+        py_nested_iterable_base!($(#[$meta])* $name, $item, $item);
     };
-    ($name:ident, $item:ty, $pyitem:ty) => {
+    ($(#[$meta:meta])* $name:ident, $item:ty, $pyitem:ty) => {
+        $(#[$meta])*
         #[pyclass]
         pub struct $name($crate::python::types::iterable::NestedIterable<$item, $pyitem>);
 
@@ -33,7 +34,7 @@ macro_rules! py_nested_iterable_base {
 
 // Internal macro to create basic methods for a nested iterable
 macro_rules! _py_nested_iterable_methods {
-    ($name:ident, $pyitem:ty) => {
+    ($name:ident, $pyitem:ty, $pytype:literal) => {
         py_iterable_base_methods!($name, $crate::python::utils::PyNestedGenericIterator);
 
         #[pymethods]
@@ -41,7 +42,7 @@ macro_rules! _py_nested_iterable_methods {
             /// Materialise the nested iterable as a list of lists.
             ///
             /// Returns:
-            ///     list[list]:
+            #[doc = concat!("    list[list[", $pytype, "]]: One inner list per outer element.")]
             pub fn collect(&self) -> Vec<Vec<$pyitem>> {
                 self.iter()
                     .map(|it| it.map(|v| v.into()).collect())
@@ -56,10 +57,10 @@ macro_rules! _py_nested_numeric_methods {
     ($name:ident, $item:ty, $value_iterable:ty) => {
         #[pymethods]
         impl $name {
-            /// Per-row sum of values (one entry per outer row).
+            /// Per-row sum of values (one entry per outer row, 0 for empty rows).
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    ", stringify!($value_iterable), ": The sum of each row.")]
             pub fn sum(&self) -> $value_iterable {
                 let builder = self.builder.clone();
                 (move || {
@@ -69,10 +70,10 @@ macro_rules! _py_nested_numeric_methods {
                 .into()
             }
 
-            /// Per-row mean of values (one entry per outer row).
+            /// Per-row mean of values (one entry per outer row, 0.0 for empty rows).
             ///
             /// Returns:
-            ///     Any:
+            ///     Float64Iterable: The mean of each row.
             pub fn mean(&self) -> Float64Iterable {
                 let builder = self.builder.clone();
                 (move || {
@@ -93,7 +94,7 @@ macro_rules! _py_nested_ord_max_min_methods {
             /// Per-row maximum value (or None for empty rows).
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    ", stringify!($option_value_iterable), ": The maximum of each row.")]
             fn max(&self) -> $option_value_iterable {
                 let builder = self.builder.clone();
                 (move || {
@@ -106,7 +107,7 @@ macro_rules! _py_nested_ord_max_min_methods {
             /// Per-row minimum value (or None for empty rows).
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    ", stringify!($option_value_iterable), ": The minimum of each row.")]
             fn min(&self) -> $option_value_iterable {
                 let builder = self.builder.clone();
                 (move || {
@@ -127,7 +128,7 @@ macro_rules! _py_nested_float_max_min_methods {
             /// Per-row maximum value (or None for empty rows).
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    ", stringify!($option_value_iterable), ": The maximum of each row.")]
             fn max(&self) -> $option_value_iterable {
                 let builder = self.builder.clone();
                 (move || {
@@ -141,7 +142,7 @@ macro_rules! _py_nested_float_max_min_methods {
             /// Per-row minimum value (or None for empty rows).
             ///
             /// Returns:
-            ///     Any:
+            #[doc = concat!("    ", stringify!($option_value_iterable), ": The minimum of each row.")]
             fn min(&self) -> $option_value_iterable {
                 let builder = self.builder.clone();
                 (move || {
@@ -166,12 +167,12 @@ macro_rules! _py_nested_float_max_min_methods {
 /// * `pyitem` - The type of the python wrapper for `Item` (optional if `item` implements `IntoPy`, need Into<`pyitem`> to be implemented for `item`)
 /// * `iter` - The python iterator wrapper that should be returned when calling `__iter__`
 macro_rules! py_nested_iterable {
-    ($name:ident, $item:ty) => {
-        py_nested_iterable!($name, $item, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty => $pytype:literal) => {
+        py_nested_iterable!($(#[$meta])* $name, $item, $item => $pytype);
     };
-    ($name:ident, $item:ty, $pyitem:ty) => {
-        py_nested_iterable_base!($name, $item, $pyitem);
-        _py_nested_iterable_methods!($name, $pyitem);
+    ($(#[$meta:meta])* $name:ident, $item:ty, $pyitem:ty => $pytype:literal) => {
+        py_nested_iterable_base!($(#[$meta])* $name, $item, $pyitem);
+        _py_nested_iterable_methods!($name, $pyitem, $pytype);
     };
 }
 
@@ -185,8 +186,8 @@ macro_rules! py_nested_iterable {
 /// * `item` - The type of `Item` for the wrapped iterator builder
 /// * `option_value_iterable` - The iterable to return for `max` and `min` (should have item type `Option<Item>`)
 macro_rules! py_nested_ordered_iterable {
-    ($name:ident, $item:ty, $option_value_iterable:ty) => {
-        py_nested_iterable!($name, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty, $option_value_iterable:ty => $pytype:literal) => {
+        py_nested_iterable!($(#[$meta])* $name, $item => $pytype);
         _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable);
     };
 }
@@ -204,8 +205,8 @@ macro_rules! py_nested_ordered_iterable {
 /// * `value_iterable` - The iterable to return for `sum` and `mean`
 /// * `option_value_iterable` - The iterable to return for `max` and `min` (should have item type `Option<Item>`)
 macro_rules! py_nested_numeric_iterable {
-    ($name:ident, $item:ty, $value_iterable:ty, $option_value_iterable:ty) => {
-        py_nested_ordered_iterable!($name, $item, $option_value_iterable);
+    ($(#[$meta:meta])* $name:ident, $item:ty, $value_iterable:ty, $option_value_iterable:ty => $pytype:literal) => {
+        py_nested_ordered_iterable!($(#[$meta])* $name, $item, $option_value_iterable => $pytype);
         _py_nested_numeric_methods!($name, $item, $value_iterable);
     };
 }
@@ -224,8 +225,8 @@ macro_rules! py_nested_numeric_iterable {
 /// * `option_value_iterable` - The iterable to return for `max` and `min` (should have item type `Option<Item>`)
 #[allow(unused_macros)]
 macro_rules! py_nested_float_iterable {
-    ($name:ident, $item:ty, $value_iterable:ty, $option_value_iterable:ty) => {
-        py_nested_iterable!($name, $item);
+    ($(#[$meta:meta])* $name:ident, $item:ty, $value_iterable:ty, $option_value_iterable:ty => $pytype:literal) => {
+        py_nested_iterable!($(#[$meta])* $name, $item => $pytype);
         _py_nested_numeric_methods!($name, $item, $value_iterable);
         _py_nested_float_max_min_methods!($name, $item, $option_value_iterable);
     };

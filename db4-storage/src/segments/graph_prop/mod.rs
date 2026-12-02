@@ -9,8 +9,9 @@ use crate::{
     wal::LSN,
 };
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-use raphtory_api::core::entities::properties::{meta::Meta, prop::AsPropRef};
+use raphtory_api::core::entities::properties::{meta::Meta, prop::PropRef};
 use std::{
+    ops::DerefMut,
     path::Path,
     sync::{
         Arc,
@@ -92,25 +93,33 @@ impl<P: PersistenceStrategy> GraphPropSegmentOps for GraphPropSegmentView<P> {
         self.is_dirty.store(dirty, Ordering::Release);
     }
 
+    fn is_dirty(&self) -> bool {
+        self.is_dirty.load(Ordering::Relaxed)
+    }
+
     fn immut_lsn(&self) -> LSN {
         0
     }
 
     fn notify_write(
         &self,
-        _mem_segment: &mut RwLockWriteGuard<'_, MemGraphPropSegment>,
+        _head: &mut RwLockWriteGuard<'_, MemGraphPropSegment>,
     ) -> Result<(), StorageError> {
         Ok(())
     }
 
-    fn flush(&self) -> Result<(), StorageError> {
-        Ok(())
-    }
-
-    fn check_metadata_immut<PR: AsPropRef>(
+    fn flush_with_head(
         &self,
-        _props: &[(usize, PR)],
+        _head: impl DerefMut<Target = MemGraphPropSegment>,
     ) -> Result<(), StorageError> {
+        Ok(())
+    }
+
+    fn copy_to(&self, _dst: &Path) -> Result<(), StorageError> {
+        Ok(())
+    }
+
+    fn check_metadata_immut(&self, _prop_id: usize, _prop: PropRef) -> Result<(), StorageError> {
         Ok(())
     }
 }

@@ -9,6 +9,7 @@ use std::{
 };
 
 #[derive(Clone, Debug, Eq, Ord, Hash, Default, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ArcStr(pub Arc<str>);
 
 impl Display for ArcStr {
@@ -70,6 +71,7 @@ impl<T: Borrow<str>> PartialOrd<T> for ArcStr {
 }
 
 pub trait OptionAsStr<'a> {
+    #[allow(clippy::wrong_self_convention)]
     fn as_str(self) -> Option<&'a str>;
 }
 

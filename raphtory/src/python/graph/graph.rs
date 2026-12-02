@@ -33,6 +33,7 @@ use crate::{
     },
     serialise::{StableDecode, StableEncode},
 };
+use indexmap::IndexMap;
 use pyo3::{exceptions::PyValueError, prelude::*, pybacked::PyBackedStr, types::PyDict, Borrowed};
 use raphtory_api::{
     core::{entities::GID, storage::arc_str::ArcStr},
@@ -214,14 +215,23 @@ impl PyGraph {
         self.graph.flush()
     }
 
+    /// Trigger a compaction of the underlying storage segments if disk storage is enabled
+    ///
+    /// Returns:
+    ///     None: This function does not return a value, if the operation is successful.
+    pub fn vacuum(&self) -> Result<(), GraphError> {
+        self.graph.vacuum()
+    }
+
     /// Build secondary indexes over node property values to speed up
     /// property filters (equality, comparisons and string matching).
     ///
-    /// The index describes the graph as of this call: values written
-    /// afterwards are not searchable through it until the next build, so call
-    /// this again after loading more data. Filters over properties the index
-    /// does not cover fall back to a scan and stay correct either way; an
-    /// index only changes how fast they run.
+    /// The index describes the graph as of this call. Values written
+    /// afterwards are still found, served by a scan beside the index, so
+    /// answers stay correct and only the speed-up is lost for them until the
+    /// next build; call this again after loading more data. Filters over
+    /// properties the index does not cover fall back to a scan in the same
+    /// way; an index only changes how fast they run.
     ///
     /// Arguments:
     ///     props (list[str], optional): the property names to index, replacing
@@ -290,6 +300,14 @@ impl PyGraph {
         self.graph.core_graph().indexed_gid()
     }
 
+    /// Whether the index is built and up-to-date
+    ///
+    /// Returns:
+    ///     bool: True when the index is up-to-date
+    pub fn index_serves(&self) -> bool {
+        self.graph.core_graph().index_serves()
+    }
+
     /// Return a read-only handle to this graph.
     ///
     /// Mutations on the returned graph (``add_node``, ``add_edge``,
@@ -341,7 +359,7 @@ impl PyGraph {
     /// Adds a new node with the given id and properties to the graph.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the node.
+    ///    timestamp (UpdateTimeInput): The timestamp of the node.
     ///    id (str|int): The id of the node.
     ///    properties (PropInput, optional): The properties of the node.
     ///    node_type (str, optional): The optional string which will be used as a node type.
@@ -386,23 +404,24 @@ impl PyGraph {
     /// Creates a new node with the given id and properties to the graph. It fails if the node already exists.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the node.
+    ///    timestamp (UpdateTimeInput): The timestamp of the node.
     ///    id (str|int): The id of the node.
     ///    properties (PropInput, optional): The properties of the node.
     ///    node_type (str, optional): The optional string which will be used as a node type.
     ///    event_id (int, optional): The optional integer which will be used as an event id.
     ///    layer (str, optional): The optional string which will be used as a layer.
+    ///
     /// Returns:
     ///     MutableNode: The created node.
     ///
     /// Raises:
-    ///     GraphError: If the operation fails.
+    ///     GraphError: If the node already exists or the operation fails.
     #[pyo3(signature = (timestamp, id, properties = None, node_type = None, event_id = None, layer = None))]
     pub fn create_node(
         &self,
         timestamp: EventTimeComponent,
         id: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         node_type: Option<&str>,
         event_id: Option<usize>,
         layer: Option<&str>,
@@ -428,7 +447,7 @@ impl PyGraph {
     /// Adds properties to the graph.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the temporal property.
+    ///    timestamp (UpdateTimeInput): The timestamp of the temporal property.
     ///    properties (PropInput): The temporal properties of the graph.
     ///    event_id (int, optional): The optional integer which will be used as an event id.
     ///
@@ -441,7 +460,7 @@ impl PyGraph {
     pub fn add_properties(
         &self,
         timestamp: EventTimeComponent,
-        properties: HashMap<String, Prop>,
+        properties: IndexMap<String, Prop>,
         event_id: Option<usize>,
     ) -> Result<(), GraphError> {
         match event_id {
@@ -450,38 +469,38 @@ impl PyGraph {
         }
     }
 
-    /// Adds static properties to the graph.
+    /// Adds metadata to the graph.
     ///
     /// Arguments:
-    ///     metadata (PropInput): The static properties of the graph.
+    ///     metadata (PropInput): The metadata to add.
     ///
     /// Returns:
     ///     None: This function does not return a value, if the operation is successful.
     ///
     /// Raises:
     ///     GraphError: If the operation fails.
-    pub fn add_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), GraphError> {
+    pub fn add_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), GraphError> {
         self.graph.add_metadata(metadata)
     }
 
-    /// Updates static properties to the graph.
+    /// Updates metadata of the graph.
     ///
     /// Arguments:
-    ///     metadata (PropInput): The static properties of the graph.
+    ///     metadata (PropInput): The metadata to set.
     ///
     /// Returns:
     ///     None: This function does not return a value, if the operation is successful.
     ///
     /// Raises:
     ///     GraphError: If the operation fails.
-    pub fn update_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), GraphError> {
+    pub fn update_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), GraphError> {
         self.graph.update_metadata(metadata)
     }
 
     /// Adds a new edge with the given source and destination nodes and properties to the graph.
     ///
     /// Arguments:
-    ///    timestamp (TimeInput): The timestamp of the edge.
+    ///    timestamp (UpdateTimeInput): The timestamp of the edge.
     ///    src (str|int): The id of the source node.
     ///    dst (str|int): The id of the destination node.
     ///    properties (PropInput, optional): The properties of the edge, as a dict of string and properties.
@@ -499,7 +518,7 @@ impl PyGraph {
         timestamp: EventTimeComponent,
         src: GID,
         dst: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         layer: Option<&str>,
         event_id: Option<usize>,
     ) -> Result<EdgeView<Graph>, GraphError> {
@@ -520,7 +539,7 @@ impl PyGraph {
     /// Deletes an edge given the timestamp, src and dst nodes and layer (optional).
     ///
     /// Arguments:
-    ///   timestamp (int): The timestamp of the edge.
+    ///   timestamp (UpdateTimeInput): The timestamp of the edge.
     ///   src (str | int): The id of the source node.
     ///   dst (str | int): The id of the destination node.
     ///   layer (str, optional): The layer of the edge.
@@ -619,8 +638,8 @@ impl PyGraph {
     ///     nodes (List[Node]): A vector of Node objects representing the nodes to be imported.
     ///     new_ids (List[str|int]): A list of node IDs to use for the imported nodes.
     ///     merge (bool): An optional boolean flag. Defaults to False.
-    ///                   If merge is True, the function will return an error if any of the imported nodes already exists in the graph.
-    ///                   If merge is False, the function merges the histories of the imported nodes and the existing nodes (in the graph).
+    ///                   If merge is False, the function will return an error if any of the imported nodes already exists in the graph.
+    ///                   If merge is True, the function merges the histories of the imported nodes and the existing nodes (in the graph).
     ///
     /// Returns:
     ///     None: This function does not return a value, if the operation is successful.
@@ -703,7 +722,7 @@ impl PyGraph {
     ///
     /// Arguments:
     ///     edges (List[Edge]): A list of Edge objects representing the edges to be imported.
-    ///     new_ids (List[Tuple[int, int]]): The IDs of the new edges. It's a vector of tuples of the source and destination node ids.
+    ///     new_ids (List[Tuple[GID, GID]]): The IDs of the new edges. It's a vector of tuples of the source and destination node ids.
     ///     merge (bool): An optional boolean flag. Defaults to False.
     ///                   If merge is False, the function will return an error if any of the imported edges already exists in the graph.
     ///                   If merge is True, the function merges the histories of the imported edges and the existing edges (in the graph).
@@ -731,7 +750,7 @@ impl PyGraph {
     ///   id (str|int): the node id
     ///
     /// Returns:
-    ///   MutableNode: The node object with the specified id, or None if the node does not exist
+    ///   Optional[MutableNode]: The node object with the specified id, or None if the node does not exist
     pub fn node(&self, id: PyNodeRef) -> Option<NodeView<'static, Graph>> {
         self.graph.node(id)
     }
@@ -744,7 +763,7 @@ impl PyGraph {
     ///     dst (str|int): the destination node id
     ///
     /// Returns:
-    ///     MutableEdge: the edge with the specified source and destination nodes, or None if the edge does not exist
+    ///     Optional[MutableEdge]: the edge with the specified source and destination nodes, or None if the edge does not exist
     #[pyo3(signature = (src, dst))]
     pub fn edge(&self, src: PyNodeRef, dst: PyNodeRef) -> Option<EdgeView<Graph>> {
         self.graph.edge(src, dst)
@@ -809,6 +828,7 @@ impl PyGraph {
     ///     event_id (str, optional): The column name for the secondary index. Defaults to None.
     ///     layer (str, optional): A value to use as the layer for all nodes. Cannot be used in combination with layer_col. Defaults to None.
     ///     layer_col (str, optional): The node layer column name in a dataframe. Cannot be used in combination with layer. Defaults to None.
+    ///     batch_size (int, optional): Read parquet rows <batch_size> at a time. Only for parquet, ignored for other inputs
     ///
     /// Returns:
     ///     None: This function does not return a value if the operation is successful.
@@ -816,8 +836,9 @@ impl PyGraph {
     /// Raises:
     ///     GraphError: If the operation fails.
     #[pyo3(
-        signature = (data, time, id, node_type = None, node_type_col = None, properties = None, metadata= None, shared_metadata = None, schema = None, csv_options = None, event_id = None, layer = None, layer_col = None)
+        signature = (data, time, id, node_type = None, node_type_col = None, properties = None, metadata= None, shared_metadata = None, schema = None, csv_options = None, event_id = None, layer = None, layer_col = None, batch_size = None)
     )]
+    #[allow(clippy::too_many_arguments)]
     fn load_nodes(
         &self,
         data: &Bound<PyAny>,
@@ -833,6 +854,7 @@ impl PyGraph {
         event_id: Option<&str>,
         layer: Option<&str>,
         layer_col: Option<&str>,
+        batch_size: Option<usize>,
     ) -> Result<(), GraphError> {
         let properties = convert_py_prop_args(properties.as_deref()).unwrap_or_default();
         let metadata = convert_py_prop_args(metadata.as_deref()).unwrap_or_default();
@@ -885,7 +907,7 @@ impl PyGraph {
                     layer,
                     layer_col,
                     None,
-                    None,
+                    batch_size,
                     true,
                     arced_schema.clone(),
                 )?;
@@ -935,6 +957,7 @@ impl PyGraph {
     ///     schema (list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str], optional): A list of (column_name, column_type) tuples or dict of {"column_name": column_type} to cast columns to. Defaults to None.
     ///     csv_options (dict[str, str | bool], optional): A dictionary of CSV reading options such as delimiter, comment, escape, quote, and terminator characters, as well as allow_truncated_rows and has_header flags. Defaults to None.
     ///     event_id (str, optional): The column name for the secondary index. Defaults to None.
+    ///     batch_size (int, optional): Read parquet rows <batch_size> at a time. Only for parquet, ignored for other inputs
     ///
     /// Returns:
     ///     None: This function does not return a value if the operation is successful.
@@ -942,8 +965,9 @@ impl PyGraph {
     /// Raises:
     ///     GraphError: If the operation fails.
     #[pyo3(
-        signature = (data, time, src, dst, properties = None, metadata = None, shared_metadata = None, layer = None, layer_col = None, schema = None, csv_options = None, event_id = None)
+        signature = (data, time, src, dst, properties = None, metadata = None, shared_metadata = None, layer = None, layer_col = None, schema = None, csv_options = None, event_id = None, batch_size = None)
     )]
+    #[allow(clippy::too_many_arguments)]
     fn load_edges(
         &self,
         data: &Bound<PyAny>,
@@ -958,6 +982,7 @@ impl PyGraph {
         schema: Option<Bound<PyAny>>,
         csv_options: Option<CsvReadOptions>,
         event_id: Option<&str>,
+        batch_size: Option<usize>,
     ) -> Result<(), GraphError> {
         let properties = convert_py_prop_args(properties.as_deref()).unwrap_or_default();
         let metadata = convert_py_prop_args(metadata.as_deref()).unwrap_or_default();
@@ -1004,7 +1029,7 @@ impl PyGraph {
                     &metadata,
                     shared_metadata.as_ref(),
                     layer,
-                    None,
+                    batch_size,
                     arced_schema.clone(),
                 )?;
             }
@@ -1048,6 +1073,7 @@ impl PyGraph {
     ///     shared_metadata (PropInput, optional): A dictionary of metadata properties that will be added to every node. Defaults to None.
     ///     schema (list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str], optional): A list of (column_name, column_type) tuples or dict of {"column_name": column_type} to cast columns to. Defaults to None.
     ///     csv_options (dict[str, str | bool], optional): A dictionary of CSV reading options such as delimiter, comment, escape, quote, and terminator characters, as well as allow_truncated_rows and has_header flags. Defaults to None.
+    ///     batch_size (int, optional): Read parquet rows <batch_size> at a time. Only for parquet, ignored for other inputs
     ///
     /// Returns:
     ///     None: This function does not return a value if the operation is successful.
@@ -1055,8 +1081,9 @@ impl PyGraph {
     /// Raises:
     ///     GraphError: If the operation fails.
     #[pyo3(
-        signature = (data, id, node_type = None, node_type_col = None, metadata = None, shared_metadata = None, schema = None, csv_options = None)
+        signature = (data, id, node_type = None, node_type_col = None, metadata = None, shared_metadata = None, schema = None, csv_options = None, batch_size = None)
     )]
+    #[allow(clippy::too_many_arguments)]
     fn load_node_metadata(
         &self,
         data: &Bound<PyAny>,
@@ -1067,6 +1094,7 @@ impl PyGraph {
         shared_metadata: Option<HashMap<String, Prop>>,
         schema: Option<Bound<PyAny>>,
         csv_options: Option<CsvReadOptions>,
+        batch_size: Option<usize>,
     ) -> Result<(), GraphError> {
         let metadata = convert_py_prop_args(metadata.as_deref()).unwrap_or_default();
         let column_schema = convert_py_schema(schema)?;
@@ -1111,7 +1139,7 @@ impl PyGraph {
                     shared_metadata.as_ref(),
                     None,
                     None,
-                    None,
+                    batch_size,
                     arced_schema.clone(),
                 )?;
             }
@@ -1152,6 +1180,7 @@ impl PyGraph {
     ///     layer_col (str, optional): The edge layer column name in a dataframe. Defaults to None.
     ///     schema (list[tuple[str, DataType | PropType | str]] | dict[str, DataType | PropType | str], optional): A list of (column_name, column_type) tuples or dict of {"column_name": column_type} to cast columns to. Defaults to None.
     ///     csv_options (dict[str, str | bool], optional): A dictionary of CSV reading options such as delimiter, comment, escape, quote, and terminator characters, as well as allow_truncated_rows and has_header flags. Defaults to None.
+    ///     batch_size (int, optional): Read parquet rows <batch_size> at a time. Only for parquet, ignored for other inputs
     ///
     /// Returns:
     ///     None: This function does not return a value if the operation is successful.
@@ -1159,8 +1188,9 @@ impl PyGraph {
     /// Raises:
     ///     GraphError: If the operation fails.
     #[pyo3(
-        signature = (data, src, dst, metadata = None, shared_metadata = None, layer = None, layer_col = None, schema = None, csv_options = None)
+        signature = (data, src, dst, metadata = None, shared_metadata = None, layer = None, layer_col = None, schema = None, csv_options = None, batch_size = None)
     )]
+    #[allow(clippy::too_many_arguments)]
     fn load_edge_metadata(
         &self,
         data: &Bound<PyAny>,
@@ -1172,6 +1202,7 @@ impl PyGraph {
         layer_col: Option<&str>,
         schema: Option<Bound<PyAny>>,
         csv_options: Option<CsvReadOptions>,
+        batch_size: Option<usize>,
     ) -> Result<(), GraphError> {
         let metadata = convert_py_prop_args(metadata.as_deref()).unwrap_or_default();
         let column_schema = convert_py_schema(schema)?;
@@ -1214,7 +1245,7 @@ impl PyGraph {
                     shared_metadata.as_ref(),
                     layer,
                     layer_col,
-                    None,
+                    batch_size,
                     arced_schema.clone(),
                     true,
                 )?;

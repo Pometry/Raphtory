@@ -17,7 +17,8 @@ use crate::{
         PyEdgeAddition, PyNodeAddition,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyResult};
+use indexmap::IndexMap;
+use pyo3::{pyclass, pymethods, PyResult};
 use raphtory::python::{filter::filter_expr::PyFilterExpr, utils::execute_async_task};
 use raphtory_api::{
     core::{
@@ -26,8 +27,13 @@ use raphtory_api::{
     },
     python::timeindex::{EventTimeComponent, PyOptionalEventTime},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
+/// A handle to a graph on a Raphtory GraphQL server.
+///
+/// Obtained from `RaphtoryClient.remote_graph()` or `RaphtoryClient.new_graph()`.
+/// View methods (`window`, `layer`, ...) are lazy and send no request; property
+/// reads, terminals and updates each send a request to the server.
 #[derive(Clone)]
 #[pyclass(name = "RemoteGraph", module = "raphtory.graphql", from_py_object)]
 pub struct PyRemoteGraph {
@@ -68,12 +74,10 @@ impl PyRemoteGraph {
     ///     RemoteGraph: a new filtered graph view.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `NodeFilter` or `EdgeFilter`.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteGraph> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteGraph {
             graph: Arc::new(self.graph.filter(tree)?),
         })
@@ -98,7 +102,7 @@ impl PyRemoteGraph {
     ///     time (TimeInput): the time to view.
     ///
     /// Returns:
-    ///     RemoteGraph: a new view snapshotted at that time.
+    ///     RemoteGraph: a new view including only events at that time.
     pub fn at(&self, time: InputTime) -> PyRemoteGraph {
         PyRemoteGraph {
             graph: Arc::new(self.graph.at(time)),
@@ -379,8 +383,8 @@ impl PyRemoteGraph {
         execute_async_task(move || async move { graph.count_edges().await })
     }
 
-    /// Earliest event time under the current view. `None` if the view has no
-    /// events. Property — attribute access fires one RPC.
+    /// Earliest event time under the current view. Empty `OptionalEventTime` if the
+    /// view has no events. Property — attribute access fires one RPC.
     ///
     /// Returns:
     ///     OptionalEventTime: the earliest event time, or empty if the view has no
@@ -401,7 +405,7 @@ impl PyRemoteGraph {
         Ok(execute_async_task(move || async move { graph.latest_time().await })?.into())
     }
 
-    /// View start bound. `None` for an unbounded view. Property — fires one RPC.
+    /// View start bound. Empty `OptionalEventTime` for an unbounded view. Property — fires one RPC.
     ///
     /// Returns:
     ///     OptionalEventTime: the view start bound, or empty if unbounded.
@@ -411,7 +415,7 @@ impl PyRemoteGraph {
         Ok(execute_async_task(move || async move { graph.start().await })?.into())
     }
 
-    /// View end bound. `None` for an unbounded view. Property — fires one RPC.
+    /// View end bound. Empty `OptionalEventTime` for an unbounded view. Property — fires one RPC.
     ///
     /// Returns:
     ///     OptionalEventTime: the view end bound, or empty if unbounded.
@@ -698,11 +702,17 @@ impl PyRemoteGraph {
 
     /// Batch add node updates to the remote graph
     ///
+    /// Not all-or-nothing: each entry is applied in turn, and entries that succeed
+    /// stay written when others fail.
+    ///
     /// Arguments:
     ///     updates (List[RemoteNodeAddition]): The list of updates you want to apply to the remote graph
     ///
     /// Returns:
     ///     None:
+    ///
+    /// Raises:
+    ///     Exception: if any entry fails; the message lists the index of each failed entry and its error.
     #[pyo3(signature = (updates))]
     pub fn add_nodes(&self, updates: Vec<PyNodeAddition>) -> Result<(), ClientError> {
         let op = Op::Write(WriteOp::AddNodes(AddNodesOp {
@@ -717,11 +727,17 @@ impl PyRemoteGraph {
 
     /// Batch add edge updates to the remote graph
     ///
+    /// Not all-or-nothing: each entry is applied in turn, and entries that succeed
+    /// stay written when others fail.
+    ///
     /// Arguments:
     ///     updates (List[RemoteEdgeAddition]): The list of updates you want to apply to the remote graph
     ///
     /// Returns:
     ///     None:
+    ///
+    /// Raises:
+    ///     Exception: if any entry fails; the message lists the index of each failed entry and its error.
     #[pyo3(signature = (updates))]
     pub fn add_edges(&self, updates: Vec<PyEdgeAddition>) -> Result<(), ClientError> {
         let op = Op::Write(WriteOp::AddEdges(AddEdgesOp {
@@ -734,7 +750,10 @@ impl PyRemoteGraph {
         Ok(())
     }
 
-    /// Adds a new node with the given id and properties to the remote graph.
+    /// Adds a node update with the given id and properties to the remote graph.
+    ///
+    /// Creates the node if it does not exist, otherwise appends the update to it.
+    /// Use `create_node` to fail on an existing node.
     ///
     /// Arguments:
     ///     timestamp (int | str | datetime): The timestamp of the node.
@@ -752,7 +771,7 @@ impl PyRemoteGraph {
         &self,
         timestamp: EventTimeComponent,
         id: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         node_type: Option<&str>,
         event_id: Option<usize>,
         layer: Option<&str>,
@@ -794,7 +813,7 @@ impl PyRemoteGraph {
         &self,
         timestamp: EventTimeComponent,
         id: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         node_type: Option<&str>,
         event_id: Option<usize>,
         layer: Option<&str>,
@@ -833,7 +852,7 @@ impl PyRemoteGraph {
     pub fn add_properties(
         &self,
         timestamp: EventTimeComponent,
-        properties: HashMap<String, Prop>,
+        properties: IndexMap<String, Prop>,
         event_id: Option<usize>,
     ) -> Result<(), ClientError> {
         let graph = Arc::clone(&self.graph);
@@ -851,24 +870,30 @@ impl PyRemoteGraph {
     ///
     /// Returns:
     ///     None:
-    pub fn add_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), ClientError> {
+    ///
+    /// Raises:
+    ///     Exception: if any of the keys already exists; use `update_metadata` to overwrite.
+    pub fn add_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), ClientError> {
         let graph = Arc::clone(&self.graph);
         execute_async_task(move || async move { graph.add_metadata(metadata).await })
     }
 
-    /// Updates metadata on the remote graph.
+    /// Updates metadata on the remote graph, replacing the values of existing keys
+    /// and adding keys that are missing.
     ///
     /// Arguments:
     ///     metadata (dict): The metadata of the graph.
     ///
     /// Returns:
     ///     None:
-    pub fn update_metadata(&self, metadata: HashMap<String, Prop>) -> Result<(), ClientError> {
+    pub fn update_metadata(&self, metadata: IndexMap<String, Prop>) -> Result<(), ClientError> {
         let graph = Arc::clone(&self.graph);
         execute_async_task(move || async move { graph.update_metadata(metadata).await })
     }
 
-    /// Adds a new edge with the given source and destination nodes and properties to the remote graph.
+    /// Adds an edge update with the given source and destination nodes and properties to the remote graph.
+    ///
+    /// Creates the edge if it does not exist, otherwise appends the update to it.
     ///
     /// Arguments:
     ///     timestamp (int | str | datetime): The timestamp of the edge.
@@ -887,7 +912,7 @@ impl PyRemoteGraph {
         timestamp: EventTimeComponent,
         src: GID,
         dst: GID,
-        properties: Option<HashMap<String, Prop>>,
+        properties: Option<IndexMap<String, Prop>>,
         layer: Option<&str>,
         event_id: Option<usize>,
     ) -> Result<PyRemoteEdge, ClientError> {
@@ -912,7 +937,7 @@ impl PyRemoteGraph {
     /// Deletes an edge in the remote graph, given the timestamp, src and dst nodes and layer (optional)
     ///
     /// Arguments:
-    ///     timestamp (int): The timestamp of the edge.
+    ///     timestamp (int | str | datetime): The timestamp of the deletion.
     ///     src (str | int): The id of the source node.
     ///     dst (str | int): The id of the destination node.
     ///     layer (str, optional): The layer of the edge.

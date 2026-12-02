@@ -23,16 +23,20 @@ use crate::{
             entry::{MemNodeEntry, MemNodeRef},
             segment::NodeSegmentView,
         },
-        node_type_index::{MemNodeTypeEntry, NodeTypeIndexView},
+        node_type_index::MemNodeTypeEntry,
     },
 };
-use parking_lot::RwLock;
-use raphtory_api::core::entities::{EID, VID};
+use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use raphtory_api::{
+    ArcRwLockWriteGuard,
+    core::entities::{EID, VID},
+};
 use segments::{
     edge::segment::MemEdgeSegment, graph_prop::GraphPropSegmentView, node::segment::MemNodeSegment,
 };
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -55,7 +59,7 @@ pub type Extension = NoOpStrategy;
 pub type NS<P> = NodeSegmentView<P>;
 pub type ES<P> = EdgeSegmentView<P>;
 pub type GS<P> = GraphPropSegmentView<P>;
-pub type NTI<P> = NodeTypeIndexView<P>;
+pub type NTI = <Extension as PersistenceStrategy>::NTI;
 pub type Layer<P> = GraphStore<NS<P>, ES<P>, GS<P>, P>;
 
 pub type Wal = <Extension as PersistenceStrategy>::Wal;
@@ -68,8 +72,8 @@ pub type ReadLockedLayer<P> = ReadLockedGraphStore<NS<P>, ES<P>, GS<P>, P>;
 pub type ReadLockedNodes<P> = ReadLockedNodeStorage<NS<P>, P>;
 pub type ReadLockedEdges<P> = ReadLockedEdgeStorage<ES<P>, P>;
 
-pub type NodeEntry<'a> = MemNodeEntry<'a, parking_lot::RwLockReadGuard<'a, MemNodeSegment>>;
-pub type EdgeEntry<'a> = MemEdgeEntry<'a, parking_lot::RwLockReadGuard<'a, MemEdgeSegment>>;
+pub type NodeEntry<'a> = MemNodeEntry<'a, RwLockReadGuard<'a, MemNodeSegment>>;
+pub type EdgeEntry<'a> = MemEdgeEntry<'a, RwLockReadGuard<'a, MemEdgeSegment>>;
 pub type GraphPropEntry<'a> = MemGraphPropEntry<'a>;
 pub type NodeEntryRef<'a> = MemNodeRef<'a>;
 pub type EdgeEntryRef<'a> = MemEdgeRef<'a>;
@@ -91,7 +95,8 @@ pub mod error {
 
     use crate::resolver::mapping_resolver::InvalidNodeId;
     use raphtory_api::core::{
-        entities::properties::prop::PropError, storage::graph_folder::GraphFolderError,
+        entities::properties::prop::{PropError, PropTypeError},
+        storage::graph_folder::GraphFolderError,
         utils::time::ParseTimeError,
     };
     use raphtory_core::entities::properties::props::MetadataError;
@@ -114,6 +119,8 @@ pub mod error {
         #[error(transparent)]
         PropError(#[from] PropError),
         #[error(transparent)]
+        PropTypeError(#[from] PropTypeError),
+        #[error(transparent)]
         MetadataError(#[from] MetadataError),
         #[error("Empty Graph: {0}")]
         EmptyGraphDir(PathBuf),
@@ -133,6 +140,9 @@ pub mod error {
 
         #[error("Failed to vacuum storage")]
         VacuumError,
+
+        #[error("Read only graph")]
+        ReadOnlyGraphError,
 
         #[error("Disk storage not supported")]
         DiskStorageNotSupported,
@@ -175,12 +185,12 @@ impl From<LocalPOS> for usize {
 }
 
 impl LocalPOS {
-    pub fn as_vid(self, page_id: usize, max_page_len: u32) -> VID {
-        VID(page_id * (max_page_len as usize) + (self.0 as usize))
+    pub fn as_vid(self, segment_id: usize, max_page_len: u32) -> VID {
+        VID(segment_id * (max_page_len as usize) + (self.0 as usize))
     }
 
-    pub fn as_eid(self, page_id: usize, max_page_len: u32) -> EID {
-        EID(page_id * (max_page_len as usize) + (self.0 as usize))
+    pub fn as_eid(self, segment_id: usize, max_page_len: u32) -> EID {
+        EID(segment_id * (max_page_len as usize) + (self.0 as usize))
     }
 
     pub fn as_index(self) -> usize {
@@ -224,13 +234,29 @@ pub fn collect_tree_paths(path: &Path) -> Vec<PathBuf> {
     paths
 }
 
-pub fn loop_lock_write<A>(l: &RwLock<A>) -> parking_lot::RwLockWriteGuard<'_, A> {
+pub fn loop_lock_write<A>(l: &RwLock<A>) -> RwLockWriteGuard<'_, A> {
     const MAX_BACKOFF_US: u64 = 1000; // 1ms max
     let mut backoff_us = 1;
+
     loop {
         if let Some(guard) = l.try_write_for(Duration::from_micros(50)) {
             return guard;
         }
+
+        thread::park_timeout(Duration::from_micros(backoff_us));
+        backoff_us = (backoff_us * 2).min(MAX_BACKOFF_US);
+    }
+}
+
+pub fn loop_lock_write_arc<A>(l: &Arc<RwLock<A>>) -> ArcRwLockWriteGuard<A> {
+    const MAX_BACKOFF_US: u64 = 1000; // 1ms max
+    let mut backoff_us = 1;
+
+    loop {
+        if let Some(guard) = l.try_write_arc_for(Duration::from_micros(50)) {
+            return guard;
+        }
+
         thread::park_timeout(Duration::from_micros(backoff_us));
         backoff_us = (backoff_us * 2).min(MAX_BACKOFF_US);
     }

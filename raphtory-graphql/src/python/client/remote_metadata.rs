@@ -134,13 +134,13 @@ impl PyRemoteMetadata {
     }
 }
 
-/// A handle to the full properties container of a remote graph, node, or
-/// edge — includes both non-temporal metadata and temporal properties.
+/// A handle to the temporal properties of a remote graph, node, or edge.
+/// Metadata is on the separate `metadata` container.
 ///
-/// Same terminal shape as `RemoteMetadata` (`get`/`contains`/`keys`/`values`).
-/// For temporal properties, `.get(key)` and `.values()` yield the property's
-/// most recent value under the current view; drill into a property's timeline
-/// via `.temporal()`.
+/// Same terminal shape as `RemoteMetadata` (`get`/`keys`/`values`/`items`, and
+/// `key in props`). `.get(key)` and `.values()` yield each property's most
+/// recent value under the current view; drill into a property's timeline via
+/// the `.temporal` property.
 ///
 /// Returned by [RemoteGraph.properties][raphtory.graphql.RemoteGraph.properties],
 /// [RemoteNode.properties][raphtory.graphql.RemoteNode.properties], and
@@ -283,7 +283,7 @@ impl PyRemoteProperties {
 /// A handle to the temporal-only view of a properties container. Each
 /// property has a full history over time.
 ///
-/// Returned by `PyRemoteProperties.temporal`.
+/// Returned by [RemoteProperties.temporal][raphtory.graphql.RemoteProperties.temporal].
 #[derive(Clone)]
 #[pyclass(
     name = "RemoteTemporalProperties",
@@ -438,8 +438,8 @@ impl PyRemoteTemporalProperties {
 /// A handle to a single temporal property — one key with its full history
 /// of updates, plus statistical summaries and time-indexed accessors.
 ///
-/// Returned by [PyRemoteTemporalProperties.get][raphtory.graphql.RemoteTemporalProperties.get]
-/// and [PyRemoteTemporalProperties.values][raphtory.graphql.RemoteTemporalProperties.values].
+/// Returned by [RemoteTemporalProperties.get][raphtory.graphql.RemoteTemporalProperties.get]
+/// and [RemoteTemporalProperties.values][raphtory.graphql.RemoteTemporalProperties.values].
 #[derive(Clone)]
 #[pyclass(
     name = "RemoteTemporalProperty",
@@ -558,7 +558,7 @@ impl PyRemoteTemporalProperty {
     ///
     /// Returns:
     ///     Optional[PropValue]: the mean of all updates, or `None` if not numeric or empty.
-    pub fn mean(&self) -> Result<Option<Prop>, ClientError> {
+    pub fn mean(&self) -> Result<Option<f64>, ClientError> {
         let inner = Arc::clone(&self.inner);
         execute_async_task(move || async move { inner.mean().await })
     }
@@ -567,7 +567,7 @@ impl PyRemoteTemporalProperty {
     ///
     /// Returns:
     ///     Optional[PropValue]: the mean of all updates, or `None` if not numeric or empty.
-    pub fn average(&self) -> Result<Option<Prop>, ClientError> {
+    pub fn average(&self) -> Result<Option<f64>, ClientError> {
         let inner = Arc::clone(&self.inner);
         execute_async_task(move || async move { inner.average().await })
     }

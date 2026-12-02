@@ -667,11 +667,26 @@ def test_label_propagation_algorithm():
     ]
     for time, src, dst in edges_str:
         g.add_edge(time, src, dst)
-    seed = [5] * 32
-    labels = algorithms.label_propagation(g, 10, seed)
+    labels = algorithms.label_propagation(g, 10, 3)
+    print(labels.groups(["community_id"]))
     groups = sorted(sorted(v.id) for _, v in labels.groups(["community_id"]))
     expected = [["B1", "B2", "B3", "B4", "B5", "G"], ["R1", "R2", "R3"]]
     assert groups == expected
+
+
+def test_louvain_reads_an_integer_weight_and_defaults_a_missing_one():
+    g = Graph()
+    g.add_edge(1, "a", "b", properties={"w": 3})
+    g.add_edge(1, "b", "c")
+    result = algorithms.louvain(g, weight_prop="w", rng_seed=1)
+    assert sorted(node.name for node in result.nodes()) == ["a", "b", "c"]
+
+
+def test_louvain_raises_on_a_weight_no_edge_has():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    with pytest.raises(Exception, match="absent"):
+        algorithms.louvain(g, weight_prop="absent")
 
 
 def test_k_core():
@@ -884,3 +899,88 @@ def test_local_clustering_coefficient_batch_without_v_matches_explicit_list():
         "c": 1.0,
         "isolated": 0.0,
     }
+
+
+def test_temporal_bipartite_graph_projection():
+    g = Graph()
+    for t, src, dst in [
+        (1, "A", "1"),
+        (3, "A", "2"),
+        (3, "B", "2"),
+        (4, "C", "3"),
+        (6, "B", "3"),
+    ]:
+        g.add_node(t, src, node_type="Left")
+        g.add_node(t, dst, node_type="Right")
+        g.add_edge(t, src, dst)
+
+    projected = algorithms.temporal_bipartite_graph_projection(g, 1, "Right")
+    assert projected.has_edge("A", "B")
+    assert not projected.has_edge("A", "C")
+
+    # an invalid pivot type is an error
+    with pytest.raises(Exception) as e:
+        algorithms.temporal_bipartite_graph_projection(g, 1, "Item")
+    assert "Node type 'Item' does not exist" in str(e.value)
+
+
+def test_temporal_bipartite_graph_projection_refuses_negative_delta():
+    g = Graph()
+    g.add_node(1, "A", node_type="Left")
+    g.add_node(1, "1", node_type="Right")
+    g.add_edge(1, "A", "1")
+    with pytest.raises(OverflowError):
+        algorithms.temporal_bipartite_graph_projection(g, -1, "Right")
+
+
+def test_temporal_bipartite_graph_projection_untyped_node_works():
+    # one untyped node among typed ones is still an error
+    g = Graph()
+    g.add_node(1, "A", node_type="Left")
+    g.add_node(1, "1", node_type="Right")
+    g.add_edge(1, "A", "1")
+    g.add_edge(2, "B", "1")
+    projected = algorithms.temporal_bipartite_graph_projection(g, 5, "Right")
+    assert projected.has_edge("A", "B")
+    assert not projected.has_edge("A", "1")
+    assert not projected.has_edge("B", "1")
+    assert not projected.has_node("1")
+
+
+def test_single_source_shortest_path_raises_on_a_missing_source():
+    g = Graph()
+    g.add_edge(0, "a", "b")
+
+    with pytest.raises(Exception) as excinfo:
+        algorithms.single_source_shortest_path(g, "nope")
+    assert "Node nope does not exist" in str(excinfo.value)
+
+
+def test_local_clustering_coefficient_batch_raises_on_a_missing_node():
+    g = Graph()
+    g.add_edge(0, "a", "b")
+
+    with pytest.raises(Exception) as excinfo:
+        algorithms.local_clustering_coefficient_batch(g, ["a", "nope"])
+    assert "Node nope does not exist" in str(excinfo.value)
+
+
+def test_sort_by_and_top_k_on_an_unknown_column_raise_a_regular_exception():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    result = algorithms.degree_centrality(g)
+
+    # a regular exception that names the valid columns, never a PanicException
+    with pytest.raises(Exception, match="degree_centrality"):
+        result.sort_by({"node": "asc"})
+    with pytest.raises(Exception, match="degree_centrality"):
+        result.top_k({"node": "asc"}, 1)
+
+
+def test_groups_with_no_columns_raises_a_regular_exception():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+
+    # a regular exception, never a PanicException
+    with pytest.raises(Exception, match="at least one column"):
+        algorithms.hits(g).groups([])

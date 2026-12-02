@@ -1,40 +1,61 @@
 use db4_graph::TemporalGraph;
-use std::sync::Arc;
-use storage::{error::StorageError, Extension, ReadLockedEdges, ReadLockedNodes};
+use raphtory_api::{core::entities::properties::meta::ReadLockedMetaPresence, ArcRwLockReadGuard};
+use std::sync::{Arc, OnceLock};
+use storage::{
+    api::node_type_index::NodeTypeIndexOps, segments::node_type_index::MemNodeTypeIndex, Extension,
+    ReadLockedEdges, ReadLockedNodes,
+};
 
-#[derive(Debug)]
-pub struct LockedGraph {
-    pub(crate) nodes: Arc<ReadLockedNodes<Extension>>,
-    pub(crate) edges: Arc<ReadLockedEdges<Extension>>,
+/// A fully locked, read-only graph.
+#[derive(Debug, Clone)]
+pub struct ReadLockedGraph {
+    // NOTE: node_type_index isn't currently used through ReadLockedGraph,
+    // but it is still necessary to hold the guard for lock order consistency.
+    _node_type_index: Arc<ArcRwLockReadGuard<MemNodeTypeIndex>>,
+    nodes: Arc<ReadLockedNodes<Extension>>,
+    edges: Arc<ReadLockedEdges<Extension>>,
+    /// Presence bitsets, read-locked only on first use.
+    node_presence: Arc<OnceLock<ReadLockedMetaPresence>>,
+    edge_presence: Arc<OnceLock<ReadLockedMetaPresence>>,
     pub graph: Arc<TemporalGraph>,
 }
 
-impl LockedGraph {
+impl ReadLockedGraph {
     pub fn new(graph: Arc<TemporalGraph>) -> Self {
-        let nodes = Arc::new(graph.storage().nodes().locked());
-        let edges = Arc::new(graph.storage().edges().locked());
+        let storage = graph.storage();
+        let _node_type_index = Arc::new(storage.node_type_index().head_shared_arc());
+        let nodes = Arc::new(storage.nodes().locked());
+        let edges = Arc::new(storage.edges().locked());
+
         Self {
+            _node_type_index,
             nodes,
             edges,
+            node_presence: Default::default(),
+            edge_presence: Default::default(),
             graph,
         }
     }
 
-    pub fn flush(&self) -> Result<(), StorageError> {
-        self.graph.flush()
+    pub fn graph(&self) -> &Arc<TemporalGraph> {
+        &self.graph
     }
 
-    pub fn vacuum(&self) -> Result<(), StorageError> {
-        self.graph.vacuum()
+    pub(crate) fn nodes(&self) -> &Arc<ReadLockedNodes<Extension>> {
+        &self.nodes
     }
-}
 
-impl Clone for LockedGraph {
-    fn clone(&self) -> Self {
-        LockedGraph {
-            nodes: self.nodes.clone(),
-            edges: self.edges.clone(),
-            graph: self.graph.clone(),
-        }
+    pub(crate) fn edges(&self) -> &Arc<ReadLockedEdges<Extension>> {
+        &self.edges
+    }
+
+    pub(crate) fn node_presence(&self) -> &ReadLockedMetaPresence {
+        self.node_presence
+            .get_or_init(|| self.graph.node_meta().read_lock_layer_presence())
+    }
+
+    pub(crate) fn edge_presence(&self) -> &ReadLockedMetaPresence {
+        self.edge_presence
+            .get_or_init(|| self.graph.edge_meta().read_lock_layer_presence())
     }
 }

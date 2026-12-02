@@ -4,6 +4,7 @@ use crate::{
         timeindex::{GqlEventTime, GqlTimeInput},
     },
     rayon::blocking_compute,
+    GQLError,
 };
 use async_graphql::{Error, Name, Value as GqlValue};
 use bigdecimal::BigDecimal;
@@ -20,7 +21,7 @@ use raphtory::{
     prelude::*,
 };
 use raphtory_api::core::{
-    entities::properties::prop::{IntoPropMap, Prop, PropMap, PropType},
+    entities::properties::prop::{IntoPropMap, Prop, PropArray, PropMap, PropType},
     storage::{
         arc_str::ArcStr,
         timeindex::{AsTime, EventTime},
@@ -37,12 +38,59 @@ use std::{
     sync::Arc,
 };
 
+// `Int` can't be used for `u64`: async-graphql validates every `Int` input with
+// the first integer type registered (`i32`, which only checks `is_i64`), so
+// values above `i64::MAX` are rejected before `u64` parsing runs.
+
+/// 64 bit unsigned integer, accepting the full `0..=18446744073709551615` range.
+///
+/// Accepts a JSON number, or a decimal string for clients that can't represent
+/// large integers exactly (e.g. JavaScript beyond 2^53).
+#[derive(Scalar, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[graphql(name = "UInt64")]
+#[serde(transparent)]
+pub struct GqlU64(pub u64);
+
+impl ScalarValue for GqlU64 {
+    fn from_value(value: GqlValue) -> Result<Self, Error> {
+        match value {
+            GqlValue::Number(n) => n.as_u64().map(GqlU64).ok_or_else(|| {
+                Error::new("UInt64 must be an integer in 0..=18446744073709551615.")
+            }),
+            GqlValue::String(s) => s
+                .parse()
+                .map(GqlU64)
+                .map_err(|_| Error::new("UInt64 must be an integer in 0..=18446744073709551615.")),
+            _ => Err(Error::new(
+                "Expected UInt64 as a non-negative Int or a decimal String.",
+            )),
+        }
+    }
+
+    fn to_value(&self) -> GqlValue {
+        GqlValue::Number(Number::from(self.0))
+    }
+}
+
+impl Display for GqlU64 {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(&self.0, f)
+    }
+}
+
+impl From<u64> for GqlU64 {
+    fn from(value: u64) -> Self {
+        GqlU64(value)
+    }
+}
+
+/// One key/value entry of an `object` value.
 #[derive(InputObject, Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectEntry {
-    /// Key.
+    /// The entry's key.
     pub key: String,
-    /// Value.
+    /// The entry's value.
     pub value: Value,
 }
 
@@ -53,8 +101,11 @@ pub struct ObjectEntry {
 #[derive(Enum, Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SpecialFloat {
+    /// Not a number.
     Nan,
+    /// Positive infinity.
     Infinity,
+    /// Negative infinity.
     NegInfinity,
 }
 
@@ -99,6 +150,7 @@ pub(crate) fn parse_special_float(s: &str) -> Option<f64> {
     }
 }
 
+/// A property value. Set exactly one variant.
 #[derive(OneOfInput, Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Value {
@@ -109,7 +161,7 @@ pub enum Value {
     /// 32 bit unsigned integer.
     U32(u32),
     /// 64 bit unsigned integer.
-    U64(u64),
+    U64(GqlU64),
     /// 32 bit signed integer.
     I32(i32),
     /// 64 bit signed integer.
@@ -138,7 +190,7 @@ pub enum Value {
     /// Naive datetime (no timezone).
     #[serde(rename = "ndtime")]
     NDTime(String),
-    /// BigDecimal number (string representation, e.g. "3.14159" or "123e-5").
+    /// Decimal number with up to 38 significant digits and a scale of at most 38 (string representation, e.g. "3.14159" or "123e-5").
     Decimal(String),
     /// A named placeholder, resolved before the filter is evaluated.
     ///
@@ -148,7 +200,7 @@ pub enum Value {
     Var(String),
     /// A named claim, read straight from the caller's token and substituted before evaluation.
     ///
-    /// Like [`Value::Var`] but sourced directly from a token claim rather than a binding, so no
+    /// Like `var` but sourced directly from a token claim rather than a binding, so no
     /// spec is needed. Must be substituted before the filter reaches the engine; converting one to
     /// a `Prop` is an error rather than a silent default.
     Claim(String),
@@ -226,16 +278,16 @@ fn value_to_prop(value: Value) -> Result<Prop, GraphError> {
     match value {
         // A placeholder that reached evaluation was never substituted. Erroring here keeps that a
         // visible bug rather than a filter that quietly matches nothing.
-        Value::Var(name) => Err(GraphError::InvalidGqlFilter(format!(
+        Value::Var(name) => Err(GraphError::invalid_filter(format!(
             "unresolved variable '{name}' in filter"
         ))),
-        Value::Claim(name) => Err(GraphError::InvalidGqlFilter(format!(
+        Value::Claim(name) => Err(GraphError::invalid_filter(format!(
             "unresolved claim '{name}' in filter"
         ))),
         Value::U8(n) => Ok(Prop::U8(n)),
         Value::U16(n) => Ok(Prop::U16(n)),
         Value::U32(n) => Ok(Prop::U32(n)),
-        Value::U64(n) => Ok(Prop::U64(n)),
+        Value::U64(n) => Ok(Prop::U64(n.0)),
         Value::I32(n) => Ok(Prop::I32(n)),
         Value::I64(n) => Ok(Prop::I64(n)),
         Value::F32(n) => Ok(Prop::F32(n)),
@@ -249,7 +301,7 @@ fn value_to_prop(value: Value) -> Result<Prop, GraphError> {
                 .into_iter()
                 .map(value_to_prop)
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(Prop::List(prop_list.into()))
+            Ok(Prop::List(PropArray::try_from(prop_list)?))
         }
         Value::Object(object) => {
             let prop_map: PropMap = object
@@ -258,16 +310,8 @@ fn value_to_prop(value: Value) -> Result<Prop, GraphError> {
                 .collect::<Result<PropMap, _>>()?;
             Ok(Prop::Map(Arc::new(prop_map)))
         }
-        Value::DTime(s) => {
-            let t = s.try_into_time().map_err(GraphError::from)?;
-            t.dt().map(|dt| Prop::DTime(dt)).map_err(GraphError::from)
-        }
-        Value::NDTime(s) => {
-            let t = s.try_into_time().map_err(GraphError::from)?;
-            t.dt()
-                .map(|dt| Prop::NDTime(dt.naive_utc()))
-                .map_err(GraphError::from)
-        }
+        Value::DTime(s) => Ok(Prop::DTime(s.try_into_time()?.dt()?)),
+        Value::NDTime(s) => Ok(Prop::NDTime(s.try_into_time()?.dt()?.naive_utc())),
         Value::Decimal(s) => {
             let bd = BigDecimal::from_str(&s).map_err(|e| GraphError::InvalidProperty {
                 reason: format!("Invalid Decimal: {e}"),
@@ -279,10 +323,8 @@ fn value_to_prop(value: Value) -> Result<Prop, GraphError> {
     }
 }
 
-impl TryFrom<&Prop> for Value {
-    type Error = GraphError;
-
-    fn try_from(prop: &Prop) -> Result<Self, Self::Error> {
+impl From<&Prop> for Value {
+    fn from(prop: &Prop) -> Self {
         prop_to_value(prop)
     }
 }
@@ -290,13 +332,13 @@ impl TryFrom<&Prop> for Value {
 /// A `Prop` from the engine → GQL wire `Value`. Mirror of [`value_to_prop`];
 /// non-lossy for scalars. Naive datetimes truncate to millisecond precision —
 /// the server's time parser accepts at most 3 fractional digits.
-fn prop_to_value(p: &Prop) -> Result<Value, GraphError> {
-    Ok(match p {
+fn prop_to_value(p: &Prop) -> Value {
+    match p {
         Prop::Str(s) => Value::Str(s.to_string()),
         Prop::U8(v) => Value::U8(*v),
         Prop::U16(v) => Value::U16(*v),
         Prop::U32(v) => Value::U32(*v),
-        Prop::U64(v) => Value::U64(*v),
+        Prop::U64(v) => Value::U64(GqlU64(*v)),
         Prop::I32(v) => Value::I32(*v),
         Prop::I64(v) => Value::I64(*v),
         Prop::F32(v) if !v.is_finite() => Value::F32Special(SpecialFloat::of(*v as f64)),
@@ -307,28 +349,23 @@ fn prop_to_value(p: &Prop) -> Result<Value, GraphError> {
         Prop::NDTime(v) => Value::NDTime(v.format("%Y-%m-%dT%H:%M:%S%.3f").to_string()),
         Prop::DTime(v) => Value::DTime(v.to_rfc3339()),
         Prop::Decimal(v) => Value::Decimal(v.to_string()),
-        Prop::List(arr) => {
-            let items: Result<Vec<Value>, GraphError> =
-                arr.iter().map(|p| prop_to_value(&p)).collect();
-            Value::List(items?)
-        }
+        Prop::List(arr) => Value::List(arr.iter().map(|p| prop_to_value(&p)).collect()),
         Prop::Map(map) => {
             // Map props are insertion-ordered, so iteration order is already
             // deterministic and survives the wire round-trip.
             let entries = map
                 .iter()
-                .map(|(k, v)| {
-                    Ok(ObjectEntry {
-                        key: k.to_string(),
-                        value: prop_to_value(v)?,
-                    })
+                .map(|(k, v)| ObjectEntry {
+                    key: k.to_string(),
+                    value: prop_to_value(v),
                 })
-                .collect::<Result<Vec<_>, GraphError>>()?;
+                .collect();
             Value::Object(entries)
         }
-    })
+    }
 }
 
+/// A property value in its JSON form: a string, number, boolean, list or object.
 #[derive(Clone, Debug, Scalar)]
 #[graphql(name = "PropertyOutput")]
 pub struct GqlPropertyOutputVal(pub Prop);
@@ -371,7 +408,7 @@ impl ScalarValue for GqlPropTypeOutput {
 /// object → Map). The single source of truth for JSON→`Prop` value semantics —
 /// the client's response decoder (`json_to_prop`) delegates here after
 /// converting `serde_json::Value` via `Value::from_json`.
-pub(crate) fn gql_to_prop(value: GqlValue) -> Result<Prop, Error> {
+pub(crate) fn gql_to_prop(value: GqlValue) -> Result<Prop, GQLError> {
     match value {
         GqlValue::Number(n) => {
             if let Some(n) = n.as_i64() {
@@ -379,23 +416,28 @@ pub(crate) fn gql_to_prop(value: GqlValue) -> Result<Prop, Error> {
             } else if let Some(n) = n.as_f64() {
                 Ok(Prop::F64(n))
             } else {
-                Err(Error::new("Unable to convert"))
+                Err(GraphError::InvalidProperty {
+                    reason: "Unable to convert".to_string(),
+                }
+                .into())
             }
         }
         GqlValue::Boolean(b) => Ok(Prop::Bool(b)),
         GqlValue::Object(obj) => Ok(obj
             .into_iter()
             .map(|(k, v)| gql_to_prop(v).map(|vv| (k.to_string(), vv)))
-            .collect::<Result<Vec<(String, Prop)>, Error>>()?
+            .collect::<Result<Vec<(String, Prop)>, _>>()?
             .into_prop_map()),
         GqlValue::String(s) => Ok(Prop::Str(s.into())),
-        GqlValue::List(arr) => Ok(Prop::List(
+        GqlValue::List(arr) => Ok(Prop::List(PropArray::try_from(
             arr.into_iter()
                 .map(gql_to_prop)
-                .collect::<Result<Vec<Prop>, Error>>()?
-                .into(),
-        )),
-        _ => Err(Error::new("Unable to convert")),
+                .collect::<Result<Vec<Prop>, _>>()?,
+        )?)),
+        _ => Err(GraphError::InvalidProperty {
+            reason: "Unable to convert".to_string(),
+        }
+        .into()),
     }
 }
 
@@ -422,7 +464,7 @@ fn prop_to_gql(prop: &Prop) -> GqlValue {
         Prop::List(l) => GqlValue::List(l.iter().map(|pp| prop_to_gql(&pp)).collect()),
         Prop::Map(m) => GqlValue::Object(
             m.iter()
-                .map(|(k, v)| (Name::new(k.to_string()), prop_to_gql(v)))
+                .map(|(k, v)| (Name::new(k), prop_to_gql(v)))
                 .collect(),
         ),
         Prop::DTime(t) => GqlValue::Number(t.timestamp_millis().into()),
@@ -511,9 +553,9 @@ impl GqlPropertyTuple {
 
     /// The value rendered as a human-readable string. For programmatic access use
     /// `value`, which returns a typed scalar.
-    pub async fn as_string(&self) -> String {
+    pub async fn as_string(&self) -> Result<String, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.to_string()).await
+        Ok(blocking_compute(move || self_clone.prop.to_string()).await?)
     }
 
     /// The value as a typed `PropertyOutput` scalar — numbers come back as numbers,
@@ -570,42 +612,47 @@ impl GqlTemporalProperty {
     /// raw `timestamps` / `datetimes` / `eventId` lists, analyse gaps between
     /// updates via `intervals` (mean/median/min/max), ask `isEmpty`, or
     /// paginate the events.
-    pub async fn history(&self) -> GqlHistory {
+    pub async fn history(&self) -> Result<GqlHistory, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.history().into()).await
+        Ok(blocking_compute(move || self_clone.prop.history().into()).await?)
     }
 
     /// All values this property has ever taken, in temporal order (one per update).
     /// Typed as `PropertyOutput` so numeric values stay numeric.
-    pub async fn values(&self) -> Vec<GqlPropertyOutputVal> {
+    pub async fn values(&self) -> Result<Vec<GqlPropertyOutputVal>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.values().map(GqlPropertyOutputVal).collect()).await
+        Ok(
+            blocking_compute(move || self_clone.prop.values().map(GqlPropertyOutputVal).collect())
+                .await?,
+        )
     }
 
     /// The value at or before time `t` (latest update on or before `t`). Returns null
     /// if no update exists on or before `t`.
-
     pub async fn at(
         &self,
         #[graphql(
             desc = "A TimeInput (epoch millis integer, RFC3339 string, or `{timestamp, eventId}` object)."
         )]
         t: GqlTimeInput,
-    ) -> Option<GqlPropertyOutputVal> {
+    ) -> Result<Option<GqlPropertyOutputVal>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.at(t.into_time()).map(GqlPropertyOutputVal)).await
+        Ok(
+            blocking_compute(move || self_clone.prop.at(t.into_time()).map(GqlPropertyOutputVal))
+                .await?,
+        )
     }
 
     /// The most recent value, or null if the property has never been set in this view.
-    pub async fn latest(&self) -> Option<GqlPropertyOutputVal> {
+    pub async fn latest(&self) -> Result<Option<GqlPropertyOutputVal>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.latest().map(GqlPropertyOutputVal)).await
+        Ok(blocking_compute(move || self_clone.prop.latest().map(GqlPropertyOutputVal)).await?)
     }
 
     /// The set of distinct values this property has ever taken (order not guaranteed).
-    pub async fn unique(&self) -> Vec<GqlPropertyOutputVal> {
+    pub async fn unique(&self) -> Result<Vec<GqlPropertyOutputVal>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             self_clone
                 .prop
                 .unique()
@@ -613,20 +660,19 @@ impl GqlTemporalProperty {
                 .map(GqlPropertyOutputVal)
                 .collect_vec()
         })
-        .await
+        .await?)
     }
 
     /// Collapses runs of consecutive-equal updates into a single `(time, value)` pair.
-
     pub async fn ordered_dedupe(
         &self,
         #[graphql(
             desc = "If true, each run is represented by its *last* timestamp; if false, by its *first*. Useful for compressing chatter in a timeline."
         )]
         latest_time: bool,
-    ) -> Vec<GqlPropertyTuple> {
+    ) -> Result<Vec<GqlPropertyTuple>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             self_clone
                 .prop
                 .ordered_dedupe(latest_time)
@@ -634,53 +680,53 @@ impl GqlTemporalProperty {
                 .map(|(k, p)| (k, p).into())
                 .collect()
         })
-        .await
+        .await?)
     }
 
     /// Sum of all updates. Returns null if the dtype is not additive or the property is empty.
-    pub async fn sum(&self) -> Option<GqlPropertyOutputVal> {
+    pub async fn sum(&self) -> Result<Option<GqlPropertyOutputVal>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.sum().map(GqlPropertyOutputVal)).await
+        Ok(blocking_compute(move || self_clone.prop.sum().map(GqlPropertyOutputVal)).await?)
     }
 
     /// Mean of all updates as an F64. Returns null if any value is non-numeric or the property is
     /// empty.
-    pub async fn mean(&self) -> Option<GqlPropertyOutputVal> {
+    pub async fn mean(&self) -> Result<Option<GqlPropertyOutputVal>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.mean().map(GqlPropertyOutputVal)).await
+        Ok(blocking_compute(move || self_clone.prop.mean().map(GqlPropertyOutputVal)).await?)
     }
 
     /// Alias for `mean` — same F64 average, same null cases.
-    pub async fn average(&self) -> Option<GqlPropertyOutputVal> {
+    pub async fn average(&self) -> Result<Option<GqlPropertyOutputVal>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.average().map(GqlPropertyOutputVal)).await
+        Ok(blocking_compute(move || self_clone.prop.average().map(GqlPropertyOutputVal)).await?)
     }
 
     /// Minimum `(time, value)` pair. Returns null if the dtype is not comparable or the property is
     /// empty.
-    pub async fn min(&self) -> Option<GqlPropertyTuple> {
+    pub async fn min(&self) -> Result<Option<GqlPropertyTuple>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.min().map(GqlPropertyTuple::from)).await
+        Ok(blocking_compute(move || self_clone.prop.min().map(GqlPropertyTuple::from)).await?)
     }
 
     /// Maximum `(time, value)` pair. Returns null if the dtype is not comparable or the property is
     /// empty.
-    pub async fn max(&self) -> Option<GqlPropertyTuple> {
+    pub async fn max(&self) -> Result<Option<GqlPropertyTuple>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.max().map(GqlPropertyTuple::from)).await
+        Ok(blocking_compute(move || self_clone.prop.max().map(GqlPropertyTuple::from)).await?)
     }
 
     /// Median `(time, value)` pair (lower median on even-length inputs). Returns null if the dtype
     /// is not comparable or the property is empty.
-    pub async fn median(&self) -> Option<GqlPropertyTuple> {
+    pub async fn median(&self) -> Result<Option<GqlPropertyTuple>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.median().map(GqlPropertyTuple::from)).await
+        Ok(blocking_compute(move || self_clone.prop.median().map(GqlPropertyTuple::from)).await?)
     }
 
     /// Number of updates recorded for this property in the current view.
-    pub async fn count(&self) -> usize {
+    pub async fn count(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.prop.count()).await
+        Ok(blocking_compute(move || self_clone.prop.count()).await?)
     }
 }
 
@@ -755,7 +801,6 @@ impl<P: Into<DynMetadata>> From<P> for GqlMetadata {
 impl GqlProperties {
     /// Look up a single property by key. Returns null if no property with that key
     /// exists in the current view.
-
     pub async fn get(
         &self,
         #[graphql(desc = "The property name.")] key: String,
@@ -766,7 +811,6 @@ impl GqlProperties {
     }
 
     /// Returns true if a property with the given key exists in this view.
-
     pub async fn contains(
         &self,
         #[graphql(desc = "The property name to look up.")] key: String,
@@ -777,7 +821,6 @@ impl GqlProperties {
     /// The data-type of the property's latest value by key, as its `PropType`
     /// display string (e.g. `"I64"`, `"Str"`, `"List<F64>"`). Returns null when
     /// the key isn't present. Mirrors the local `Properties.get_dtype_of`.
-
     pub async fn get_dtype_of(
         &self,
         #[graphql(desc = "The property name.")] key: String,
@@ -787,29 +830,28 @@ impl GqlProperties {
 
     /// All property keys present in the current view. Does not include metadata
     /// — metadata is exposed separately via the entity's `metadata` field.
-    pub async fn keys(&self) -> Vec<String> {
+    pub async fn keys(&self) -> Result<Vec<String>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             self_clone
                 .props
                 .iter_filtered()
                 .map(|(k, _)| k.into())
                 .collect()
         })
-        .await
+        .await?)
     }
 
     /// Snapshot of property values, one `{key, value}` entry per property.
-
     pub async fn values(
         &self,
         #[graphql(
             desc = "Optional whitelist. If provided, only properties with these keys are returned; if omitted or null, every property in the view is returned."
         )]
         keys: Option<Vec<String>>,
-    ) -> Vec<GqlProperty> {
+    ) -> Result<Vec<GqlProperty>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || match keys {
+        Ok(blocking_compute(move || match keys {
             Some(keys) => self_clone
                 .props
                 .iter_filtered()
@@ -824,7 +866,7 @@ impl GqlProperties {
                 .map(|(k, prop)| (k.to_string(), prop).into())
                 .collect(),
         })
-        .await
+        .await?)
     }
 
     /// The temporal-only view of these properties — excludes metadata (which has no
@@ -838,7 +880,6 @@ impl GqlProperties {
 impl GqlMetadata {
     /// Look up a single metadata value by key. Returns null if no metadata with that
     /// key exists.
-
     pub async fn get(
         &self,
         #[graphql(desc = "The metadata name.")] key: String,
@@ -849,7 +890,6 @@ impl GqlMetadata {
     }
 
     /// Returns true if a metadata entry with the given key exists.
-
     pub async fn contains(
         &self,
         #[graphql(desc = "The metadata name to look up.")] key: String,
@@ -858,22 +898,24 @@ impl GqlMetadata {
     }
 
     /// All metadata keys present on this entity.
-    pub async fn keys(&self) -> Vec<String> {
+    pub async fn keys(&self) -> Result<Vec<String>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.props.keys().map(|k| k.clone().into()).collect()).await
+        Ok(
+            blocking_compute(move || self_clone.props.keys().map(|k| k.clone().into()).collect())
+                .await?,
+        )
     }
 
     /// All metadata values as `{key, value}` entries.
-
     pub(crate) async fn values(
         &self,
         #[graphql(
             desc = "Optional whitelist. If provided, only metadata with these keys is returned; if omitted, every metadata entry is returned."
         )]
         keys: Option<Vec<String>>,
-    ) -> Vec<GqlProperty> {
+    ) -> Result<Vec<GqlProperty>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || match keys {
+        Ok(blocking_compute(move || match keys {
             Some(keys) => self_clone
                 .props
                 .iter_filtered()
@@ -888,7 +930,7 @@ impl GqlMetadata {
                 .map(|(k, p)| (k.to_string(), p).into())
                 .collect(),
         })
-        .await
+        .await?)
     }
 }
 
@@ -896,7 +938,6 @@ impl GqlMetadata {
 impl GqlTemporalProperties {
     /// Look up a single temporal property by key. Returns null if there's no temporal
     /// property with that key.
-
     pub async fn get(
         &self,
         #[graphql(desc = "The property name.")] key: String,
@@ -905,7 +946,6 @@ impl GqlTemporalProperties {
     }
 
     /// Returns true if a temporal property with the given key exists.
-
     pub async fn contains(
         &self,
         #[graphql(desc = "The property name to look up.")] key: String,
@@ -914,30 +954,29 @@ impl GqlTemporalProperties {
     }
 
     /// All temporal-property keys present in this view.
-    pub async fn keys(&self) -> Vec<String> {
+    pub async fn keys(&self) -> Result<Vec<String>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             self_clone
                 .props
                 .iter_filtered()
                 .map(|(k, _)| k.into())
                 .collect()
         })
-        .await
+        .await?)
     }
 
     /// All temporal properties, each as a `TemporalProperty` with its full timeline
     /// available. Use `history`, `values`, `latest`, `at`, etc. on each entry.
-
     pub async fn values(
         &self,
         #[graphql(
             desc = "Optional whitelist. If provided, only temporal properties with these keys are returned; if omitted, every temporal property in the view is returned."
         )]
         keys: Option<Vec<String>>,
-    ) -> Vec<GqlTemporalProperty> {
+    ) -> Result<Vec<GqlTemporalProperty>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || match keys {
+        Ok(blocking_compute(move || match keys {
             Some(keys) => self_clone
                 .props
                 .iter_filtered()
@@ -952,7 +991,7 @@ impl GqlTemporalProperties {
                 .map(|(k, p)| (k.to_string(), p).into())
                 .collect(),
         })
-        .await
+        .await?)
     }
 }
 
@@ -995,7 +1034,7 @@ mod value_serde_tests {
         .collect();
         let prop = Prop::Map(Arc::new(map));
 
-        let value = Value::try_from(&prop).unwrap();
+        let value = Value::from(&prop);
         let Value::Object(entries) = &value else {
             panic!("expected Object, got {value:?}");
         };
@@ -1020,7 +1059,7 @@ mod value_serde_tests {
             (f64::INFINITY, SpecialFloat::Infinity),
             (f64::NEG_INFINITY, SpecialFloat::NegInfinity),
         ] {
-            let value = Value::try_from(&Prop::F64(input)).unwrap();
+            let value = Value::from(&Prop::F64(input));
             let Value::F64Special(s) = &value else {
                 panic!("expected F64Special, got {value:?}");
             };
@@ -1032,7 +1071,7 @@ mod value_serde_tests {
             assert!(back.is_nan() == input.is_nan() && (input.is_nan() || back == input));
         }
 
-        let value = Value::try_from(&Prop::F32(f32::NEG_INFINITY)).unwrap();
+        let value = Value::from(&Prop::F32(f32::NEG_INFINITY));
         assert_eq!(
             serde_json::to_value(&value).unwrap(),
             serde_json::json!({ "f32Special": "NEG_INFINITY" })
@@ -1044,7 +1083,7 @@ mod value_serde_tests {
 
         // Finite floats keep the plain numeric form.
         assert_eq!(
-            serde_json::to_value(Value::try_from(&Prop::F64(1.5)).unwrap()).unwrap(),
+            serde_json::to_value(Value::from(&Prop::F64(1.5))).unwrap(),
             serde_json::json!({ "f64": 1.5 })
         );
     }
@@ -1057,7 +1096,7 @@ mod value_serde_tests {
         use chrono::NaiveDateTime;
 
         let dt: NaiveDateTime = "2020-01-01T00:00:00.123456".parse().unwrap();
-        let value = Value::try_from(&Prop::NDTime(dt)).unwrap();
+        let value = Value::from(&Prop::NDTime(dt));
         let Value::NDTime(s) = &value else {
             panic!("expected NDTime, got {value:?}");
         };

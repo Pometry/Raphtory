@@ -6,17 +6,23 @@ use crate::{
     pages::{
         SegmentCounts,
         layer_counter::GraphStats,
-        locked::edges::{LockedEdgePage, WriteLockedEdgePages},
+        locked::edges::{LockedEdgeSegment, WriteLockedEdgeSegments},
         row_group_par_iter,
     },
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
-    segments::edge::segment::MemEdgeSegment,
+    segments::{
+        edge::segment::MemEdgeSegment,
+        free_segment_slots::{FreeSegmentSlots, N},
+    },
 };
 use either::Either;
-use parking_lot::{RwLock, RwLockWriteGuard};
-use raphtory_api::core::entities::{
-    EID, LayerId, VID,
-    properties::meta::{Meta, STATIC_GRAPH_LAYER_ID},
+use parking_lot::RwLock;
+use raphtory_api::{
+    ArcRwLockWriteGuard,
+    core::entities::{
+        EID, LayerId, VID,
+        properties::meta::{Meta, STATIC_GRAPH_LAYER_ID},
+    },
 };
 use raphtory_core::{
     entities::{ELID, LayerIds, edges::edge_ref::EdgeRef},
@@ -27,17 +33,15 @@ use std::{
     collections::HashMap,
     ops::Deref,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::Arc,
 };
-
-pub static N: LazyLock<usize> = LazyLock::new(rayon::current_num_threads);
 
 #[derive(Debug)]
 pub struct EdgeStorageInner<ES, EXT> {
     segments: boxcar::Vec<Arc<ES>>,
     layer_counter: Arc<GraphStats>,
-    free_pages: Box<[RwLock<usize>]>,
-    edges_path: Option<PathBuf>,
+    free_segments: FreeSegmentSlots,
+    path: Option<PathBuf>,
     prop_meta: Arc<Meta>,
     ext: EXT,
 }
@@ -45,7 +49,7 @@ pub struct EdgeStorageInner<ES, EXT> {
 #[derive(Debug)]
 pub struct ReadLockedEdgeStorage<ES: EdgeSegmentOps<Extension = EXT>, EXT> {
     storage: Arc<EdgeStorageInner<ES, EXT>>,
-    locked_pages: Box<[ES::ArcLockedSegment]>,
+    segments: Box<[ES::ArcLockedSegment]>,
 }
 
 impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
@@ -59,14 +63,19 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         &self.storage
     }
 
+    #[inline(always)]
+    pub fn segments(&self) -> &[ES::ArcLockedSegment] {
+        &self.segments
+    }
+
     pub fn edge_ref(
         &self,
         e_id_ref: Either<EID, EdgeRef>,
     ) -> <<ES as EdgeSegmentOps>::ArcLockedSegment as LockedESegment>::EntryRef<'_> {
         let e_id = e_id_ref.either(|eid| eid, |eref| eref.pid());
-        let (page_id, pos) = self.storage.resolve_pos(e_id);
-        let locked_page = &self.locked_pages[page_id];
-        locked_page.entry_ref(pos, e_id_ref.right())
+        let (segment_id, pos) = self.storage.resolve_pos(e_id);
+        let segment = &self.segments[segment_id];
+        segment.entry_ref(pos, e_id_ref.right())
     }
 
     pub fn iter<'a, 'b: 'a>(
@@ -75,9 +84,9 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     ) -> impl Iterator<
         Item = <<ES as EdgeSegmentOps>::ArcLockedSegment as LockedESegment>::EntryRef<'a>,
     > + 'a {
-        self.locked_pages
+        self.segments
             .iter()
-            .flat_map(move |page| page.edge_iter(layer_ids))
+            .flat_map(move |segment| segment.edge_iter(layer_ids))
     }
 
     pub fn par_iter<'a, 'b: 'a>(
@@ -86,9 +95,9 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     ) -> impl ParallelIterator<
         Item = <<ES as EdgeSegmentOps>::ArcLockedSegment as LockedESegment>::EntryRef<'a>,
     > + 'a {
-        self.locked_pages
+        self.segments
             .par_iter()
-            .flat_map(move |page| page.edge_par_iter(layer_ids))
+            .flat_map(move |segment| segment.edge_par_iter(layer_ids))
     }
 
     /// Returns an iterator over the segments of the edge store, where each segment is
@@ -96,13 +105,13 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn segmented_par_iter(
         &self,
     ) -> impl ParallelIterator<Item = (usize, impl Iterator<Item = EID>)> + '_ {
-        self.locked_pages
+        self.segments
             .par_iter()
             .enumerate()
-            .map(move |(segment_id, page)| {
+            .map(move |(segment_id, segment)| {
                 (
                     segment_id,
-                    page.edge_iter(&LayerIds::All).map(|e| e.edge_id()),
+                    segment.edge_iter(&LayerIds::All).map(|e| e.edge_id()),
                 )
             })
     }
@@ -114,14 +123,16 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             .storage
             .segments
             .iter()
-            .map(|(_, seg)| seg.num_edges())
+            .map(|(_, segment)| segment.num_edges())
             .max()
             .unwrap_or(0);
-        let max_seg_len = self.storage.max_page_len();
+
+        let max_segment_len = self.storage.max_page_len();
+
         row_group_par_iter(
-            max_seg_len as usize,
-            self.locked_pages.len(),
-            max_seg_len,
+            max_segment_len as usize,
+            self.segments.len(),
+            max_segment_len,
             max_actual_seg_len,
         )
         .map(|(row_group_id, iter)| {
@@ -138,7 +149,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn segment_counts(&self) -> SegmentCounts<EID> {
         SegmentCounts::new(
             self.storage.max_page_len(),
-            self.locked_pages.iter().map(|seg| seg.num_edges()),
+            self.segments.iter().map(|seg| seg.num_edges()),
         )
     }
 }
@@ -147,14 +158,15 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     EdgeStorageInner<ES, EXT>
 {
     pub fn locked(self: &Arc<Self>) -> ReadLockedEdgeStorage<ES, EXT> {
-        let locked_pages = self
+        let segments = self
             .segments
             .iter()
             .map(|(_, segment)| segment.locked())
             .collect::<Box<_>>();
+
         ReadLockedEdgeStorage {
             storage: self.clone(),
-            locked_pages,
+            segments,
         }
     }
 
@@ -174,13 +186,32 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         self.segments.count()
     }
 
-    pub fn new_with_meta(edges_path: Option<PathBuf>, edge_meta: Arc<Meta>, ext: EXT) -> Self {
-        let free_pages = (0..(*N)).map(RwLock::new).collect::<Box<[_]>>();
+    pub fn new(
+        path: Option<PathBuf>,
+        edge_meta: Arc<Meta>,
+        ext: EXT,
+    ) -> Result<Self, StorageError> {
+        if let Some(path) = path.as_deref() {
+            std::fs::create_dir_all(path)?;
+        }
+
+        let free_segments = FreeSegmentSlots::default();
+        let segments = boxcar::Vec::with_capacity(free_segments.num_slots());
+        for _ in 0..free_segments.num_slots() {
+            segments.push_with(|segment_id| {
+                Arc::new(ES::new(
+                    segment_id,
+                    edge_meta.clone(),
+                    path.clone(),
+                    ext.clone(),
+                ))
+            });
+        }
         let empty = Self {
-            segments: boxcar::Vec::new(),
+            segments,
             layer_counter: GraphStats::new().into(),
-            free_pages: free_pages.try_into().unwrap(),
-            edges_path,
+            free_segments,
+            path,
             prop_meta: edge_meta,
             ext,
         };
@@ -192,7 +223,9 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             || prop_mapper.num_fields() > 0
             || metadata_mapper.num_fields() > 0
         {
-            let segment = empty.get_or_create_segment(STATIC_GRAPH_LAYER_ID.0);
+            let segment = empty
+                .get_segment(0)
+                .expect("should always have at least one segment");
             let mut head = segment.head_mut();
 
             for layer in layer_mapper.ids() {
@@ -200,41 +233,41 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             }
 
             if prop_mapper.num_fields() > 0 {
-                head.get_or_create_layer(LayerId(0))
+                head.get_or_create_layer(STATIC_GRAPH_LAYER_ID)
                     .properties_mut()
                     .set_has_properties()
             }
 
             segment.set_dirty(true);
         }
-        empty
-    }
-
-    pub fn new(edges_path: Option<PathBuf>, ext: EXT) -> Self {
-        Self::new_with_meta(edges_path, Meta::new_for_edges().into(), ext)
-    }
-
-    pub fn pages(&self) -> &boxcar::Vec<Arc<ES>> {
-        &self.segments
+        Ok(empty)
     }
 
     pub fn edges_path(&self) -> Option<&Path> {
-        self.edges_path.as_deref()
+        self.path.as_deref()
     }
 
     pub fn earliest(&self) -> Option<EventTime> {
-        Iterator::min(self.segments.iter().filter_map(|(_, page)| page.earliest()))
+        Iterator::min(
+            self.segments
+                .iter()
+                .filter_map(|(_, segment)| segment.earliest()),
+        )
         // see : https://github.com/rust-lang/rust-analyzer/issues/10653
     }
 
     pub fn latest(&self) -> Option<EventTime> {
-        Iterator::max(self.segments.iter().filter_map(|(_, page)| page.latest()))
+        Iterator::max(
+            self.segments
+                .iter()
+                .filter_map(|(_, segment)| segment.latest()),
+        )
     }
 
     pub fn t_len(&self, layer_id: usize) -> usize {
         self.segments
             .iter()
-            .map(|(_, page)| page.t_len(layer_id))
+            .map(|(_, segment)| segment.t_len(layer_id))
             .sum()
     }
 
@@ -242,7 +275,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn num_updates(&self) -> usize {
         self.segments()
             .iter()
-            .map(|(_, page)| page.num_updates())
+            .map(|(_, segment)| segment.num_updates())
             .sum()
     }
 
@@ -255,96 +288,100 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         resolve_pos(e_id, self.max_page_len())
     }
 
-    pub fn load(edges_path: impl AsRef<Path>, ext: EXT) -> Result<Self, StorageError> {
-        let edges_path = edges_path.as_ref();
+    pub fn load(path: impl AsRef<Path>, ext: EXT) -> Result<Self, StorageError> {
+        let path = path.as_ref();
         let max_page_len = ext.config().max_edge_page_len();
-
         let meta = Arc::new(Meta::new_for_edges());
 
-        if !edges_path.exists() {
-            return Ok(Self::new(Some(edges_path.to_path_buf()), ext.clone()));
+        if !path.exists() {
+            return Self::new(Some(path.to_path_buf()), meta, ext.clone());
         }
 
-        let mut pages = std::fs::read_dir(edges_path)?
+        let mut segments = std::fs::read_dir(path)?
             .par_bridge()
-            .filter(|entry| {
-                entry
-                    .as_ref()
-                    .ok()
-                    .and_then(|entry| entry.file_type().ok().map(|ft| ft.is_dir()))
-                    .unwrap_or_default()
-            })
             .filter_map(|entry| {
-                let entry = entry.ok()?;
-                let page_id = entry
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(e) => return Some(Err(e.into())),
+                };
+
+                let is_dir = match entry.file_type() {
+                    Ok(ft) => ft.is_dir(),
+                    Err(e) => return Some(Err(e.into())),
+                };
+
+                if !is_dir {
+                    return None;
+                }
+
+                // Ignore directories that aren't segments.
+                let segment_id = entry
                     .path()
                     .file_stem()
                     .and_then(|name| name.to_str().and_then(|name| name.parse::<usize>().ok()))?;
-                let page = ES::load(page_id, max_page_len, meta.clone(), edges_path, ext.clone())
-                    .map(|page| (page_id, page));
 
-                Some(page)
+                Some(
+                    ES::load(segment_id, max_page_len, meta.clone(), path, ext.clone())
+                        .map(|segment| (segment_id, segment)),
+                )
             })
             .collect::<Result<HashMap<_, _>, _>>()?;
 
-        if pages.is_empty() {
-            return Err(StorageError::EmptyGraphDir(edges_path.to_path_buf()));
-        }
+        let Some(max_segment) = segments.keys().copied().max() else {
+            // Empty directory, nothing to load.
+            return Self::new(Some(path.to_path_buf()), meta, ext.clone());
+        };
 
-        let max_page = Iterator::max(pages.keys().copied()).unwrap();
-
-        let pages: boxcar::Vec<Arc<ES>> = (0..=max_page)
-            .map(|page_id| {
-                let np = pages.remove(&page_id).unwrap_or_else(|| {
+        // Segments flush independently, so ids below max may be missing on disk.
+        let segments: boxcar::Vec<Arc<ES>> = (0..=max_segment)
+            .map(|segment_id| {
+                let segment = if let Some(segment) = segments.remove(&segment_id) {
+                    segment
+                } else {
                     ES::new(
-                        page_id,
+                        segment_id,
                         meta.clone(),
-                        Some(edges_path.to_path_buf()),
+                        Some(path.to_path_buf()),
                         ext.clone(),
                     )
-                });
-                Arc::new(np)
+                };
+
+                Arc::new(segment)
             })
             .collect::<boxcar::Vec<_>>();
 
-        let first_page = pages.iter().next().unwrap().1;
-        let first_p_id = first_page.segment_id();
-
-        if first_p_id != 0 {
-            return Err(StorageError::GenericFailure(format!(
-                "First page id is not 0 in {edges_path:?}"
-            )));
-        }
-
-        let mut free_pages = pages
+        let mut free_segments = segments
             .iter()
-            .filter_map(|(_, page)| {
-                let len = page.num_edges();
+            .filter_map(|(_, segment)| {
+                let len = segment.num_edges();
+
                 if len < max_page_len {
-                    Some(RwLock::new(page.segment_id()))
+                    Some(RwLock::new(segment.segment_id()))
                 } else {
                     None
                 }
             })
             .collect::<Vec<_>>();
 
-        let mut next_free_page = free_pages
-            .last()
-            .map(|page| *(page.read()))
-            .map(|last| last + 1)
-            .unwrap_or_else(|| pages.count());
-
-        free_pages.resize_with(*N, || {
-            let lock = RwLock::new(next_free_page);
-            next_free_page += 1;
-            lock
-        });
+        if free_segments.len() < *N {
+            free_segments.resize_with(*N, || {
+                let segment_id = segments.push_with(|segment_id| {
+                    Arc::new(ES::new(
+                        segment_id,
+                        meta.clone(),
+                        Some(path.to_path_buf()),
+                        ext.clone(),
+                    ))
+                });
+                RwLock::new(segment_id)
+            });
+        }
 
         let mut layer_counts = vec![];
 
-        for (_, page) in pages.iter() {
-            for layer_id in 0..page.num_layers() {
-                let count = page.layer_count(LayerId(layer_id)) as usize;
+        for (_, segment) in segments.iter() {
+            for layer_id in 0..segment.num_layers() {
+                let count = segment.layer_count(LayerId(layer_id)) as usize;
                 if layer_counts.len() <= layer_id {
                     layer_counts.resize(layer_id + 1, 0);
                 }
@@ -352,16 +389,16 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             }
         }
 
-        let earliest = pages
+        let earliest = segments
             .iter()
-            .filter_map(|(_, page)| page.earliest().filter(|t| t.t() != i64::MAX))
+            .filter_map(|(_, segment)| segment.earliest().filter(|t| t.t() != i64::MAX))
             .map(|t| t.t())
             .min()
             .unwrap_or(i64::MAX);
 
-        let latest = pages
+        let latest = segments
             .iter()
-            .filter_map(|(_, page)| page.latest().filter(|t| t.t() != i64::MIN))
+            .filter_map(|(_, segment)| segment.latest().filter(|t| t.t() != i64::MIN))
             .map(|t| t.t())
             .max()
             .unwrap_or(i64::MIN);
@@ -369,84 +406,65 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         let stats = GraphStats::load(layer_counts, earliest, latest);
 
         Ok(Self {
-            segments: pages,
-            edges_path: Some(edges_path.to_path_buf()),
+            segments,
+            path: Some(path.to_path_buf()),
             layer_counter: stats.into(),
-            free_pages: free_pages.into(),
+            free_segments: free_segments.into(),
             prop_meta: meta,
             ext,
         })
     }
 
-    pub fn grow(&self, size: usize) {
-        self.get_or_create_segment(size - 1);
+    /// Grow segments, will create too many segments when called concurrently with other operations
+    /// that might create segments!
+    pub fn grow(&self, size: usize) -> Vec<ArcRwLockWriteGuard<MemEdgeSegment>> {
+        let num_new_segments = size.saturating_sub(self.segments.count());
+        let mut new_segments = Vec::with_capacity(num_new_segments);
+        for _ in 0..num_new_segments {
+            new_segments.push(self.push_new_segment())
+        }
+        new_segments
     }
 
-    pub fn push_new_page(&self) -> usize {
-        let segment_id = self.segments.push_with(|segment_id| {
-            Arc::new(ES::new(
+    pub fn push_new_segment(&self) -> ArcRwLockWriteGuard<MemEdgeSegment> {
+        let mut guard = None;
+        self.segments.push_with(|segment_id| {
+            let segment = Arc::new(ES::new(
                 segment_id,
                 self.prop_meta.clone(),
-                self.edges_path.clone(),
+                self.path.clone(),
                 self.ext.clone(),
-            ))
+            ));
+            let head = segment.head_mut_arc();
+            guard = Some(head);
+            segment
         });
-
-        while self.segments.get(segment_id).is_none() {
-            // wait
-        }
-
-        segment_id
+        guard.expect("guard should be created in push")
     }
 
     pub fn increment_edge_segment_count(&self, eid: EID) {
         let (segment_id, _) = resolve_pos(eid, self.max_page_len());
-        let segment = self.get_or_create_segment(segment_id);
+        let segment = self.wait_for_segment(segment_id); // segment for EID must already exist
         segment.increment_num_edges();
     }
 
-    pub fn get_or_create_segment(&self, segment_id: usize) -> &Arc<ES> {
-        if let Some(segment) = self.segments.get(segment_id) {
-            return segment;
+    /// wait for an already created segment to be visible and return it
+    pub fn wait_for_segment(&self, segment_id: usize) -> &Arc<ES> {
+        loop {
+            if let Some(segment) = self.segments.get(segment_id) {
+                return segment;
+            } else {
+                // Wait for the segment to be created.
+                std::thread::yield_now();
+            }
         }
+    }
 
-        let count = self.segments.count();
-
-        if count > segment_id {
-            // Something has allocated the segment, wait for it to be added.
-            loop {
-                if let Some(segment) = self.segments.get(segment_id) {
-                    return segment;
-                } else {
-                    // wait for the segment to be created
-                    std::thread::yield_now();
-                }
-            }
+    pub fn get_segment(&self, segment_id: usize) -> Option<&Arc<ES>> {
+        if segment_id < self.segments.count() {
+            Some(self.wait_for_segment(segment_id))
         } else {
-            // We need to create the segment.
-            self.segments.reserve(segment_id + 1 - count);
-
-            loop {
-                let new_segment_id = self.segments.push_with(|segment_id| {
-                    Arc::new(ES::new(
-                        segment_id,
-                        self.prop_meta.clone(),
-                        self.edges_path.clone(),
-                        self.ext.clone(),
-                    ))
-                });
-
-                if new_segment_id >= segment_id {
-                    loop {
-                        if let Some(segment) = self.segments.get(segment_id) {
-                            return segment;
-                        } else {
-                            // Wait for the segment to be created.
-                            std::thread::yield_now();
-                        }
-                    }
-                }
-            }
+            None
         }
     }
 
@@ -455,27 +473,25 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         self.ext.config().max_edge_page_len()
     }
 
-    pub fn write_locked<'a>(&'a self) -> WriteLockedEdgePages<'a, ES> {
-        WriteLockedEdgePages::new(
+    pub fn write_locked<'a>(&'a self) -> WriteLockedEdgeSegments<'a, ES> {
+        WriteLockedEdgeSegments::new(
             self.segments
                 .iter()
-                .map(|(page_id, page)| {
-                    LockedEdgePage::new(
-                        page_id,
+                .map(|(segment_id, page)| {
+                    LockedEdgeSegment::new(
+                        segment_id,
                         self.max_page_len(),
                         page.as_ref(),
                         &self.layer_counter,
-                        page.head_mut(),
+                        page.head_mut_arc(),
                     )
                 })
                 .collect(),
         )
     }
 
-    /// Retrieve the segment for an edge given its EID
-    pub fn get_edge_segment(&self, eid: EID) -> Option<&Arc<ES>> {
-        let (segment_id, _) = resolve_pos(eid, self.max_page_len());
-        self.segments.get(segment_id)
+    pub fn is_dirty(&self) -> bool {
+        self.segments.iter().any(|(_, segment)| segment.is_dirty())
     }
 
     pub fn get_edge(&self, e_id: ELID) -> Option<(VID, VID)> {
@@ -514,6 +530,8 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             .unwrap_or(0)
     }
 
+    /// Distinct temporal edge updates in `layer_id`, the number `explode()` yields; a replayed
+    /// update is counted once.
     pub fn num_temporal_edges_layer(&self, layer_id: LayerId) -> usize {
         self.segments
             .iter()
@@ -524,91 +542,72 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn get_writer<'a>(
         &'a self,
         e_id: EID,
-    ) -> EdgeWriter<'a, RwLockWriteGuard<'a, MemEdgeSegment>, ES> {
+    ) -> EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
         let (chunk, _) = resolve_pos(e_id, self.max_page_len());
-        let page = self.get_or_create_segment(chunk);
-        EdgeWriter::new(&self.layer_counter, page, page.head_mut())
+        let page = self.wait_for_segment(chunk); // segment for EID must already exist
+        EdgeWriter::new(page.head_mut_arc(), page, &self.layer_counter)
     }
 
-    pub fn try_get_writer<'a>(
-        &'a self,
-        e_id: EID,
-    ) -> Result<EdgeWriter<'a, RwLockWriteGuard<'a, MemEdgeSegment>, ES>, StorageError> {
-        let (segment_id, _) = resolve_pos(e_id, self.max_page_len());
-        let page = self.get_or_create_segment(segment_id);
-        let writer = page.head_mut();
-        Ok(EdgeWriter::new(&self.layer_counter, page, writer))
-    }
-
+    /// Get a free writer for inserting a new edge.
+    ///
+    /// Deadlock safety: Do not hold any edge writer locks when calling this function!
     pub fn get_free_writer<'a>(
         &'a self,
-    ) -> EdgeWriter<'a, RwLockWriteGuard<'a, MemEdgeSegment>, ES> {
-        // optimistic first try to get a free page 3 times
-        let num_edges = self.num_edges();
-        let slot_idx = num_edges % *N;
-        let maybe_free_page = self.free_pages[slot_idx..]
-            .iter()
-            .cycle()
-            .take(3)
-            .filter_map(|lock| lock.try_read())
-            .filter_map(|page_id| {
-                let page = self.segments.get(*page_id)?;
-                let guard = page.try_head_mut()?;
-                if page.num_edges() < self.max_page_len() {
-                    Some((page, guard))
-                } else {
-                    None
-                }
-            })
-            .next();
-
-        if let Some((edge_page, writer)) = maybe_free_page {
-            EdgeWriter::new(&self.layer_counter, edge_page, writer)
+    ) -> EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
+        let mut slot = self.free_segments.slot().write();
+        let segment = self.wait_for_segment(*slot);
+        let guard = segment.head_mut_arc();
+        if segment.num_edges() < self.max_page_len() {
+            EdgeWriter::new(guard, segment, &self.layer_counter)
         } else {
-            // not lucky, go wait on your slot
-            loop {
-                let mut slot = self.free_pages[slot_idx].write();
-                match self.segments.get(*slot).map(|page| (page, page.head_mut())) {
-                    Some((edge_page, writer)) if edge_page.num_edges() < self.max_page_len() => {
-                        return EdgeWriter::new(&self.layer_counter, edge_page, writer);
-                    }
-                    _ => {
-                        *slot = self.push_new_page();
-                    }
-                }
-            }
+            //existing segment is full and needs to be replaced
+            let new_guard = self.push_new_segment();
+            let segment = self.wait_for_segment(new_guard.segment_id());
+            *slot = new_guard.segment_id();
+            EdgeWriter::new(new_guard, segment, &self.layer_counter)
         }
     }
 
-    pub fn reserve_new_eid(&self, row: usize) -> EID {
-        let (segment_id, local_pos) = self.reserve_free_pos(row);
-        local_pos.as_eid(segment_id, self.max_page_len())
-    }
+    /// reserve a free position, returns a guard if it creates a new segment
+    ///
+    /// Only use with `WriteLockedGraph` (bulk loading)!
+    pub fn reserve_free_pos(
+        &self,
+    ) -> (usize, LocalPOS, Option<ArcRwLockWriteGuard<MemEdgeSegment>>) {
+        let slot = self.free_segments.slot();
+        let segment_id = *slot.read_recursive();
+        let segment = self.wait_for_segment(segment_id);
+        match self.reserve_page_row(segment) {
+            Some(pos) => (segment_id, LocalPOS(pos), None),
+            None => {
+                // segment was full, might need to replace it
+                let mut slot_guard = slot.write();
+                let current_segment_id = *slot_guard;
+                let maybe_row = if segment_id == current_segment_id {
+                    // segment is unchanged
+                    None
+                } else {
+                    // segment was already updated, try again
+                    let current_segment = self.wait_for_segment(*slot_guard);
+                    self.reserve_page_row(current_segment)
+                };
 
-    pub fn reserve_free_pos(&self, row: usize) -> (usize, LocalPOS) {
-        let slot_idx = row % *N;
-        let maybe_free_page = {
-            let lock_slot = self.free_pages[slot_idx].read_recursive();
-            let page_id = *lock_slot;
-            let page = self.segments.get(page_id);
-            page.and_then(|page| {
-                self.reserve_page_row(page)
-                    .map(|pos| (page.segment_id(), LocalPOS(pos)))
-            })
-        };
-
-        if let Some(reserved_pos) = maybe_free_page {
-            reserved_pos
-        } else {
-            // not lucky, go wait on your slot
-            let mut slot = self.free_pages[slot_idx].write();
-            loop {
-                if let Some(page) = self.segments.get(*slot)
-                    && let Some(pos) = self.reserve_page_row(page)
-                {
-                    return (page.segment_id(), LocalPOS(pos));
+                match maybe_row {
+                    Some(pos) => {
+                        // another thread already replaced the segment while we were waiting on the slot
+                        (current_segment_id, LocalPOS(pos), None)
+                    }
+                    None => {
+                        // segment is still full, we need to replace it
+                        let guard = self.push_new_segment();
+                        *slot_guard = guard.segment_id();
+                        let segment = self.wait_for_segment(guard.segment_id());
+                        let pos = self
+                            .reserve_page_row(segment)
+                            .expect("new segment should not be full");
+                        (guard.segment_id(), LocalPOS(pos), Some(guard))
+                    }
                 }
-                *slot = self.push_new_page();
             }
         }
     }
@@ -638,13 +637,11 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     }
 
     pub fn par_iter(&self, layer: LayerId) -> impl ParallelIterator<Item = ES::Entry<'_>> + '_ {
-        self.par_iter_segments().flat_map(move |page| {
-            (0..page.num_edges())
+        self.par_iter_segments().flat_map(move |segment| {
+            (0..segment.num_edges())
                 .into_par_iter()
                 .map(LocalPOS)
-                .filter_map(move |local_edge| {
-                    page.layer_entry(local_edge, layer, Some(page.head()))
-                })
+                .filter_map(move |local_edge| segment.layer_entry(local_edge, layer))
         })
     }
 
@@ -653,9 +650,10 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         layer: LayerId,
     ) -> impl Iterator<Item = SegmentLockedEdgeEntry<ES, EXT>> + '_ {
         (0..self.segments.count())
-            .filter_map(move |page_id| self.segments.get(page_id))
-            .flat_map(move |page| {
-                let locked = Arc::new(page.locked());
+            .filter_map(move |segment_id| self.segments.get(segment_id))
+            .flat_map(move |segment| {
+                let locked = Arc::new(segment.locked());
+
                 (0..locked.num_edges())
                     .map(LocalPOS)
                     .map(move |pos| SegmentLockedEdgeEntry {
@@ -667,6 +665,10 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
                         edge_ref.has_layer_inner(layer)
                     })
             })
+    }
+
+    pub fn free_segments(&self) -> &FreeSegmentSlots {
+        &self.free_segments
     }
 
     /// Returns an iterator over the segments of the edge store, where each segment is
@@ -692,12 +694,23 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn segment_counts(&self) -> SegmentCounts<EID> {
         SegmentCounts::new(
             self.max_page_len(),
-            self.pages().iter().map(|(_, seg)| seg.num_edges()),
+            self.segments().iter().map(|(_, seg)| seg.num_edges()),
         )
     }
 
     pub fn flush(&self) -> Result<(), StorageError> {
-        self.par_iter_segments().try_for_each(|seg| seg.flush())
+        self.par_iter_segments()
+            .try_for_each(|segment| segment.flush())
+    }
+
+    /// Copy flushed data into `dst`.
+    pub fn copy_to(&self, dst: &Path) -> Result<(), StorageError> {
+        std::fs::create_dir_all(dst)?;
+
+        self.par_iter_segments().try_for_each(|segment| {
+            let segment_dst = dst.join(segment.segment_id().to_string());
+            segment.copy_to(&segment_dst)
+        })
     }
 }
 

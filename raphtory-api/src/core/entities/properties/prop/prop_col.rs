@@ -1,9 +1,6 @@
 use crate::{
-    core::{
-        entities::properties::prop::{
-            IntoPropList, Prop, PropArray, PropMap, PropMapRef, PropNum, PropRef,
-        },
-        storage::arc_str::ArcStr,
+    core::entities::properties::prop::{
+        Prop, PropArray, PropMapRef, PropNum, PropRef, EMPTY_MAP_FIELD_NAME,
     },
     iter::IntoDynBoxed,
 };
@@ -42,12 +39,18 @@ pub trait PropCol: Send + Sync + std::fmt::Debug {
             .map(move |i| self.get_ref(i))
             .into_dyn_boxed()
     }
+
+    fn is_all_null(&self) -> bool {
+        let array = self.as_array();
+        array.is_empty() || array.logical_null_count() == array.len()
+    }
 }
 
 #[derive(Debug)]
 pub struct MapCol {
     validity: Option<NullBuffer>,
     values: Vec<(String, Box<dyn PropCol>)>,
+    len: usize,
 }
 
 impl MapCol {
@@ -57,9 +60,21 @@ impl MapCol {
             .fields()
             .iter()
             .zip(arr.columns())
-            .map(|(field, col)| (field.name().clone(), lift_property_col(col.as_ref())))
+            .filter_map(|(field, col)| {
+                if field.data_type().is_null() && field.name() == EMPTY_MAP_FIELD_NAME {
+                    // drop the empty field here
+                    None
+                } else {
+                    Some((field.name().clone(), lift_property_col(col)))
+                }
+            })
             .collect();
-        Self { validity, values }
+        let len = arr.len();
+        Self {
+            validity,
+            values,
+            len,
+        }
     }
 }
 impl PropCol for MapCol {
@@ -96,11 +111,23 @@ impl PropCol for MapCol {
             .map(|(name, col)| Field::new(name, col.as_array().data_type().clone(), true))
             .collect::<Vec<_>>();
         let columns = self.values.iter().map(|(_, col)| col.as_array()).collect();
-        Arc::new(StructArray::new(
-            fields.into(),
-            columns,
-            self.validity.clone(),
-        ))
+        Arc::new(
+            StructArray::try_new_with_length(
+                fields.into(),
+                columns,
+                self.validity.clone(),
+                self.len,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn is_all_null(&self) -> bool {
+        self.len == 0
+            || self
+                .validity
+                .as_ref()
+                .is_some_and(|validity| validity.null_count() == self.len)
     }
 }
 
@@ -463,161 +490,5 @@ pub fn lift_property_col(arr: &dyn Array) -> Box<dyn PropCol> {
     }
 }
 fn arr_as_prop(arr: ArrayRef) -> Prop {
-    match arr.data_type() {
-        DataType::Boolean => {
-            let arr = arr.as_boolean();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::Int32 => {
-            let arr = arr.as_primitive::<Int32Type>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::Int64 => {
-            let arr = arr.as_primitive::<Int64Type>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::UInt8 => {
-            let arr = arr.as_primitive::<UInt8Type>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::UInt16 => {
-            let arr = arr.as_primitive::<UInt16Type>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::UInt32 => {
-            let arr = arr.as_primitive::<UInt32Type>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::UInt64 => {
-            let arr = arr.as_primitive::<UInt64Type>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::Float32 => {
-            let arr = arr.as_primitive::<Float32Type>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::Float64 => {
-            let arr = arr.as_primitive::<Float64Type>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::Utf8 => {
-            let arr = arr.as_string::<i32>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::LargeUtf8 => {
-            let arr = arr.as_string::<i64>();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::Utf8View => {
-            let arr = arr.as_string_view();
-            arr.iter().flatten().into_prop_list()
-        }
-        DataType::List(_) => {
-            let arr = arr.as_list::<i32>();
-            arr.iter().flatten().map(arr_as_prop).into_prop_list()
-        }
-        DataType::FixedSizeList(_, _) => {
-            let arr = arr.as_fixed_size_list();
-            arr.iter().flatten().map(arr_as_prop).into_prop_list()
-        }
-        DataType::LargeList(_) => {
-            let arr = arr.as_list::<i64>();
-            arr.iter().flatten().map(arr_as_prop).into_prop_list()
-        }
-        DataType::Timestamp(TimeUnit::Second, tz) => {
-            let map_fn = if tz.is_some() {
-                |elem: i64| Prop::DTime(DateTime::<Utc>::from_timestamp_secs(elem).unwrap())
-            } else {
-                |elem: i64| Prop::NDTime(DateTime::from_timestamp_secs(elem).unwrap().naive_utc())
-            };
-            let arr = arr.as_primitive::<TimestampSecondType>();
-            arr.iter().flatten().map(map_fn).into_prop_list()
-        }
-        DataType::Timestamp(TimeUnit::Millisecond, tz) => {
-            let map_fn = if tz.is_some() {
-                |elem: i64| Prop::DTime(DateTime::<Utc>::from_timestamp_millis(elem).unwrap())
-            } else {
-                |elem: i64| Prop::NDTime(DateTime::from_timestamp_millis(elem).unwrap().naive_utc())
-            };
-            let arr = arr.as_primitive::<TimestampMillisecondType>();
-            arr.iter().flatten().map(map_fn).into_prop_list()
-        }
-        DataType::Timestamp(TimeUnit::Microsecond, tz) => {
-            let map_fn = if tz.is_some() {
-                |elem: i64| Prop::DTime(DateTime::<Utc>::from_timestamp_micros(elem).unwrap())
-            } else {
-                |elem: i64| Prop::NDTime(DateTime::from_timestamp_micros(elem).unwrap().naive_utc())
-            };
-            let arr = arr.as_primitive::<TimestampMicrosecondType>();
-            arr.iter().flatten().map(map_fn).into_prop_list()
-        }
-        DataType::Timestamp(TimeUnit::Nanosecond, tz) => {
-            let map_fn = if tz.is_some() {
-                |elem: i64| Prop::DTime(DateTime::<Utc>::from_timestamp_nanos(elem))
-            } else {
-                |elem: i64| Prop::NDTime(DateTime::from_timestamp_nanos(elem).naive_utc())
-            };
-            let arr = arr.as_primitive::<TimestampNanosecondType>();
-            arr.iter().flatten().map(map_fn).into_prop_list()
-        }
-        DataType::Date32 => {
-            let arr = arr.as_primitive::<Date32Type>();
-            arr.iter()
-                .flatten()
-                .map(|days| {
-                    let ms = (days as i64) * 86_400_000;
-                    Prop::NDTime(
-                        DateTime::from_timestamp_millis(ms)
-                            .expect("DateTime conversion failed for Date32 type")
-                            .naive_utc(),
-                    )
-                })
-                .into_prop_list()
-        }
-        DataType::Date64 => {
-            let arr = arr.as_primitive::<Date64Type>();
-            arr.iter()
-                .flatten()
-                .map(|ms| {
-                    Prop::NDTime(
-                        DateTime::from_timestamp_millis(ms)
-                            .expect("DateTime conversion failed for Date64 type")
-                            .naive_utc(),
-                    )
-                })
-                .into_prop_list()
-        }
-        DataType::Struct(_) => {
-            let arr = arr.as_struct();
-            let cols = arr
-                .columns()
-                .iter()
-                .map(|arr| lift_property_col(arr.as_ref()))
-                .collect::<Vec<_>>();
-
-            let mut props = Vec::with_capacity(arr.len());
-            for i in 0..arr.len() {
-                let fields = cols
-                    .iter()
-                    .zip(arr.fields())
-                    .filter_map(|(col, field)| {
-                        col.get(i)
-                            .map(|prop| (ArcStr::from(field.name().as_str()), prop))
-                    })
-                    .collect::<PropMap>();
-                props.push(Prop::Map(fields.into()));
-            }
-
-            props.into_prop_list()
-        }
-        DataType::Decimal128(precision, scale) if *precision <= 38 => {
-            let arr = arr.as_primitive::<Decimal128Type>();
-            arr.iter()
-                .flatten()
-                .map(|elem| Prop::Decimal(BigDecimal::new(elem.into(), *scale as i64)))
-                .into_prop_list()
-        }
-        DataType::Null => Prop::List(PropArray::default()),
-        dt => panic!("Data type not recognized {dt:?}"),
-    }
+    Prop::List(PropArray::Array(arr))
 }

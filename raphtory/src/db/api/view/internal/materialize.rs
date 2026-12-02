@@ -4,16 +4,17 @@ use crate::{
         api::view::internal::*,
         graph::{graph::Graph, views::deletion_graph::PersistentGraph},
     },
+    errors::GraphError,
     prelude::*,
 };
 use raphtory_api::{iter::BoxedLIter, GraphType};
-use raphtory_storage::{graph::graph::GraphStorage, mutation::InheritMutationOps};
+use raphtory_storage::{
+    graph::graph::GraphStorage, mutation::InheritMutationOps, stage::Stageable,
+};
 use std::ops::Range;
 
 #[cfg(feature = "io")]
-use {
-    crate::errors::GraphError, raphtory_api::core::storage::graph_folder::GraphPaths, storage::Args,
-};
+use {raphtory_api::core::storage::graph_folder::GraphPaths, storage::Args};
 
 #[derive(Clone)]
 pub enum MaterializedGraph {
@@ -111,9 +112,10 @@ impl MaterializedGraph {
 
     #[cfg(feature = "io")]
     pub fn load(path: &(impl GraphPaths + ?Sized)) -> Result<Self, GraphError> {
-        let meta = path.read_metadata()?;
-        if meta.is_diskgraph {
-            match meta.graph_type {
+        let graph_meta = path.read_graph_meta()?;
+
+        if graph_meta.meta.is_diskgraph {
+            match graph_meta.meta.graph_type {
                 GraphType::EventGraph => Ok(Self::EventGraph(Graph::load(path)?)),
                 GraphType::PersistentGraph => {
                     Ok(Self::PersistentGraph(PersistentGraph::load(path)?))
@@ -129,9 +131,10 @@ impl MaterializedGraph {
         path: &(impl GraphPaths + ?Sized),
         args: Args,
     ) -> Result<Self, GraphError> {
-        let meta = path.read_metadata()?;
-        if meta.is_diskgraph {
-            match meta.graph_type {
+        let graph_meta = path.read_graph_meta()?;
+
+        if graph_meta.meta.is_diskgraph {
+            match graph_meta.meta.graph_type {
                 GraphType::EventGraph => Ok(Self::EventGraph(Graph::load_with_config(path, args)?)),
                 GraphType::PersistentGraph => Ok(Self::PersistentGraph(
                     PersistentGraph::load_with_config(path, args)?,
@@ -173,6 +176,10 @@ impl GraphTimeSemanticsOps for MaterializedGraph {
 
     fn view_end(&self) -> Option<EventTime> {
         for_all!(self, g => g.view_end())
+    }
+
+    fn view_ranges(&self) -> TimeRanges {
+        TimeRanges::all()
     }
 
     fn earliest_time_global(&self) -> Option<i64> {
@@ -238,11 +245,9 @@ impl GraphTimeSemanticsOps for MaterializedGraph {
 pub trait InternalMaterialize {
     fn new_base_graph(&self, graph: GraphStorage) -> MaterializedGraph {
         match self.graph_type() {
-            GraphType::EventGraph => {
-                MaterializedGraph::EventGraph(Graph::from_internal_graph(graph))
-            }
+            GraphType::EventGraph => MaterializedGraph::EventGraph(Graph::from(graph)),
             GraphType::PersistentGraph => {
-                MaterializedGraph::PersistentGraph(PersistentGraph::from_internal_graph(graph))
+                MaterializedGraph::PersistentGraph(PersistentGraph::from(graph))
             }
         }
     }
@@ -267,55 +272,8 @@ where
     }
 }
 
-#[cfg(test)]
-mod test_materialised_graph_dispatch {
-    use crate::{
-        core::entities::LayerIds,
-        db::api::view::internal::{
-            GraphTimeSemanticsOps, InternalEdgeFilterOps, InternalLayerOps, MaterializedGraph,
-        },
-        prelude::*,
-    };
-    use raphtory_api::core::entities::GID;
-    use raphtory_storage::core_ops::CoreGraphOps;
-
-    #[test]
-    fn materialised_graph_has_core_ops() {
-        let mg = MaterializedGraph::from(Graph::new());
-        assert_eq!(mg.unfiltered_num_nodes(&LayerIds::All), 0);
-    }
-
-    #[test]
-    fn materialised_graph_has_graph_ops() {
-        let mg = MaterializedGraph::from(Graph::new());
-        assert_eq!(mg.count_nodes(), 0);
-    }
-
-    #[test]
-    fn materialised_graph_has_edge_filter_ops() {
-        let mg = MaterializedGraph::from(Graph::new());
-        assert!(!mg.internal_edge_filtered());
-    }
-
-    #[test]
-    fn materialised_graph_has_layer_ops() {
-        let mg = MaterializedGraph::from(Graph::new());
-        assert!(matches!(mg.layer_ids(), LayerIds::All));
-    }
-
-    #[test]
-    fn materialised_graph_has_time_semantics() {
-        let mg = MaterializedGraph::from(Graph::new());
-        assert!(mg.view_start().is_none());
-    }
-
-    #[test]
-    fn materialised_graph_can_be_used_directly() {
-        let g = Graph::new();
-
-        let mg = g.materialize().unwrap();
-
-        let v = mg.add_node(0, 1, NO_PROPS, None, None).unwrap();
-        assert_eq!(v.id(), GID::U64(1))
+impl Stageable for MaterializedGraph {
+    fn from_storage(src: &Self, storage: GraphStorage) -> Self {
+        src.new_base_graph(storage)
     }
 }

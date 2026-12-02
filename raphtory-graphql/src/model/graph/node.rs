@@ -1,7 +1,7 @@
 use crate::{
     model::graph::{
         edges::GqlEdges,
-        filtering::{GqlEdgeFilter, GqlFilter, GqlNodeFilter, NodeViewCollection},
+        filter_expr_input::GqlFilter,
         history::GqlHistory,
         node_id::GqlNodeId,
         nodes::GqlNodes,
@@ -12,8 +12,9 @@ use crate::{
         GqlAlignmentUnit, WindowDuration,
     },
     rayon::blocking_compute,
+    GQLError,
 };
-use dynamic_graphql::{ResolvedObject, ResolvedObjectFields};
+use dynamic_graphql::{ResolvedObject, ResolvedObjectFields, SimpleObject};
 use raphtory::{
     algorithms::components::{
         in_component, in_component_filtered, out_component, out_component_filtered,
@@ -22,16 +23,11 @@ use raphtory::{
     db::{
         api::{
             properties::dyn_props::DynProperties,
+            state::ops::DegreeBounds,
             view::{filter_ops::Select, Filter, *},
         },
-        graph::{
-            node::NodeView,
-            views::filter::model::{
-                edge_filter::CompositeEdgeFilter, node_filter::CompositeNodeFilter, DynFilter,
-            },
-        },
+        graph::node::NodeView,
     },
-    errors::GraphError,
     prelude::NodeStateOps,
 };
 use raphtory_api::core::utils::time::IntoTime;
@@ -47,6 +43,30 @@ impl<G: StaticGraphViewOps + IntoDynamic> From<NodeView<'static, G>> for GqlNode
     fn from(value: NodeView<'static, G>) -> Self {
         Self {
             vv: NodeView::new_internal(value.graph.into_dynamic(), value.node),
+        }
+    }
+}
+
+/// `threshold` of the `approximate*Degree` fields when none is given.
+pub(crate) const DEFAULT_DEGREE_THRESHOLD: usize = 1000;
+
+/// Bounds on the degree of a node, as returned by `approximateDegree`,
+/// `approximateInDegree` and `approximateOutDegree`. Equal bounds mean the
+/// degree is exact.
+#[derive(SimpleObject, Clone)]
+#[graphql(name = "DegreeBounds")]
+pub struct GqlDegreeBounds {
+    /// Lower bound on the degree.
+    lower_bound: usize,
+    /// Upper bound on the degree.
+    upper_bound: usize,
+}
+
+impl From<DegreeBounds> for GqlDegreeBounds {
+    fn from(bounds: DegreeBounds) -> Self {
+        Self {
+            lower_bound: bounds.lower,
+            upper_bound: bounds.upper,
         }
     }
 }
@@ -77,33 +97,29 @@ impl GqlNode {
     }
 
     /// Return a view of node containing all layers specified.
-
     pub async fn layers(
         &self,
         #[graphql(desc = "Layer names to include.")] names: Vec<String>,
-    ) -> GqlNode {
+    ) -> Result<GqlNode, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.valid_layers(names).into()).await
+        Ok(blocking_compute(move || self_clone.vv.valid_layers(names).into()).await?)
     }
 
     /// Returns a collection containing nodes belonging to all layers except the excluded list of layers.
-
     pub async fn exclude_layers(
         &self,
         #[graphql(desc = "Layer names to exclude.")] names: Vec<String>,
-    ) -> GqlNode {
+    ) -> Result<GqlNode, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.exclude_valid_layers(names).into()).await
+        Ok(blocking_compute(move || self_clone.vv.exclude_valid_layers(names).into()).await?)
     }
 
     /// Returns a collection containing nodes belonging to the specified layer.
-
     pub async fn layer(&self, #[graphql(desc = "Layer name to include.")] name: String) -> GqlNode {
         self.vv.valid_layers(name).into()
     }
 
     /// Returns a collection containing nodes belonging to all layers except the excluded layer.
-
     pub async fn exclude_layer(
         &self,
         #[graphql(desc = "Layer name to exclude.")] name: String,
@@ -115,12 +131,11 @@ impl GqlNode {
     ///
     /// A rolling window is a window that moves forward by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
     /// e.g. "1 month and 1 day" will align at the start of the day.
-    /// Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
+    /// Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
     /// the start of the first window and/or after the end of the last window (i.e. not included in any window).
-
     pub async fn rolling(
         &self,
         #[graphql(
@@ -132,10 +147,10 @@ impl GqlNode {
         )]
         step: Option<WindowDuration>,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
-    ) -> Result<GqlNodeWindowSet, GraphError> {
+    ) -> Result<GqlNodeWindowSet, GQLError> {
         let window = window.try_into_interval()?;
         let step = step.map(|x| x.try_into_interval()).transpose()?;
         let ws = if let Some(unit) = alignment_unit {
@@ -150,10 +165,9 @@ impl GqlNode {
     ///
     /// An expanding window is a window that grows by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
     /// e.g. "1 month and 1 day" will align at the start of the day.
-
     pub async fn expanding(
         &self,
         #[graphql(
@@ -161,10 +175,10 @@ impl GqlNode {
         )]
         step: WindowDuration,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
-    ) -> Result<GqlNodeWindowSet, GraphError> {
+    ) -> Result<GqlNodeWindowSet, GQLError> {
         let step = step.try_into_interval()?;
         let ws = if let Some(unit) = alignment_unit {
             self.vv.expanding_aligned(step, unit.into())?
@@ -175,7 +189,6 @@ impl GqlNode {
     }
 
     /// Create a view of the node including all events between the specified start (inclusive) and end (exclusive).
-
     pub async fn window(
         &self,
         #[graphql(desc = "Inclusive lower bound.")] start: GqlTimeInput,
@@ -193,9 +206,9 @@ impl GqlNode {
     }
 
     /// Create a view of the node including all events at the latest time.
-    pub async fn latest(&self) -> GqlNode {
+    pub async fn latest(&self) -> Result<GqlNode, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.latest().into()).await
+        Ok(blocking_compute(move || self_clone.vv.latest().into()).await?)
     }
 
     /// Create a view of the node including all events that are valid at the specified time.
@@ -207,13 +220,12 @@ impl GqlNode {
     }
 
     /// Create a view of the node including all events that are valid at the latest time.
-    pub async fn snapshot_latest(&self) -> GqlNode {
+    pub async fn snapshot_latest(&self) -> Result<GqlNode, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.snapshot_latest().into()).await
+        Ok(blocking_compute(move || self_clone.vv.snapshot_latest().into()).await?)
     }
 
     /// Create a view of the node including all events before specified end time (exclusive).
-
     pub async fn before(
         &self,
         #[graphql(desc = "Exclusive upper bound.")] time: GqlTimeInput,
@@ -222,7 +234,6 @@ impl GqlNode {
     }
 
     /// Create a view of the node including all events after the specified start time (exclusive).
-
     pub async fn after(
         &self,
         #[graphql(desc = "Exclusive lower bound.")] time: GqlTimeInput,
@@ -231,7 +242,6 @@ impl GqlNode {
     }
 
     /// Set the start of the window to the larger of a specified start time and self.start().
-
     pub async fn shrink_start(
         &self,
         #[graphql(desc = "Proposed new start (TimeInput); ignored if it would widen the window.")]
@@ -241,7 +251,6 @@ impl GqlNode {
     }
 
     /// Set the end of the window to the smaller of a specified end and self.end().
-
     pub async fn shrink_end(
         &self,
         #[graphql(desc = "Proposed new end (TimeInput); ignored if it would widen the window.")]
@@ -250,95 +259,48 @@ impl GqlNode {
         self.vv.shrink_end(end.into_time()).into()
     }
 
-    pub async fn apply_views(&self, views: Vec<NodeViewCollection>) -> Result<GqlNode, GraphError> {
-        let mut return_view: GqlNode = self.vv.clone().into();
-        for view in views {
-            return_view = match view {
-                NodeViewCollection::DefaultLayer(apply) => {
-                    if apply {
-                        return_view.default_layer().await
-                    } else {
-                        return_view
-                    }
-                }
-                NodeViewCollection::Latest(apply) => {
-                    if apply {
-                        return_view.latest().await
-                    } else {
-                        return_view
-                    }
-                }
-                NodeViewCollection::SnapshotLatest(apply) => {
-                    if apply {
-                        return_view.snapshot_latest().await
-                    } else {
-                        return_view
-                    }
-                }
-                NodeViewCollection::SnapshotAt(at) => return_view.snapshot_at(at).await,
-                NodeViewCollection::Layers(layers) => return_view.layers(layers).await,
-                NodeViewCollection::ExcludeLayers(layers) => {
-                    return_view.exclude_layers(layers).await
-                }
-                NodeViewCollection::ExcludeLayer(layer) => return_view.exclude_layer(layer).await,
-                NodeViewCollection::Window(window) => {
-                    return_view.window(window.start, window.end).await
-                }
-                NodeViewCollection::At(at) => return_view.at(at).await,
-                NodeViewCollection::Before(time) => return_view.before(time).await,
-                NodeViewCollection::After(time) => return_view.after(time).await,
-                NodeViewCollection::ShrinkStart(time) => return_view.shrink_start(time).await,
-                NodeViewCollection::ShrinkEnd(time) => return_view.shrink_end(time).await,
-                NodeViewCollection::NodeFilter(filter) => {
-                    return_view.filter(GqlFilter::Node(filter)).await?
-                }
-            }
-        }
-        Ok(return_view)
-    }
-
     ////////////////////////
     //// TIME QUERIES //////
     ////////////////////////
 
     /// Returns the earliest time that the node exists.
-    pub async fn earliest_time(&self) -> GqlEventTime {
+    pub async fn earliest_time(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.earliest_time().into()).await
+        Ok(blocking_compute(move || self_clone.vv.earliest_time().into()).await?)
     }
 
     /// Returns the time of the first update made to the node.
-    pub async fn first_update(&self) -> GqlEventTime {
+    pub async fn first_update(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.history().earliest_time().into()).await
+        Ok(blocking_compute(move || self_clone.vv.history().earliest_time().into()).await?)
     }
 
     /// Returns the latest time that the node exists.
-    pub async fn latest_time(&self) -> GqlEventTime {
+    pub async fn latest_time(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.latest_time().into()).await
+        Ok(blocking_compute(move || self_clone.vv.latest_time().into()).await?)
     }
 
     /// Returns the time of the last update made to the node.
-    pub async fn last_update(&self) -> GqlEventTime {
+    pub async fn last_update(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.history().latest_time().into()).await
+        Ok(blocking_compute(move || self_clone.vv.history().latest_time().into()).await?)
     }
 
-    /// Gets the start time for the window. Errors if there is no window.
+    /// Gets the start time for the window. The timestamp is null if there is no window.
     pub async fn start(&self) -> GqlEventTime {
         self.vv.start().into()
     }
 
-    /// Gets the end time for the window. Errors if there is no window.
+    /// Gets the end time for the window. The timestamp is null if there is no window.
     pub async fn end(&self) -> GqlEventTime {
         self.vv.end().into()
     }
 
     /// Returns a history object for the node, with time entries for node additions and changes made to node.
-    pub async fn history(&self) -> GqlHistory {
+    pub async fn history(&self) -> Result<GqlHistory, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.history().into()).await
+        Ok(blocking_compute(move || self_clone.vv.history().into()).await?)
     }
 
     /// Get the number of edge events for this node.
@@ -346,22 +308,25 @@ impl GqlNode {
         self.vv.edge_history_count()
     }
 
-    /// Check if the node is active and it's history is not empty.
-    pub async fn is_active(&self) -> bool {
+    /// Check if the node is active and its history is not empty.
+    pub async fn is_active(&self) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.is_active()).await
+        Ok(blocking_compute(move || self_clone.vv.is_active()).await?)
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
-    pub async fn window_size(&self) -> Option<i64> {
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+    pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.window_size().map(|s| s as i64)).await
+        Ok(blocking_compute(move || self_clone.vv.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> bool {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.has_layer(name)).await
+        Ok(blocking_compute(move || self_clone.vv.has_layer(name)).await?)
     }
 
     ////////////////////////
@@ -391,123 +356,192 @@ impl GqlNode {
     ////////////////////////
 
     /// Returns the number of unique counter parties for this node.
-    pub async fn degree(&self) -> usize {
+    pub async fn degree(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.degree()).await
+        Ok(blocking_compute(move || self_clone.vv.degree()).await?)
     }
 
-    /// Returns the number edges with this node as the source.
-    pub async fn out_degree(&self) -> usize {
+    /// Returns the number of edges with this node as the source.
+    pub async fn out_degree(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.out_degree()).await
+        Ok(blocking_compute(move || self_clone.vv.out_degree()).await?)
     }
 
-    /// Returns the number edges with this node as the destination.
-    pub async fn in_degree(&self) -> usize {
+    /// Returns the number of edges with this node as the destination.
+    pub async fn in_degree(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.vv.in_degree()).await
+        Ok(blocking_compute(move || self_clone.vv.in_degree()).await?)
     }
 
-    /// Nodes that can reach this one via out-edges. `select` is a general filter expression — a node
-    /// filter, an edge filter, or a graph (layer/window) filter — scoping which nodes/edges the walk
+    /// Returns bounds on the number of unique counter parties for this node, counting them
+    /// exactly only when that walks at most `threshold` adjacency entries. Otherwise the bounds
+    /// are read from the node's adjacency sizes, ignoring any window or filter, so in a windowed
+    /// or filtered view the lower bound drops to 0.
+    pub async fn approximate_degree(
+        &self,
+        #[graphql(
+            desc = "Maximum number of adjacency entries to walk for an exact count; above it, bounds are returned instead. Defaults to 1000."
+        )]
+        threshold: Option<usize>,
+    ) -> Result<GqlDegreeBounds, GQLError> {
+        let self_clone = self.clone();
+        let threshold = threshold.unwrap_or(DEFAULT_DEGREE_THRESHOLD);
+        Ok(blocking_compute(move || self_clone.vv.degree_bounds(threshold).into()).await?)
+    }
+
+    /// Returns bounds on the number of edges with this node as the source, counting them exactly
+    /// only when that is cheap; see `approximateDegree`.
+    pub async fn approximate_out_degree(
+        &self,
+        #[graphql(
+            desc = "Maximum number of adjacency entries to walk for an exact count; above it, bounds are returned instead. Defaults to 1000."
+        )]
+        threshold: Option<usize>,
+    ) -> Result<GqlDegreeBounds, GQLError> {
+        let self_clone = self.clone();
+        let threshold = threshold.unwrap_or(DEFAULT_DEGREE_THRESHOLD);
+        Ok(blocking_compute(move || self_clone.vv.out_degree_bounds(threshold).into()).await?)
+    }
+
+    /// Returns bounds on the number of edges with this node as the destination, counting them
+    /// exactly only when that is cheap; see `approximateDegree`.
+    pub async fn approximate_in_degree(
+        &self,
+        #[graphql(
+            desc = "Maximum number of adjacency entries to walk for an exact count; above it, bounds are returned instead. Defaults to 1000."
+        )]
+        threshold: Option<usize>,
+    ) -> Result<GqlDegreeBounds, GQLError> {
+        let self_clone = self.clone();
+        let threshold = threshold.unwrap_or(DEFAULT_DEGREE_THRESHOLD);
+        Ok(blocking_compute(move || self_clone.vv.in_degree_bounds(threshold).into()).await?)
+    }
+
+    /// Nodes that can reach this one via out-edges. `select` is a filter expression — node and edge
+    /// predicates, views, and their `and`/`or`/`not` combinations — scoping which nodes/edges the walk
     /// steps through. The returned nodes are on the full graph so their other-layer neighbours stay
     /// queryable.
-    pub async fn in_component(&self, select: Option<GqlFilter>) -> Result<GqlNodes, GraphError> {
+    pub async fn in_component(
+        &self,
+        #[graphql(
+            desc = "Filter expression scoping which nodes and edges the walk steps through; a node it excludes is neither returned nor walked through."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<GqlNodes, GQLError> {
         let self_clone = self.clone();
         match select {
-            Some(select) => {
-                let filter: DynFilter = select.try_into()?;
-                blocking_compute(move || {
-                    in_component_filtered(self_clone.vv.clone(), filter)
-                        .map(|state| GqlNodes::new(state.nodes()))
-                })
-                .await
-            }
+            Some(select) => Ok(blocking_compute(move || {
+                in_component_filtered(self_clone.vv.clone(), select)
+                    .map(|state| GqlNodes::new(state.nodes()))
+            })
+            .await??),
             None => Ok(blocking_compute(move || {
                 GqlNodes::new(in_component(self_clone.vv.clone()).nodes())
             })
-            .await),
+            .await?),
         }
     }
 
-    /// Nodes reachable from this one via out-edges. `select` is a general filter expression — a node
-    /// filter, an edge filter, or a graph (layer/window) filter — scoping which nodes/edges the walk
+    /// Nodes reachable from this one via out-edges. `select` is a filter expression — node and edge
+    /// predicates, views, and their `and`/`or`/`not` combinations — scoping which nodes/edges the walk
     /// steps through. The returned nodes are on the full (unfiltered) graph, so their other-layer
     /// neighbours remain queryable.
-    pub async fn out_component(&self, select: Option<GqlFilter>) -> Result<GqlNodes, GraphError> {
+    pub async fn out_component(
+        &self,
+        #[graphql(
+            desc = "Filter expression scoping which nodes and edges the walk steps through; a node it excludes is neither returned nor walked through."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<GqlNodes, GQLError> {
         let self_clone = self.clone();
         match select {
-            Some(select) => {
-                let filter: DynFilter = select.try_into()?;
-                blocking_compute(move || {
-                    out_component_filtered(self_clone.vv.clone(), filter)
-                        .map(|state| GqlNodes::new(state.nodes()))
-                })
-                .await
-            }
+            Some(select) => Ok(blocking_compute(move || {
+                out_component_filtered(self_clone.vv.clone(), select)
+                    .map(|state| GqlNodes::new(state.nodes()))
+            })
+            .await??),
             None => Ok(blocking_compute(move || {
                 GqlNodes::new(out_component(self_clone.vv.clone()).nodes())
             })
-            .await),
+            .await?),
         }
     }
 
     /// Returns all connected edges.
-    pub async fn edges(&self, select: Option<GqlEdgeFilter>) -> Result<GqlEdges, GraphError> {
+    pub async fn edges(
+        &self,
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<GqlEdges, GQLError> {
         let base = self.vv.edges();
         if let Some(sel) = select {
-            let ef: CompositeEdgeFilter = sel.try_into()?;
-            let narrowed = blocking_compute(move || base.select(ef)).await?;
+            let narrowed = blocking_compute(move || base.select(sel)).await??;
             return Ok(GqlEdges::new(narrowed));
         }
         Ok(GqlEdges::new(base))
     }
 
     /// Returns outgoing edges.
-    pub async fn out_edges(&self, select: Option<GqlEdgeFilter>) -> Result<GqlEdges, GraphError> {
+    pub async fn out_edges(
+        &self,
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<GqlEdges, GQLError> {
         let base = self.vv.out_edges();
         if let Some(sel) = select {
-            let ef: CompositeEdgeFilter = sel.try_into()?;
-            let narrowed = blocking_compute(move || base.select(ef)).await?;
+            let narrowed = blocking_compute(move || base.select(sel)).await??;
             return Ok(GqlEdges::new(narrowed));
         }
         Ok(GqlEdges::new(base))
     }
 
     /// Returns incoming edges.
-    pub async fn in_edges(&self, select: Option<GqlEdgeFilter>) -> Result<GqlEdges, GraphError> {
+    pub async fn in_edges(
+        &self,
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<GqlEdges, GQLError> {
         let base = self.vv.in_edges();
         if let Some(sel) = select {
-            let ef: CompositeEdgeFilter = sel.try_into()?;
-            let narrowed = blocking_compute(move || base.select(ef)).await?;
+            let narrowed = blocking_compute(move || base.select(sel)).await??;
             return Ok(GqlEdges::new(narrowed));
         }
         Ok(GqlEdges::new(base))
     }
 
     /// Returns neighbouring nodes.
-    pub async fn neighbours<'a>(
+    pub async fn neighbours(
         &self,
-        select: Option<GqlNodeFilter>,
-    ) -> Result<GqlPathFromNode, GraphError> {
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<GqlPathFromNode, GQLError> {
         let base = self.vv.neighbours();
         if let Some(expr) = select {
-            let nf: CompositeNodeFilter = expr.try_into()?;
-            let narrowed = blocking_compute(move || base.select(nf)).await?;
+            let narrowed = blocking_compute(move || base.select(expr)).await??;
             return Ok(GqlPathFromNode::new(narrowed));
         }
         Ok(GqlPathFromNode::new(base))
     }
 
     /// Returns the number of neighbours that have at least one in-going edge to this node.
-    pub async fn in_neighbours<'a>(
+    pub async fn in_neighbours(
         &self,
-        select: Option<GqlNodeFilter>,
-    ) -> Result<GqlPathFromNode, GraphError> {
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<GqlPathFromNode, GQLError> {
         let base = self.vv.in_neighbours();
         if let Some(expr) = select {
-            let nf: CompositeNodeFilter = expr.try_into()?;
-            let narrowed = blocking_compute(move || base.select(nf)).await?;
+            let narrowed = blocking_compute(move || base.select(expr)).await??;
             return Ok(GqlPathFromNode::new(narrowed));
         }
         Ok(GqlPathFromNode::new(base))
@@ -516,31 +550,35 @@ impl GqlNode {
     /// Returns the number of neighbours that have at least one out-going edge from this node.
     pub async fn out_neighbours(
         &self,
-        select: Option<GqlNodeFilter>,
-    ) -> Result<GqlPathFromNode, GraphError> {
+        #[graphql(
+            desc = "Keep only the results matching this expression at this step; later traversals see the unfiltered graph again."
+        )]
+        select: Option<GqlFilter>,
+    ) -> Result<GqlPathFromNode, GQLError> {
         let base = self.vv.out_neighbours();
         if let Some(expr) = select {
-            let nf: CompositeNodeFilter = expr.try_into()?;
-            let narrowed = blocking_compute(move || base.select(nf)).await?;
+            let narrowed = blocking_compute(move || base.select(expr)).await??;
             return Ok(GqlPathFromNode::new(narrowed));
         }
         Ok(GqlPathFromNode::new(base))
     }
 
+    /// Return this node with `expr` applied to everything reached through it:
+    /// its neighbours, edges, degrees and properties all see the filtered graph,
+    /// and so does every later traversal.
     pub async fn filter(
         &self,
         #[graphql(
             desc = "Filter expression: node/edge predicates, graph views, or and/or/not combinations (and = intersection)."
         )]
         expr: GqlFilter,
-    ) -> Result<Self, GraphError> {
+    ) -> Result<Self, GQLError> {
         let self_clone = self.clone();
         blocking_compute(move || {
-            let filter: DynFilter = expr.try_into()?;
-            let filtered = self_clone.vv.filter(filter)?;
+            let filtered = self_clone.vv.filter(expr)?;
             Ok(self_clone.update(filtered.into_dynamic()))
         })
-        .await
+        .await?
     }
 }
 

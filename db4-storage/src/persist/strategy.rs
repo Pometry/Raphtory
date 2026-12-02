@@ -16,7 +16,7 @@ use crate::{
         edge::segment::{EdgeSegmentView, MemEdgeSegment},
         graph_prop::{GraphPropSegmentView, segment::MemGraphPropSegment},
         node::segment::{MemNodeSegment, NodeSegmentView},
-        node_type_index::NodeTypeIndexView,
+        node_type_index::{MemNodeTypeIndex, NodeTypeIndexView},
     },
     wal::{GraphWalOps, WalOps, no_wal::NoWal},
 };
@@ -51,40 +51,50 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
 
     fn control_file(&self) -> &Self::ControlFile;
 
-    /// Called after every write and checks memory limits to decide if a flush is needed
-    fn persist_node_segment<MP: DerefMut<Target = MemNodeSegment>>(
-        &self,
-        node_segment: &Self::NS,
-        writer: MP,
-    ) where
-        Self: Sized;
+    fn copy_to(&self, src: &Path, dst: &Path) -> Result<(), StorageError>;
 
-    /// Called after every write and checks memory limits to decide if a flush is needed
-    fn persist_edge_segment<MP: DerefMut<Target = MemEdgeSegment>>(
+    /// Called after every write and checks memory limits to decide if a flush is needed.
+    /// An error is a flush that ran inline and failed; the write itself is in memory.
+    fn persist_node_segment(
         &self,
-        edge_segment: &Self::ES,
-        writer: MP,
-    ) where
-        Self: Sized;
-
-    fn persist_graph_prop_segment<MP: DerefMut<Target = MemGraphPropSegment>>(
-        &self,
-        graph_prop_segment: &Self::GS,
-        writer: MP,
-    ) where
-        Self: Sized;
-
-    fn persist_node_type_index(&self, node_type_index: &Self::NTI)
+        head: impl DerefMut<Target = MemNodeSegment>,
+        segment: &Self::NS,
+    ) -> Result<(), StorageError>
     where
+        Self: Sized;
+
+    /// Called after every write and checks memory limits to decide if a flush is needed
+    fn persist_edge_segment(
+        &self,
+        head: impl DerefMut<Target = MemEdgeSegment>,
+        segment: &Self::ES,
+    ) -> Result<(), StorageError>
+    where
+        Self: Sized;
+
+    fn persist_graph_prop_segment(
+        &self,
+        head: impl DerefMut<Target = MemGraphPropSegment>,
+        segment: &Self::GS,
+    ) -> Result<(), StorageError>
+    where
+        Self: Sized;
+
+    fn persist_node_type_index(
+        &self,
+        head: Option<impl DerefMut<Target = MemNodeTypeIndex>>,
+        index: &Self::NTI,
+    ) where
         Self: Sized;
 
     /// Indicates whether the strategy persists to disk or not.
     fn disk_storage_enabled() -> bool;
 
-    /// Estimated global memory used
+    /// Counter for tracking the memory usage of the graph.
     fn memory_tracker(&self) -> &Arc<AtomicUsize>;
 
-    fn estimated_size(&self) -> usize {
+    /// The current memory usage of the graph in bytes.
+    fn memory_usage(&self) -> usize {
         self.memory_tracker().load(Ordering::Relaxed)
     }
 
@@ -99,19 +109,14 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
     /// the VID stride. `None` means the predicate cannot be served and the
     /// caller should scan as usual. Candidates may include non-matching nodes
     /// — callers must verify every candidate.
-    fn node_prop_candidates<'a>(
+    fn node_prop_candidates(
         &self,
-        _segments: impl Iterator<Item = &'a Self::NS>,
-        _max_segment_len: u32,
+        _max_candidate_size: usize,
         _prop_id: usize,
         _metadata: bool,
         _predicate: &PropPredicate,
         _semantics: PropSemantics,
-    ) -> Option<GlobalPropCandidates>
-    where
-        Self: Sized,
-        Self::NS: 'a,
-    {
+    ) -> Option<GlobalPropCandidates> {
         None
     }
 
@@ -150,6 +155,11 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
 
     /// Whether the persisted selection includes the node id (GID) column.
     fn indexed_gid(&self) -> bool {
+        false
+    }
+
+    /// Whether the index is built and not stale
+    fn index_serves(&self) -> bool {
         false
     }
 }
@@ -200,31 +210,39 @@ impl PersistenceStrategy for NoOpStrategy {
         &self.control_file
     }
 
-    fn persist_node_segment<MP: DerefMut<Target = MemNodeSegment>>(
-        &self,
-        _node_page: &Self::NS,
-        _writer: MP,
-    ) {
-        // No operation
+    fn copy_to(&self, _src: &Path, _dst: &Path) -> Result<(), StorageError> {
+        Ok(())
     }
 
-    fn persist_edge_segment<MP: DerefMut<Target = MemEdgeSegment>>(
+    fn persist_node_segment(
         &self,
-        _edge_page: &Self::ES,
-        _writer: MP,
-    ) {
-        // No operation
+        _head: impl DerefMut<Target = MemNodeSegment>,
+        _segment: &Self::NS,
+    ) -> Result<(), StorageError> {
+        Ok(())
     }
 
-    fn persist_graph_prop_segment<MP: DerefMut<Target = MemGraphPropSegment>>(
+    fn persist_edge_segment(
         &self,
-        _graph_segment: &Self::GS,
-        _writer: MP,
-    ) {
-        // No operation
+        _head: impl DerefMut<Target = MemEdgeSegment>,
+        _segment: &Self::ES,
+    ) -> Result<(), StorageError> {
+        Ok(())
     }
 
-    fn persist_node_type_index(&self, _node_type_index: &Self::NTI) {
+    fn persist_graph_prop_segment(
+        &self,
+        _head: impl DerefMut<Target = MemGraphPropSegment>,
+        _segment: &Self::GS,
+    ) -> Result<(), StorageError> {
+        Ok(())
+    }
+
+    fn persist_node_type_index(
+        &self,
+        _head: Option<impl DerefMut<Target = MemNodeTypeIndex>>,
+        _index: &Self::NTI,
+    ) {
         // No operation
     }
 

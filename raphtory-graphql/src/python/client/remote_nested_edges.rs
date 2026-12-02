@@ -7,7 +7,7 @@ use crate::{
         remote_path_from_graph::PyRemotePathFromGraph,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyRef, PyRefMut, PyResult};
+use pyo3::{pyclass, pymethods, PyRef, PyRefMut, PyResult};
 use raphtory::python::{filter::filter_expr::PyFilterExpr, utils::execute_async_task};
 use raphtory_api::{
     core::{entities::GID, storage::timeindex::EventTime, utils::time::InputTime},
@@ -23,7 +23,7 @@ use std::sync::Arc;
 ///
 /// Distinct from `RemoteEdges` because it is **nested** — the server type
 /// (`GqlNestedEdges`) groups results per source node. `collect()` returns
-/// `list[list[RemoteEdge]]`, and `count()` is the number of source edge
+/// `list[list[RemoteEdge]]`, and `len()` is the number of source edge
 /// collections. Edges are identified by `(src, dst)` pairs rather than a
 /// single string id; the `.id` accessor returns those pairs, nested per
 /// source node.
@@ -47,8 +47,9 @@ impl PyRemoteNestedEdges {
 
 #[pymethods]
 impl PyRemoteNestedEdges {
-    /// Filter this collection by an edge filter. **Propagates** to downstream
-    /// traversals from the matching edges. Lazy — no RPC.
+    /// Filter this collection by an edge filter. Every edge stays; the filter
+    /// scopes what is reached through them and carries through later
+    /// traversals. Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): an edge filter expression from `raphtory.filter`.
@@ -57,17 +58,15 @@ impl PyRemoteNestedEdges {
     ///     RemoteNestedEdges: a new collection with the filter applied.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `EdgeFilter`.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteNestedEdges> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteNestedEdges::new(self.edges.filter(tree)?))
     }
 
     /// `edges[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `NestedEdges.__getitem__`). Edge predicates, node predicates, graph
     /// views and mixed combinations all apply. Lazy — no RPC.
     ///
@@ -78,11 +77,10 @@ impl PyRemoteNestedEdges {
     ///     RemoteNestedEdges: a new collection narrowed to matching edges.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be sent over the wire.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     fn __getitem__(&self, filter: PyFilterExpr) -> PyResult<PyRemoteNestedEdges> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteNestedEdges::new(self.edges.select(tree)?))
     }
 
@@ -255,9 +253,12 @@ impl PyRemoteNestedEdges {
         execute_async_task(move || async move { edges.is_active().await })
     }
 
-    /// Whether each edge is valid (not deleted) at the current time, grouped
-    /// per source node. Method — mirrors the local `NestedEdges.is_valid`.
-    /// Fires one RPC.
+    /// Whether each edge is valid at the current time, grouped per source
+    /// node. Method — mirrors the local `NestedEdges.is_valid`. Fires one RPC.
+    ///
+    /// On an event graph, an edge is valid if it has an addition in the view and
+    /// deleted if it has a deletion in the view, so both can be true. On a
+    /// persistent graph, valid means alive at the end of the view.
     ///
     /// Returns:
     ///   list[list[bool]]: one flag per edge, grouped per source node.
@@ -268,7 +269,7 @@ impl PyRemoteNestedEdges {
 
     /// Whether each edge has been deleted at the current time, grouped per
     /// source node. Method — mirrors the local `NestedEdges.is_deleted`. Fires
-    /// one RPC.
+    /// one RPC. See `is_valid`.
     ///
     /// Returns:
     ///   list[list[bool]]: one flag per edge, grouped per source node.

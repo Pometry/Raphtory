@@ -16,10 +16,6 @@ use crate::{
             nodes::Nodes,
             views::{
                 cached_view::CachedView,
-                filter::{
-                    edge_property_filtered_graph::EdgePropertyFilteredGraph,
-                    exploded_edge_property_filter::ExplodedEdgePropertyFilteredGraph,
-                },
                 layer_graph::LayeredGraph,
                 node_subgraph::{NodeSubgraph, UnfilteredSubgraph},
                 valid_graph::ValidGraph,
@@ -67,7 +63,7 @@ impl<'py> FromPyObject<'_, 'py> for DynamicGraph {
         Ok(ob.extract::<PyRef<PyGraphView>>()?.graph.clone())
     }
 }
-/// Graph view is a read-only version of a graph at a certain point in time.
+/// A read-only view of a graph, restricted by time, layer, node set or filter.
 
 #[pyclass(
     name = "GraphView",
@@ -86,7 +82,7 @@ impl_timeops!(PyGraphView, graph, DynamicGraph, "GraphView");
 impl_filter_ops!(PyGraphView<DynamicGraph>, graph, "GraphView");
 impl_layerops!(PyGraphView, graph, DynamicGraph, "GraphView");
 
-/// Graph view is a read-only version of a graph at a certain point in time.
+/// A read-only view of a graph, restricted by time, layer, node set or filter.
 impl<G: StaticGraphViewOps + IntoDynamic> From<G> for PyGraphView {
     fn from(value: G) -> Self {
         PyGraphView {
@@ -145,28 +141,6 @@ impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py> for CachedView<
     }
 }
 
-impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py> for EdgePropertyFilteredGraph<G> {
-    type Target = PyGraphView;
-    type Output = <Self::Target as IntoPyObject<'py>>::Output;
-    type Error = <Self::Target as IntoPyObject<'py>>::Error;
-
-    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        PyGraphView::from(self).into_pyobject(py)
-    }
-}
-
-impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py>
-    for ExplodedEdgePropertyFilteredGraph<G>
-{
-    type Target = PyGraphView;
-    type Output = <Self::Target as IntoPyObject<'py>>::Output;
-    type Error = <Self::Target as IntoPyObject<'py>>::Error;
-
-    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        PyGraphView::from(self).into_pyobject(py)
-    }
-}
-
 impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py> for ValidGraph<G> {
     type Target = PyGraphView;
     type Output = <Self::Target as IntoPyObject<'py>>::Output;
@@ -180,7 +154,7 @@ impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py> for ValidGraph<
 /// The API for querying a view of the graph in a read-only state
 #[pymethods]
 impl PyGraphView {
-    /// Return all the layer ids in the graph
+    /// Return the names of all the layers in the graph.
     ///
     /// Returns:
     ///     list[str]: the names of all layers in the graph
@@ -240,7 +214,7 @@ impl PyGraphView {
         self.graph.count_edges()
     }
 
-    /// Number of edges in the graph
+    /// Number of edge updates (exploded edges) in the graph.
     ///
     /// Returns:
     ///    int: the number of temporal edges in the graph
@@ -338,7 +312,7 @@ impl PyGraphView {
     ///
     ///
     /// Returns:
-    ///     Metadata:
+    ///     Metadata: The metadata.
     #[getter]
     fn metadata(&self) -> Metadata<'static, DynamicGraph> {
         self.graph.metadata()
@@ -370,8 +344,8 @@ impl PyGraphView {
     }
 
     /// Applies the filters to the graph and retains the node ids and the edge ids
-    /// in the graph that satisfy the filters
-    /// creates bitsets per layer for nodes and edges
+    /// in the graph that satisfy the filters.
+    /// Creates bitsets per layer for nodes and edges.
     ///
     /// Returns:
     ///   GraphView: Returns the masked graph
@@ -407,7 +381,7 @@ impl PyGraphView {
     /// copy of the data seen within the view instead of just a mask over the original graph.
     ///
     /// Returns:
-    ///    GraphView: Returns a graph clone
+    ///    Union[Graph, PersistentGraph]: Returns a graph clone of the same kind as the source graph
     fn materialize(&self) -> Result<MaterializedGraph, GraphError> {
         self.graph.materialize()
     }
@@ -418,7 +392,7 @@ impl PyGraphView {
     ///     path (str | PathLike): destination folder for the materialised graph.
     ///
     /// Returns:
-    ///     GraphView: the materialised graph at `path`.
+    ///     Union[Graph, PersistentGraph]: the materialised graph at `path`, of the same kind as the source graph.
     fn materialize_at(&self, path: PathBuf) -> Result<MaterializedGraph, GraphError> {
         self.graph.materialize_at(&path)
     }
@@ -459,5 +433,35 @@ impl Repr for PyGraphView {
                 .add_field("properties", self.properties())
                 .finish()
         }
+    }
+}
+
+/// Document template argument of `GraphView.vectorise`: `True` to use the default template,
+/// `False` to skip the entity type, or a custom (minijinja) template string.
+#[derive(FromPyObject)]
+pub enum TemplateConfig {
+    Bool(bool),
+    String(String),
+    // re-enable the code below to be able to customise the erro message
+    // #[pyo3(transparent)]
+    // CatchAll(Bound<'py, PyAny>), // This extraction never fails
+}
+
+impl TemplateConfig {
+    pub fn get_template_or(self, default: &str) -> Option<String> {
+        match self {
+            Self::Bool(vectorise) => {
+                if vectorise {
+                    Some(default.to_owned())
+                } else {
+                    None
+                }
+            }
+            Self::String(custom_template) => Some(custom_template),
+        }
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        matches!(self, Self::Bool(false))
     }
 }

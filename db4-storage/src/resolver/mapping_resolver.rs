@@ -27,6 +27,7 @@ enum Map {
 
 #[derive(Debug, Copy, Clone)]
 enum MaybeVID {
+    #[allow(clippy::upper_case_acronyms)] // named after the `VID` type it holds
     VID(VID),
     Init(usize),
 }
@@ -300,6 +301,10 @@ impl GIDResolverOps for MappingResolver {
     }
 
     fn flush(&self) -> Result<(), StorageError> {
+        Ok(())
+    }
+
+    fn copy_to(&self, _path: impl AsRef<Path>) -> Result<(), StorageError> {
         Ok(())
     }
 }

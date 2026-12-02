@@ -1,11 +1,14 @@
 use dynamic_graphql::{Enum, OneOfInput};
 use raphtory::core::utils::time::{AlignmentUnit, Interval, TryIntoInterval};
 use raphtory_api::core::utils::time::ParseTimeError;
+use std::str::FromStr;
 
 pub mod collection;
 pub mod edge;
 pub mod edges;
+pub mod filter_expr_input;
 pub mod filtering;
+#[allow(clippy::module_inception)]
 pub mod graph;
 pub mod history;
 pub mod meta_graph;
@@ -33,13 +36,55 @@ pub mod vectorised_graph;
 #[cfg(feature = "vectors")]
 pub mod document;
 
+#[cfg(feature = "rdf")]
+pub mod rdf_graph;
+
+/// How a graph interprets its updates over time.
+#[derive(Enum, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[graphql(name = "GraphType")]
+pub enum GqlGraphType {
+    /// Values carry forward until overwritten or deleted.
+    Persistent,
+    /// Every update is a point-in-time event.
+    Event,
+}
+
+impl GqlGraphType {
+    /// The GraphQL enum literal for this variant, for splicing into a query.
+    /// Unquoted by design — GraphQL enum values are not strings.
+    pub fn as_gql(&self) -> &'static str {
+        match self {
+            GqlGraphType::Persistent => "PERSISTENT",
+            GqlGraphType::Event => "EVENT",
+        }
+    }
+}
+
+impl FromStr for GqlGraphType {
+    type Err = String;
+
+    /// Parses the GraphQL literal. The error names the accepted values,
+    /// because this is the boundary where a caller's string (a Python
+    /// argument, a config value) becomes a typed graph model.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "EVENT" => Ok(GqlGraphType::Event),
+            "PERSISTENT" => Ok(GqlGraphType::Persistent),
+            other => Err(format!(
+                "invalid graph type `{other}`: expected \"EVENT\" or \"PERSISTENT\""
+            )),
+        }
+    }
+}
+
+/// A window or step size. Set exactly one of `duration` or `epoch`.
 #[derive(OneOfInput, Clone)]
 pub enum WindowDuration {
-    /// Duration of window period.
-    ///
-    /// Choose from:
+    /// A calendar duration as text, e.g. `"1 day"` or `"2 hours and 30 minutes"`.
+    /// Valid units are year(s), month(s), week(s), day(s), hour(s), minute(s),
+    /// second(s) and millisecond(s).
     Duration(String),
-    /// Time.
+    /// A fixed number of milliseconds.
     Epoch(u64),
 }
 
@@ -58,14 +103,23 @@ impl TryFrom<WindowDuration> for Interval {
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
 #[graphql(name = "AlignmentUnit")]
 pub enum GqlAlignmentUnit {
+    /// No alignment.
     Unaligned, // note that there is no functional difference between millisecond and unaligned for the time being
+    /// Align to the millisecond.
     Millisecond,
+    /// Align to the start of a second.
     Second,
+    /// Align to the start of a minute.
     Minute,
+    /// Align to the start of an hour.
     Hour,
+    /// Align to the start of a day.
     Day,
+    /// Align to the start of a week.
     Week,
+    /// Align to the start of a month.
     Month,
+    /// Align to the start of a year.
     Year,
 }
 

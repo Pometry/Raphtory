@@ -2,10 +2,10 @@ use crate::{error::StorageError, segments::graph_prop::segment::MemGraphPropSegm
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use raphtory_api::core::entities::properties::{
     meta::Meta,
-    prop::{AsPropRef, Prop},
+    prop::{Prop, PropRef},
     tprop::TPropOps,
 };
-use std::{fmt::Debug, path::Path, sync::Arc};
+use std::{fmt::Debug, ops::DerefMut, path::Path, sync::Arc};
 
 pub trait GraphPropSegmentOps: Send + Sync + Debug + 'static
 where
@@ -37,20 +37,29 @@ where
 
     fn set_dirty(&self, dirty: bool);
 
+    fn is_dirty(&self) -> bool;
+
     /// Returns the latest lsn for the immutable part of this segment.
     fn immut_lsn(&self) -> LSN;
 
     fn notify_write(
         &self,
-        mem_segment: &mut RwLockWriteGuard<'_, MemGraphPropSegment>,
+        head: &mut RwLockWriteGuard<'_, MemGraphPropSegment>,
     ) -> Result<(), StorageError>;
 
-    fn flush(&self) -> Result<(), StorageError>;
+    fn flush(&self) -> Result<(), StorageError> {
+        let head = self.head_mut();
+        self.flush_with_head(head)
+    }
 
-    fn check_metadata_immut<PR: AsPropRef>(
+    fn flush_with_head(
         &self,
-        props: &[(usize, PR)],
+        head: impl DerefMut<Target = MemGraphPropSegment>,
     ) -> Result<(), StorageError>;
+
+    fn copy_to(&self, dst: &Path) -> Result<(), StorageError>;
+
+    fn check_metadata_immut(&self, prop_id: usize, prop: PropRef) -> Result<(), StorageError>;
 }
 
 /// Trait for returning a guard-free, copyable reference to graph properties

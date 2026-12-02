@@ -3,18 +3,14 @@ use itertools::Itertools;
 use proptest::{proptest, sample::subsequence};
 use raphtory::{
     algorithms::{components::weakly_connected_components, motifs::triangle_count::triangle_count},
-    db::{
-        api::state::Index,
-        graph::{assertions::assert_graph_equal, views::deletion_graph::PersistentGraph},
-    },
+    db::graph::{assertions::assert_graph_equal, views::deletion_graph::PersistentGraph},
     prelude::*,
 };
-use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
+use raphtory_storage::mutation::addition_ops::{GraphMutationOps, InternalAdditionOps};
 use raphtory_tests::{
     test_storage,
     utils::{build_graph, build_graph_strat},
 };
-use rayon::prelude::ParallelIterator;
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -144,7 +140,7 @@ fn nodes_without_updates_are_filtered() {
     let g = Graph::new();
     g.add_edge(0, 0, 1, NO_PROPS, None).unwrap();
     let expected = Graph::new();
-    expected.resolve_layer(None).unwrap();
+    expected.mutable().unwrap().resolve_layer(None);
     let subgraph = g.subgraph([0]);
     assert_graph_equal(&subgraph, &expected);
 }
@@ -164,7 +160,7 @@ fn materialize_proptest_failure() {
     let graph = Graph::from(build_graph(&graph_f));
     let subgraph = graph.subgraph([1]);
     let nodes = subgraph.default_layer().nodes().id().collect_vec();
-    dbg!(nodes);
+    assert!(nodes.is_empty());
     assert_eq!(subgraph.default_layer().count_nodes(), 0);
     assert_eq!(subgraph.count_edges(), 1);
     let materialised = subgraph.materialize().unwrap();
@@ -186,6 +182,6 @@ fn test_subgraph_only_deletion() {
     g.delete_edge(0, 0, 1, None).unwrap();
     let sg = g.subgraph([0]);
     let expected = PersistentGraph::new();
-    expected.resolve_layer(None).unwrap();
+    expected.mutable().unwrap().resolve_layer(None);
     assert_graph_equal(&sg, &expected);
 }

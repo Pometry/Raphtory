@@ -1,6 +1,9 @@
+use crate::GQLError;
 use dynamic_graphql::{Enum, InputObject};
-use raphtory::{db::api::view::sort, errors::GraphError};
+use raphtory::db::api::view::sort;
 
+/// One sort key for an edge collection. Set exactly one of `src`, `dst`,
+/// `neighbour`, `time` or `property`.
 #[derive(InputObject, Clone, Debug, Eq, PartialEq)]
 pub struct EdgeSortBy {
     /// Reverse order. Applies to the `time` / `property` keys; the node keys
@@ -15,34 +18,40 @@ pub struct EdgeSortBy {
     /// edges were traversed from (the destination for a graph-level edge
     /// collection).
     pub neighbour: Option<NodeSortBy>,
-    /// Time
+    /// Sort by the edge's earliest or latest event time.
     pub time: Option<SortByTime>,
-    /// Property
+    /// Sort by the latest value of this property. Edges without it sort first,
+    /// or last when `reverse` is true.
     pub property: Option<String>,
 }
 
+/// One sort key for a node collection. Set exactly one of `id`, `name`,
+/// `type`, `time` or `property`.
 #[derive(InputObject, Clone, Debug, Eq, PartialEq)]
 pub struct NodeSortBy {
-    /// Reverse order
+    /// Reverse order.
     pub reverse: Option<bool>,
-    /// Unique Id
+    /// Sort by node id.
     pub id: Option<bool>,
-    /// Node name
+    /// Sort by node name.
     pub name: Option<bool>,
-    /// Node type. Untyped nodes sort first (before any named type).
+    /// Sort by node type. Untyped nodes sort first, or last when `reverse` is
+    /// true.
     #[graphql(name = "type")]
     pub type_: Option<bool>,
-    /// Time
+    /// Sort by the node's earliest or latest event time.
     pub time: Option<SortByTime>,
-    /// Property
+    /// Sort by the latest value of this property. Nodes without it sort first,
+    /// or last when `reverse` is true.
     pub property: Option<String>,
 }
 
+/// Which event time a `time` sort key uses.
 #[derive(Enum, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SortByTime {
-    /// Latest time
+    /// Sort by the time of the latest event.
     Latest,
-    /// Earliest time
+    /// Sort by the time of the earliest event.
     Earliest,
 }
 
@@ -56,7 +65,7 @@ impl From<SortByTime> for sort::SortByTime {
 }
 
 impl TryFrom<NodeSortBy> for sort::NodeSortBy {
-    type Error = GraphError;
+    type Error = GQLError;
 
     /// The wire type has one optional field per key because GraphQL input
     /// objects cannot express "exactly one of"; this is where that constraint
@@ -83,7 +92,7 @@ impl TryFrom<NodeSortBy> for sort::NodeSortBy {
                 reverse: v.reverse == Some(true),
                 key,
             }),
-            Err(keys) => Err(GraphError::InvalidGqlFilter(format!(
+            Err(keys) => Err(GQLError::InvalidFilter(format!(
                 "a node sort key must set exactly one of id/name/type/time/property, got {}",
                 keys.len()
             ))),
@@ -92,7 +101,7 @@ impl TryFrom<NodeSortBy> for sort::NodeSortBy {
 }
 
 impl TryFrom<EdgeSortBy> for sort::EdgeSortBy {
-    type Error = GraphError;
+    type Error = GQLError;
 
     fn try_from(v: EdgeSortBy) -> Result<Self, Self::Error> {
         let mut keys: Vec<sort::EdgeSortKey> = Vec::new();
@@ -116,7 +125,7 @@ impl TryFrom<EdgeSortBy> for sort::EdgeSortBy {
                 reverse: v.reverse == Some(true),
                 key,
             }),
-            Err(keys) => Err(GraphError::InvalidGqlFilter(format!(
+            Err(keys) => Err(GQLError::InvalidFilter(format!(
                 "an edge sort key must set exactly one of src/dst/neighbour/time/property, got {}",
                 keys.len()
             ))),

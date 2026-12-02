@@ -6,18 +6,20 @@ use crate::WriteLockedGraph;
 use raphtory_api::core::{
     entities::{
         properties::{
-            meta::{Meta, STATIC_GRAPH_LAYER_ID},
+            meta::{Meta, DEFAULT_NODE_TYPE_ID, STATIC_GRAPH_LAYER_ID},
             prop::Prop,
         },
         LayerId, EID, GID, VID,
     },
     storage::timeindex::EventTime,
 };
+use std::iter;
 use storage::{
     api::{edges::EdgeSegmentOps, graph_props::GraphPropSegmentOps, nodes::NodeSegmentOps},
     error::StorageError,
     persist::strategy::PersistenceStrategy,
     resolver::GIDResolverOps,
+    segments::graph_prop::segment::MemGraphPropSegment,
     wal::{GraphReplay, TransactionID, LSN},
     ES, GS, NS,
 };
@@ -34,9 +36,9 @@ where
         lsn: LSN,
         _transaction_id: TransactionID,
         t: EventTime,
-        src_name: Option<GID>,
+        mut src_name: Option<GID>,
         src_id: VID,
-        dst_name: Option<GID>,
+        mut dst_name: Option<GID>,
         dst_id: VID,
         eid: EID,
         props: Vec<(String, usize, Prop)>,
@@ -45,15 +47,11 @@ where
     ) -> Result<(), StorageError> {
         // Insert node ids into resolver.
         if let Some(src_name) = src_name.as_ref() {
-            self.graph()
-                .logical_to_physical
-                .set(src_name.as_ref(), src_id)?;
+            self.graph().gid_resolver.set(src_name.as_ref(), src_id)?;
         }
 
         if let Some(dst_name) = dst_name.as_ref() {
-            self.graph()
-                .logical_to_physical
-                .set(dst_name.as_ref(), dst_id)?;
+            self.graph().gid_resolver.set(dst_name.as_ref(), dst_id)?;
         }
 
         // Insert layer id into the layer meta of both edge and node.
@@ -66,106 +64,88 @@ where
             .layer_meta()
             .set_id(layer_name.as_deref().unwrap_or("_default"), layer_id.0);
 
-        // Grab src writer and add edge data.
+        // One writer per node segment: a flush between the endpoint writes would mark the
+        // segment as holding this entry and skip the second write.
         let (src_segment_id, src_pos) = self.graph().storage().nodes().resolve_pos(src_id);
-        self.resize_segments_to_vid(src_id); // Create enough segments.
-
-        let segment = self
-            .graph()
-            .storage()
-            .nodes()
-            .get_or_create_segment(src_segment_id);
-
-        let immut_lsn = segment.immut_lsn();
-
-        // Replay this entry only if it doesn't exist in immut.
-        if immut_lsn < lsn {
-            let src_writer = self.nodes.get_mut(src_segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Node segment {src_segment_id} not found during replay_add_edge"
-                ))
-            })?;
-
-            let mut src_writer = src_writer.writer();
-
-            // Increment the node counter for this segment if this is a new node.
-            if !src_writer.has_node(src_pos, STATIC_GRAPH_LAYER_ID) {
-                src_writer.increment_seg_num_nodes();
-            }
-
-            if let Some(src_name) = src_name {
-                src_writer.store_node_id(src_pos, src_name);
-            }
-
-            let is_new_edge_in_static = src_writer
-                .get_out_edge(src_pos, dst_id, STATIC_GRAPH_LAYER_ID)
-                .is_none();
-
-            let is_new_edge_in_layer = src_writer.get_out_edge(src_pos, dst_id, layer_id).is_none();
-
-            // Add the edge to the static graph if it doesn't already exist.
-            if is_new_edge_in_static {
-                src_writer.add_static_outbound_edge(src_pos, dst_id, eid);
-            }
-
-            // Add the edge to the layer if it doesn't already exist, else just record the timestamp.
-            if is_new_edge_in_layer {
-                src_writer.add_outbound_edge(Some(t), src_pos, dst_id, eid.with_layer(layer_id));
-            } else {
-                src_writer.update_timestamp(t, src_pos, eid.with_layer(layer_id));
-            }
-
-            src_writer.set_lsn(lsn);
-        }
-
-        // Grab dst writer and add edge data.
         let (dst_segment_id, dst_pos) = self.graph().storage().nodes().resolve_pos(dst_id);
+        self.resize_segments_to_vid(src_id); // Create enough segments.
         self.resize_segments_to_vid(dst_id);
 
-        let segment = self
-            .graph()
-            .storage()
-            .nodes()
-            .get_or_create_segment(dst_segment_id);
+        let dst_segment = (dst_segment_id != src_segment_id).then_some(dst_segment_id);
 
-        let immut_lsn = segment.immut_lsn();
+        for segment_id in iter::once(src_segment_id).chain(dst_segment) {
+            let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
 
-        // Replay this entry only if it doesn't exist in immut.
-        if immut_lsn < lsn {
-            let dst_writer = self.nodes.get_mut(dst_segment_id).ok_or_else(|| {
+            // Replay this entry only if it doesn't exist in immut.
+            if segment.immut_lsn() >= lsn {
+                continue;
+            }
+
+            let writer = self.nodes.get_mut(segment_id).ok_or_else(|| {
                 StorageError::GenericFailure(format!(
-                    "Node segment {dst_segment_id} not found during replay_add_edge"
+                    "Node segment {segment_id} not found during replay_add_edge"
                 ))
             })?;
 
-            let mut dst_writer = dst_writer.writer();
+            let mut writer = writer.writer();
 
-            // Increment the node counter for this segment if this is a new node.
-            if !dst_writer.has_node(dst_pos, STATIC_GRAPH_LAYER_ID) {
-                dst_writer.increment_seg_num_nodes();
+            if segment_id == src_segment_id {
+                // Increment the node counter for this segment if this is a new node.
+                if !writer.has_node(src_pos, STATIC_GRAPH_LAYER_ID) {
+                    writer.increment_seg_num_nodes();
+                }
+
+                if let Some(name) = src_name.take() {
+                    writer.store_node_id(src_pos, name);
+                }
+
+                let is_new_edge_in_static = writer
+                    .get_out_edge(src_pos, dst_id, STATIC_GRAPH_LAYER_ID)
+                    .is_none();
+                let is_new_edge_in_layer = writer.get_out_edge(src_pos, dst_id, layer_id).is_none();
+
+                // Add the edge to the static graph if it doesn't already exist.
+                if is_new_edge_in_static {
+                    writer.add_static_outbound_edge(src_pos, dst_id, eid);
+                }
+
+                // Add the edge to the layer if it doesn't already exist, else just record the timestamp.
+                if is_new_edge_in_layer {
+                    writer.add_outbound_edge(Some(t), src_pos, dst_id, eid.with_layer(layer_id));
+                } else {
+                    writer.update_timestamp(t, src_pos, eid.with_layer(layer_id));
+                }
             }
 
-            if let Some(dst_name) = dst_name {
-                dst_writer.store_node_id(dst_pos, dst_name);
+            if segment_id == dst_segment_id {
+                // Increment the node counter for this segment if this is a new node.
+                if !writer.has_node(dst_pos, STATIC_GRAPH_LAYER_ID) {
+                    writer.increment_seg_num_nodes();
+                }
+
+                if let Some(name) = dst_name.take() {
+                    writer.store_node_id(dst_pos, name);
+                }
+
+                let is_new_edge_in_static = writer
+                    .get_inb_edge(dst_pos, src_id, STATIC_GRAPH_LAYER_ID)
+                    .is_none();
+                let is_new_edge_in_layer = writer.get_inb_edge(dst_pos, src_id, layer_id).is_none();
+
+                // Add the edge to the static graph if it doesn't already exist.
+                if is_new_edge_in_static {
+                    writer.add_static_inbound_edge(dst_pos, src_id, eid);
+                }
+
+                // Add the edge to the layer if it doesn't already exist, else just record the timestamp.
+                if is_new_edge_in_layer {
+                    writer.add_inbound_edge(Some(t), dst_pos, src_id, eid.with_layer(layer_id));
+                } else {
+                    writer.update_timestamp(t, dst_pos, eid.with_layer(layer_id));
+                }
             }
 
-            let is_new_edge_in_static = dst_writer
-                .get_inb_edge(dst_pos, src_id, STATIC_GRAPH_LAYER_ID)
-                .is_none();
-
-            let is_new_edge_in_layer = dst_writer.get_inb_edge(dst_pos, src_id, layer_id).is_none();
-
-            if is_new_edge_in_static {
-                dst_writer.add_static_inbound_edge(dst_pos, src_id, eid);
-            }
-
-            if is_new_edge_in_layer {
-                dst_writer.add_inbound_edge(Some(t), dst_pos, src_id, eid.with_layer(layer_id));
-            } else {
-                dst_writer.update_timestamp(t, dst_pos, eid.with_layer(layer_id));
-            }
-
-            dst_writer.set_lsn(lsn);
+            writer.set_lsn(lsn);
         }
 
         // Grab edge writer and add temporal props.
@@ -176,7 +156,7 @@ where
             .graph()
             .storage()
             .edges()
-            .get_or_create_segment(edge_segment_id);
+            .wait_for_segment(edge_segment_id);
 
         let immut_lsn = segment.immut_lsn();
 
@@ -186,6 +166,9 @@ where
 
             // Insert prop ids into edge meta.
             unify_types(edge_meta, &props, true)?;
+            edge_meta
+                .temporal_prop_mapper()
+                .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
 
             let edge_writer = self.edges.get_mut(edge_segment_id).ok_or_else(|| {
                 StorageError::GenericFailure(format!(
@@ -238,7 +221,7 @@ where
             .graph()
             .storage()
             .edges()
-            .get_or_create_segment(edge_segment_id);
+            .wait_for_segment(edge_segment_id);
 
         let immut_lsn = segment.immut_lsn();
 
@@ -246,6 +229,11 @@ where
             let edge_meta = self.graph().edge_meta();
 
             unify_types(edge_meta, &props, false)?;
+            // Replay marks presence while holding segment locks. This is only safe because it runs
+            // before any locked graph exists.
+            edge_meta
+                .metadata_mapper()
+                .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
 
             let edge_writer = self.edges.get_mut(edge_segment_id).ok_or_else(|| {
                 StorageError::GenericFailure(format!(
@@ -276,9 +264,9 @@ where
         lsn: LSN,
         _transaction_id: TransactionID,
         t: EventTime,
-        src_name: Option<GID>,
+        mut src_name: Option<GID>,
         src_id: VID,
-        dst_name: Option<GID>,
+        mut dst_name: Option<GID>,
         dst_id: VID,
         eid: EID,
         layer_name: Option<String>,
@@ -286,15 +274,11 @@ where
     ) -> Result<(), StorageError> {
         // Insert node ids into resolver.
         if let Some(src_name) = src_name.as_ref() {
-            self.graph()
-                .logical_to_physical
-                .set(src_name.as_ref(), src_id)?;
+            self.graph().gid_resolver.set(src_name.as_ref(), src_id)?;
         }
 
         if let Some(dst_name) = dst_name.as_ref() {
-            self.graph()
-                .logical_to_physical
-                .set(dst_name.as_ref(), dst_id)?;
+            self.graph().gid_resolver.set(dst_name.as_ref(), dst_id)?;
         }
 
         // Insert layer id into the layer meta of both edge and node.
@@ -307,105 +291,92 @@ where
             .layer_meta()
             .set_id(layer_name.as_deref().unwrap_or("_default"), layer_id.0);
 
-        // Grab src writer and record deletion time.
         let (src_segment_id, src_pos) = self.graph().storage().nodes().resolve_pos(src_id);
-        self.resize_segments_to_vid(src_id);
-
-        let segment = self
-            .graph()
-            .storage()
-            .nodes()
-            .get_or_create_segment(src_segment_id);
-
-        let immut_lsn = segment.immut_lsn();
-
-        if immut_lsn < lsn {
-            let src_writer = self.nodes.get_mut(src_segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Node segment {src_segment_id} not found during replay_delete_edge"
-                ))
-            })?;
-
-            let mut src_writer = src_writer.writer();
-
-            // Increment the node counter for this segment if this is a new node.
-            if !src_writer.has_node(src_pos, STATIC_GRAPH_LAYER_ID) {
-                src_writer.increment_seg_num_nodes();
-            }
-
-            if let Some(src_name) = src_name {
-                src_writer.store_node_id(src_pos, src_name);
-            }
-
-            let is_new_edge_in_static = src_writer
-                .get_out_edge(src_pos, dst_id, STATIC_GRAPH_LAYER_ID)
-                .is_none();
-            let is_new_edge_in_layer = src_writer.get_out_edge(src_pos, dst_id, layer_id).is_none();
-
-            // Add the edge to the static graph if it doesn't already exist.
-            if is_new_edge_in_static {
-                src_writer.add_static_outbound_edge(src_pos, dst_id, eid);
-            }
-
-            // Add the edge to the layer if it doesn't already exist.
-            if is_new_edge_in_layer {
-                src_writer.add_outbound_edge(Some(t), src_pos, dst_id, eid.with_layer(layer_id));
-            }
-
-            src_writer.update_deletion_time(t, src_pos, eid.with_layer(layer_id));
-            src_writer.set_lsn(lsn);
-        }
-
-        // Grab dst writer and record deletion time.
         let (dst_segment_id, dst_pos) = self.graph().storage().nodes().resolve_pos(dst_id);
+        self.resize_segments_to_vid(src_id); // Create enough segments.
         self.resize_segments_to_vid(dst_id);
 
-        let segment = self
-            .graph()
-            .storage()
-            .nodes()
-            .get_or_create_segment(dst_segment_id);
+        let dst_segment = (dst_segment_id != src_segment_id).then_some(dst_segment_id);
+        let elid = eid.with_layer_deletion(layer_id);
 
-        let immut_lsn = segment.immut_lsn();
+        for segment_id in iter::once(src_segment_id).chain(dst_segment) {
+            let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
 
-        if immut_lsn < lsn {
-            let dst_writer = self.nodes.get_mut(dst_segment_id).ok_or_else(|| {
+            // Replay this entry only if it doesn't exist in immut.
+            if segment.immut_lsn() >= lsn {
+                continue;
+            }
+
+            let writer = self.nodes.get_mut(segment_id).ok_or_else(|| {
                 StorageError::GenericFailure(format!(
-                    "Node segment {dst_segment_id} not found during replay_delete_edge"
+                    "Node segment {segment_id} not found during replay_delete_edge"
                 ))
             })?;
 
-            let mut dst_writer = dst_writer.writer();
+            let mut writer = writer.writer();
 
-            // Increment the node counter for this segment if this is a new node.
-            if !dst_writer.has_node(dst_pos, STATIC_GRAPH_LAYER_ID) {
-                dst_writer.increment_seg_num_nodes();
+            if segment_id == src_segment_id {
+                // Increment the node counter for this segment if this is a new node.
+                if !writer.has_node(src_pos, STATIC_GRAPH_LAYER_ID) {
+                    writer.increment_seg_num_nodes();
+                }
+
+                if let Some(name) = src_name.take() {
+                    writer.store_node_id(src_pos, name);
+                }
+
+                let is_new_edge_in_static = writer
+                    .get_out_edge(src_pos, dst_id, STATIC_GRAPH_LAYER_ID)
+                    .is_none();
+                let is_new_edge_in_layer = writer.get_out_edge(src_pos, dst_id, layer_id).is_none();
+
+                // Add the edge to the static graph if it doesn't already exist.
+                if is_new_edge_in_static {
+                    writer.add_static_outbound_edge(src_pos, dst_id, eid);
+                }
+
+                // Add the edge to the layer if it doesn't already exist.
+                if is_new_edge_in_layer {
+                    writer.add_outbound_edge(Some(t), src_pos, dst_id, elid);
+                }
+
+                // Always record the deletion time.
+                writer.update_deletion_time(t, src_pos, elid);
             }
 
-            if let Some(dst_name) = dst_name {
-                dst_writer.store_node_id(dst_pos, dst_name);
+            // If the src and dst are in the same segment, apply the write immediately
+            // using the same writer and set the LSN. The `dst_segment` iteration will
+            // be skipped on the LSN check.
+            if segment_id == dst_segment_id {
+                // Increment the node counter for this segment if this is a new node.
+                if !writer.has_node(dst_pos, STATIC_GRAPH_LAYER_ID) {
+                    writer.increment_seg_num_nodes();
+                }
+
+                if let Some(name) = dst_name.take() {
+                    writer.store_node_id(dst_pos, name);
+                }
+
+                let is_new_edge_in_static = writer
+                    .get_inb_edge(dst_pos, src_id, STATIC_GRAPH_LAYER_ID)
+                    .is_none();
+                let is_new_edge_in_layer = writer.get_inb_edge(dst_pos, src_id, layer_id).is_none();
+
+                // Add the edge to the static graph if it doesn't already exist.
+                if is_new_edge_in_static {
+                    writer.add_static_inbound_edge(dst_pos, src_id, eid);
+                }
+
+                // Add the edge to the layer if it doesn't already exist.
+                if is_new_edge_in_layer {
+                    writer.add_inbound_edge(Some(t), dst_pos, src_id, elid);
+                }
+
+                // Always record the deletion time.
+                writer.update_deletion_time(t, dst_pos, elid);
             }
 
-            let is_new_edge_in_static = dst_writer
-                .get_inb_edge(dst_pos, src_id, STATIC_GRAPH_LAYER_ID)
-                .is_none();
-
-            let is_new_edge_in_layer = dst_writer.get_inb_edge(dst_pos, src_id, layer_id).is_none();
-
-            // Add the edge to the static graph if it doesn't already exist.
-            if is_new_edge_in_static {
-                dst_writer.add_static_inbound_edge(dst_pos, src_id, eid);
-            }
-
-            // Add the edge to the layer if it doesn't already exist.
-            if is_new_edge_in_layer {
-                dst_writer.add_inbound_edge(Some(t), dst_pos, src_id, eid.with_layer(layer_id));
-            }
-
-            // Always update the deletion time on the edge.
-            dst_writer.update_deletion_time(t, dst_pos, eid.with_layer(layer_id));
-
-            dst_writer.set_lsn(lsn);
+            writer.set_lsn(lsn);
         }
 
         // Grab edge writer and delete the edge at (t, layer_id).
@@ -416,7 +387,7 @@ where
             .graph()
             .storage()
             .edges()
-            .get_or_create_segment(edge_segment_id);
+            .wait_for_segment(edge_segment_id);
 
         let immut_lsn = segment.immut_lsn();
 
@@ -462,9 +433,7 @@ where
     ) -> Result<(), StorageError> {
         // Insert node id into resolver.
         if let Some(ref name) = node_name {
-            self.graph()
-                .logical_to_physical
-                .set(name.as_ref(), node_id)?;
+            self.graph().gid_resolver.set(name.as_ref(), node_id)?;
         }
 
         // Make layer name -> id mapping available to both edge and node meta.
@@ -484,19 +453,31 @@ where
         let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(node_id);
         self.resize_segments_to_vid(node_id);
 
-        let segment = self
-            .graph()
-            .storage()
-            .nodes()
-            .get_or_create_segment(segment_id);
+        let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
+        let node_immut_lsn = segment.immut_lsn();
+        let type_index_immut_lsn = self.node_type_index.immut_lsn();
 
-        let immut_lsn = segment.immut_lsn();
+        if type_index_immut_lsn < lsn {
+            if let Some((_, node_type_id)) = node_type_and_id {
+                if node_type_id != DEFAULT_NODE_TYPE_ID {
+                    let mut index_writer = self.node_type_index.writer()?;
+                    index_writer.insert(node_type_id, node_id);
+                    index_writer.set_lsn(lsn);
+                }
+            }
+        }
 
         // Replay this entry only if it doesn't exist in immut.
-        if immut_lsn < lsn {
+        if node_immut_lsn < lsn {
             let node_meta = self.graph().node_meta();
 
             unify_types(node_meta, &props, true)?;
+
+            // Replay marks presence while holding segment locks. This is safe because
+            // it runs before any read-locked graph exists.
+            node_meta
+                .temporal_prop_mapper()
+                .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
 
             // Set node type metadata early to prevent issues with borrowing node_writer.
             if let Some((ref node_type, node_type_id)) = node_type_and_id {
@@ -551,18 +532,19 @@ where
         let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(vid);
         self.resize_segments_to_vid(vid);
 
-        let segment = self
-            .graph()
-            .storage()
-            .nodes()
-            .get_or_create_segment(segment_id);
-
+        let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
         let immut_lsn = segment.immut_lsn();
 
         if immut_lsn < lsn {
             let node_meta = self.graph().node_meta();
 
             unify_types(node_meta, &props, false)?;
+
+            // Replay marks presence while holding segment locks. This is safe because
+            // it runs before any read-locked graph exists.
+            node_meta
+                .metadata_mapper()
+                .mark_props_in_layer(STATIC_GRAPH_LAYER_ID, props.iter().map(|(_, id, _)| *id));
 
             let node_writer = self.nodes.get_mut(segment_id).ok_or_else(|| {
                 StorageError::GenericFailure(format!(
@@ -592,15 +574,17 @@ where
         let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(vid);
         self.resize_segments_to_vid(vid);
 
-        let segment = self
-            .graph()
-            .storage()
-            .nodes()
-            .get_or_create_segment(segment_id);
+        let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
+        let node_immut_lsn = segment.immut_lsn();
+        let type_index_immut_lsn = self.node_type_index.immut_lsn();
 
-        let immut_lsn = segment.immut_lsn();
+        if type_index_immut_lsn < lsn && node_type_id != DEFAULT_NODE_TYPE_ID {
+            let mut index_writer = self.node_type_index.writer()?;
+            index_writer.insert(node_type_id, vid);
+            index_writer.set_lsn(lsn);
+        }
 
-        if immut_lsn < lsn {
+        if node_immut_lsn < lsn {
             let node_meta = self.graph().node_meta();
 
             node_meta
@@ -612,8 +596,8 @@ where
                     "Node segment {segment_id} not found during replay_set_node_type"
                 ))
             })?;
-            let mut node_writer = node_writer.writer();
 
+            let mut node_writer = node_writer.writer();
             node_writer.store_node_type(pos, node_type_id);
             node_writer.set_lsn(lsn);
         }
@@ -635,12 +619,17 @@ where
             let graph_props_meta = self.graph().graph_props_meta();
 
             unify_types(graph_props_meta, &props, true)?;
+            // Safe under segment locks: locked graphs never hold the graph-props presence bitset.
+            graph_props_meta.temporal_prop_mapper().mark_props_in_layer(
+                MemGraphPropSegment::DEFAULT_LAYER,
+                props.iter().map(|(_, id, _)| *id),
+            );
 
-            let writer = self.graph_props.writer();
-            let props = props.into_iter().map(|(_, id, p)| (id, p));
+            let props = props.into_iter().map(|(_, id, prop)| (id, prop));
+            let graph_props = &mut self.graph_props;
 
-            writer.add_properties(t, props);
-            writer.set_lsn(lsn);
+            graph_props.add_properties(t, props);
+            graph_props.set_lsn(lsn);
         }
 
         Ok(())
@@ -659,12 +648,17 @@ where
             let graph_props_meta = self.graph().graph_props_meta();
 
             unify_types(graph_props_meta, &props, false)?;
+            // Safe under segment locks: locked graphs never hold the graph-props presence bitset.
+            graph_props_meta.metadata_mapper().mark_props_in_layer(
+                MemGraphPropSegment::DEFAULT_LAYER,
+                props.iter().map(|(_, id, _)| *id),
+            );
 
-            let writer = self.graph_props.writer();
-            let props = props.into_iter().map(|(_, id, p)| (id, p));
+            let props = props.into_iter().map(|(_, id, prop)| (id, prop));
+            let graph_props = &mut self.graph_props;
 
-            writer.update_metadata(props);
-            writer.set_lsn(lsn);
+            graph_props.update_metadata(props);
+            graph_props.set_lsn(lsn);
         }
 
         Ok(())
@@ -681,7 +675,7 @@ fn unify_types(
     } else {
         meta.temporal_prop_mapper()
     };
-    let mut write_locked_mapper = prop_mapper.write_locked();
+    let mut write_locked_mapper = prop_mapper.write_locked_mappers();
     for (prop_name, prop_id, prop_value) in props {
         write_locked_mapper.set_or_unify_id_and_dtype(
             prop_name.as_ref(),

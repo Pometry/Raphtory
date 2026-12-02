@@ -4,13 +4,17 @@
 //! hands it to the transport. This module is the single source of truth for
 //! what "an operation" means on the wire.
 
-use crate::{client::properties_to_input, data::GqlGraphType, model::graph::filtering::GqlFilter};
+use crate::{
+    client::properties_to_input,
+    model::graph::{filter_expr_input::GqlFilter, GqlGraphType},
+};
+use indexmap::IndexMap;
 use raphtory_api::core::entities::{properties::prop::Prop, GID};
 // Re-exported so the client transport wrappers import the op tree's time type
 // from one place (`op::InputTime`), same as `ReadExpr`/`WriteOp`.
 pub use raphtory_api::core::utils::time::InputTime;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 // View-op and write times are `InputTime` (`Simple(t)` / `Indexed(t, id)`)
 // directly — the Python bindings extract that shape, preserving whether an
@@ -193,7 +197,7 @@ pub enum ReadExpr {
     /// Filter this view by a general filter expression (node/edge predicates,
     /// graph views, and/or/not combinations). The restriction propagates to
     /// downstream traversals. One variant serves Graph, Node, Edge, and every
-    /// collection — they all expose the same `filter(expr: GqlFilter!)` field.
+    /// collection — they all expose the same `filter(expr: FilterExpr!)` field.
     Filtered {
         input: Arc<ReadExpr>,
         filter: Arc<GqlFilter>,
@@ -201,7 +205,7 @@ pub enum ReadExpr {
     /// Narrow a `Nodes` collection's membership by a filter expression
     /// (node predicates, graph views, and/or/not combinations — edge tests
     /// are rejected server-side). Returns `Nodes`. Server field:
-    /// `select(expr: GqlFilter!)` on `Nodes`.
+    /// `select(expr: FilterExpr!)` on `Nodes`.
     ///
     /// Applies the filter only to this step; downstream traversals from
     /// the matching nodes see the unfiltered graph.
@@ -211,7 +215,7 @@ pub enum ReadExpr {
     },
     /// Narrow an `Edges` collection's membership by a filter expression
     /// (node/edge predicates, graph views, and/or/not combinations).
-    /// Returns `Edges`. Server field: `select(expr: GqlFilter!)` on
+    /// Returns `Edges`. Server field: `select(expr: FilterExpr!)` on
     /// `Edges`.
     ///
     /// Applies the filter only to this step; downstream traversals from
@@ -1137,7 +1141,7 @@ pub struct AddNode {
     pub path: String,
     pub time: InputTime,
     pub id: GID,
-    pub properties: Option<HashMap<String, Prop>>,
+    pub properties: Option<IndexMap<String, Prop>>,
     pub node_type: Option<String>,
     pub layer: Option<String>,
 }
@@ -1149,7 +1153,7 @@ pub struct CreateNode {
     pub path: String,
     pub time: InputTime,
     pub id: GID,
-    pub properties: Option<HashMap<String, Prop>>,
+    pub properties: Option<IndexMap<String, Prop>>,
     pub node_type: Option<String>,
     pub layer: Option<String>,
 }
@@ -1160,7 +1164,7 @@ pub struct AddEdge {
     pub time: InputTime,
     pub src: GID,
     pub dst: GID,
-    pub properties: Option<HashMap<String, Prop>>,
+    pub properties: Option<IndexMap<String, Prop>>,
     pub layer: Option<String>,
 }
 
@@ -1171,21 +1175,21 @@ pub struct AddEdge {
 pub struct AddGraphProperty {
     pub path: String,
     pub time: InputTime,
-    pub properties: HashMap<String, Prop>,
+    pub properties: IndexMap<String, Prop>,
 }
 
 /// Arguments for `RemoteGraph::add_metadata` — adds (non-temporal) metadata on
 /// the graph itself.
 pub struct AddGraphMetadata {
     pub path: String,
-    pub properties: HashMap<String, Prop>,
+    pub properties: IndexMap<String, Prop>,
 }
 
 /// Arguments for `RemoteGraph::update_metadata` — overwrites existing metadata
 /// on the graph.
 pub struct UpdateGraphMetadata {
     pub path: String,
-    pub properties: HashMap<String, Prop>,
+    pub properties: IndexMap<String, Prop>,
 }
 
 /// Arguments for `RemoteGraph::delete_edge`. Marks the edge as deleted at the
@@ -1212,7 +1216,7 @@ pub struct AddNodeUpdates {
     pub path: String,
     pub id: GID,
     pub time: InputTime,
-    pub properties: Option<HashMap<String, Prop>>,
+    pub properties: Option<IndexMap<String, Prop>>,
     /// Layer the update belongs to; the server uses the default layer when omitted.
     pub layer: Option<String>,
 }
@@ -1222,7 +1226,7 @@ pub struct AddNodeUpdates {
 pub struct AddNodeMetadata {
     pub path: String,
     pub id: GID,
-    pub properties: HashMap<String, Prop>,
+    pub properties: IndexMap<String, Prop>,
 }
 
 /// Arguments for `RemoteNode::update_metadata` — overwrites existing metadata
@@ -1230,7 +1234,7 @@ pub struct AddNodeMetadata {
 pub struct UpdateNodeMetadata {
     pub path: String,
     pub id: GID,
-    pub properties: HashMap<String, Prop>,
+    pub properties: IndexMap<String, Prop>,
 }
 
 /// Arguments for `RemoteEdge::add_updates` — adds temporal updates to an
@@ -1240,7 +1244,7 @@ pub struct AddEdgeUpdates {
     pub src: GID,
     pub dst: GID,
     pub time: InputTime,
-    pub properties: Option<HashMap<String, Prop>>,
+    pub properties: Option<IndexMap<String, Prop>>,
     pub layer: Option<String>,
 }
 
@@ -1261,7 +1265,7 @@ pub struct AddEdgeMetadata {
     pub path: String,
     pub src: GID,
     pub dst: GID,
-    pub properties: HashMap<String, Prop>,
+    pub properties: IndexMap<String, Prop>,
     pub layer: Option<String>,
 }
 
@@ -1271,7 +1275,7 @@ pub struct UpdateEdgeMetadata {
     pub path: String,
     pub src: GID,
     pub dst: GID,
-    pub properties: HashMap<String, Prop>,
+    pub properties: IndexMap<String, Prop>,
     pub layer: Option<String>,
 }
 
@@ -1294,7 +1298,7 @@ pub struct AddEdges {
 pub struct NodeAddition {
     pub name: GID,
     pub node_type: Option<String>,
-    pub metadata: Option<HashMap<String, Prop>>,
+    pub metadata: Option<IndexMap<String, Prop>>,
     pub updates: Option<Vec<TemporalUpdate>>,
 }
 
@@ -1303,7 +1307,7 @@ pub struct EdgeAddition {
     pub src: GID,
     pub dst: GID,
     pub layer: Option<String>,
-    pub metadata: Option<HashMap<String, Prop>>,
+    pub metadata: Option<IndexMap<String, Prop>>,
     pub updates: Option<Vec<TemporalUpdate>>,
 }
 
@@ -1311,7 +1315,7 @@ pub struct EdgeAddition {
 /// specific event time.
 pub struct TemporalUpdate {
     pub time: i64,
-    pub properties: Option<HashMap<String, Prop>>,
+    pub properties: Option<IndexMap<String, Prop>>,
 }
 
 // ============ Serialize impls for batch mutation types ============

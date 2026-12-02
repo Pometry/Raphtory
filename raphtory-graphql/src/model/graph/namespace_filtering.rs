@@ -7,11 +7,12 @@
 //!
 //! Graphs are described entirely by their metadata, and which keys matter is up
 //! to whoever wrote the graph. So rather than a fixed set of filterable and
-//! sortable columns, both filter and sort address metadata by key: filters reuse
-//! the same `PropCondition` grammar as graph property filters, and sorts either
-//! name a built-in field or a metadata key, with an optional explicit value order
-//! for keys holding a small vocabulary (`"critical"`, `"high"`, ...) whose
-//! natural ordering is not alphabetical.
+//! sortable columns, both filter and sort address metadata by key. A filter's
+//! leaves each test one built-in attribute or one metadata key with the
+//! `PropCondition` grammar (`eq`, `lt`, `contains`, ...), combined with `and` /
+//! `or` / `not`; sorts either name a built-in field or a metadata key, with an
+//! optional explicit value order for keys holding a small vocabulary
+//! (`"critical"`, `"high"`, ...) whose natural ordering is not alphabetical.
 
 use crate::{
     data::Data,
@@ -26,12 +27,12 @@ use crate::{
         property::{ObjectEntry, Value},
     },
     rayon::blocking_compute,
+    GQLError,
 };
 use async_graphql::Context;
-use dynamic_graphql::{Enum, InputObject, OneOfInput, Result};
-use raphtory::{
-    db::graph::views::filter::model::{node_filter::NodeFilter, property_filter::PropertyRef},
-    errors::GraphError,
+use dynamic_graphql::{Enum, InputObject, OneOfInput};
+use raphtory::db::graph::views::filter::model::{
+    node_filter::NodeFilter, property_filter::PropertyRef,
 };
 use raphtory_api::core::entities::properties::prop::Prop;
 use std::cmp::Ordering;
@@ -60,7 +61,7 @@ pub enum MetaGraphField {
 
 /// Narrows a namespace's graph listing.
 ///
-/// Composes the same way as the graph/node/edge filters: leaves test one
+/// Composes like a filter expression: leaves test one
 /// attribute or metadata key, and `and` / `or` / `not` combine them.
 #[derive(OneOfInput, Clone, Debug)]
 pub enum MetaGraphFilter {
@@ -82,8 +83,7 @@ pub struct MetaGraphCondition {
     pub field: Option<MetaGraphField>,
     /// Metadata key to test.
     pub metadata_key: Option<String>,
-    /// Condition applied to the value, using the same grammar as property
-    /// filters elsewhere in the schema. Names, paths and metadata strings are
+    /// Condition applied to the value. Names, paths and metadata strings are
     /// tested as strings; counts and timestamps as integers.
     pub where_: PropCondition,
     /// Overrides the result when the graph has no value for the target.
@@ -127,7 +127,8 @@ pub struct NamespacedItemFilter {
 
 /// One sort key for a graph listing. Set exactly one of `field` or
 /// `metadataKey`. Keys are applied in order, each breaking ties left by the
-/// previous one; graphs missing the sort value sort last.
+/// previous one. Graphs missing the sort value sort last, or first when
+/// `reverse` is true.
 #[derive(InputObject, Clone, Debug)]
 pub struct MetaGraphSort {
     /// Sort on a built-in attribute.
@@ -136,8 +137,8 @@ pub struct MetaGraphSort {
     pub metadata_key: Option<String>,
     /// Explicit ordering for the values of `metadataKey`, lowest first. Values
     /// not listed sort after every listed one, among themselves by their natural
-    /// order. Use for keys holding a small vocabulary whose meaningful order
-    /// isn't alphabetical.
+    /// order; with `reverse` true they sort before them. Use for keys holding a
+    /// small vocabulary whose meaningful order isn't alphabetical.
     pub value_order: Option<Vec<Value>>,
     /// Reverse this key's direction (default ascending).
     pub reverse: Option<bool>,
@@ -198,7 +199,7 @@ fn lower_case_value(value: &Value) -> Value {
         Value::NDTime(v) => Value::NDTime(v.clone()),
         Value::Decimal(v) => Value::Decimal(v.clone()),
         Value::Var(v) => Value::Var(v.clone()),
-        Value::Claim(v) => Value::Var(v.clone()),
+        Value::Claim(v) => Value::Claim(v.clone()),
     }
 }
 
@@ -263,7 +264,7 @@ fn condition_matches_with_case(
     cond: &PropCondition,
     value: Option<&Prop>,
     case_sensitive: bool,
-) -> Result<bool> {
+) -> Result<bool, GQLError> {
     if !case_sensitive {
         let folded_value = value.map(lower_case_prop);
         return condition_matches(key, &lower_case_condition(cond), folded_value.as_ref());
@@ -276,7 +277,11 @@ fn condition_matches_with_case(
 /// `And`/`Or`/`Not` are handled here because they compose whole conditions,
 /// while everything below them compiles to one `PropertyFilter` whose `matches`
 /// already understands absent values and list-aggregating wrappers.
-fn condition_matches(key: &str, cond: &PropCondition, value: Option<&Prop>) -> Result<bool> {
+fn condition_matches(
+    key: &str,
+    cond: &PropCondition,
+    value: Option<&Prop>,
+) -> Result<bool, GQLError> {
     match cond {
         PropCondition::And(list) => {
             for c in list {
@@ -316,7 +321,7 @@ async fn field_value(
     field: MetaGraphField,
     ctx: &Context<'_>,
     data: &Data,
-) -> Result<Option<Prop>> {
+) -> Result<Option<Prop>, GQLError> {
     Ok(match field {
         MetaGraphField::Name => graph.name_value().map(|name| Prop::Str(name.into())),
         MetaGraphField::Path => Some(Prop::Str(graph.local_path().into())),
@@ -349,16 +354,14 @@ fn field_name(field: MetaGraphField) -> &'static str {
 impl MetaGraphCondition {
     /// Mirrors `MetaGraphSort::validate` — the cost of the `Option` pair is that
     /// "exactly one target" has to be checked rather than made unrepresentable.
-    fn validate(&self) -> Result<()> {
+    fn validate(&self) -> Result<(), GQLError> {
         match (self.field.is_some(), self.metadata_key.is_some()) {
-            (true, true) => Err(GraphError::InvalidGqlFilter(
+            (true, true) => Err(GQLError::InvalidFilter(
                 "a condition must set either `field` or `metadataKey`, not both".into(),
-            )
-            .into()),
-            (false, false) => Err(GraphError::InvalidGqlFilter(
+            )),
+            (false, false) => Err(GQLError::InvalidFilter(
                 "a condition must set one of `field` or `metadataKey`".into(),
-            )
-            .into()),
+            )),
             _ => Ok(()),
         }
     }
@@ -369,7 +372,7 @@ impl MetaGraphFilter {
     ///
     /// Done up front rather than during evaluation so a malformed condition is
     /// reported whether or not short-circuiting would have reached it.
-    fn validate(&self) -> Result<()> {
+    fn validate(&self) -> Result<(), GQLError> {
         match self {
             MetaGraphFilter::Condition(condition) => condition.validate(),
             MetaGraphFilter::And(list) | MetaGraphFilter::Or(list) => {
@@ -428,7 +431,7 @@ impl MetaGraphFilter {
         graph: &MetaGraph,
         ctx: &Context<'_>,
         data: &Data,
-    ) -> Result<bool> {
+    ) -> Result<bool, GQLError> {
         self.validate()?;
         let mut fields = Vec::new();
         self.referenced_fields(&mut fields);
@@ -451,7 +454,7 @@ impl MetaGraphFilter {
         &self,
         fields: &[(MetaGraphField, Option<Prop>)],
         pairs: &[(String, Prop)],
-    ) -> Result<bool> {
+    ) -> Result<bool, GQLError> {
         match self {
             MetaGraphFilter::Condition(condition) => {
                 let (label, value) = match (&condition.field, &condition.metadata_key) {
@@ -511,9 +514,11 @@ impl MetaGraphFilter {
     }
 }
 
-fn require_non_empty(op: &str, list: &[MetaGraphFilter]) -> Result<()> {
+fn require_non_empty(op: &str, list: &[MetaGraphFilter]) -> Result<(), GQLError> {
     if list.is_empty() {
-        Err(GraphError::InvalidGqlFilter(format!("{op} expects a non-empty list")).into())
+        Err(GQLError::InvalidFilter(format!(
+            "{op} expects a non-empty list"
+        )))
     } else {
         Ok(())
     }
@@ -538,7 +543,7 @@ impl NamespacedItemFilter {
         item: &NamespacedItem,
         ctx: &Context<'_>,
         data: &Data,
-    ) -> Result<bool> {
+    ) -> Result<bool, GQLError> {
         match item {
             NamespacedItem::MetaGraph(g) => match &self.graphs {
                 None => Ok(true),
@@ -581,9 +586,7 @@ impl SortValue {
                 a.cmp(b).then_with(|| a_tie.compare(b_tie))
             }
             (SortValue::Text(a), SortValue::Text(b)) => a.cmp(b),
-            (SortValue::Number(a), SortValue::Number(b)) => {
-                a.partial_cmp(b).unwrap_or(Ordering::Equal)
-            }
+            (SortValue::Number(a), SortValue::Number(b)) => a.total_cmp(b),
             // Mixed types only arise from inconsistently-typed metadata; fall
             // back to the string form so the order is at least deterministic.
             (a, b) => a.as_text().cmp(&b.as_text()),
@@ -602,7 +605,7 @@ impl SortValue {
 
 /// Places `prop` within an explicit `valueOrder`. Listed values take their
 /// position; anything else lands in one bucket after them, ordered naturally.
-fn rank_by_value_order(prop: &Prop, order: &[Value]) -> Result<SortValue> {
+fn rank_by_value_order(prop: &Prop, order: &[Value]) -> Result<SortValue, GQLError> {
     for (rank, candidate) in order.iter().enumerate() {
         if Prop::try_from(candidate.clone())? == *prop {
             return Ok(SortValue::Ranked(rank, Box::new(SortValue::Absent)));
@@ -630,16 +633,14 @@ fn prop_to_sort_value(prop: &Prop) -> SortValue {
 }
 
 impl MetaGraphSort {
-    fn validate(&self) -> Result<()> {
+    fn validate(&self) -> Result<(), GQLError> {
         match (self.field.is_some(), self.metadata_key.is_some()) {
-            (true, true) => Err(GraphError::InvalidGqlFilter(
+            (true, true) => Err(GQLError::InvalidFilter(
                 "a sort key sets either `field` or `metadataKey`, not both".into(),
-            )
-            .into()),
-            (false, false) => Err(GraphError::InvalidGqlFilter(
+            )),
+            (false, false) => Err(GQLError::InvalidFilter(
                 "a sort key must set one of `field` or `metadataKey`".into(),
-            )
-            .into()),
+            )),
             _ => Ok(()),
         }
     }
@@ -649,7 +650,7 @@ impl MetaGraphSort {
         graph: &MetaGraph,
         ctx: &Context<'_>,
         data: &Data,
-    ) -> Result<SortValue> {
+    ) -> Result<SortValue, GQLError> {
         if let Some(field) = self.field {
             return Ok(match field_value(graph, field, ctx, data).await? {
                 Some(prop) => prop_to_sort_value(&prop),
@@ -679,7 +680,7 @@ pub(crate) async fn sort_graphs(
     sort: Option<Vec<MetaGraphSort>>,
     ctx: &Context<'_>,
     data: &Data,
-) -> Result<Vec<MetaGraph>> {
+) -> Result<Vec<MetaGraph>, GQLError> {
     let sort = sort.unwrap_or_default();
     for key in &sort {
         key.validate()?;
@@ -718,13 +719,14 @@ pub(crate) async fn sort_graphs(
         graphs.extend(keyed.into_iter().map(|(_, graph)| graph));
         graphs
     })
-    .await;
+    .await?;
     Ok(graphs)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::graph::property::GqlU64;
     use raphtory_api::core::storage::arc_str::ArcStr;
 
     fn str_prop(s: &str) -> Prop {
@@ -1144,9 +1146,7 @@ mod tests {
     fn unlisted_values_sort_after_every_listed_one() {
         // A double-digit order is the case that a naive string-prefixed rank
         // gets wrong: rank 5 must still sort before the unlisted bucket at 12.
-        let order: Vec<Value> = (0..12)
-            .map(|i| Value::Str(format!("v{i:02}").into()))
-            .collect();
+        let order: Vec<Value> = (0..12).map(|i| Value::Str(format!("v{i:02}"))).collect();
         let listed = rank_by_value_order(&str_prop("v05"), &order).unwrap();
         let unlisted = rank_by_value_order(&str_prop("zzz"), &order).unwrap();
 
@@ -1184,7 +1184,7 @@ mod tests {
     fn numeric_field_conditions_compare_numerically() {
         // The regression this guards: node/edge counts arrive as integers, so
         // `gt 9` must not read "10" as less than "9" the way a string would.
-        let cond = PropCondition::Gt(Value::U64(9));
+        let cond = PropCondition::Gt(Value::U64(GqlU64(9)));
         assert!(condition_matches("nodeCount", &cond, Some(&Prop::U64(10))).unwrap());
         assert!(!condition_matches("nodeCount", &cond, Some(&Prop::U64(2))).unwrap());
     }
@@ -1209,8 +1209,8 @@ mod tests {
     #[test]
     fn between_maps_onto_an_and_of_bounds() {
         let cond = PropCondition::And(vec![
-            PropCondition::Ge(Value::U64(10)),
-            PropCondition::Le(Value::U64(20)),
+            PropCondition::Ge(Value::U64(GqlU64(10))),
+            PropCondition::Le(Value::U64(GqlU64(20))),
         ]);
         assert!(condition_matches("edgeCount", &cond, Some(&Prop::U64(10))).unwrap());
         assert!(condition_matches("edgeCount", &cond, Some(&Prop::U64(20))).unwrap());

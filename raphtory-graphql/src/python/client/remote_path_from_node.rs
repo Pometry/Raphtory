@@ -9,7 +9,7 @@ use crate::{
         remote_node::PyRemoteNode,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyRef, PyRefMut, PyResult};
+use pyo3::{pyclass, pymethods, PyRef, PyRefMut, PyResult};
 use raphtory::python::{filter::filter_expr::PyFilterExpr, utils::execute_async_task};
 use raphtory_api::{
     core::{entities::GID, storage::timeindex::EventTime, utils::time::InputTime},
@@ -45,9 +45,10 @@ impl PyRemotePathFromNode {
 
 #[pymethods]
 impl PyRemotePathFromNode {
-    /// Filter this collection by a node filter. **Propagates** to downstream
-    /// traversals from the matching nodes. Mirrors the local
-    /// `PathFromNode.filter(FilterExpr)`. Lazy — no RPC.
+    /// Filter this collection by a node filter. Every node stays; the filter
+    /// scopes what is reached through them and carries through later
+    /// traversals. Mirrors the local `PathFromNode.filter(FilterExpr)`.
+    /// Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): a node filter expression from `raphtory.filter`.
@@ -56,17 +57,15 @@ impl PyRemotePathFromNode {
     ///     RemotePathFromNode: a new collection with the filter applied.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `NodeFilter`.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemotePathFromNode> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemotePathFromNode::new(self.path.filter(tree)?))
     }
 
     /// `path[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `PathFromNode.__getitem__`). Node predicates, graph views (which
     /// narrow membership to the nodes present in the view), and combinations
     /// all apply. Lazy — no RPC.
@@ -80,10 +79,11 @@ impl PyRemotePathFromNode {
     /// Raises:
     ///     Exception: if the expression tests edges rather than nodes — the
     ///         same error the local `PathFromNode.__getitem__` raises.
-    ///     ValueError: if the filter cannot be sent over the wire.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     fn __getitem__(&self, filter: PyFilterExpr) -> PyResult<PyRemotePathFromNode> {
         Ok(PyRemotePathFromNode::new(
-            self.path.select(node_subscript(&filter)?)?,
+            self.path.select(node_subscript(filter)?)?,
         ))
     }
 

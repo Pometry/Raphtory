@@ -1,36 +1,39 @@
 use crate::{
-    core_ops::CoreGraphOps,
-    graph::graph::Immutable,
-    mutation::{
-        addition_ops::InheritAdditionOps, property_addition_ops::InheritPropertyAdditionOps,
-    },
+    core_ops::CoreGraphOps, graph::graph::Immutable, mutation::addition_ops::InheritAdditionOps,
 };
-use parking_lot::RwLockWriteGuard;
 use raphtory_api::{
     core::entities::properties::prop::{InvalidBigDecimal, PropError},
     inherit::Base,
+    ArcRwLockReadGuard, ArcRwLockWriteGuard,
 };
 use raphtory_core::entities::properties::props::{MetadataError, TPropError};
 use std::sync::Arc;
 use storage::{
     error::StorageError,
     pages::{
-        edge_page::writer::EdgeWriter, graph_prop_page::writer::GraphPropWriter,
-        node_page::writer::NodeWriter,
+        edge_page::writer::EdgeWriter,
+        graph_prop_page::writer::GraphPropWriter,
+        node_page::writer::{NodeWriter, NodeWriters},
+        node_type_index::writer::NodeTypeIndexWriter,
     },
     resolver::mapping_resolver::InvalidNodeId,
-    segments::{edge::segment::MemEdgeSegment, node::segment::MemNodeSegment},
-    Extension, ES, GS, NS,
+    segments::{
+        edge::segment::MemEdgeSegment, node::segment::MemNodeSegment,
+        node_type_index::MemNodeTypeIndex,
+    },
+    Extension, ES, GS, NS, NTI,
 };
 use thiserror::Error;
 
 pub mod addition_ops;
 pub mod addition_ops_ext;
-pub mod property_addition_ops;
 
-pub type NodeWriterT<'a> = NodeWriter<'a, RwLockWriteGuard<'a, MemNodeSegment>, NS<Extension>>;
-pub type EdgeWriterT<'a> = EdgeWriter<'a, RwLockWriteGuard<'a, MemEdgeSegment>, ES<Extension>>;
+pub type NodeWriterT<'a> = NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS<Extension>>;
+pub type NodeWritersT<'a> = NodeWriters<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS<Extension>>;
+pub type EdgeWriterT<'a> = EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES<Extension>>;
 pub type GraphPropWriterT<'a> = GraphPropWriter<'a, GS<Extension>>;
+pub type NodeTypeIndexWriterT<'a> =
+    NodeTypeIndexWriter<'a, ArcRwLockReadGuard<MemNodeTypeIndex>, NTI>;
 
 #[derive(Error, Debug)]
 pub enum MutationError {
@@ -61,5 +64,4 @@ pub enum MutationError {
 pub trait InheritMutationOps: Base {}
 
 impl<G: InheritMutationOps> InheritAdditionOps for G {}
-impl<G: InheritMutationOps> InheritPropertyAdditionOps for G {}
 impl<T: CoreGraphOps + ?Sized> InheritMutationOps for Arc<T> {}

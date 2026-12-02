@@ -11,7 +11,7 @@ use raphtory_api::core::entities::{
     EID, LayerId, VID,
     properties::{
         meta::STATIC_GRAPH_LAYER_ID,
-        prop::{AsPropRef, Prop},
+        prop::{AsPropEntry, AsPropRef, Prop},
     },
 };
 use raphtory_core::storage::timeindex::{AsTime, EventTime};
@@ -19,21 +19,21 @@ use std::ops::DerefMut;
 
 #[derive(Debug)]
 pub struct EdgeWriter<'a, MP: DerefMut<Target = MemEdgeSegment> + 'a, ES: EdgeSegmentOps> {
+    pub head: MP,
     pub segment: &'a ES,
-    pub writer: MP,
     pub graph_stats: &'a GraphStats,
-    old_est_size: usize,
+    initial_est_size: usize,
 }
 
 impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'a, MP, ES> {
-    pub fn new(graph_stats: &'a GraphStats, segment: &'a ES, writer: MP) -> Self {
-        let old_est_size = writer.est_size();
+    pub fn new(head: MP, segment: &'a ES, graph_stats: &'a GraphStats) -> Self {
+        let initial_est_size = head.est_size();
 
         Self {
+            head,
             segment,
-            writer,
             graph_stats,
-            old_est_size,
+            initial_est_size,
         }
     }
 
@@ -54,7 +54,7 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
     ) -> LocalPOS {
         self.graph_stats.update_time(t.t());
         if self
-            .writer
+            .head
             .insert_edge_internal(t, edge_pos, src, dst, layer_id, props)
             && !self.segment.immut_has_edge(edge_pos, layer_id)
         {
@@ -75,7 +75,7 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
     ) {
         self.graph_stats.update_time(t.t());
         if self
-            .writer
+            .head
             .delete_edge_internal(t, edge_pos, src, dst, layer_id)
             && !self.segment.immut_has_edge(edge_pos, layer_id)
         {
@@ -102,12 +102,13 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
         }
 
         let edge_pos = edge_pos.unwrap_or_else(|| self.new_local_pos(STATIC_GRAPH_LAYER_ID));
-        self.writer
+        self.head
             .insert_static_edge_internal(edge_pos, src, dst, STATIC_GRAPH_LAYER_ID);
 
         edge_pos
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn bulk_add_edge<P: AsPropRef>(
         &mut self,
         t: EventTime,
@@ -121,14 +122,14 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
     ) {
         if !edge_exists
             && self
-                .writer
+                .head
                 .insert_static_edge_internal(edge_pos, src, dst, STATIC_GRAPH_LAYER_ID)
         {
             self.increment_layer_num_edges(STATIC_GRAPH_LAYER_ID);
         }
 
         if self
-            .writer
+            .head
             .insert_edge_internal(t, edge_pos, src, dst, layer_id, t_props)
             && !self.segment.immut_has_edge(edge_pos, layer_id)
         {
@@ -137,7 +138,7 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
 
         self.graph_stats.update_time(t.t());
 
-        self.writer
+        self.head
             .update_const_properties(edge_pos, src, dst, layer_id, c_props);
     }
 
@@ -152,7 +153,7 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
     ) {
         if !exists
             && self
-                .writer
+                .head
                 .insert_static_edge_internal(edge_pos, src, dst, STATIC_GRAPH_LAYER_ID)
         {
             self.increment_layer_num_edges(STATIC_GRAPH_LAYER_ID);
@@ -160,7 +161,7 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
 
         self.graph_stats.update_time(t.t());
         if self
-            .writer
+            .head
             .delete_edge_internal(t, edge_pos, src, dst, layer_id)
             && !self.segment.immut_has_edge(edge_pos, layer_id)
         {
@@ -172,24 +173,33 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
         self.segment.segment_id()
     }
 
+    pub fn max_page_len(&self) -> u32 {
+        self.head.max_page_len()
+    }
+
     #[inline]
     fn increment_layer_num_edges(&self, layer_id: LayerId) {
         self.graph_stats.increment(layer_id);
     }
 
     pub fn get_edge(&self, layer_id: LayerId, edge_pos: LocalPOS) -> Option<(VID, VID)> {
-        self.segment
-            .get_edge(edge_pos, layer_id, self.writer.deref())
+        self.segment.get_edge(edge_pos, layer_id, self.head.deref())
     }
 
-    pub fn check_metadata<P: AsPropRef>(
+    pub fn check_metadata<P: AsPropEntry>(
         &self,
         edge_pos: LocalPOS,
         layer_id: LayerId,
-        props: &[(usize, P)],
+        props: impl Iterator<Item = P>,
     ) -> Result<(), StorageError> {
-        self.writer.check_metadata(edge_pos, layer_id, props)?;
-        self.segment.check_metadata_immut(edge_pos, layer_id, props)
+        for entry in props {
+            let (prop_id, prop) = entry.as_prop_entry();
+            self.head
+                .check_metadata(edge_pos, layer_id, prop_id, prop.clone())?;
+            self.segment
+                .check_metadata_immut(edge_pos, layer_id, prop_id, prop)?;
+        }
+        Ok(())
     }
 
     pub fn update_c_props<P: AsPropRef>(
@@ -200,24 +210,22 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
         layer_id: LayerId,
         props: impl IntoIterator<Item = (usize, P)>,
     ) {
-        let existing_edge = self
-            .segment
-            .has_edge(edge_pos, layer_id, self.writer.deref());
+        let existing_edge = self.segment.has_edge(edge_pos, layer_id, self.head.deref());
 
         if !existing_edge {
             self.increment_layer_num_edges(layer_id);
         }
-        self.writer
+        self.head
             .update_const_properties(edge_pos, src, dst, layer_id, props);
     }
 
     pub fn set_lsn(&mut self, lsn: LSN) {
-        self.writer.set_lsn(lsn);
+        self.head.set_lsn(lsn);
     }
 
     #[inline(always)]
     pub fn resolve_pos(&self, edge_id: EID) -> Option<LocalPOS> {
-        let (page, pos) = resolve_pos(edge_id, self.writer.max_page_len());
+        let (page, pos) = resolve_pos(edge_id, self.head.max_page_len());
 
         if page == self.segment.segment_id() {
             Some(pos)
@@ -231,10 +239,12 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> Drop
     for EdgeWriter<'a, MP, ES>
 {
     fn drop(&mut self) {
-        let delta = self.writer.est_size() - self.old_est_size;
-        self.writer.increment_global_memory(delta);
-        if let Err(err) = self.segment.notify_write(self.writer.deref_mut()) {
-            drop_error!("Failed to persist {}, err: {}", self.segment_id(), err)
+        let delta = self.head.est_size() - self.initial_est_size;
+        self.head.increment_global_memory_tracker(delta);
+        let head = self.head.deref_mut();
+
+        if let Err(err) = self.segment.notify_write(head) {
+            drop_error!("Failed to persist edge page: {err}")
         }
     }
 }

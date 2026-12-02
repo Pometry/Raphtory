@@ -129,7 +129,7 @@ impl<P: InternalPropertiesOps + Clone> TemporalPropertyView<P> {
     /// Compute the sum of all property values, or `None` if the dtype is not additive or the
     /// property is empty.
     pub fn sum(&self) -> Option<Prop> {
-        utils::generalised_reduce(self.values(), |a, b| a.add(b), |p| p.dtype().has_add())
+        utils::generalised_reduce(self.values(), |a, b| a + b, |p| p.dtype().has_add())
     }
 
     /// Find the minimum `(time, value)` pair, or `None` if the dtype is not comparable or the
@@ -187,7 +187,7 @@ impl<P: InternalPropertiesOps + Clone> TemporalPropertyView<P> {
         if !sorted.first()?.1.dtype().has_cmp() {
             return None;
         }
-        sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        sorted.sort_by(|a, b| a.1.total_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         let len = sorted.len();
         Some(sorted.swap_remove((len - 1) / 2))
     }

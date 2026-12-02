@@ -1,6 +1,9 @@
+// Path validation errors are large (~136 bytes) but deliberately not boxed.
+#![allow(clippy::result_large_err)]
+
 use crate::{
-    auth_policy::{AuthPolicyError, AuthorizationPolicy},
-    data::{get_relative_path, Data, WorkDirGuard},
+    auth_policy::AuthorizationPolicy,
+    data::{Data, WorkDirGuard},
     model::graph::{
         collection::GqlCollection,
         meta_graph::MetaGraph,
@@ -10,14 +13,15 @@ use crate::{
         },
         namespaced_item::NamespacedItem,
     },
-    paths::{ExistingGraphFolder, PathValidationError, ValidPath},
+    paths::{get_relative_path, ExistingGraphFolder, PathValidationError, ValidPath},
+    permissions::PermissionError,
     rayon::blocking_compute,
+    GQLError,
 };
 use async_graphql::Context;
 use dynamic_graphql::{ResolvedObject, ResolvedObjectFields, Result};
 use itertools::Itertools;
 use std::{cmp::Ordering, path::PathBuf, sync::Arc};
-use tracing::error;
 use walkdir::WalkDir;
 
 /// A directory-like container for graphs and nested namespaces. Graphs are
@@ -44,6 +48,7 @@ impl PartialEq for Namespace {
     }
 }
 
+#[allow(clippy::non_canonical_partial_ord_impl)]
 impl PartialOrd for Namespace {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         self.current_dir.partial_cmp(&other.current_dir)
@@ -212,11 +217,11 @@ fn is_graph_visible(
     ctx: &Context<'_>,
     policy: &Option<Arc<dyn AuthorizationPolicy>>,
     g: &MetaGraph,
-) -> Result<bool, AuthPolicyError> {
+) -> Result<bool, PermissionError> {
     let Some(policy) = policy.as_ref() else {
         return Ok(true);
     };
-    Ok(policy.graph_permissions(ctx, &g.local_path())?.is_some())
+    Ok(policy.graph_permissions(ctx, g.local_path())?.is_some())
 }
 
 /// Whether the caller may see this namespace in a listing. `Err` propagates for the same
@@ -224,14 +229,12 @@ fn is_graph_visible(
 pub(crate) fn is_namespace_visible(
     ctx: &Context<'_>,
     policy: &Option<Arc<dyn AuthorizationPolicy>>,
-    n: &Namespace,
-) -> Result<bool, AuthPolicyError> {
+    n: &str,
+) -> Result<bool, PermissionError> {
     let Some(policy) = policy.as_ref() else {
         return Ok(true);
     };
-    Ok(policy
-        .namespace_permissions(ctx, &n.relative_path)?
-        .is_some())
+    Ok(policy.namespace_permissions(ctx, n)?.is_some())
 }
 
 #[ResolvedObjectFields]
@@ -250,10 +253,10 @@ impl Namespace {
         #[graphql(desc = "Sort keys applied in order, before paging.")] sort: Option<
             Vec<MetaGraphSort>,
         >,
-    ) -> Result<GqlCollection<MetaGraph>> {
+    ) -> Result<GqlCollection<MetaGraph>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let self_clone = self.clone();
-        let items = blocking_compute(move || self_clone.get_children().collect::<Vec<_>>()).await;
+        let items = blocking_compute(move || self_clone.get_children().collect::<Vec<_>>()).await?;
         let mut visible = Vec::new();
         for item in items {
             if let NamespacedItem::MetaGraph(g) = item {
@@ -291,10 +294,10 @@ impl Namespace {
     ///
     /// Computed here so a listing can show a folder's recency without the client
     /// walking every graph in every folder it displays.
-    async fn last_updated(&self, ctx: &Context<'_>) -> Result<Option<i64>> {
+    async fn last_updated(&self, ctx: &Context<'_>) -> Result<Option<i64>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let self_clone = self.clone();
-        let items = blocking_compute(move || self_clone.get_children().collect::<Vec<_>>()).await;
+        let items = blocking_compute(move || self_clone.get_children().collect::<Vec<_>>()).await?;
         let mut latest: Option<i64> = None;
         for item in items {
             if let NamespacedItem::MetaGraph(g) = item {
@@ -337,7 +340,7 @@ impl Namespace {
             NamespaceFilter,
         >,
         #[graphql(desc = "Ordering applied before paging.")] sort: Option<NamespaceSort>,
-    ) -> Result<GqlCollection<Namespace>> {
+    ) -> Result<GqlCollection<Namespace>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let self_clone = self.clone();
         let namespaces = blocking_compute(move || {
@@ -347,7 +350,7 @@ impl Namespace {
                     NamespacedItem::Namespace(n) => Some(n),
                     _ => None,
                 })
-                .filter(|n| filter.as_ref().map_or(true, |f| f.matches(n)))
+                .filter(|n| filter.as_ref().is_none_or(|f| f.matches(n)))
                 .sorted()
                 .collect::<Vec<_>>();
             if sort.as_ref().and_then(|s| s.reverse) == Some(true) {
@@ -355,10 +358,10 @@ impl Namespace {
             }
             namespaces
         })
-        .await;
+        .await?;
         let mut visible = Vec::new();
         for n in namespaces {
-            if is_namespace_visible(ctx, &data.auth_policy, &n)? {
+            if is_namespace_visible(ctx, &data.auth_policy, &n.relative_path)? {
                 visible.push(n);
             }
         }
@@ -380,16 +383,18 @@ impl Namespace {
         #[graphql(desc = "Sort keys for the graphs, applied in order before paging.")] sort: Option<
             Vec<MetaGraphSort>,
         >,
-    ) -> Result<GqlCollection<NamespacedItem>> {
+    ) -> Result<GqlCollection<NamespacedItem>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let self_clone = self.clone();
         let all_items =
-            blocking_compute(move || self_clone.get_children().collect::<Vec<_>>()).await;
+            blocking_compute(move || self_clone.get_children().collect::<Vec<_>>()).await?;
         let mut visible = Vec::new();
         for item in all_items {
             let keep = match &item {
                 NamespacedItem::MetaGraph(g) => is_graph_visible(ctx, &data.auth_policy, g)?,
-                NamespacedItem::Namespace(n) => is_namespace_visible(ctx, &data.auth_policy, n)?,
+                NamespacedItem::Namespace(n) => {
+                    is_namespace_visible(ctx, &data.auth_policy, &n.relative_path)?
+                }
             };
             if keep {
                 visible.push(item);

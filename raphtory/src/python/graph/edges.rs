@@ -1,12 +1,15 @@
 use crate::{
     api::core::storage::timeindex::AsTime,
     db::{
-        api::view::{
-            DynamicGraph, IntoDynBoxed, IntoDynHop, IntoDynamic, Select, StaticGraphViewOps,
+        api::{
+            properties::internal::EdgePropertySchemaOps,
+            view::{
+                DynamicGraph, IntoDynBoxed, IntoDynHop, IntoDynamic, Select, StaticGraphViewOps,
+            },
         },
         graph::{
             edge::EdgeView,
-            edges::{Edges, NestedEdges},
+            edges::{DynEdgeItem, EdgeItem, Edges, NestedEdges},
         },
     },
     errors::GraphError,
@@ -39,47 +42,53 @@ use std::collections::HashMap;
 /// A list of edges that can be iterated over.
 #[pyclass(name = "Edges", module = "raphtory", frozen)]
 pub struct PyEdges {
-    edges: Edges<'static, DynamicGraph>,
+    edges: Edges<'static, DynamicGraph, DynEdgeItem>,
 }
 
-impl_edgeviewops!(PyEdges, edges, Edges<'static, DynamicGraph>, "Edges");
+impl_edgeviewops!(
+    PyEdges,
+    edges,
+    Edges<'static, DynamicGraph, DynEdgeItem>,
+    "Edges",
+    "Edges",
+    "PathFromNode"
+);
 impl_iterable_mixin!(
     PyEdges,
     edges,
     Vec<EdgeView<DynamicGraph>>,
     "list[Edge]",
     "edge",
-    |edges: &Edges<'static, DynamicGraph>| edges.clone().into_iter()
+    |edges: &Edges<'static, DynamicGraph, DynEdgeItem>| edges.clone().into_iter()
 );
 
-impl<'graph, G: GraphViewOps<'graph>> Repr for Edges<'graph, G> {
+impl<'graph, G: GraphViewOps<'graph>, K: EdgeItem> Repr for Edges<'graph, G, K> {
     fn repr(&self) -> String {
         format!("Edges({})", iterator_repr(self.iter()))
     }
 }
 
-impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py> for Edges<'static, G> {
+impl<'py, G: StaticGraphViewOps + IntoDynamic, K: EdgeItem> IntoPyObject<'py>
+    for Edges<'static, G, K>
+where
+    Edges<'static, DynamicGraph, DynEdgeItem>: From<Edges<'static, DynamicGraph, K>>,
+{
     type Target = PyEdges;
     type Output = Bound<'py, PyEdges>;
     type Error = <Self::Target as IntoPyObject<'py>>::Error;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        let edges = self.into_dyn();
-        PyEdges { edges }.into_pyobject(py)
+        PyEdges::from(self).into_pyobject(py)
     }
 }
 
-impl<G: StaticGraphViewOps + IntoDynamic> From<Edges<'static, G>> for PyEdges {
-    fn from(value: Edges<'static, G>) -> Self {
-        let base_graph = value.base_graph.into_dynamic();
-        let edges = value.edges;
-        let select = value.select;
+impl<G: StaticGraphViewOps + IntoDynamic, K: EdgeItem> From<Edges<'static, G, K>> for PyEdges
+where
+    Edges<'static, DynamicGraph, DynEdgeItem>: From<Edges<'static, DynamicGraph, K>>,
+{
+    fn from(value: Edges<'static, G, K>) -> Self {
         Self {
-            edges: Edges {
-                base_graph,
-                edges,
-                select,
-            },
+            edges: value.into_dyn().into(),
         }
     }
 }
@@ -142,7 +151,7 @@ impl PyEdges {
     /// Returns all properties of the edges
     ///
     /// Returns:
-    ///     PropertiesView:
+    ///     PropertiesView: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PropertiesView {
         let edges = self.edges.clone();
@@ -152,7 +161,7 @@ impl PyEdges {
     /// Returns all the metadata of the edges
     ///
     /// Returns:
-    ///     MetadataView:
+    ///     MetadataView: The metadata, with one value per entity for each key.
     #[getter]
     fn metadata(&self) -> MetadataView {
         let edges = self.edges.clone();
@@ -162,7 +171,7 @@ impl PyEdges {
     /// Returns all ids of the edges.
     ///
     /// Returns:
-    ///     GIDGIDIterable:
+    ///     GIDGIDIterable: The id of each node.
     #[getter]
     fn id(&self) -> GIDGIDIterable {
         let edges = self.edges.clone();
@@ -189,10 +198,14 @@ impl PyEdges {
         (move || edges.deletions().map(|history| history.into_arc_dyn())).into()
     }
 
-    /// Check if the edges are valid (i.e. not deleted).
+    /// Check if the edges are valid.
+    ///
+    /// Note:
+    ///     In the case of a persistent graph, an edge is valid if its last update is an addition.
+    ///     In the case of an event graph, an edge is valid if it has at least one addition event.
     ///
     /// Returns:
-    ///     BoolIterable:
+    ///     BoolIterable: One boolean per edge.
     fn is_valid(&self) -> BoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_valid()).into()
@@ -201,7 +214,7 @@ impl PyEdges {
     /// Check if the edges are active (there is at least one update during this time).
     ///
     /// Returns:
-    ///     BoolIterable:
+    ///     BoolIterable: One boolean per edge.
     fn is_active(&self) -> BoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_active()).into()
@@ -210,7 +223,7 @@ impl PyEdges {
     /// Check if the edges are on the same node.
     ///
     /// Returns:
-    ///     BoolIterable:
+    ///     BoolIterable: One boolean per edge.
     fn is_self_loop(&self) -> BoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_self_loop()).into()
@@ -219,16 +232,19 @@ impl PyEdges {
     /// Check if the edges are deleted.
     ///
     /// Returns:
-    ///     BoolIterable:
+    ///     BoolIterable: One boolean per edge.
     fn is_deleted(&self) -> BoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_deleted()).into()
     }
 
-    /// Get the layer name that all edges belong to - assuming they only belong to one layer
+    /// The layer name of each exploded edge (from `explode()` or `explode_layers()`).
     ///
     /// Returns:
-    ///  ArcStringIterable:
+    ///  ArcStringIterable: The layer name of each edge.
+    ///
+    /// Raises:
+    ///     GraphError: If the edge has not been exploded; use `layer_names` instead.
     #[getter]
     fn layer_name(&self) -> Result<ArcStringIterable, GraphError> {
         match self.edges.layer_name().next() {
@@ -240,10 +256,10 @@ impl PyEdges {
         }
     }
 
-    /// Get the layer names that all edges belong to - assuming they only belong to one layer.
+    /// Returns the names of the layers the edges belong to.
     ///
     /// Returns:
-    ///   ArcStringVecIterable:
+    ///   ArcStringVecIterable: The layer names of each edge.
     #[getter]
     fn layer_names(&self) -> ArcStringVecIterable {
         let edges = self.edges.clone();
@@ -256,8 +272,8 @@ impl PyEdges {
     /// - "src": The source node of the edge.
     /// - "dst": The destination node of the edge.
     /// - "layer": The layer of the edge.
-    /// - "properties": The properties of the edge.
-    /// - "update_history": The update history of the edge. This column will be included if `include_update_history` is set to `true`.
+    /// - one column per property and metadata name; a name used for both gets `<name>_temporal` and `<name>_metadata` columns.
+    /// - "update_history": The update history of the edge.
     ///
     /// Args:
     ///     include_property_history (bool): A boolean, if set to `True`, the history of each property is included, if `False`, only the latest value is shown. Ignored if exploded. Defaults to True.
@@ -278,8 +294,14 @@ impl PyEdges {
             String::from("dst"),
             String::from("layer"),
         ];
-        let edge_meta = self.edges.base_graph.edge_meta();
-        let is_prop_both_temp_and_const = get_column_names_from_props(&mut column_names, edge_meta);
+        // the ids the view shows, so a key it hides gets no column
+        let graph = &self.edges.base_graph;
+        let is_prop_both_temp_and_const = get_column_names_from_props(
+            &mut column_names,
+            graph.edge_meta(),
+            graph.edge_visible_temporal_prop_ids(),
+            graph.edge_visible_metadata_ids(),
+        );
 
         let mut edges = self.edges.explode_layers();
         if explode {
@@ -348,59 +370,61 @@ impl PyEdges {
 
 impl Repr for PyEdges {
     fn repr(&self) -> String {
-        format!("Edges({})", iterator_repr(self.edges.iter()))
+        self.edges.repr()
     }
 }
 
+/// A list of edges per node.
 #[pyclass(name = "NestedEdges", module = "raphtory")]
 pub struct PyNestedEdges {
-    edges: NestedEdges<'static, DynamicGraph>,
+    edges: NestedEdges<'static, DynamicGraph, DynEdgeItem>,
 }
 
 impl_edgeviewops!(
     PyNestedEdges,
     edges,
-    NestedEdges<'static, DynamicGraph>,
-    "NestedEdges"
+    NestedEdges<'static, DynamicGraph, DynEdgeItem>,
+    "NestedEdges",
+    "NestedEdges",
+    "PathFromGraph"
 );
 impl_iterable_mixin!(
     PyNestedEdges,
     edges,
     Vec<Vec<EdgeView<DynamicGraph>>>,
-    "list[list[Edges]]",
+    "list[list[Edge]]",
     "edge"
 );
 
-impl<'py, G: StaticGraphViewOps + IntoDynamic> IntoPyObject<'py> for NestedEdges<'static, G> {
+impl<'py, G: StaticGraphViewOps + IntoDynamic, K: EdgeItem> IntoPyObject<'py>
+    for NestedEdges<'static, G, K>
+where
+    NestedEdges<'static, DynamicGraph, DynEdgeItem>: From<NestedEdges<'static, DynamicGraph, K>>,
+{
     type Target = PyNestedEdges;
     type Output = Bound<'py, Self::Target>;
     type Error = <Self::Target as IntoPyObject<'py>>::Error;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        let edges = self.into_dyn_hop();
+        let edges = self.into_dyn_hop().into();
         PyNestedEdges { edges }.into_pyobject(py)
     }
 }
 
-impl<'graph, G: GraphViewOps<'graph>> Repr for NestedEdges<'graph, G> {
+impl<'graph, G: GraphViewOps<'graph>, K: EdgeItem> Repr for NestedEdges<'graph, G, K> {
     fn repr(&self) -> String {
         format!("NestedEdges({})", iterator_repr(self.iter()))
     }
 }
 
-impl<G: StaticGraphViewOps + IntoDynamic> From<NestedEdges<'static, G>> for PyNestedEdges {
-    fn from(value: NestedEdges<'static, G>) -> Self {
-        let graph = value.graph.into_dynamic();
-        let nodes = value.nodes;
-        let edges = value.edges;
-        let select = value.select;
+impl<G: StaticGraphViewOps + IntoDynamic, K: EdgeItem> From<NestedEdges<'static, G, K>>
+    for PyNestedEdges
+where
+    NestedEdges<'static, DynamicGraph, DynEdgeItem>: From<NestedEdges<'static, DynamicGraph, K>>,
+{
+    fn from(value: NestedEdges<'static, G, K>) -> Self {
         Self {
-            edges: NestedEdges {
-                graph,
-                nodes,
-                edges,
-                select,
-            },
+            edges: value.into_dyn().into(),
         }
     }
 }
@@ -456,10 +480,13 @@ impl PyNestedEdges {
         }
     }
 
-    /// Returns the name of the layer the edges belong to - assuming they only belong to one layer.
+    /// The layer name of each exploded edge (from `explode()` or `explode_layers()`).
     ///
     /// Returns:
-    ///     NestedArcStringIterable:
+    ///     NestedArcStringIterable: The layer name of each edge.
+    ///
+    /// Raises:
+    ///     GraphError: If the edge has not been exploded; use `layer_names` instead.
     #[getter]
     fn layer_name(&self) -> Result<NestedArcStringIterable, GraphError> {
         match self.edges.layer_name().flatten().next() {
@@ -484,7 +511,7 @@ impl PyNestedEdges {
     /// Returns the names of the layers the edges belong to.
     ///
     /// Returns:
-    ///     NestedArcStringVecIterable:
+    ///     NestedArcStringVecIterable: The layer names of each edge.
     #[getter]
     fn layer_names(&self) -> NestedArcStringVecIterable {
         let edges = self.edges.clone();
@@ -495,7 +522,7 @@ impl PyNestedEdges {
     /// Returns all properties of the edges
     ///
     /// Returns:
-    ///     PyNestedPropsIterable:
+    ///     PyNestedPropsIterable: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PyNestedPropsIterable {
         let edges = self.edges.clone();
@@ -505,7 +532,7 @@ impl PyNestedEdges {
     /// Get a view of the metadata only.
     ///
     /// Returns:
-    ///     MetadataListList:
+    ///     MetadataListList: The metadata, with one value per entity for each key.
     #[getter]
     pub fn metadata(&self) -> MetadataListList {
         let edges = self.edges.clone();
@@ -515,7 +542,7 @@ impl PyNestedEdges {
     /// Returns all ids of the edges.
     ///
     /// Returns:
-    ///     NestedGIDGIDIterable:
+    ///     NestedGIDGIDIterable: The id of each node.
     #[getter]
     fn id(&self) -> NestedGIDGIDIterable {
         let edges = self.edges.clone();
@@ -552,10 +579,14 @@ impl PyNestedEdges {
         .into()
     }
 
-    /// Check if edges are valid (i.e., not deleted).
+    /// Check if the edges are valid.
+    ///
+    /// Note:
+    ///     In the case of a persistent graph, an edge is valid if its last update is an addition.
+    ///     In the case of an event graph, an edge is valid if it has at least one addition event.
     ///
     /// Returns:
-    ///     NestedBoolIterable:
+    ///     NestedBoolIterable: One boolean per edge.
     fn is_valid(&self) -> NestedBoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_valid()).into()
@@ -564,7 +595,7 @@ impl PyNestedEdges {
     /// Check if the edges are active (there is at least one update during this time).
     ///
     /// Returns:
-    ///     NestedBoolIterable:
+    ///     NestedBoolIterable: One boolean per edge.
     fn is_active(&self) -> NestedBoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_active()).into()
@@ -573,7 +604,7 @@ impl PyNestedEdges {
     /// Check if the edges are on the same node.
     ///
     /// Returns:
-    ///     NestedBoolIterable:
+    ///     NestedBoolIterable: One boolean per edge.
     fn is_self_loop(&self) -> NestedBoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_self_loop()).into()
@@ -582,7 +613,7 @@ impl PyNestedEdges {
     /// Check if edges are deleted.
     ///
     /// Returns:
-    ///     NestedBoolIterable:
+    ///     NestedBoolIterable: One boolean per edge.
     fn is_deleted(&self) -> NestedBoolIterable {
         let edges = self.edges.clone();
         (move || edges.is_deleted()).into()

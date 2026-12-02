@@ -1,4 +1,4 @@
-use crate::{model::blocking_io, server::ServerError};
+use crate::{rayon::blocking_io, server::ServerError};
 use clap::ValueEnum;
 use config::ConfigError;
 use field_types::FieldName;
@@ -18,7 +18,6 @@ use std::{collections::HashMap, fs::File, io::Read, path::PathBuf, time::Duratio
 // Only the in-memory test exporters are lazily initialised.
 #[cfg(feature = "integration-test")]
 use std::sync::LazyLock;
-use strum::IntoEnumIterator;
 use strum_macros::{Display, EnumIter, EnumString, IntoStaticStr};
 
 pub const DEFAULT_TRACING_ENABLED: bool = false;
@@ -50,15 +49,6 @@ impl TryFrom<String> for TracingLevel {
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         Self::try_from(value.as_str())
-    }
-}
-
-impl TracingLevel {
-    pub fn all_levels_string() -> String {
-        TracingLevel::iter()
-            .map(|lvl| lvl.to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
     }
 }
 
@@ -110,8 +100,7 @@ pub const ESSENTIAL_TRACE_SPANS: [&str; 10] = [
 pub const DEFAULT_TRACING_LEVEL: TracingLevel = TracingLevel::COMPLETE;
 
 pub const DEFAULT_OTLP_TRANSPORT_PROTOCOL: TracingProtocol = TracingProtocol::TONIC;
-pub const DEFAULT_OTLP_AGENT_PORT_TONIC: u16 = 4317;
-pub const DEFAULT_OTLP_TRACING_SERVICE_NAME: &'static str = "Raphtory";
+pub const DEFAULT_OTLP_TRACING_SERVICE_NAME: &str = "Raphtory";
 
 #[cfg(feature = "integration-test")]
 // in-memory exporters to retrieve spans and logs in tests.
@@ -339,7 +328,7 @@ impl TracingConfig {
             match providers {
                 Ok(providers) => Ok(Some(providers)),
                 Err(e) => {
-                    eprintln!("{}", e.to_string()); // error!() here does not work since tracing is not enabled yet
+                    eprintln!("{}", e); // error!() here does not work since tracing is not enabled yet
                     Ok(None)
                 }
             }

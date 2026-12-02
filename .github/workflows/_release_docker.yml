@@ -72,7 +72,7 @@ jobs:
           tags: ${{ inputs.tag }}
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v4.6.0
+        uses: docker/login-action@v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -95,6 +95,16 @@ jobs:
           cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}
           cache-to: type=registry,ref=${{ env.CACHE_IMAGE }},mode=max
 
+      # Smoke test the freshly built image before its digest is exported for the
+      # release manifest. Runs on amd64 (the native runner arch): the GLIBC
+      # version mismatch this guards against is a build/runtime Debian alignment
+      # problem and is architecture-independent, so amd64 coverage is sufficient.
+      - name: Smoke test the built image
+        if: matrix.platform == 'linux/amd64'
+        run: |
+          # no arguments: both images start the server by default
+          scripts/docker-smoke-test.sh "${{ env.REGISTRY_IMAGE }}@${{ steps.build.outputs.digest }}"
+
       - name: Export digest
         run: |
           mkdir -p /tmp/digests
@@ -102,7 +112,7 @@ jobs:
           touch "/tmp/digests/${digest#sha256:}"
 
       - name: Upload digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: digests-${{ inputs.python }}-${{ env.PLATFORM_PAIR }}
           path: /tmp/digests/*
@@ -122,7 +132,7 @@ jobs:
           merge-multiple: true
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v4.6.0
+        uses: docker/login-action@v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

@@ -4,9 +4,12 @@ use itertools::Itertools;
 use raphtory::{db::api::view::DynamicGraph, prelude::*};
 use raphtory_storage::core_ops::CoreGraphOps;
 
+/// The node types and edge layers of a graph, with their property and metadata keys.
 #[derive(SimpleObject)]
 pub struct GraphSchema {
+    /// One schema per node type.
     pub(crate) nodes: Vec<NodeSchema>,
+    /// One schema per edge layer in the view.
     layers: Vec<LayerSchema<DynamicGraph>>,
 }
 
@@ -19,7 +22,10 @@ impl GraphSchema {
 
         let layers = graph
             .unique_layers()
-            .map(|layer_name| graph.layers(layer_name).unwrap().into())
+            .filter_map(|layer| {
+                let layer_id = graph.get_layer_id(layer.as_ref())?;
+                Some(LayerSchema::new(graph.clone(), layer_id))
+            })
             .collect_vec();
 
         GraphSchema { nodes, layers }

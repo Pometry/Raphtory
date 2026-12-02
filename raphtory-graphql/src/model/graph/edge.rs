@@ -1,7 +1,7 @@
 use crate::{
     model::graph::{
         edges::GqlEdges,
-        filtering::{EdgeViewCollection, GqlFilter},
+        filter_expr_input::GqlFilter,
         history::GqlHistory,
         node::GqlNode,
         node_id::GqlNodeId,
@@ -11,13 +11,14 @@ use crate::{
         GqlAlignmentUnit, WindowDuration,
     },
     rayon::blocking_compute,
+    GQLError,
 };
 use dynamic_graphql::{ResolvedObject, ResolvedObjectFields};
 use raphtory::{
     core::utils::time::TryIntoInterval,
     db::{
         api::view::{DynamicGraph, EdgeViewOps, Filter, IntoDynamic, StaticGraphViewOps},
-        graph::{edge::EdgeView, views::filter::model::DynFilter},
+        graph::edge::EdgeView,
     },
     errors::GraphError,
     prelude::{LayerOps, TimeOps},
@@ -65,40 +66,36 @@ impl GqlEdge {
 
     /// Returns a view of Edge containing all layers in the list of names.
     ///
-    /// Errors if any of the layers do not exist.
-
+    /// Layer names that do not exist are ignored.
     pub async fn layers(
         &self,
         #[graphql(desc = "Layer names to include.")] names: Vec<String>,
-    ) -> GqlEdge {
+    ) -> Result<GqlEdge, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.ee.valid_layers(names).into()).await
+        Ok(blocking_compute(move || self_clone.ee.valid_layers(names).into()).await?)
     }
 
     /// Returns a view of Edge containing all layers except the excluded list of names.
     ///
-    /// Errors if any of the layers do not exist.
-
+    /// Layer names that do not exist are ignored.
     pub async fn exclude_layers(
         &self,
         #[graphql(desc = "Layer names to exclude.")] names: Vec<String>,
-    ) -> GqlEdge {
+    ) -> Result<GqlEdge, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.ee.exclude_valid_layers(names).into()).await
+        Ok(blocking_compute(move || self_clone.ee.exclude_valid_layers(names).into()).await?)
     }
 
     /// Returns a view of Edge containing the specified layer.
     ///
-    /// Errors if any of the layers do not exist.
-
+    /// Layer names that do not exist are ignored.
     pub async fn layer(&self, #[graphql(desc = "Layer name to include.")] name: String) -> GqlEdge {
         self.ee.valid_layers(name).into()
     }
 
     /// Returns a view of Edge containing all layers except the excluded layer specified.
     ///
-    /// Errors if any of the layers do not exist.
-
+    /// Layer names that do not exist are ignored.
     pub async fn exclude_layer(
         &self,
         #[graphql(desc = "Layer name to exclude.")] name: String,
@@ -110,12 +107,11 @@ impl GqlEdge {
     ///
     /// A rolling window is a window that moves forward by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
     /// e.g. "1 month and 1 day" will align at the start of the day.
-    /// Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
+    /// Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
     /// the start of the first window and/or after the end of the last window (i.e. not included in any window).
-
     pub async fn rolling(
         &self,
         #[graphql(
@@ -127,10 +123,10 @@ impl GqlEdge {
         )]
         step: Option<WindowDuration>,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
-    ) -> Result<GqlEdgeWindowSet, GraphError> {
+    ) -> Result<GqlEdgeWindowSet, GQLError> {
         let window = window.try_into_interval()?;
         let step = step.map(|x| x.try_into_interval()).transpose()?;
         let ws = if let Some(unit) = alignment_unit {
@@ -145,10 +141,9 @@ impl GqlEdge {
     ///
     /// An expanding window is a window that grows by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
     /// e.g. "1 month and 1 day" will align at the start of the day.
-
     pub async fn expanding(
         &self,
         #[graphql(
@@ -156,10 +151,10 @@ impl GqlEdge {
         )]
         step: WindowDuration,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
-    ) -> Result<GqlEdgeWindowSet, GraphError> {
+    ) -> Result<GqlEdgeWindowSet, GQLError> {
         let step = step.try_into_interval()?;
         let ws = if let Some(unit) = alignment_unit {
             self.ee.expanding_aligned(step, unit.into())?
@@ -172,7 +167,6 @@ impl GqlEdge {
     /// Creates a view of the Edge including all events between the specified start (inclusive) and end (exclusive).
     ///
     /// For persistent graphs, any edge which exists at any point during the window will be included. You may want to restrict this to only edges that are present at the end of the window using the is_valid function.
-
     pub async fn window(
         &self,
         #[graphql(desc = "Inclusive lower bound.")] start: GqlTimeInput,
@@ -182,7 +176,6 @@ impl GqlEdge {
     }
 
     /// Creates a view of the Edge including all events at a specified time.
-
     pub async fn at(
         &self,
         #[graphql(desc = "Instant to pin the view to.")] time: GqlTimeInput,
@@ -201,7 +194,6 @@ impl GqlEdge {
     /// Creates a view of the Edge including all events that are valid at time.
     ///
     /// This is equivalent to before(time + 1) for Graph and at(time) for PersistentGraph.
-
     pub async fn snapshot_at(
         &self,
         #[graphql(desc = "Instant at which entities must be valid.")] time: GqlTimeInput,
@@ -217,7 +209,6 @@ impl GqlEdge {
     }
 
     /// Creates a view of the Edge including all events before a specified end (exclusive).
-
     pub async fn before(
         &self,
         #[graphql(desc = "Exclusive upper bound.")] time: GqlTimeInput,
@@ -226,7 +217,6 @@ impl GqlEdge {
     }
 
     /// Creates a view of the Edge including all events after a specified start (exclusive).
-
     pub async fn after(
         &self,
         #[graphql(desc = "Exclusive lower bound.")] time: GqlTimeInput,
@@ -235,7 +225,6 @@ impl GqlEdge {
     }
 
     /// Set the start of the window.
-
     pub async fn shrink_start(
         &self,
         #[graphql(desc = "Proposed new start (TimeInput); ignored if it would widen the window.")]
@@ -245,70 +234,12 @@ impl GqlEdge {
     }
 
     /// Set the end of the window.
-
     pub async fn shrink_end(
         &self,
         #[graphql(desc = "Proposed new end (TimeInput); ignored if it would widen the window.")]
         end: GqlTimeInput,
     ) -> Self {
         self.ee.shrink_end(end.into_time()).into()
-    }
-
-    /// Takes a specified selection of views and applies them in given order.
-
-    pub async fn apply_views(
-        &self,
-        #[graphql(
-            desc = "Ordered list of view operations; each entry is a one-of variant (`window`, `layer`, `filter`, ...) applied to the running result."
-        )]
-        views: Vec<EdgeViewCollection>,
-    ) -> Result<GqlEdge, GraphError> {
-        let mut return_view: GqlEdge = self.ee.clone().into();
-        for view in views {
-            return_view = match view {
-                EdgeViewCollection::DefaultLayer(apply) => {
-                    if apply {
-                        return_view.default_layer().await
-                    } else {
-                        return_view
-                    }
-                }
-                EdgeViewCollection::Layers(layers) => return_view.layers(layers).await,
-
-                EdgeViewCollection::ExcludeLayers(layers) => {
-                    return_view.exclude_layers(layers).await
-                }
-                EdgeViewCollection::ExcludeLayer(layer) => return_view.exclude_layer(layer).await,
-
-                EdgeViewCollection::Latest(apply) => {
-                    if apply {
-                        return_view.latest().await
-                    } else {
-                        return_view
-                    }
-                }
-                EdgeViewCollection::SnapshotLatest(apply) => {
-                    if apply {
-                        return_view.snapshot_latest().await
-                    } else {
-                        return_view
-                    }
-                }
-                EdgeViewCollection::SnapshotAt(at) => return_view.snapshot_at(at).await,
-                EdgeViewCollection::Window(window) => {
-                    return_view.window(window.start, window.end).await
-                }
-                EdgeViewCollection::At(at) => return_view.at(at).await,
-                EdgeViewCollection::Before(time) => return_view.before(time).await,
-                EdgeViewCollection::After(time) => return_view.after(time).await,
-                EdgeViewCollection::ShrinkStart(time) => return_view.shrink_start(time).await,
-                EdgeViewCollection::ShrinkEnd(time) => return_view.shrink_end(time).await,
-                EdgeViewCollection::EdgeFilter(filter) => {
-                    return_view.filter(GqlFilter::Edge(filter)).await?
-                }
-            }
-        }
-        Ok(return_view)
     }
 
     /// Returns the earliest time of an edge.
@@ -320,9 +251,9 @@ impl GqlEdge {
     /// deletion, or anything in between). Differs from `earliestTime` in that
     /// `earliestTime` reports when the edge is first *valid*; `firstUpdate` reports
     /// when its history actually begins.
-    pub async fn first_update(&self) -> GqlEventTime {
+    pub async fn first_update(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.ee.history().earliest_time().into()).await
+        Ok(blocking_compute(move || self_clone.ee.history().earliest_time().into()).await?)
     }
 
     /// Returns the latest time of an edge.
@@ -334,36 +265,39 @@ impl GqlEdge {
     /// deletion, or anything in between). Differs from `latestTime` in that
     /// `latestTime` reports when the edge is last *valid*; `lastUpdate` reports
     /// when its history actually ends.
-    pub async fn last_update(&self) -> GqlEventTime {
+    pub async fn last_update(&self) -> Result<GqlEventTime, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.ee.history().latest_time().into()).await
+        Ok(blocking_compute(move || self_clone.ee.history().latest_time().into()).await?)
     }
 
     /// Returns the time of an exploded edge. Errors on an unexploded edge.
-    pub async fn time(&self) -> Result<GqlEventTime, GraphError> {
-        self.ee.time().map(|t| t.into())
+    pub async fn time(&self) -> Result<GqlEventTime, GQLError> {
+        Ok(self.ee.time()?.into())
     }
 
-    /// Returns the start time for rolling and expanding windows for this edge. Returns none if no window is applied.
+    /// Returns the start time for rolling and expanding windows for this edge. The timestamp is null if no window is applied.
     pub async fn start(&self) -> GqlEventTime {
         self.ee.start().into()
     }
 
-    /// Returns the end time of the window. Returns none if no window is applied.
+    /// Returns the end time of the window. The timestamp is null if no window is applied.
     pub async fn end(&self) -> GqlEventTime {
         self.ee.end().into()
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
-    pub async fn window_size(&self) -> Option<i64> {
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
+    pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.ee.window_size().map(|s| s as i64)).await
+        Ok(blocking_compute(move || self_clone.ee.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> bool {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.ee.has_layer(name)).await
+        Ok(blocking_compute(move || self_clone.ee.has_layer(name)).await?)
     }
 
     /// Returns the source node of the edge.
@@ -418,8 +352,8 @@ impl GqlEdge {
     }
 
     /// Returns the layer name of an exploded edge, errors on an edge.
-    pub async fn layer_name(&self) -> Result<String, GraphError> {
-        self.ee.layer_name().map(|x| x.into())
+    pub async fn layer_name(&self) -> Result<String, GQLError> {
+        Ok(self.ee.layer_name()?.into())
     }
 
     /// Returns an edge object for each update within the original edge.
@@ -438,18 +372,18 @@ impl GqlEdge {
     ///
     /// Returns:
     ///     History:
-    pub async fn history(&self) -> GqlHistory {
+    pub async fn history(&self) -> Result<GqlHistory, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.ee.history().into()).await
+        Ok(blocking_compute(move || self_clone.ee.history().into()).await?)
     }
 
     /// Returns a history object with time entries for an edge's deletion times.
     ///
     /// Returns:
     ///     History:
-    pub async fn deletions(&self) -> GqlHistory {
+    pub async fn deletions(&self) -> Result<GqlHistory, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || self_clone.ee.deletions().into()).await
+        Ok(blocking_compute(move || self_clone.ee.deletions().into()).await?)
     }
 
     /// Checks if the edge is currently valid and exists at the current time.
@@ -482,21 +416,19 @@ impl GqlEdge {
 
     /// Apply an edge filter in place, returning an edge view whose properties /
     /// metadata / history are restricted to the matching subset.
-
     pub async fn filter(
         &self,
         #[graphql(
             desc = "Filter expression: node/edge predicates, graph views, or and/or/not combinations (and = intersection)."
         )]
         expr: GqlFilter,
-    ) -> Result<Self, GraphError> {
+    ) -> Result<Self, GQLError> {
         let self_clone = self.clone();
         blocking_compute(move || {
-            let filter: DynFilter = expr.try_into()?;
-            let filtered = self_clone.ee.filter(filter)?;
+            let filtered = self_clone.ee.filter(expr)?;
             Ok(self_clone.update(filtered.into_dynamic()))
         })
-        .await
+        .await?
     }
 
     /// Pin this edge to a single event — the exploded instance recorded at
@@ -507,7 +439,6 @@ impl GqlEdge {
     /// `{timestamp, eventId}` to select an exact event when several share a
     /// timestamp. Errors if the edge has no matching event under the current
     /// view.
-
     pub async fn event(
         &self,
         #[graphql(
@@ -515,9 +446,9 @@ impl GqlEdge {
         )]
         time: GqlTimeInput,
         #[graphql(desc = "Optional layer name the event must belong to.")] layer: Option<String>,
-    ) -> Result<GqlEdge, GraphError> {
+    ) -> Result<GqlEdge, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             // Narrow with indexed views instead of scanning the full exploded
             // history: layer and time restrictions bound the storage walk, so
             // exploding yields only the matching event(s). `valid_layers`
@@ -551,7 +482,7 @@ impl GqlEdge {
                 }
             }
         })
-        .await
+        .await??)
     }
 
     /// Pin this edge to a single layer-exploded instance by layer name — the
@@ -561,9 +492,9 @@ impl GqlEdge {
     pub async fn event_layer(
         &self,
         #[graphql(desc = "Layer name to pin to.")] name: String,
-    ) -> Result<GqlEdge, GraphError> {
+    ) -> Result<GqlEdge, GQLError> {
         let self_clone = self.clone();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             // Restrict to the layer up front — exploding then yields at most
             // that one instance, instead of scanning every layer instance.
             let exploded = self_clone.ee.valid_layers(name.as_str()).explode_layers();
@@ -580,7 +511,7 @@ impl GqlEdge {
                 }
             }
         })
-        .await
+        .await??)
     }
 }
 

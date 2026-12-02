@@ -1,74 +1,66 @@
 use crate::{
     durability_ops::DurabilityOps,
+    graph::graph::Immutable,
     mutation::{
-        addition_ops::{EdgeWriteLock, InternalAdditionOps, NodeWriteLock, SessionAdditionOps},
-        MutationError, NodeWriterT,
+        addition_ops::{
+            GraphMutationOps, InternalAdditionOps, MetadataMutationOps, PropertyMutationOps,
+        },
+        EdgeWriterT, GraphPropWriterT, MutationError, NodeTypeIndexWriterT, NodeWriterT,
+        NodeWritersT,
     },
     recovery_ops::RecoveryOps,
 };
 use db4_graph::{TemporalGraph, WriteLockedGraph};
-use raphtory_api::core::{
-    entities::{
-        properties::{
-            meta::{Meta, DEFAULT_NODE_TYPE_ID, NODE_TYPE_PROP_ID, STATIC_GRAPH_LAYER_ID},
-            prop::{Prop, PropType, PropUnwrap},
+use raphtory_api::{
+    core::{
+        entities::{
+            edges::edge_ref::EdgeRef,
+            properties::{
+                meta::{Meta, DEFAULT_NODE_TYPE_ID, NODE_TYPE_PROP_ID, STATIC_GRAPH_LAYER_ID},
+                prop::{AsPropEntry, Prop, PropType, PropUnwrap},
+            },
+            GidType, LayerId,
         },
-        LayerId,
+        storage::dict_mapper::MaybeNew,
     },
-    storage::dict_mapper::MaybeNew,
+    ArcRwLockWriteGuard,
 };
 use raphtory_core::{
     entities::{
         nodes::node_ref::{AsNodeRef, NodeRef},
-        GidRef, EID, VID,
+        GidRef, EID, ELID, GID, VID,
     },
-    storage::timeindex::EventTime,
+    storage::timeindex::{AsTime, EventTime},
 };
-use std::sync::atomic::Ordering;
 use storage::{
-    api::{edges::EdgeSegmentOps, graph_props::GraphPropSegmentOps, nodes::NodeSegmentOps},
+    api::nodes::NodeSegmentOps,
     error::StorageError,
-    pages::{node_page::writer::NodeWriters, resolve_pos, session::EdgeWriteSession},
+    pages::resolve_pos,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
     properties::props_meta_writer::PropsMetaWriter,
     resolver::{GIDResolverOps, Initialiser, MaybeInit},
-    transaction::TransactionManager,
+    segments::{graph_prop::segment::MemGraphPropSegment, node::segment::MemNodeSegment},
+    transaction::TransactionGuard,
     wal::LSN,
-    ControlFile, Extension, LocalPOS, Wal, ES, GS, NS,
+    ControlFile, Extension, LocalPOS, Wal,
 };
 
-pub struct AtomicAddEdge<'a, EXT>
-where
-    EXT: PersistenceStrategy<NS = NS<EXT>, ES = ES<EXT>, GS = GS<EXT>>,
-    NS<EXT>: NodeSegmentOps<Extension = EXT>,
-    ES<EXT>: EdgeSegmentOps<Extension = EXT>,
-    GS<EXT>: GraphPropSegmentOps<Extension = EXT>,
-{
-    static_session: EdgeWriteSession<'a, NS<EXT>, ES<EXT>, GS<EXT>, EXT>,
+pub struct AtomicAddEdge<'a> {
     src: MaybeNew<VID>,
     dst: MaybeNew<VID>,
     eid: MaybeNew<EID>,
+    edge_writer: EdgeWriterT<'a>,
+    node_writers: NodeWritersT<'a>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct UnlockedSession<'a> {
-    graph: &'a TemporalGraph<Extension>,
-}
-
-impl<'a, EXT> EdgeWriteLock for AtomicAddEdge<'a, EXT>
-where
-    EXT: PersistenceStrategy<NS = NS<EXT>, ES = ES<EXT>, GS = GS<EXT>>,
-    NS<EXT>: NodeSegmentOps<Extension = EXT>,
-    ES<EXT>: EdgeSegmentOps<Extension = EXT>,
-    GS<EXT>: GraphPropSegmentOps<Extension = EXT>,
-{
-    fn internal_add_update(
+impl<'a> PropertyMutationOps for AtomicAddEdge<'a> {
+    fn update_properties(
         &mut self,
         t: EventTime,
         layer: LayerId,
         props: impl IntoIterator<Item = (usize, Prop)>,
     ) {
-        self.static_session.add_edge_into_layer(
+        self.add_edge_into_layer(
             t,
             self.src.inner(),
             self.dst.inner(),
@@ -76,9 +68,33 @@ where
             props,
         );
     }
+}
 
-    fn internal_delete_edge(&mut self, t: EventTime, layer: LayerId) {
-        self.static_session.delete_edge_from_layer(
+impl<'a> MetadataMutationOps for AtomicAddEdge<'a> {
+    fn check_metadata<P: AsPropEntry>(
+        &self,
+        layer: LayerId,
+        props: impl Iterator<Item = P>,
+    ) -> Result<(), MutationError> {
+        let pos = self
+            .edge_writer
+            .resolve_pos(self.eid.inner())
+            .expect("eid should match writer for AtomicAddEdge");
+        Ok(self.check_metadata(pos, layer, props)?)
+    }
+
+    fn update_metadata(&mut self, layer: LayerId, props: impl IntoIterator<Item = (usize, Prop)>) {
+        let pos = self
+            .edge_writer
+            .resolve_pos(self.eid.inner())
+            .expect("eid should match writer for AtomicAddEdge");
+        self.update_metadata_at(pos, self.src.inner(), self.dst.inner(), layer, props)
+    }
+}
+
+impl<'a> AtomicAddEdge<'a> {
+    pub fn internal_delete_edge(&mut self, t: EventTime, layer: LayerId) {
+        self.delete_edge_from_layer(
             t,
             self.src.inner(),
             self.dst.inner(),
@@ -86,151 +102,293 @@ where
         );
     }
 
-    fn set_lsn(&mut self, lsn: LSN) {
-        self.static_session.set_lsn(lsn);
-    }
-
-    fn src(&self) -> MaybeNew<VID> {
+    pub fn src(&self) -> MaybeNew<VID> {
         self.src
     }
 
-    fn dst(&self) -> MaybeNew<VID> {
+    pub fn dst(&self) -> MaybeNew<VID> {
         self.dst
     }
 
-    fn eid(&self) -> MaybeNew<EID> {
+    pub fn eid(&self) -> MaybeNew<EID> {
         self.eid
+    }
+
+    pub fn set_lsn(&mut self, lsn: LSN) {
+        self.node_writers.set_lsn(lsn);
+        self.edge_writer.set_lsn(lsn);
+    }
+
+    fn add_edge_into_layer<T: AsTime>(
+        &mut self,
+        t: T,
+        src: impl Into<VID>,
+        dst: impl Into<VID>,
+        edge: MaybeNew<ELID>,
+        props: impl IntoIterator<Item = (usize, Prop)>,
+    ) {
+        let src = src.into();
+        let dst = dst.into();
+        let e_id = edge.inner();
+        let layer = e_id.layer();
+
+        let (_, src_pos) = resolve_pos(src, self.node_writers.get_mut_src().head.max_page_len());
+        let (_, dst_pos) = resolve_pos(dst, self.node_writers.get_mut_dst().head.max_page_len());
+
+        let edge_max_page_len = self
+            .edge_writer
+            .head
+            .get_or_create_layer(layer)
+            .max_page_len();
+        let (_, edge_pos) = resolve_pos(e_id.eid(), edge_max_page_len);
+
+        self.edge_writer
+            .add_edge(t, edge_pos, src, dst, props, layer);
+
+        let edge_id = edge.inner();
+
+        if edge.is_new()
+            || self
+                .node_writers
+                .get_mut_src()
+                .get_out_edge(src_pos, dst, edge_id.layer())
+                .is_none()
+        {
+            self.node_writers
+                .get_mut_src()
+                .add_outbound_edge(Some(t), src_pos, dst, edge_id);
+            self.node_writers
+                .get_mut_dst()
+                .add_inbound_edge(Some(t), dst_pos, src, edge_id);
+        }
+
+        self.node_writers
+            .get_mut_src()
+            .update_timestamp(t, src_pos, e_id);
+        self.node_writers
+            .get_mut_dst()
+            .update_timestamp(t, dst_pos, e_id);
+    }
+
+    fn delete_edge_from_layer<T: AsTime>(
+        &mut self,
+        t: T,
+        src: impl Into<VID>,
+        dst: impl Into<VID>,
+        edge: MaybeNew<ELID>,
+    ) {
+        let src = src.into();
+        let dst = dst.into();
+        let e_id = edge.inner();
+        let layer = e_id.layer();
+
+        let (_, src_pos) = resolve_pos(src, self.node_writers.get_mut_src().head.max_page_len());
+        let (_, dst_pos) = resolve_pos(dst, self.node_writers.get_mut_dst().head.max_page_len());
+
+        let edge_max_page_len = self
+            .edge_writer
+            .head
+            .get_or_create_layer(layer)
+            .max_page_len();
+        let (_, edge_pos) = resolve_pos(e_id.eid(), edge_max_page_len);
+
+        self.edge_writer.delete_edge(t, edge_pos, src, dst, layer);
+
+        let edge_id = edge.inner();
+
+        if edge_id.layer() > STATIC_GRAPH_LAYER_ID {
+            if edge.is_new()
+                || self
+                    .node_writers
+                    .get_mut_src()
+                    .get_out_edge(src_pos, dst, edge_id.layer())
+                    .is_none()
+            {
+                self.node_writers
+                    .get_mut_src()
+                    .add_outbound_edge(Some(t), src_pos, dst, edge_id);
+
+                self.node_writers
+                    .get_mut_dst()
+                    .add_inbound_edge(Some(t), dst_pos, src, edge_id);
+            }
+
+            self.node_writers
+                .get_mut_src()
+                .update_deletion_time(t, src_pos, e_id);
+
+            self.node_writers
+                .get_mut_dst()
+                .update_deletion_time(t, dst_pos, e_id);
+        }
+    }
+
+    fn check_metadata<P: AsPropEntry>(
+        &self,
+        pos: LocalPOS,
+        layer: LayerId,
+        props: impl Iterator<Item = P>,
+    ) -> Result<(), StorageError> {
+        self.edge_writer.check_metadata(pos, layer, props)
+    }
+
+    fn update_metadata_at(
+        &mut self,
+        pos: LocalPOS,
+        src: VID,
+        dst: VID,
+        layer: LayerId,
+        props: impl IntoIterator<Item = (usize, Prop)>,
+    ) {
+        self.edge_writer.update_c_props(pos, src, dst, layer, props)
     }
 }
 
-impl<'a> SessionAdditionOps for UnlockedSession<'a> {
-    type Error = MutationError;
+pub struct AtomicUpdateEdge<'a> {
+    pos: LocalPOS,
+    src: VID,
+    dst: VID,
+    writer: EdgeWriterT<'a>,
+}
 
-    fn read_event_id(&self) -> Result<usize, Self::Error> {
-        Ok(self.graph.storage().read_event_id())
-    }
-
-    fn set_event_id(&self, event_id: usize) -> Result<(), Self::Error> {
-        self.graph.storage().set_event_id(event_id);
-        Ok(())
-    }
-
-    fn next_event_id(&self) -> Result<usize, Self::Error> {
-        Ok(self.graph.storage().next_event_id())
-    }
-
-    fn reserve_event_ids(&self, num_ids: usize) -> Result<usize, Self::Error> {
-        let event_id = self.graph.storage().reserve_event_ids(num_ids);
-        Ok(event_id)
-    }
-
-    fn set_max_event_id(&self, value: usize) -> Result<usize, Self::Error> {
-        Ok(self.graph.storage().set_max_event_id(value))
-    }
-
-    fn set_node(&self, gid: GidRef, vid: VID) -> Result<(), Self::Error> {
-        Ok(self.graph.logical_to_physical.set(gid, vid)?)
-    }
-
-    fn resolve_graph_property(
+impl<'a> MetadataMutationOps for AtomicUpdateEdge<'a> {
+    fn check_metadata<P: AsPropEntry>(
         &self,
-        prop: &str,
-        dtype: PropType,
-        is_static: bool,
-    ) -> Result<MaybeNew<usize>, Self::Error> {
-        Ok(self
-            .graph
-            .graph_props_meta()
-            .resolve_prop_id(prop, dtype, is_static)?)
+        layer: LayerId,
+        props: impl Iterator<Item = P>,
+    ) -> Result<(), MutationError> {
+        Ok(self.writer.check_metadata(self.pos, layer, props)?)
     }
 
-    fn resolve_node_property(
-        &self,
-        prop: &str,
-        dtype: PropType,
-        is_static: bool,
-    ) -> Result<MaybeNew<usize>, Self::Error> {
-        Ok(self
-            .graph
-            .node_meta()
-            .resolve_prop_id(prop, dtype, is_static)?)
+    fn update_metadata(&mut self, layer: LayerId, props: impl IntoIterator<Item = (usize, Prop)>) {
+        self.writer
+            .update_c_props(self.pos, self.src, self.dst, layer, props)
     }
+}
 
-    fn resolve_edge_property(
-        &self,
-        prop: &str,
-        dtype: PropType,
-        is_static: bool,
-    ) -> Result<MaybeNew<usize>, Self::Error> {
-        Ok(self
-            .graph
-            .edge_meta()
-            .resolve_prop_id(prop, dtype, is_static)?)
+impl<'a> AtomicUpdateEdge<'a> {
+    pub fn set_lsn(&mut self, lsn: LSN) {
+        self.writer.set_lsn(lsn)
     }
 }
 
 #[derive(Debug)]
 pub struct AtomicAddNode<'a> {
-    writer: NodeWriterT<'a>,
     vid: MaybeNew<VID>,
+    type_index_writer: NodeTypeIndexWriterT<'a>,
+    node_writer: NodeWriterT<'a>,
 }
 
-impl<'a> AtomicAddNode<'a> {
-    fn local_pos(&self) -> LocalPOS {
-        let (_, pos) = resolve_pos(self.vid.inner(), self.writer.writer.max_page_len());
-        pos
-    }
-}
-
-impl<'a> NodeWriteLock for AtomicAddNode<'a> {
-    fn internal_add_update(
+impl<'a> PropertyMutationOps for AtomicAddNode<'a> {
+    fn update_properties(
         &mut self,
         t: EventTime,
         layer: LayerId,
         props: impl IntoIterator<Item = (usize, Prop)>,
     ) {
         let pos = self.local_pos();
-        self.writer.add_props(t, pos, layer, props)
+        self.node_writer.add_props(t, pos, layer, props)
+    }
+}
+
+impl<'a> MetadataMutationOps for AtomicAddNode<'a> {
+    fn check_metadata<P: AsPropEntry>(
+        &self,
+        layer: LayerId,
+        props: impl Iterator<Item = P>,
+    ) -> Result<(), MutationError> {
+        let pos = self.local_pos();
+        Ok(self.node_writer.check_metadata(pos, layer, props)?)
     }
 
-    fn can_set_type(&self) -> bool {
+    fn update_metadata(&mut self, layer: LayerId, props: impl IntoIterator<Item = (usize, Prop)>) {
+        let pos = self.local_pos();
+        self.node_writer.update_c_props(pos, layer, props)
+    }
+}
+
+impl<'a> AtomicAddNode<'a> {
+    pub fn new(
+        vid: MaybeNew<VID>,
+        type_index_writer: NodeTypeIndexWriterT<'a>,
+        node_writer: NodeWriterT<'a>,
+    ) -> Self {
+        Self {
+            vid,
+            type_index_writer,
+            node_writer,
+        }
+    }
+
+    pub fn can_set_type(&self) -> bool {
         self.vid.is_new() || self.get_type() == DEFAULT_NODE_TYPE_ID
     }
 
-    fn get_type(&self) -> usize {
-        self.writer
+    pub fn get_type(&self) -> usize {
+        self.node_writer
             .get_metadata(self.local_pos(), STATIC_GRAPH_LAYER_ID, NODE_TYPE_PROP_ID)
             .into_u64()
             .map(|u| u as usize)
             .unwrap_or(DEFAULT_NODE_TYPE_ID)
     }
 
-    fn set_type(&mut self, node_type: usize) {
+    pub fn store_node_id(&mut self, gid: GID) {
+        self.node_writer.store_node_id(self.local_pos(), gid);
+    }
+
+    pub fn set_type(&mut self, node_type: usize) {
         let pos = self.local_pos();
+        self.node_writer.store_node_type(pos, node_type);
 
-        self.writer.store_node_type(pos, node_type)
+        if node_type != DEFAULT_NODE_TYPE_ID {
+            self.type_index_writer.insert(node_type, self.vid.inner());
+        }
     }
 
-    fn set_lsn(&mut self, lsn: LSN) {
-        self.writer.writer.set_lsn(lsn)
-    }
-
-    fn node(&self) -> MaybeNew<VID> {
+    pub fn node(&self) -> MaybeNew<VID> {
         self.vid
+    }
+
+    pub fn set_lsn(&mut self, lsn: LSN) {
+        self.node_writer.head.set_lsn(lsn)
+    }
+
+    fn local_pos(&self) -> LocalPOS {
+        let (_, pos) = resolve_pos(self.vid.inner(), self.node_writer.head.max_page_len());
+        pos
     }
 }
 
-impl InternalAdditionOps for TemporalGraph {
-    type Error = MutationError;
-    type WS<'a> = UnlockedSession<'a>;
-    type AtomicAddEdge<'a> = AtomicAddEdge<'a, Extension>;
+impl<'a> PropertyMutationOps for GraphPropWriterT<'a> {
+    fn update_properties(
+        &mut self,
+        t: EventTime,
+        layer: LayerId,
+        props: impl IntoIterator<Item = (usize, Prop)>,
+    ) {
+        assert_eq!(layer, MemGraphPropSegment::DEFAULT_LAYER); // TODO: graph properties should support layers
+        self.add_properties(t, props)
+    }
+}
 
-    fn write_lock(&self) -> Result<WriteLockedGraph<'_, Extension>, Self::Error> {
-        let locked_g = self.write_locked_graph();
-        Ok(locked_g)
+impl<'a> MetadataMutationOps for GraphPropWriterT<'a> {
+    fn check_metadata<P: AsPropEntry>(
+        &self,
+        layer: LayerId,
+        props: impl Iterator<Item = P>,
+    ) -> Result<(), MutationError> {
+        assert_eq!(layer, MemGraphPropSegment::DEFAULT_LAYER); // TODO: graph properties should support layers
+        Ok(self.check_metadata_inner(props)?)
     }
 
-    fn resolve_layer(&self, layer: Option<&str>) -> Result<MaybeNew<LayerId>, Self::Error> {
+    fn update_metadata(&mut self, layer: LayerId, props: impl IntoIterator<Item = (usize, Prop)>) {
+        assert_eq!(layer, MemGraphPropSegment::DEFAULT_LAYER); // TODO: graph properties should support layers
+        self.update_metadata_inner(props)
+    }
+}
+
+impl GraphMutationOps for TemporalGraph {
+    fn resolve_layer(&self, layer: Option<&str>) -> MaybeNew<LayerId> {
         let id = self.edge_meta().get_or_create_layer_id(layer);
         // TODO: we replicate the layer id in the node meta as well, perhaps layer meta should be common
         if id.is_new() {
@@ -239,124 +397,7 @@ impl InternalAdditionOps for TemporalGraph {
                 id.inner().0,
             );
         }
-        Ok(id)
-    }
-
-    fn resolve_node(&self, id: NodeRef) -> Result<MaybeNew<VID>, Self::Error> {
-        match id {
-            NodeRef::External(id) => {
-                let id = match self.logical_to_physical.get_or_init(id)? {
-                    MaybeInit::VID(vid) => MaybeNew::Existing(vid),
-                    MaybeInit::Init(init) => {
-                        let (seg, pos) = self.storage().nodes().reserve_free_pos(
-                            self.round_robin_counter.fetch_add(1, Ordering::Relaxed),
-                        );
-                        let vid = pos.as_vid(seg, self.extension().config().max_node_page_len());
-                        init.init(vid)?;
-                        MaybeNew::New(vid)
-                    }
-                };
-                Ok(id)
-            }
-            NodeRef::Internal(id) => Ok(MaybeNew::Existing(id)),
-        }
-    }
-
-    fn resolve_and_update_node_and_type(
-        &self,
-        id: NodeRef,
-        node_type: Option<&str>,
-    ) -> Result<MaybeNew<(MaybeNew<VID>, MaybeNew<usize>)>, Self::Error> {
-        let vid = self.resolve_node(id)?;
-        let (segment_id, local_pos) = self.storage().nodes().resolve_pos(vid.inner());
-        let mut writer = self.storage().nodes().writer(segment_id);
-
-        let node_type_id = match node_type {
-            None => {
-                if let Some(gid) = id.as_gid_ref() {
-                    writer.store_node_id(local_pos, gid.to_owned());
-                }
-
-                MaybeNew::Existing(DEFAULT_NODE_TYPE_ID)
-            }
-            Some(node_type) => {
-                let existing_type_id = writer
-                    .get_metadata(local_pos, STATIC_GRAPH_LAYER_ID, NODE_TYPE_PROP_ID)
-                    .into_u64();
-
-                match existing_type_id {
-                    None => {
-                        let node_type_id = self.node_meta().get_or_create_node_type_id(node_type);
-
-                        writer.store_node_id_and_node_type(
-                            local_pos,
-                            id.as_gid_ref(),
-                            node_type_id.inner(),
-                        );
-
-                        node_type_id
-                    }
-                    Some(existing_type_id) => {
-                        // Node types cannot be changed once set.
-                        // Fail if trying to set a different type_id.
-                        let node_type_id = self
-                            .node_meta()
-                            .get_node_type_id(node_type)
-                            .filter(|&node_type_id| node_type_id == existing_type_id as usize)
-                            .ok_or(MutationError::NodeTypeError)?;
-
-                        MaybeNew::Existing(node_type_id)
-                    }
-                }
-            }
-        };
-
-        Ok(vid.map(|_| (vid, node_type_id)))
-    }
-
-    fn resolve_node_and_type(
-        &self,
-        id: NodeRef,
-        node_type: Option<&str>,
-    ) -> Result<(VID, usize), Self::Error> {
-        let vid = self.resolve_node(id)?.inner();
-        let node_type_id = match node_type {
-            Some(node_type) => self
-                .node_meta()
-                .get_or_create_node_type_id(node_type)
-                .inner(),
-            None => DEFAULT_NODE_TYPE_ID,
-        };
-        Ok((vid, node_type_id))
-    }
-
-    unsafe fn bulk_load_resolve_node(&self, id: GidRef<'_>) -> Result<MaybeNew<VID>, Self::Error> {
-        let vid = match self.logical_to_physical.get(id) {
-            Some(vid) => MaybeNew::Existing(vid),
-            None => {
-                let (seg, pos) = self
-                    .storage()
-                    .nodes()
-                    .reserve_free_pos(self.round_robin_counter.fetch_add(1, Ordering::Relaxed));
-                let new_vid = pos.as_vid(seg, self.extension().config().max_node_page_len());
-                self.logical_to_physical.set(id, new_vid)?;
-                MaybeNew::New(new_vid)
-            }
-        };
-
-        Ok(vid)
-    }
-
-    fn validate_gids<'a>(
-        &self,
-        gids: impl IntoIterator<Item = GidRef<'a>>,
-    ) -> Result<(), Self::Error> {
-        self.logical_to_physical.validate_gids(gids)?;
-        Ok(())
-    }
-
-    fn write_session(&self) -> Result<Self::WS<'_>, Self::Error> {
-        Ok(UnlockedSession { graph: self })
+        id
     }
 
     fn atomic_add_edge(
@@ -364,7 +405,7 @@ impl InternalAdditionOps for TemporalGraph {
         src: NodeRef,
         dst: NodeRef,
         e_id: Option<EID>,
-    ) -> Result<Self::AtomicAddEdge<'_>, Self::Error> {
+    ) -> Result<AtomicAddEdge<'_>, MutationError> {
         let nodes = self.storage().nodes();
 
         let (src_init, dst_init) = match (src, dst) {
@@ -373,28 +414,26 @@ impl InternalAdditionOps for TemporalGraph {
             }
             (NodeRef::Internal(src_id), NodeRef::External(dst_gid)) => (
                 MaybeInit::VID(src_id),
-                Some(self.logical_to_physical.get_or_init(dst_gid)?),
+                Some(self.gid_resolver.get_or_init(dst_gid)?),
             ),
             (NodeRef::External(src_gid), NodeRef::Internal(dst_id)) => (
-                self.logical_to_physical.get_or_init(src_gid)?,
+                self.gid_resolver.get_or_init(src_gid)?,
                 Some(MaybeInit::VID(dst_id)),
             ),
             (NodeRef::External(src_gid), NodeRef::External(dst_gid)) => {
-                // resolve the smaller id first to avoid deadlocks when adding the same edge in both directions
+                // make sure both ids are of the correct type before modifying anything
+                self.gid_resolver.validate_gids([src_gid, dst_gid])?;
+                // resolve the smaller id first to avoid deadlocks when adding the same edge
+                // in both directions
                 match src_gid.cmp(&dst_gid) {
                     std::cmp::Ordering::Less => (
-                        self.logical_to_physical.get_or_init(src_gid)?,
-                        Some(self.logical_to_physical.get_or_init(dst_gid)?),
+                        self.gid_resolver.get_or_init(src_gid)?,
+                        Some(self.gid_resolver.get_or_init(dst_gid)?),
                     ),
-                    std::cmp::Ordering::Equal => {
-                        (self.logical_to_physical.get_or_init(src_gid)?, None)
-                    }
+                    std::cmp::Ordering::Equal => (self.gid_resolver.get_or_init(src_gid)?, None),
                     std::cmp::Ordering::Greater => {
-                        let dst_init = self.logical_to_physical.get_or_init(dst_gid)?;
-                        (
-                            self.logical_to_physical.get_or_init(src_gid)?,
-                            Some(dst_init),
-                        )
+                        let dst_init = self.gid_resolver.get_or_init(dst_gid)?;
+                        (self.gid_resolver.get_or_init(src_gid)?, Some(dst_init))
                     }
                 }
             }
@@ -409,8 +448,9 @@ impl InternalAdditionOps for TemporalGraph {
                     MaybeInit::VID(vid) => {
                         let (src_chunk, _) = nodes.resolve_pos(vid);
                         let writer = nodes.writer(src_chunk);
+
                         (
-                            NodeWriters {
+                            NodeWritersT {
                                 src: writer,
                                 dst: None,
                             },
@@ -419,15 +459,14 @@ impl InternalAdditionOps for TemporalGraph {
                         )
                     }
                     MaybeInit::Init(init) => {
-                        let (pos, writer) = nodes.reserve_and_lock_segment(
-                            self.round_robin_counter.fetch_add(1, Ordering::Relaxed),
-                            1,
-                        );
+                        let (pos, writer) = nodes.reserve_and_lock_segment(1, None);
                         let vid =
-                            pos.as_vid(writer.segment.segment_id(), writer.writer.max_page_len());
+                            pos.as_vid(writer.segment.segment_id(), writer.head.max_page_len());
+
                         init.init(vid)?;
+
                         (
-                            NodeWriters {
+                            NodeWritersT {
                                 src: writer,
                                 dst: None,
                             },
@@ -439,17 +478,16 @@ impl InternalAdditionOps for TemporalGraph {
             }
             (MaybeInit::Init(src_init), Some(MaybeInit::Init(dst_init))) => {
                 // both new, put them in the same segment
-                let (pos, writer) = nodes.reserve_and_lock_segment(
-                    self.round_robin_counter.fetch_add(1, Ordering::Relaxed),
-                    2,
-                );
-                let src_id = pos.as_vid(writer.segment.segment_id(), writer.writer.max_page_len());
+                let (pos, writer) = nodes.reserve_and_lock_segment(2, None);
+                let src_id = pos.as_vid(writer.segment.segment_id(), writer.head.max_page_len());
                 let dst_id = LocalPOS(pos.0 + 1)
-                    .as_vid(writer.segment.segment_id(), writer.writer.max_page_len());
+                    .as_vid(writer.segment.segment_id(), writer.head.max_page_len());
+
                 src_init.init(src_id)?;
                 dst_init.init(dst_id)?;
+
                 (
-                    NodeWriters {
+                    NodeWritersT {
                         src: writer,
                         dst: None,
                     },
@@ -462,21 +500,20 @@ impl InternalAdditionOps for TemporalGraph {
                 let mut dst_writer = nodes.writer(dst_chunk);
                 match nodes.reserve_segment_row(dst_writer.segment) {
                     None => {
-                        let (src_id, src_writer) = dst_writer.unlocked(|| {
-                            // existing segment is full, need to get a new one, unlock dst_writer such that the segment can be evicted from the free segments
-                            let (src_pos, src_writer) = nodes.reserve_and_lock_segment(
-                                self.round_robin_counter.fetch_add(1, Ordering::Relaxed),
-                                1,
-                            );
-                            let src_id = src_pos.as_vid(
-                                src_writer.segment.segment_id(),
-                                src_writer.writer.max_page_len(),
-                            );
-                            src_init.init(src_id)?;
-                            Ok::<_, StorageError>((src_id, src_writer))
-                        })?;
+                        // existing segment is full, need to get a new one, pass in the existing
+                        // writer reference so we don't end up trying to block on it when
+                        // potentially evicting it from free segments
+                        let (src_pos, src_writer) =
+                            nodes.reserve_and_lock_segment(1, Some(&mut dst_writer));
+                        let src_id = src_pos.as_vid(
+                            src_writer.segment.segment_id(),
+                            src_writer.head.max_page_len(),
+                        );
+
+                        src_init.init(src_id)?;
+
                         (
-                            NodeWriters {
+                            NodeWritersT {
                                 src: src_writer,
                                 dst: Some(dst_writer),
                             },
@@ -487,11 +524,13 @@ impl InternalAdditionOps for TemporalGraph {
                     Some(src_pos) => {
                         let src_id = LocalPOS(src_pos).as_vid(
                             dst_writer.segment.segment_id(),
-                            dst_writer.writer.max_page_len(),
+                            dst_writer.head.max_page_len(),
                         );
+
                         src_init.init(src_id)?;
+
                         (
-                            NodeWriters {
+                            NodeWritersT {
                                 src: dst_writer,
                                 dst: None,
                             },
@@ -506,21 +545,17 @@ impl InternalAdditionOps for TemporalGraph {
                 let mut src_writer = nodes.writer(src_chunk);
                 match nodes.reserve_segment_row(src_writer.segment) {
                     None => {
-                        let (dst_id, dst_writer) = src_writer.unlocked(|| {
-                            // unlocked to make sure we can evict this segment from the free segments to avoid deadlocking
-                            let (dst_pos, dst_writer) = nodes.reserve_and_lock_segment(
-                                self.round_robin_counter.fetch_add(1, Ordering::Relaxed),
-                                1,
-                            );
-                            let dst_id = dst_pos.as_vid(
-                                dst_writer.segment.segment_id(),
-                                dst_writer.writer.max_page_len(),
-                            );
-                            dst_init.init(dst_id)?;
-                            Ok::<_, StorageError>((dst_id, dst_writer))
-                        })?;
+                        let (dst_pos, dst_writer) =
+                            nodes.reserve_and_lock_segment(1, Some(&mut src_writer));
+                        let dst_id = dst_pos.as_vid(
+                            dst_writer.segment.segment_id(),
+                            dst_writer.head.max_page_len(),
+                        );
+
+                        dst_init.init(dst_id)?;
+
                         (
-                            NodeWriters {
+                            NodeWritersT {
                                 src: src_writer,
                                 dst: Some(dst_writer),
                             },
@@ -531,11 +566,11 @@ impl InternalAdditionOps for TemporalGraph {
                     Some(dst_pos) => {
                         let dst_id = LocalPOS(dst_pos).as_vid(
                             src_writer.segment.segment_id(),
-                            src_writer.writer.max_page_len(),
+                            src_writer.head.max_page_len(),
                         );
                         dst_init.init(dst_id)?;
                         (
-                            NodeWriters {
+                            NodeWritersT {
                                 src: src_writer,
                                 dst: None,
                             },
@@ -551,7 +586,7 @@ impl InternalAdditionOps for TemporalGraph {
                 if src_chunk == dst_chunk {
                     let writer = nodes.writer(src_chunk);
                     (
-                        NodeWriters {
+                        NodeWritersT {
                             src: writer,
                             dst: None,
                         },
@@ -563,7 +598,7 @@ impl InternalAdditionOps for TemporalGraph {
                         loop {
                             if let Some(src_writer) = nodes.try_writer(src_chunk) {
                                 if let Some(dst_writer) = nodes.try_writer(dst_chunk) {
-                                    break NodeWriters {
+                                    break NodeWritersT {
                                         src: src_writer,
                                         dst: Some(dst_writer),
                                     };
@@ -574,7 +609,7 @@ impl InternalAdditionOps for TemporalGraph {
                         loop {
                             if let Some(dst_writer) = nodes.try_writer(dst_chunk) {
                                 if let Some(src_writer) = nodes.try_writer(src_chunk) {
-                                    break NodeWriters {
+                                    break NodeWritersT {
                                         src: src_writer,
                                         dst: Some(dst_writer),
                                     };
@@ -631,7 +666,7 @@ impl InternalAdditionOps for TemporalGraph {
                     already_counted,
                 );
                 let edge_id =
-                    edge_pos.as_eid(edge_writer.segment_id(), edge_writer.writer.max_page_len());
+                    edge_pos.as_eid(edge_writer.segment_id(), edge_writer.head.max_page_len());
 
                 node_writers.get_mut_src().add_static_outbound_edge(
                     src_pos,
@@ -648,100 +683,206 @@ impl InternalAdditionOps for TemporalGraph {
         };
 
         Ok(AtomicAddEdge {
-            static_session: EdgeWriteSession::new(node_writers, edge_writer, self.storage()),
             src: src_id,
             dst: dst_id,
             eid: edge_id,
+            edge_writer,
+            node_writers,
         })
     }
 
-    fn atomic_add_node(&self, node: NodeRef) -> Result<AtomicAddNode<'_>, Self::Error> {
+    fn atomic_update_edge(&self, edge: EdgeRef) -> AtomicUpdateEdge<'_> {
+        let writer = self.storage().edge_writer(edge.pid());
+        let pos = writer
+            .resolve_pos(edge.pid())
+            .expect("resolve should not fail for writer matching eid");
+
+        AtomicUpdateEdge {
+            pos,
+            src: edge.src(),
+            dst: edge.dst(),
+            writer,
+        }
+    }
+
+    fn atomic_add_node(
+        &self,
+        node: NodeRef,
+        node_type: Option<&str>,
+    ) -> Result<AtomicAddNode<'_>, MutationError> {
+        // Deadlock safety: node type index must be locked before node segments.
+        let type_index = self.storage().node_type_index();
+        let type_index_writer = NodeTypeIndexWriterT::new_shared(type_index.as_ref())?;
+
         let node_vid = match node {
             NodeRef::Internal(vid) => vid,
-            NodeRef::External(gid) => match self.logical_to_physical.get_or_init(gid)? {
+            NodeRef::External(gid) => match self.gid_resolver.get_or_init(gid)? {
                 MaybeInit::VID(vid) => vid,
                 MaybeInit::Init(init) => {
-                    let (pos, mut writer) = self.storage().nodes().reserve_and_lock_segment(
-                        self.round_robin_counter.fetch_add(1, Ordering::Relaxed),
-                        1,
+                    // This is a new node, reserve a pos and fill in node data.
+                    let (pos, node_writer) =
+                        self.storage().nodes().reserve_and_lock_segment(1, None);
+                    let vid = pos.as_vid(
+                        node_writer.segment.segment_id(),
+                        node_writer.head.max_page_len(),
                     );
-                    writer.store_node_id(pos, gid.to_owned());
 
-                    let vid = pos.as_vid(writer.segment.segment_id(), writer.writer.max_page_len());
                     init.init(vid)?;
 
-                    return Ok(AtomicAddNode {
-                        writer,
-                        vid: MaybeNew::New(vid),
-                    });
+                    let mut atomic =
+                        AtomicAddNode::new(MaybeNew::New(vid), type_index_writer, node_writer);
+
+                    atomic.store_node_id(gid.to_owned());
+
+                    if let Some(node_type) = node_type {
+                        let node_type_id = self
+                            .node_meta()
+                            .get_or_create_node_type_id(node_type)
+                            .inner();
+
+                        atomic.set_type(node_type_id);
+                    }
+
+                    return Ok(atomic);
                 }
             },
         };
 
         let (segment_id, _) = self.storage().nodes().resolve_pos(node_vid);
-        let writer = self.storage().node_writer(segment_id);
+        let node_writer = self.storage().node_writer(segment_id);
 
-        Ok(AtomicAddNode {
-            writer,
-            vid: MaybeNew::Existing(node_vid),
-        })
+        let mut atomic =
+            AtomicAddNode::new(MaybeNew::Existing(node_vid), type_index_writer, node_writer);
+
+        // The node already exists, set or validate the given node type.
+        if let Some(node_type) = node_type {
+            if atomic.can_set_type() {
+                let node_type_id = self
+                    .node_meta()
+                    .get_or_create_node_type_id(node_type)
+                    .inner();
+
+                atomic.set_type(node_type_id);
+            } else {
+                self.node_meta()
+                    .get_node_type_id(node_type)
+                    .filter(|&node_type_id| atomic.get_type() == node_type_id)
+                    .ok_or(MutationError::NodeTypeError)?;
+            }
+        }
+
+        Ok(atomic)
     }
 
-    fn internal_add_node(
+    unsafe fn bulk_load_resolve_node(
         &self,
-        t: EventTime,
-        v: VID,
-        props: Vec<(usize, Prop)>,
-        layer_id: LayerId,
-    ) -> Result<NodeWriterT<'_>, Self::Error> {
-        let (segment, node_pos) = self.storage().nodes().resolve_pos(v);
-        let mut node_writer = self.storage().node_writer(segment);
-        node_writer.add_props(t, node_pos, layer_id, props);
-        Ok(node_writer)
+        id: GidRef<'_>,
+    ) -> Result<(MaybeNew<VID>, Option<ArcRwLockWriteGuard<MemNodeSegment>>), MutationError> {
+        let vid = match self.gid_resolver.get(id) {
+            Some(vid) => (MaybeNew::Existing(vid), None),
+            None => {
+                let (seg, pos, new_locks) = self.storage().nodes().reserve_free_pos();
+                let new_vid = pos.as_vid(seg, self.extension().config().max_node_page_len());
+                self.gid_resolver.set(id, new_vid)?;
+                (MaybeNew::New(new_vid), new_locks)
+            }
+        };
+        Ok(vid)
     }
 
-    fn validate_props<PN: AsRef<str>>(
+    fn validate_props<'a, PN: AsRef<str> + 'a, P: Into<Prop>>(
         &self,
         is_static: bool,
-        meta: &Meta,
-        props: impl Iterator<Item = (PN, Prop)>,
-    ) -> Result<Vec<(usize, Prop)>, Self::Error> {
+        meta: &'a Meta,
+        props: impl IntoIterator<Item = (PN, P)>,
+    ) -> Result<PropsMetaWriter<'a, PN>, MutationError> {
+        let props = props.into_iter().map(|(name, prop)| (name, prop.into()));
         if is_static {
-            let prop_ids = PropsMetaWriter::constant(meta, props)
-                .and_then(|pmw| pmw.into_props_const())
-                .map_err(MutationError::StorageError)?;
-            Ok(prop_ids)
+            Ok(PropsMetaWriter::constant(meta, props)?)
         } else {
-            let prop_ids = PropsMetaWriter::temporal(meta, props)
-                .and_then(|pmw| pmw.into_props_temporal())
-                .map_err(MutationError::StorageError)?;
-            Ok(prop_ids)
+            Ok(PropsMetaWriter::temporal(meta, props)?)
         }
     }
 
-    fn validate_props_with_status<PN: AsRef<str>>(
+    fn read_event_id(&self) -> usize {
+        self.storage().read_event_id()
+    }
+
+    fn set_event_id(&self, event_id: usize) {
+        self.storage().set_event_id(event_id);
+    }
+
+    fn next_event_id(&self) -> usize {
+        self.storage().next_event_id()
+    }
+
+    fn reserve_event_ids(&self, num_ids: usize) -> usize {
+        self.storage().reserve_event_ids(num_ids)
+    }
+
+    fn set_max_event_id(&self, value: usize) -> usize {
+        self.storage().set_max_event_id(value)
+    }
+
+    fn set_node(&self, gid: GidRef, vid: VID) -> Result<(), MutationError> {
+        Ok(self.gid_resolver.set(gid, vid)?)
+    }
+
+    fn resolve_graph_property(
         &self,
+        prop: &str,
+        dtype: PropType,
         is_static: bool,
-        meta: &Meta,
-        props: impl Iterator<Item = (PN, Prop)>,
-    ) -> Result<Vec<MaybeNew<(PN, usize, Prop)>>, Self::Error> {
-        if is_static {
-            let prop_ids = PropsMetaWriter::constant(meta, props)
-                .and_then(|pmw| pmw.into_props_const_with_status())
-                .map_err(MutationError::StorageError)?;
-            Ok(prop_ids)
-        } else {
-            let prop_ids = PropsMetaWriter::temporal(meta, props)
-                .and_then(|pmw| pmw.into_props_temporal_with_status())
-                .map_err(MutationError::StorageError)?;
-            Ok(prop_ids)
-        }
+    ) -> Result<MaybeNew<usize>, MutationError> {
+        Ok(self
+            .graph_props_meta()
+            .resolve_prop_id(prop, dtype, is_static)?)
+    }
+
+    fn resolve_node_property(
+        &self,
+        prop: &str,
+        dtype: PropType,
+        is_static: bool,
+    ) -> Result<MaybeNew<usize>, MutationError> {
+        Ok(self.node_meta().resolve_prop_id(prop, dtype, is_static)?)
+    }
+
+    fn resolve_edge_property(
+        &self,
+        prop: &str,
+        dtype: PropType,
+        is_static: bool,
+    ) -> Result<MaybeNew<usize>, MutationError> {
+        Ok(self.edge_meta().resolve_prop_id(prop, dtype, is_static)?)
+    }
+
+    fn atomic_update_graph_props(&self) -> GraphPropWriterT<'_> {
+        self.storage().graph_props().writer()
+    }
+
+    fn id_type(&self) -> Option<GidType> {
+        self.gid_resolver.dtype()
+    }
+}
+
+impl InternalAdditionOps for TemporalGraph {
+    fn write_lock(&self) -> Result<WriteLockedGraph<'_, Extension>, MutationError> {
+        let locked_g = self.write_locked_graph();
+        Ok(locked_g)
+    }
+
+    fn mutable(&self) -> Result<&TemporalGraph, Immutable> {
+        Ok(self)
     }
 }
 
 impl DurabilityOps for TemporalGraph {
-    fn transaction_manager(&self) -> Result<&TransactionManager, MutationError> {
-        Ok(&self.transaction_manager)
+    fn transaction_manager(&self) -> Result<TransactionGuard<'_>, MutationError> {
+        Ok(TransactionGuard::new(
+            &self.transaction_manager,
+            self.storage().bulk_load_shared(),
+        ))
     }
 
     fn wal(&self) -> Result<&Wal, MutationError> {

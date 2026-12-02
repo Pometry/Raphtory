@@ -2,8 +2,9 @@ use crate::{
     LocalPOS,
     api::nodes::{LockedNSSegment, NodeSegmentOps},
     error::StorageError,
-    loop_lock_write,
+    loop_lock_write, loop_lock_write_arc,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
+    properties::PropEntry,
     segments::{
         HasRow, SegmentContainer,
         node::entry::{MemNodeEntry, MemNodeRef},
@@ -11,14 +12,17 @@ use crate::{
     wal::LSN,
 };
 use either::Either;
-use parking_lot::{RwLock, lock_api::ArcRwLockReadGuard};
-use raphtory_api::core::{
-    Direction,
-    entities::{
-        EID, LayerId, VID,
-        properties::{
-            meta::Meta,
-            prop::{AsPropRef, Prop},
+use parking_lot::RwLock;
+use raphtory_api::{
+    ArcRwLockReadGuard, ArcRwLockWriteGuard,
+    core::{
+        Direction,
+        entities::{
+            EID, LayerId, VID,
+            properties::{
+                meta::Meta,
+                prop::{AsPropRef, Prop, PropRef},
+            },
         },
     },
 };
@@ -28,7 +32,7 @@ use raphtory_core::{
 };
 use std::{
     ops::{Deref, DerefMut},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU32, AtomicUsize, Ordering},
@@ -40,14 +44,15 @@ pub struct MemNodeSegment {
     segment_id: usize,
     max_page_len: u32,
     layers: Vec<SegmentContainer<AdjEntry>>,
-    global_mem_tracker: Arc<AtomicUsize>,
+    /// Counter that tracks the memory usage of the entire graph.
+    global_memory_tracker: Arc<AtomicUsize>,
     est_size: usize,
     lsn: LSN,
 }
 
 impl Drop for MemNodeSegment {
     fn drop(&mut self) {
-        self.global_mem_tracker
+        self.global_memory_tracker
             .fetch_sub(self.est_size, Ordering::Relaxed);
     }
 }
@@ -103,34 +108,17 @@ impl MemNodeSegment {
         self.est_size
     }
 
-    pub fn memory_tracker(&self) -> &Arc<AtomicUsize> {
-        &self.global_mem_tracker
+    pub fn global_memory_tracker(&self) -> &Arc<AtomicUsize> {
+        &self.global_memory_tracker
     }
 
-    pub(crate) fn increment_global_est_size(&self, increment: usize) {
-        self.global_mem_tracker
+    pub(crate) fn increment_global_memory_tracker(&self, increment: usize) {
+        self.global_memory_tracker
             .fetch_add(increment, Ordering::Relaxed);
     }
 
     pub(crate) fn increment_est_size(&mut self, increment: usize) {
         self.est_size += increment;
-    }
-
-    pub fn swap_out_layers(&mut self) -> Vec<SegmentContainer<AdjEntry>> {
-        self.layers
-            .iter_mut()
-            .map(|head_guard| {
-                let mut old_head = SegmentContainer::new(
-                    head_guard.segment_id(),
-                    head_guard.max_page_len(),
-                    head_guard.meta().clone(),
-                );
-
-                std::mem::swap(&mut *head_guard, &mut old_head);
-
-                old_head
-            })
-            .collect::<Vec<_>>()
     }
 
     pub fn get_or_create_layer(&mut self, layer_id: LayerId) -> &mut SegmentContainer<AdjEntry> {
@@ -181,7 +169,7 @@ impl MemNodeSegment {
         Self {
             segment_id: self.segment_id,
             max_page_len: self.max_page_len,
-            global_mem_tracker: self.global_mem_tracker.clone(),
+            global_memory_tracker: self.global_memory_tracker.clone(),
             layers,
             est_size,
             lsn: self.lsn,
@@ -242,13 +230,13 @@ impl MemNodeSegment {
         segment_id: usize,
         max_page_len: u32,
         meta: Arc<Meta>,
-        global_mem_tracker: Arc<AtomicUsize>,
+        global_memory_tracker: Arc<AtomicUsize>,
     ) -> Self {
         Self {
             segment_id,
             max_page_len,
             layers: vec![SegmentContainer::new(segment_id, max_page_len, meta)],
-            global_mem_tracker,
+            global_memory_tracker,
             est_size: 0,
             lsn: 0,
         }
@@ -361,14 +349,15 @@ impl MemNodeSegment {
         (is_new, layer_est_size - est_size)
     }
 
-    pub fn check_metadata<P: AsPropRef>(
+    pub fn check_metadata(
         &self,
         node_pos: LocalPOS,
         layer_id: LayerId,
-        props: &[(usize, P)],
+        prop_id: usize,
+        prop: PropRef,
     ) -> Result<(), StorageError> {
         if let Some(layer) = self.layers.get(layer_id.0) {
-            layer.check_metadata(node_pos, props)?;
+            layer.check_metadata(node_pos, prop_id, prop)?;
         }
         Ok(())
     }
@@ -403,6 +392,11 @@ impl MemNodeSegment {
         segment_container.c_prop(node_pos, prop_id)
     }
 
+    pub fn prop_entry(&self, node_pos: LocalPOS, layer_id: LayerId) -> Option<PropEntry<'_>> {
+        let layer = self.get_layer(layer_id)?;
+        layer.prop_entry(node_pos)
+    }
+
     pub fn latest(&self) -> Option<EventTime> {
         Iterator::max(self.layers.iter().filter_map(|seg| seg.latest()))
     }
@@ -434,15 +428,12 @@ pub struct NodeSegmentView<EXT> {
 
 #[derive(Debug)]
 pub struct ArcLockedSegmentView {
-    inner: ArcRwLockReadGuard<parking_lot::RawRwLock, MemNodeSegment>,
+    inner: ArcRwLockReadGuard<MemNodeSegment>,
     num_nodes: u32,
 }
 
 impl ArcLockedSegmentView {
-    pub fn new(
-        inner: ArcRwLockReadGuard<parking_lot::RawRwLock, MemNodeSegment>,
-        num_nodes: u32,
-    ) -> Self {
+    pub fn new(inner: ArcRwLockReadGuard<MemNodeSegment>, num_nodes: u32) -> Self {
         Self { inner, num_nodes }
     }
 }
@@ -527,8 +518,17 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
     }
 
     #[inline(always)]
-    fn head_arc(&self) -> ArcRwLockReadGuard<parking_lot::RawRwLock, MemNodeSegment> {
+    fn head_arc(&self) -> ArcRwLockReadGuard<MemNodeSegment> {
         self.inner.read_arc_recursive()
+    }
+
+    #[inline(always)]
+    fn head_mut_arc(&self) -> ArcRwLockWriteGuard<MemNodeSegment> {
+        loop_lock_write_arc(&self.inner)
+    }
+
+    fn try_head_mut_arc(&self) -> Option<ArcRwLockWriteGuard<MemNodeSegment>> {
+        self.inner.try_write_arc()
     }
 
     #[inline(always)]
@@ -546,9 +546,16 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         self.inner.try_write()
     }
 
+    fn try_head_mut_for(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Option<parking_lot::RwLockWriteGuard<'_, MemNodeSegment>> {
+        self.inner.try_write_for(timeout)
+    }
+
     fn notify_write(
         &self,
-        _head_lock: impl DerefMut<Target = MemNodeSegment>,
+        _head: impl DerefMut<Target = MemNodeSegment>,
     ) -> Result<(), StorageError> {
         Ok(())
     }
@@ -564,9 +571,9 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         pos: LocalPOS,
         dst: impl Into<VID>,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemNodeSegment>,
+        head: impl Deref<Target = MemNodeSegment>,
     ) -> Option<EID> {
-        MemNodeSegment::get_out_edge(&locked_head, pos, dst.into(), layer_id) // rust-analyzer
+        head.get_out_edge(pos, dst.into(), layer_id)
     }
 
     fn get_inb_edge(
@@ -574,9 +581,9 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         pos: LocalPOS,
         src: impl Into<VID>,
         layer_id: LayerId,
-        locked_head: impl Deref<Target = MemNodeSegment>,
+        head: impl Deref<Target = MemNodeSegment>,
     ) -> Option<EID> {
-        MemNodeSegment::get_inb_edge(&locked_head, pos, src.into(), layer_id) // rust-analyzer
+        head.get_inb_edge(pos, src.into(), layer_id)
     }
 
     fn entry<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::Entry<'a> {
@@ -588,14 +595,18 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         ArcLockedSegmentView::new(self.inner.read_arc(), self.num_nodes())
     }
 
-    fn flush(&self) -> Result<(), StorageError> {
+    fn flush_with_head(
+        &self,
+        _head: impl DerefMut<Target = MemNodeSegment>,
+    ) -> Result<(), StorageError> {
         Ok(())
     }
 
-    fn vacuum(
-        &self,
-        _locked_head: impl DerefMut<Target = MemNodeSegment>,
-    ) -> Result<(), StorageError> {
+    fn copy_to(&self, _dst: &Path) -> Result<(), StorageError> {
+        Ok(())
+    }
+
+    fn vacuum(&self, _head: impl DerefMut<Target = MemNodeSegment>) -> Result<(), StorageError> {
         Ok(())
     }
 
@@ -626,11 +637,12 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         None
     }
 
-    fn check_metadata_immut<PR: AsPropRef>(
+    fn check_metadata_immut(
         &self,
         _pos: LocalPOS,
         _layer_id: LayerId,
-        _props: &[(usize, PR)],
+        _prop_id: usize,
+        _prop_ref: PropRef,
     ) -> Result<(), StorageError> {
         Ok(())
     }
@@ -638,7 +650,6 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
 
 #[cfg(test)]
 mod test {
-    use super::MemNodeSegment;
     use crate::{
         LocalPOS, NodeSegmentView,
         api::nodes::NodeSegmentOps,
@@ -661,7 +672,9 @@ mod test {
         let node_meta = Arc::new(Meta::default());
         let edge_meta = Arc::new(Meta::default());
         let path = tempdir().unwrap();
-        let config = BaseConfig::new(10, 10);
+        let config = BaseConfig::default()
+            .with_max_node_page_len(10)
+            .with_max_edge_page_len(10);
         let ext = NoOpStrategy::new(None, config).unwrap();
         let segment_id = 0;
         let segment = NodeSegmentView::new(
@@ -673,9 +686,9 @@ mod test {
         );
 
         let stats = GraphStats::default();
-        let mut writer = NodeWriter::new(&segment, &stats, segment.head_mut());
+        let mut writer = NodeWriter::new(segment.head_mut(), &segment, &stats);
 
-        let est_size1 = writer.writer.est_size();
+        let est_size1 = writer.head.est_size();
         assert_eq!(est_size1, 0);
 
         writer.add_outbound_edge(
@@ -685,7 +698,7 @@ mod test {
             EID(7).with_layer(STATIC_GRAPH_LAYER_ID),
         );
 
-        let est_size2 = writer.writer.est_size();
+        let est_size2 = writer.head.est_size();
         assert!(
             est_size2 > est_size1,
             "Estimated size should be greater than 0 after adding an edge"
@@ -698,7 +711,7 @@ mod test {
             EID(8).with_layer(STATIC_GRAPH_LAYER_ID),
         );
 
-        let est_size3 = writer.writer.est_size();
+        let est_size3 = writer.head.est_size();
         assert!(
             est_size3 > est_size2,
             "Estimated size should increase after adding an inbound edge"
@@ -713,7 +726,7 @@ mod test {
             EID(7).with_layer(STATIC_GRAPH_LAYER_ID),
         );
 
-        let est_size4 = writer.writer.est_size();
+        let est_size4 = writer.head.est_size();
         assert_eq!(
             est_size4, est_size3,
             "Estimated size should not change when adding the same edge again"
@@ -733,7 +746,7 @@ mod test {
             [(prop_id, Prop::U64(73))],
         );
 
-        let est_size5 = writer.writer.est_size();
+        let est_size5 = writer.head.est_size();
         assert!(
             est_size5 > est_size4,
             "Estimated size should increase after adding constant properties"
@@ -741,7 +754,7 @@ mod test {
 
         writer.update_timestamp(17, LocalPOS(1), ELID::new(EID(0), STATIC_GRAPH_LAYER_ID));
 
-        let est_size6 = writer.writer.est_size();
+        let est_size6 = writer.head.est_size();
         assert!(
             est_size6 > est_size5,
             "Estimated size should increase after updating timestamp"
@@ -761,7 +774,7 @@ mod test {
             [(prop_id, Prop::F64(4.13))],
         );
 
-        let est_size7 = writer.writer.est_size();
+        let est_size7 = writer.head.est_size();
         assert!(
             est_size7 > est_size6,
             "Estimated size should increase after adding temporal properties"
@@ -774,7 +787,7 @@ mod test {
             [(prop_id, Prop::F64(5.41))],
         );
 
-        let est_size8 = writer.writer.est_size();
+        let est_size8 = writer.head.est_size();
         assert!(
             est_size8 > est_size7,
             "Estimated size should increase after adding another temporal property"
@@ -783,11 +796,11 @@ mod test {
         drop(writer);
 
         // after drop the global estimated size should be the same as the last estimated size of the writer
-        assert_eq!(ext.estimated_size(), est_size8);
+        assert_eq!(ext.memory_usage(), est_size8);
 
         drop(segment);
 
         // after the segment is dropped, the global estimated size should be zero (no more usage)
-        assert_eq!(ext.estimated_size(), 0);
+        assert_eq!(ext.memory_usage(), 0);
     }
 }

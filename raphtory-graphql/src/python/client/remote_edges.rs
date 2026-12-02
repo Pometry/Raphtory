@@ -7,7 +7,7 @@ use crate::{
         remote_path_from_node::PyRemotePathFromNode,
     },
 };
-use pyo3::{exceptions::PyValueError, pyclass, pymethods, PyRef, PyRefMut, PyResult};
+use pyo3::{pyclass, pymethods, PyRef, PyRefMut, PyResult};
 use raphtory::python::{
     filter::filter_expr::PyFilterExpr, graph::sorting::PyEdgeSortBy, utils::execute_async_task,
 };
@@ -26,7 +26,7 @@ use std::sync::Arc;
 ///
 /// Edges are identified by `(src, dst)` pairs rather than a single-string id;
 /// the `.id` accessor returns those `(src, dst)` pairs. Terminals include
-/// `count()` and `collect()`.
+/// `len()` and `collect()`.
 #[derive(Clone)]
 #[pyclass(name = "RemoteEdges", module = "raphtory.graphql", from_py_object)]
 pub struct PyRemoteEdges {
@@ -72,10 +72,10 @@ impl PyRemoteEdges {
         PyRemoteEdges::new(self.edges.sorted(inner))
     }
 
-    /// Filter this collection by a filter expression. **The filter
-    /// propagates**: it applies to the current collection's membership *and*
-    /// to downstream traversals from the matching edges. For a
-    /// narrow-here-only variant, use `.select(...)`. Lazy — no RPC.
+    /// Filter this collection by a filter expression. Every edge stays in the
+    /// collection; the filter scopes what is reached through them and carries
+    /// through later traversals. To keep only the matching edges, index with
+    /// the filter: `edges[filter]`. Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): a filter expression from `raphtory.filter`.
@@ -84,17 +84,15 @@ impl PyRemoteEdges {
     ///     RemoteEdges: a new collection with the filter applied.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be represented as a GraphQL
-    ///         `EdgeFilter` (e.g. references node-only fields).
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     pub fn filter(&self, filter: PyFilterExpr) -> PyResult<PyRemoteEdges> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteEdges::new(self.edges.filter(tree)?))
     }
 
     /// `edges[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
+    /// expression (matches the local
     /// `Edges.__getitem__`). Edge predicates, node predicates, graph views
     /// and mixed combinations all apply. Lazy — no RPC.
     ///
@@ -105,11 +103,10 @@ impl PyRemoteEdges {
     ///     RemoteEdges: a new collection narrowed to matching edges.
     ///
     /// Raises:
-    ///     ValueError: if the filter cannot be sent over the wire.
+    ///     ValueError: if the filter has no server-side form because it reads
+    ///         in-process state (`by_state_column`).
     fn __getitem__(&self, filter: PyFilterExpr) -> PyResult<PyRemoteEdges> {
-        let tree = filter
-            .try_as_filter_tree()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let tree = filter.into_tree();
         Ok(PyRemoteEdges::new(self.edges.select(tree)?))
     }
 
@@ -239,8 +236,12 @@ impl PyRemoteEdges {
         execute_async_task(move || async move { edges.is_active().await })
     }
 
-    /// Whether each edge is valid (not deleted) at the current time. Method —
-    /// mirrors the local `Edges.is_valid`. Fires one RPC.
+    /// Whether each edge is valid at the current time. Method — mirrors the
+    /// local `Edges.is_valid`. Fires one RPC.
+    ///
+    /// On an event graph, an edge is valid if it has an addition in the view and
+    /// deleted if it has a deletion in the view, so both can be true. On a
+    /// persistent graph, valid means alive at the end of the view.
     ///
     /// Returns:
     ///   list[bool]: one flag per edge, in collection order.
@@ -250,7 +251,7 @@ impl PyRemoteEdges {
     }
 
     /// Whether each edge has been deleted at the current time. Method —
-    /// mirrors the local `Edges.is_deleted`. Fires one RPC.
+    /// mirrors the local `Edges.is_deleted`. Fires one RPC. See `is_valid`.
     ///
     /// Returns:
     ///   list[bool]: one flag per edge, in collection order.

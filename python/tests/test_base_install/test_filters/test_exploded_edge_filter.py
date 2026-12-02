@@ -1,8 +1,18 @@
 from raphtory import Graph, PersistentGraph
 from raphtory import EventTime
 from raphtory import filter
+import re
+
 import pytest
 from datetime import datetime
+
+# The whole refusal of a test on a list property that does not say whether any
+# or every element must match.
+ONE_ANSWER_PER_ELEMENT = (
+    "Invalid filter: a filter needs one boolean answer, but comparing a list or "
+    "temporal property gives one per element (List<Bool>); add any() or all() "
+    "to say whether any or every element must match"
+)
 
 
 @pytest.mark.parametrize("GraphClass", [Graph, PersistentGraph])
@@ -146,8 +156,7 @@ def test_same_time_event(GraphClass):
     ]
 
 
-@pytest.mark.parametrize("GraphClass", [Graph, PersistentGraph])
-def test_with_edge_node_filter(GraphClass):
+def _edge_node_graph(GraphClass):
     g = GraphClass()
     g.add_edge(
         timestamp=1, src=1, dst=2, layer="blue", properties={"weight": 1, "name": "bob"}
@@ -158,23 +167,14 @@ def test_with_edge_node_filter(GraphClass):
     g.add_edge(1, 1, 3, layer="blue", properties={"weight": 1, "name": "bob"})
     g.add_edge(1, 1, 3, layer="blue", properties={"weight": 2, "name": "dave"})
     g.add_edge(1, 1, 3, layer="red", properties={"weight": 3, "name": "greg"})
+    return g
 
+
+@pytest.mark.parametrize("GraphClass", [Graph, PersistentGraph])
+def test_with_edge_node_filter(GraphClass):
+    g = _edge_node_graph(GraphClass)
     weight_e3 = filter.ExplodedEdge.property("weight") == 3
     name_filter = filter.Node.name() == "2"
-
-    actual = [
-        (edge.src.name, edge.dst.name)
-        for edge in g.filter(weight_e3 | name_filter).edges.explode()
-    ]
-    expected = [("1", "2"), ("1", "2"), ("1", "2"), ("1", "3"), ("1", "3"), ("1", "3")]
-    assert sorted(actual) == sorted(expected)
-
-    actual = [
-        (edge.src.name, edge.dst.name)
-        for edge in g.filter(name_filter | weight_e3).edges.explode()
-    ]
-    expected = [("1", "2"), ("1", "2"), ("1", "2"), ("1", "3"), ("1", "3"), ("1", "3")]
-    assert sorted(actual) == sorted(expected)
 
     actual = [
         (edge.src.name, edge.dst.name)
@@ -194,6 +194,30 @@ def test_with_edge_node_filter(GraphClass):
         (edge.src.name, edge.dst.name) for edge in g.filter(name_filter).edges.explode()
     ]
     expected = []
+    assert sorted(actual) == sorted(expected)
+
+
+@pytest.mark.parametrize("GraphClass", [Graph, PersistentGraph])
+def test_with_edge_or_node_filter(GraphClass):
+    g = _edge_node_graph(GraphClass)
+    weight_e3 = filter.ExplodedEdge.property("weight") == 3
+    name_filter = filter.Node.name() == "2"
+
+    # An `or` across kinds is the union of what each expression keeps: the updates
+    # with weight 3, plus the edges with both ends among the nodes named "2",
+    # of which there are none. It is not everything.
+    actual = [
+        (edge.src.name, edge.dst.name)
+        for edge in g.filter(weight_e3 | name_filter).edges.explode()
+    ]
+    expected = [("1", "2"), ("1", "3")]
+    assert sorted(actual) == sorted(expected)
+
+    actual = [
+        (edge.src.name, edge.dst.name)
+        for edge in g.filter(name_filter | weight_e3).edges.explode()
+    ]
+    expected = [("1", "2"), ("1", "3")]
     assert sorted(actual) == sorted(expected)
 
 
@@ -309,14 +333,6 @@ def test_all_property_types(GraphClass):
         (filter.ExplodedEdge.property("weight").is_not_in([3]), 4),
         (filter.ExplodedEdge.property("weight").is_some(), 6),
         (filter.ExplodedEdge.property("weight").is_none(), 0),
-        (
-            filter.ExplodedEdge.property("weight").is_in(["1", 2]),
-            2,
-        ),  # actually does the filter
-        (
-            filter.ExplodedEdge.property("weight").is_not_in(["3"]),
-            6,
-        ),  # actually does the filter
         # confidence (float)
         (filter.ExplodedEdge.property("confidence") == 0.95, 1),
         (filter.ExplodedEdge.property("confidence") != 0.80, 5),
@@ -328,14 +344,6 @@ def test_all_property_types(GraphClass):
         (filter.ExplodedEdge.property("confidence").is_not_in([0.75]), 5),
         (filter.ExplodedEdge.property("confidence").is_some(), 6),
         (filter.ExplodedEdge.property("confidence").is_none(), 0),
-        (
-            filter.ExplodedEdge.property("confidence").is_in(["1", 0.95]),
-            1,
-        ),  # actually does the filter
-        (
-            filter.ExplodedEdge.property("confidence").is_not_in(["3", 0.95]),
-            5,
-        ),  # actually does the filter
         # name (str)
         (filter.ExplodedEdge.property("name") == "bob", 2),
         (filter.ExplodedEdge.property("name") != "greg", 4),
@@ -349,8 +357,6 @@ def test_all_property_types(GraphClass):
         (filter.ExplodedEdge.property("name") > "dave", 2),
         (filter.ExplodedEdge.property("name") <= "dave", 4),
         (filter.ExplodedEdge.property("name") >= "dave", 4),
-        (filter.ExplodedEdge.property("name").is_in([1, 2]), 0),
-        (filter.ExplodedEdge.property("name").is_not_in([3, "dave"]), 4),
         (filter.ExplodedEdge.property("name").fuzzy_search("gabe", 2, False), 2),
         # active (bool)
         (filter.ExplodedEdge.property("active") == True, 4),
@@ -364,8 +370,6 @@ def test_all_property_types(GraphClass):
         (filter.ExplodedEdge.property("active") > False, 4),
         (filter.ExplodedEdge.property("active") >= False, 6),
         (filter.ExplodedEdge.property("active") <= False, 2),
-        (filter.ExplodedEdge.property("active").is_in([1, 2]), 0),
-        (filter.ExplodedEdge.property("active").is_not_in([3]), 6),
         # created (datetime)
         (filter.ExplodedEdge.property("created") == datetime(2023, 1, 1), 1),
         (filter.ExplodedEdge.property("created") != datetime(2023, 1, 1), 5),
@@ -387,8 +391,6 @@ def test_all_property_types(GraphClass):
         ),
         (filter.ExplodedEdge.property("created").is_some(), 6),
         (filter.ExplodedEdge.property("created").is_none(), 0),
-        (filter.ExplodedEdge.property("created").is_in([1, 2]), 0),
-        (filter.ExplodedEdge.property("created").is_not_in([3]), 6),
         # tags (list of str)
         (filter.ExplodedEdge.property("tags") == ["team_b", "remote"], 1),
         (filter.ExplodedEdge.property("tags") != ["team_b", "remote"], 5),
@@ -406,15 +408,6 @@ def test_all_property_types(GraphClass):
         ),
         (filter.ExplodedEdge.property("tags").is_some(), 6),
         (filter.ExplodedEdge.property("tags").is_none(), 0),
-        (filter.ExplodedEdge.property("tags").is_in([1, 2]), 0),
-        (
-            filter.ExplodedEdge.property("tags").is_in([1, 2, ["team_a", 0]]),
-            0,
-        ),  # actually does the filter, maybe should be a type error on the heterogeneous list
-        (
-            filter.ExplodedEdge.property("tags").is_not_in([3]),
-            6,
-        ),  # actually does the filter
         # meta (dict)
         (filter.ExplodedEdge.property("meta") == {"location": "SF", "level": 2}, 1),
         (filter.ExplodedEdge.property("meta") != {"location": "SF", "level": 2}, 5),
@@ -434,15 +427,9 @@ def test_all_property_types(GraphClass):
         (filter.ExplodedEdge.property("meta").is_none(), 0),
         (
             filter.ExplodedEdge.property("meta").is_not_in(
-                [2, 4, {"location": "SF", "level": 2}, {"contract": True}]
+                [{"location": "SF", "level": 2}, {"contract": True}]
             ),
             4,
-        ),
-        (
-            filter.ExplodedEdge.property("meta").is_in(
-                ["hi", {"location": "SF", "level": 2}, {"contract": True}]
-            ),
-            2,
         ),
     ]
     print()
@@ -452,400 +439,409 @@ def test_all_property_types(GraphClass):
             len(result) == expected
         ), f"Test {i} failed: expected {expected}, got {len(result)}"
 
+    # a set with a member the property can never equal is refused, as `==` is: ignored, the
+    # member would keep every edge under `is_not_in` or `~is_in`
+    mistyped_sets = [
+        filter.ExplodedEdge.property("weight").is_in(["1", 2]),
+        filter.ExplodedEdge.property("confidence").is_in(["1", 0.95]),
+        filter.ExplodedEdge.property("name").is_in([1, 2]),
+        filter.ExplodedEdge.property("active").is_in([1, 2]),
+        filter.ExplodedEdge.property("created").is_in([1, 2]),
+        filter.ExplodedEdge.property("tags").is_in([1, 2]).any(),
+        # the shared key `level` is a string here and an integer in the property
+        filter.ExplodedEdge.property("meta").is_in([{"level": "two"}]),
+        filter.ExplodedEdge.property("meta").is_in(
+            ["hi", {"location": "SF", "level": 2}, {"contract": True}]
+        ),
+        ~filter.ExplodedEdge.property("weight").is_in(["1"]),
+        filter.ExplodedEdge.property("weight").is_not_in(["3"]),
+        filter.ExplodedEdge.property("confidence").is_not_in(["3", 0.95]),
+        filter.ExplodedEdge.property("name").is_not_in([3, "dave"]),
+        filter.ExplodedEdge.property("active").is_not_in([3]),
+        filter.ExplodedEdge.property("created").is_not_in([3]),
+        filter.ExplodedEdge.property("tags").is_not_in([3]).any(),
+    ]
+    for expr in mistyped_sets:
+        with pytest.raises(Exception, match="of type .* cannot be compared with"):
+            g.filter(expr)
+
     nonsense_filter_cases = [
         # Integers (weight)
         (
-            filter.ExplodedEdge.property("weight").contains(2),
-            "Operator CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("weight").contains(2),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("weight").not_contains(3),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("weight").not_contains(3),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("weight").fuzzy_search("blah", 2, False),
-            "Operator FUZZY_SEARCH(2,false) is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("weight").fuzzy_search(
+                "blah", 2, False
+            ),
+            "string operator requires a Str property",
         ),
         # Floats (confidence)
         (
-            filter.ExplodedEdge.property("confidence").contains(0.9),
-            "Operator CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("confidence").contains(0.9),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("confidence").not_contains(0.8),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("confidence").not_contains(0.8),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("confidence").fuzzy_search("blah", 2, False),
-            "Operator FUZZY_SEARCH(2,false) is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("confidence").fuzzy_search(
+                "blah", 2, False
+            ),
+            "string operator requires a Str property",
         ),
         # Booleans (active)
         (
-            filter.ExplodedEdge.property("active").contains(True),
-            "Operator CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("active").contains(True),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("active").not_contains(False),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("active").not_contains(False),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("active").fuzzy_search("blah", 2, False),
-            "Operator FUZZY_SEARCH(2,false) is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("active").fuzzy_search(
+                "blah", 2, False
+            ),
+            "string operator requires a Str property",
         ),
         # Datetimes (created)
         (
-            filter.ExplodedEdge.property("created").contains(datetime(2023, 1, 1)),
-            "Operator CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("created").contains(
+                datetime(2023, 1, 1)
+            ),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("created").not_contains(datetime(2023, 1, 1)),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("created").not_contains(
+                datetime(2023, 1, 1)
+            ),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("created").fuzzy_search("blah", 2, False),
-            "Operator FUZZY_SEARCH(2,false) is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("created").fuzzy_search(
+                "blah", 2, False
+            ),
+            "string operator requires a Str property",
         ),
         # Lists (tags) — odd comparisons
         (
-            filter.ExplodedEdge.property("tags").contains("team_a"),
-            "Operator CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("tags").contains("team_a"),
+            ONE_ANSWER_PER_ELEMENT,
         ),
         (
-            filter.ExplodedEdge.property("tags").not_contains("team_z"),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("tags").not_contains("team_z"),
+            ONE_ANSWER_PER_ELEMENT,
         ),
         (
-            filter.ExplodedEdge.property("tags").fuzzy_search("blah", 2, False),
-            "Operator FUZZY_SEARCH(2,false) is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("tags").fuzzy_search("blah", 2, False),
+            ONE_ANSWER_PER_ELEMENT,
         ),
         (
-            filter.ExplodedEdge.property("tags") < ["x"],
-            "Comparison not implemented for List<Str>",
+            lambda: filter.ExplodedEdge.property("tags") < ["x"],
+            "not valid for list properties",
         ),
         (
-            filter.ExplodedEdge.property("tags") > ["a"],
-            "Comparison not implemented for List<Str>",
+            lambda: filter.ExplodedEdge.property("tags") > ["a"],
+            "not valid for list properties",
         ),
         (
-            filter.ExplodedEdge.property("tags") <= ["team_b"],
-            "Comparison not implemented for List<Str>",
+            lambda: filter.ExplodedEdge.property("tags") <= ["team_b"],
+            "not valid for list properties",
         ),
         (
-            filter.ExplodedEdge.property("tags") >= ["consultant"],
-            "Comparison not implemented for List<Str>",
+            lambda: filter.ExplodedEdge.property("tags") >= ["consultant"],
+            "not valid for list properties",
         ),
         # Dicts (meta) — contains() expects a key, but here simulates wrong context
         (
-            filter.ExplodedEdge.property("meta").contains("role"),
-            "Operator CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("meta").contains("role"),
+            "string operator requires a Str property",
         ),
         (
-            filter.ExplodedEdge.property("meta").not_contains("salary"),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("meta").not_contains("salary"),
+            "string operator requires a Str property",
         ),
         (
-            filter.ExplodedEdge.property("meta").fuzzy_search("blah", 2, False),
-            "Operator FUZZY_SEARCH(2,false) is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("meta").fuzzy_search("blah", 2, False),
+            "string operator requires a Str property",
         ),
         (
-            filter.ExplodedEdge.property("meta")
+            lambda: filter.ExplodedEdge.property("meta")
             < {"location": "SF", "level": 2, "contract": False, "role": "blah"},
-            "Comparison not implemented for Map",
+            "not valid for map properties",
         ),
         (
-            filter.ExplodedEdge.property("meta")
+            lambda: filter.ExplodedEdge.property("meta")
             < {"location": "SF", "level": 2, "role": "blah"},
-            "Comparison not implemented for Map",
+            "not valid for map properties",
         ),  # check subset of keys also raise the same error
         (
-            filter.ExplodedEdge.property("meta")
+            lambda: filter.ExplodedEdge.property("meta")
             <= {"location": "SF", "level": 2, "contract": False, "role": "blah"},
-            "Comparison not implemented for Map",
+            "not valid for map properties",
         ),
         (
-            filter.ExplodedEdge.property("meta")
+            lambda: filter.ExplodedEdge.property("meta")
             > {"location": "SF", "level": 2, "contract": False, "role": "blah"},
-            "Comparison not implemented for Map",
+            "not valid for map properties",
         ),
         (
-            filter.ExplodedEdge.property("meta")
+            lambda: filter.ExplodedEdge.property("meta")
             >= {"location": "SF", "level": 2, "contract": False, "role": "blah"},
-            "Comparison not implemented for Map",
+            "not valid for map properties",
         ),
     ]
 
-    for i, (expr, message) in enumerate(nonsense_filter_cases):
-        with pytest.raises(Exception) as e:
-            print(len(g.filter(expr).edges.explode()))
-        print(e.value)
-        assert message in str(e.value)
+    for make_expr, message in nonsense_filter_cases:
+        with pytest.raises(Exception, match=re.escape(message)):
+            g.filter(make_expr())
+
+    # A string constant never compares against a numeric property, whether or
+    # not it happens to parse as a number.
+    for prop, val in (("weight", 2), ("weight", 3), ("confidence", 2)):
+        for op in ("__eq__", "__ne__", "__lt__", "__gt__", "__le__", "__ge__"):
+            expr = getattr(filter.ExplodedEdge.property(prop), op)(str(val))
+            with pytest.raises(Exception, match=r"of type Str cannot be compared with"):
+                g.filter(expr).edges.explode()
 
     wrong_types = [
         # Integers (weight)
         (
-            filter.ExplodedEdge.property("weight") == "2",
-            "Wrong type for property weight: expected I64 but actual type is Str",
+            lambda: filter.ExplodedEdge.property("weight").contains("bo"),
+            "string operator requires a Str property",
         ),
         (
-            filter.ExplodedEdge.property("weight") != "3",
-            "Wrong type for property weight: expected I64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("weight") < "3",
-            "Wrong type for property weight: expected I64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("weight") > "1",
-            "Wrong type for property weight: expected I64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("weight") <= "2",
-            "Wrong type for property weight: expected I64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("weight") >= "3",
-            "Wrong type for property weight: expected I64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("weight").contains("bo"),
-            "Operator CONTAINS is only supported for strings.",
-        ),
-        (
-            filter.ExplodedEdge.property("weight").not_contains("eg"),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("weight").not_contains("eg"),
+            "string operator requires a Str property",
         ),
         # Floats (confidence)
         (
-            filter.ExplodedEdge.property("confidence") == "2",
-            "Wrong type for property confidence: expected F64 but actual type is Str",
+            lambda: filter.ExplodedEdge.property("confidence").contains("bo"),
+            "string operator requires a Str property",
         ),
         (
-            filter.ExplodedEdge.property("confidence") != "3",
-            "Wrong type for property confidence: expected F64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("confidence") < "3",
-            "Wrong type for property confidence: expected F64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("confidence") > "1",
-            "Wrong type for property confidence: expected F64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("confidence") <= "2",
-            "Wrong type for property confidence: expected F64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("confidence") >= "3",
-            "Wrong type for property confidence: expected F64 but actual type is Str",
-        ),
-        (
-            filter.ExplodedEdge.property("confidence").contains("bo"),
-            "Operator CONTAINS is only supported for strings.",
-        ),
-        (
-            filter.ExplodedEdge.property("confidence").not_contains("eg"),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("confidence").not_contains("eg"),
+            "string operator requires a Str property",
         ),
         # # Strings (name)
         (
-            filter.ExplodedEdge.property("name") == 2,
-            "Wrong type for property name: expected Str but actual type is I64",
+            lambda: filter.ExplodedEdge.property("name") == 2,
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("name") != 3,
-            "Wrong type for property name: expected Str but actual type is I64",
+            lambda: filter.ExplodedEdge.property("name") != 3,
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("name") < 3,
-            "Wrong type for property name: expected Str but actual type is I64",
+            lambda: filter.ExplodedEdge.property("name") < 3,
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("name") > 1,
-            "Wrong type for property name: expected Str but actual type is I64",
+            lambda: filter.ExplodedEdge.property("name") > 1,
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("name") <= 2,
-            "Wrong type for property name: expected Str but actual type is I64",
+            lambda: filter.ExplodedEdge.property("name") <= 2,
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("name") >= 3,
-            "Wrong type for property name: expected Str but actual type is I64",
+            lambda: filter.ExplodedEdge.property("name") >= 3,
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("name").contains(2),
-            "Operator CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("name").contains(2),
+            "cannot be compared with Str",
         ),
         (
-            filter.ExplodedEdge.property("name").not_contains(3),
-            "Operator NOT_CONTAINS is only supported for strings.",
+            lambda: filter.ExplodedEdge.property("name").not_contains(3),
+            "cannot be compared with Str",
         ),
         # Booleans (active)
         (
-            filter.ExplodedEdge.property("active") == 2,
-            "Wrong type for property active: expected Bool but actual type is I64",
+            lambda: filter.ExplodedEdge.property("active") == 2,
+            "cannot be compared with Bool",
         ),
         (
-            filter.ExplodedEdge.property("active") != 3,
-            "Wrong type for property active: expected Bool but actual type is I64",
+            lambda: filter.ExplodedEdge.property("active") != 3,
+            "cannot be compared with Bool",
         ),
         (
-            filter.ExplodedEdge.property("active") < 3,
-            "Wrong type for property active: expected Bool but actual type is I64",
+            lambda: filter.ExplodedEdge.property("active") < 3,
+            "cannot be compared with Bool",
         ),
         (
-            filter.ExplodedEdge.property("active") > 1,
-            "Wrong type for property active: expected Bool but actual type is I64",
+            lambda: filter.ExplodedEdge.property("active") > 1,
+            "cannot be compared with Bool",
         ),
         (
-            filter.ExplodedEdge.property("active") <= 2,
-            "Wrong type for property active: expected Bool but actual type is I64",
+            lambda: filter.ExplodedEdge.property("active") <= 2,
+            "cannot be compared with Bool",
         ),
         (
-            filter.ExplodedEdge.property("active") >= 3,
-            "Wrong type for property active: expected Bool but actual type is I64",
+            lambda: filter.ExplodedEdge.property("active") >= 3,
+            "cannot be compared with Bool",
         ),
         (
-            filter.ExplodedEdge.property("active").contains(2),
-            "Operator CONTAINS is only supported for strings.",
-        ),  # should fail on contains not type
+            lambda: filter.ExplodedEdge.property("active").contains(2),
+            "cannot be compared with Str",
+        ),  # a string constant never compares with a non-string property
         (
-            filter.ExplodedEdge.property("active").not_contains(3),
-            "Operator NOT_CONTAINS is only supported for strings.",
-        ),  # should fail on contains not type
+            lambda: filter.ExplodedEdge.property("active").not_contains(3),
+            "cannot be compared with Str",
+        ),  # a string constant never compares with a non-string property
         # # Datetimes (created)
         (
-            filter.ExplodedEdge.property("created") == 2,
-            "Wrong type for property created: expected NDTime but actual type is I64",
+            lambda: filter.ExplodedEdge.property("created") == 2,
+            "cannot be compared with NDTime",
         ),
         (
-            filter.ExplodedEdge.property("created") != 3,
-            "Wrong type for property created: expected NDTime but actual type is I64",
+            lambda: filter.ExplodedEdge.property("created") != 3,
+            "cannot be compared with NDTime",
         ),
         (
-            filter.ExplodedEdge.property("created") < 3,
-            "Wrong type for property created: expected NDTime but actual type is I64",
+            lambda: filter.ExplodedEdge.property("created") < 3,
+            "cannot be compared with NDTime",
         ),
         (
-            filter.ExplodedEdge.property("created") > 1,
-            "Wrong type for property created: expected NDTime but actual type is I64",
+            lambda: filter.ExplodedEdge.property("created") > 1,
+            "cannot be compared with NDTime",
         ),
         (
-            filter.ExplodedEdge.property("created") <= 2,
-            "Wrong type for property created: expected NDTime but actual type is I64",
+            lambda: filter.ExplodedEdge.property("created") <= 2,
+            "cannot be compared with NDTime",
         ),
         (
-            filter.ExplodedEdge.property("created") >= 3,
-            "Wrong type for property created: expected NDTime but actual type is I64",
+            lambda: filter.ExplodedEdge.property("created") >= 3,
+            "cannot be compared with NDTime",
         ),
         (
-            filter.ExplodedEdge.property("created").contains(2),
-            "Operator CONTAINS is only supported for strings.",
-        ),  # should fail on contains not type
+            lambda: filter.ExplodedEdge.property("created").contains(2),
+            "cannot be compared with Str",
+        ),  # a string constant never compares with a non-string property
         (
-            filter.ExplodedEdge.property("created").not_contains(3),
-            "Operator NOT_CONTAINS is only supported for strings.",
-        ),  # should fail on contains not type
+            lambda: filter.ExplodedEdge.property("created").not_contains(3),
+            "cannot be compared with Str",
+        ),  # a string constant never compares with a non-string property
         # # Lists (tags)
         (
-            filter.ExplodedEdge.property("tags") == 2,
-            "Wrong type for property tags: expected List(Str) but actual type is I64",
+            lambda: filter.ExplodedEdge.property("tags") == 2,
+            "cannot be compared with List",
         ),
         (
-            filter.ExplodedEdge.property("tags") != 3,
-            "Wrong type for property tags: expected List(Str) but actual type is I64",
+            lambda: filter.ExplodedEdge.property("tags") != 3,
+            "cannot be compared with List",
         ),
         (
-            filter.ExplodedEdge.property("tags") < 3,
-            "Wrong type for property tags: expected List(Str) but actual type is I64",
+            lambda: filter.ExplodedEdge.property("tags") < 3,
+            "cannot be compared with List",
         ),
         (
-            filter.ExplodedEdge.property("tags") > 1,
-            "Wrong type for property tags: expected List(Str) but actual type is I64",
+            lambda: filter.ExplodedEdge.property("tags") > 1,
+            "cannot be compared with List",
         ),
         (
-            filter.ExplodedEdge.property("tags") <= 2,
-            "Wrong type for property tags: expected List(Str) but actual type is I64",
+            lambda: filter.ExplodedEdge.property("tags") <= 2,
+            "cannot be compared with List",
         ),
         (
-            filter.ExplodedEdge.property("tags") >= 3,
-            "Wrong type for property tags: expected List(Str) but actual type is I64",
+            lambda: filter.ExplodedEdge.property("tags") >= 3,
+            "cannot be compared with List",
         ),
         (
-            filter.ExplodedEdge.property("tags").contains(2),
-            "Operator CONTAINS is only supported for strings.",
-        ),  # should fail on contains not type
+            lambda: filter.ExplodedEdge.property("tags").contains(2),
+            "cannot be compared with Str",
+        ),  # a string constant never compares with a non-string property
         (
-            filter.ExplodedEdge.property("tags").not_contains(3),
-            "Operator NOT_CONTAINS is only supported for strings.",
-        ),  # should fail on contains not type
+            lambda: filter.ExplodedEdge.property("tags").not_contains(3),
+            "cannot be compared with Str",
+        ),  # a string constant never compares with a non-string property
         # # Dicts (meta)
         (
-            filter.ExplodedEdge.property("meta") == 2,
-            """Wrong type for property meta: expected Map""",
+            lambda: filter.ExplodedEdge.property("meta") == 2,
+            "cannot be compared with Map",
         ),
         (
-            filter.ExplodedEdge.property("meta") != 3,
-            """Wrong type for property meta: expected Map""",
+            lambda: filter.ExplodedEdge.property("meta") != 3,
+            "cannot be compared with Map",
         ),
         (
-            filter.ExplodedEdge.property("meta") < 3,
-            """Wrong type for property meta: expected Map""",
+            lambda: filter.ExplodedEdge.property("meta") < 3,
+            "cannot be compared with Map",
         ),
         (
-            filter.ExplodedEdge.property("meta") > 1,
-            """Wrong type for property meta: expected Map""",
+            lambda: filter.ExplodedEdge.property("meta") > 1,
+            "cannot be compared with Map",
         ),
         (
-            filter.ExplodedEdge.property("meta") <= 2,
-            """Wrong type for property meta: expected Map""",
+            lambda: filter.ExplodedEdge.property("meta") <= 2,
+            "cannot be compared with Map",
         ),
         (
-            filter.ExplodedEdge.property("meta") >= 3,
-            """Wrong type for property meta: expected Map""",
+            lambda: filter.ExplodedEdge.property("meta") >= 3,
+            "cannot be compared with Map",
         ),
         (
-            filter.ExplodedEdge.property("meta").contains(2),
-            "Operator CONTAINS is only supported for strings.",
-        ),  # should fail on contains not type
+            lambda: filter.ExplodedEdge.property("meta").contains(2),
+            "cannot be compared with Str",
+        ),  # a string constant never compares with a non-string property
         (
-            filter.ExplodedEdge.property("meta").not_contains(3),
-            "Operator NOT_CONTAINS is only supported for strings.",
-        ),  # should fail on contains not type
+            lambda: filter.ExplodedEdge.property("meta").not_contains(3),
+            "cannot be compared with Str",
+        ),  # a string constant never compares with a non-string property
+        (
+            lambda: filter.ExplodedEdge.property("meta") == {"location": 1},
+            "cannot be compared with",
+        ),  # maps compare only when the keys they share have comparable types:
+        # meta's location is a string, so a map with a numeric location is refused
     ]
 
-    for i, (expr, message) in enumerate(wrong_types):
+    for i, (make_expr, message) in enumerate(wrong_types):
         with pytest.raises(Exception) as e:
-            print(len(g.filter(expr).edges.explode()))
+            print(len(g.filter(make_expr()).edges.explode()))
         print(e.value)
         assert message in str(e.value)
 
     with pytest.raises(Exception) as e:
         filter.ExplodedEdge.property("name").fuzzy_search(2, 2, False)
-    assert "'int' object is not an instance of 'str'" in str(e.value)
+    assert "cannot be compared with Str" in str(e.value)
 
     missing_prop = [
-        (filter.ExplodedEdge.property("blah") == 2),
-        (filter.ExplodedEdge.property("blah") != 3),
-        (filter.ExplodedEdge.property("blah") < 3),
-        (filter.ExplodedEdge.property("blah") > 1),
-        (filter.ExplodedEdge.property("blah") <= 2),
-        (filter.ExplodedEdge.property("blah") >= 3),
-        (filter.ExplodedEdge.property("blah").is_in([1, 2])),
-        (filter.ExplodedEdge.property("blah").is_not_in([3])),
-        (filter.ExplodedEdge.property("blah").contains(["blah"])),
-        (filter.ExplodedEdge.property("blah").contains([])),
-        (filter.ExplodedEdge.property("blah").not_contains([])),
-        (filter.ExplodedEdge.property("blah").not_contains(["blah"])),
-        (filter.ExplodedEdge.property("blah").is_some()),
-        (filter.ExplodedEdge.property("blah").is_none()),
+        (lambda: filter.ExplodedEdge.property("blah") == 2),
+        (lambda: filter.ExplodedEdge.property("blah") != 3),
+        (lambda: filter.ExplodedEdge.property("blah") < 3),
+        (lambda: filter.ExplodedEdge.property("blah") > 1),
+        (lambda: filter.ExplodedEdge.property("blah") <= 2),
+        (lambda: filter.ExplodedEdge.property("blah") >= 3),
+        (lambda: filter.ExplodedEdge.property("blah").is_in([1, 2])),
+        (lambda: filter.ExplodedEdge.property("blah").is_not_in([3])),
+        (lambda: filter.ExplodedEdge.property("blah").contains(["blah"])),
+        (lambda: filter.ExplodedEdge.property("blah").contains([])),
+        (lambda: filter.ExplodedEdge.property("blah").not_contains([])),
+        (lambda: filter.ExplodedEdge.property("blah").not_contains(["blah"])),
+        (lambda: filter.ExplodedEdge.property("blah").is_some()),
+        (lambda: filter.ExplodedEdge.property("blah").is_none()),
     ]
 
-    for expr in missing_prop:
+    for make_expr in missing_prop:
         with pytest.raises(Exception) as e:
             # force evaluation so the exception surfaces here
-            _ = g.filter(expr).edges.explode()
-        assert "Property blah does not exist" in str(e.value)
+            _ = g.filter(make_expr()).edges.explode()
+        # mistyped operands may fail at construction before the property
+        # lookup happens
+        assert "Property blah does not exist" in str(
+            e.value
+        ) or "cannot be compared with Str" in str(e.value)
+
+    with pytest.raises(TypeError) as e:
+        filter.ExplodedEdge.property("tags").is_in([1, 2, ["team_a", 0]])
+    assert "list elements have mixed types" in str(e.value)
 
 
 @pytest.mark.parametrize("GraphClass", [Graph, PersistentGraph])
@@ -885,16 +881,16 @@ def test_temporal_constant(GraphClass):
 
     # Temporal shoudl act exactly the same as non-temporal
     test_cases = [
-        (filter.ExplodedEdge.property("weight").temporal().any() == 2, 2),
-        (filter.ExplodedEdge.property("weight").temporal().any() != 3, 4),
-        (filter.ExplodedEdge.property("weight").temporal().any() < 3, 4),
-        (filter.ExplodedEdge.property("weight").temporal().any() > 1, 4),
-        (filter.ExplodedEdge.property("weight").temporal().any() <= 2, 4),
-        (filter.ExplodedEdge.property("weight").temporal().any() >= 3, 2),
-        (filter.ExplodedEdge.property("weight").temporal().any().is_in([1, 2]), 4),
-        (filter.ExplodedEdge.property("weight").temporal().any().is_not_in([3]), 4),
-        (filter.ExplodedEdge.property("weight").temporal().any().is_some(), 6),
-        (filter.ExplodedEdge.property("weight").temporal().any().is_none(), 0),
+        ((filter.ExplodedEdge.property("weight").temporal() == 2).any(), 2),
+        ((filter.ExplodedEdge.property("weight").temporal() != 3).any(), 4),
+        ((filter.ExplodedEdge.property("weight").temporal() < 3).any(), 4),
+        ((filter.ExplodedEdge.property("weight").temporal() > 1).any(), 4),
+        ((filter.ExplodedEdge.property("weight").temporal() <= 2).any(), 4),
+        ((filter.ExplodedEdge.property("weight").temporal() >= 3).any(), 2),
+        (filter.ExplodedEdge.property("weight").temporal().is_in([1, 2]).any(), 4),
+        (filter.ExplodedEdge.property("weight").temporal().is_not_in([3]).any(), 4),
+        (filter.ExplodedEdge.property("weight").temporal().is_some(), 6),
+        (filter.ExplodedEdge.property("weight").temporal().is_none(), 0),
         (filter.ExplodedEdge.property("weight").temporal().last() == 2, 2),
         (filter.ExplodedEdge.property("weight").temporal().last() != 3, 4),
         (filter.ExplodedEdge.property("weight").temporal().last() < 3, 4),
@@ -944,3 +940,120 @@ def test_temporal_constant(GraphClass):
         assert (
             len(result) == expected
         ), f"Test {i} failed: expected {expected}, got {len(result)}"
+
+
+@pytest.mark.parametrize("GraphClass", [Graph, PersistentGraph])
+def test_a_scoped_exploded_state_predicate_is_judged_per_exploded_edge(GraphClass):
+    # a→b @1, @3 · b→c @2
+    g = GraphClass()
+    g.add_edge(1, "a", "b")
+    g.add_edge(3, "a", "b")
+    g.add_edge(2, "b", "c")
+
+    def instances(edges):
+        return [(e.src.name, e.dst.name, e.time.t) for e in edges]
+
+    cases = [
+        (filter.ExplodedEdge.window(0, 2).is_active(), [("a", "b", 1)]),
+        (filter.ExplodedEdge.at(3).is_active(), [("a", "b", 3)]),
+    ]
+    for expr, expected in cases:
+        assert instances(g.filter(expr).edges.explode()) == expected, expr
+        assert instances(g.edges.explode()[expr]) == expected, expr
+
+
+@pytest.mark.parametrize(
+    "GraphClass, carried_in", [(Graph, []), (PersistentGraph, [("a", "b", 1)])]
+)
+def test_a_scoped_exploded_property_predicate_is_judged_per_exploded_edge(
+    GraphClass, carried_in
+):
+    """a→b @1, @3, @5, @7 with w = the update's time
+
+    time          1    2    3    4    5    6    7
+    a→b           ●         ●         ●         ●
+    window(2,3)        [===)
+    window(3,6)             [============)
+    """
+    g = GraphClass()
+    for t in [1, 3, 5, 7]:
+        g.add_edge(t, "a", "b", properties={"w": t})
+
+    def instances(edges):
+        return [(e.src.name, e.dst.name, e.time.t) for e in edges]
+
+    cases = [
+        (filter.ExplodedEdge.window(2, 3).property("w") > 0, carried_in),
+        (
+            filter.ExplodedEdge.window(3, 6).property("w") > 0,
+            [("a", "b", 3), ("a", "b", 5)],
+        ),
+    ]
+    for expr, expected in cases:
+        assert instances(g.filter(expr).edges.explode()) == expected, expr
+        assert instances(g.edges.explode()[expr]) == expected, expr
+
+
+def _added_deleted_readded(graph):
+    """a→b added @1, deleted @5, added again @7
+
+    time   1    2    3    4    5    6    7    8    9
+    a→b    ●+                  ●-        ●+
+    """
+    graph.add_edge(1, "a", "b", properties={"w": 1})
+    graph.delete_edge(5, "a", "b")
+    graph.add_edge(7, "a", "b", properties={"w": 1})
+    return graph
+
+
+def _instance_times(edges):
+    return [e.time.t for e in edges]
+
+
+def test_exploded_is_deleted_is_judged_per_exploded_edge():
+    """On an event graph each exploded edge is an addition, and no addition
+    is itself deleted, so `ExplodedEdge.is_deleted()` keeps none of them, though
+    the edge as a whole has a deletion."""
+    g = _added_deleted_readded(Graph())
+    assert g.edge("a", "b").is_deleted()
+    expr = filter.ExplodedEdge.is_deleted()
+    assert _instance_times(g.filter(expr).edges.explode()) == []
+    assert _instance_times(g.edges.explode()[expr]) == []
+
+
+def test_exploded_is_valid_in_a_window_is_judged_per_exploded_edge():
+    """On a persistent graph, `window(6, 10).is_valid()` keeps the
+    addition @7, which is valid in the window, and not the addition @1, whose
+    edge was deleted @5.
+
+    time        1    2    3    4    5    6    7    8    9   10
+    a→b         ●+                  ●-        ●+
+    window(6,10)                         [===================)
+    """
+    g = _added_deleted_readded(PersistentGraph())
+    expr = filter.ExplodedEdge.window(6, 10).is_valid()
+    assert _instance_times(g.filter(expr).edges.explode()) == [7]
+    assert _instance_times(g.edges.explode()[expr]) == [7]
+
+
+def test_windowed_metadata_of_a_filtered_view_keeps_its_layers():
+    """An exploded-edge filter that hides a→b's instance on layer
+    y hides y's metadata too, inside a window as well as without one.
+
+    time            0    1    10
+    a→b [x] w=10         ●          k = "kx"
+    a→b [y] w=1          ●          k = "ky"   (hidden by w > 5)
+    c→d [y] w=10         ●
+    window(0,10)    [=========)
+    """
+    g = Graph()
+    g.add_edge(1, "a", "b", properties={"w": 10}, layer="x", event_id=0)
+    g.add_edge(1, "a", "b", properties={"w": 1}, layer="y", event_id=1)
+    g.add_edge(1, "c", "d", properties={"w": 10}, layer="y", event_id=1)
+    g.edge("a", "b").add_metadata({"k": "kx"}, layer="x")
+    g.edge("a", "b").add_metadata({"k": "ky"}, layer="y")
+    view = g.filter(filter.ExplodedEdge.property("w") > 5)
+    for label, v in [("filter", view), ("cache_view", view.cache_view())]:
+        assert v.edge("a", "b").layer_names == ["x"], label
+        assert v.edge("a", "b").metadata.get("k") == {"x": "kx"}, label
+        assert v.window(0, 10).edge("a", "b").metadata.get("k") == {"x": "kx"}, label

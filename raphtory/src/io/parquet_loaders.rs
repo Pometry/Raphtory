@@ -17,16 +17,21 @@ use arrow::{
     datatypes::{DataType, FieldRef, Fields},
     error::ArrowError,
 };
+use either::Either;
 use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ProjectionMask};
 use raphtory_api::core::entities::properties::prop::{arrow_dtype_from_prop_type, Prop, PropType};
 use std::{
     collections::HashMap,
     fs,
     fs::File,
+    iter,
     ops::Deref,
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+#[cfg(feature = "python")]
+use std::ffi::OsStr;
 
 #[cfg(feature = "python")]
 pub(crate) fn is_parquet_path(path: &PathBuf) -> Result<bool, std::io::Error> {
@@ -39,6 +44,7 @@ pub(crate) fn is_parquet_path(path: &PathBuf) -> Result<bool, std::io::Error> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn load_nodes_from_parquet<
     G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps + std::fmt::Debug,
 >(
@@ -108,6 +114,7 @@ pub fn load_nodes_from_parquet<
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn load_edges_from_parquet<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps>(
     graph: &G,
     parquet_path: impl AsRef<Path>,
@@ -172,14 +179,15 @@ pub fn load_edges_from_parquet<G: StaticGraphViewOps + PropertyAdditionOps + Add
     let all_df_view = get_parquet_file_paths(parquet_path)?
         .into_iter()
         .flat_map(|file| {
-            let df_view = process_parquet_file_to_df(
+            match process_parquet_file_to_df(
                 file.as_path(),
                 Some(&cols_to_check),
                 batch_size,
                 schema.clone(),
-            )
-            .expect("Failed to process Parquet file");
-            df_view.chunks
+            ) {
+                Ok(df_view) => Either::Left(df_view.chunks),
+                Err(err) => Either::Right(iter::once(Err(err))),
+            }
         });
 
     let df_view = DFView {
@@ -203,6 +211,7 @@ pub fn load_edges_from_parquet<G: StaticGraphViewOps + PropertyAdditionOps + Add
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn load_node_metadata_from_parquet<
     G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps + std::fmt::Debug,
 >(
@@ -257,6 +266,7 @@ pub fn load_node_metadata_from_parquet<
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn load_edge_metadata_from_parquet<
     G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps,
 >(
@@ -344,6 +354,7 @@ pub fn load_edge_deletions_from_parquet<
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn load_graph_props_from_parquet<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps>(
     graph: &G,
     parquet_path: &Path,
@@ -384,12 +395,17 @@ pub fn load_graph_props_from_parquet<G: StaticGraphViewOps + PropertyAdditionOps
     Ok(())
 }
 
-pub(crate) fn process_parquet_file_to_df(
+pub fn process_parquet_file_to_df(
     parquet_file_path: &Path,
     col_names: Option<&[&str]>,
     batch_size: Option<usize>,
     schema: Option<Arc<HashMap<String, PropType>>>,
 ) -> Result<DFView<impl Iterator<Item = Result<DFChunk, GraphError>> + Send>, GraphError> {
+    if batch_size == Some(0) {
+        return Err(GraphError::InvalidValue {
+            reason: "batch_size must be at least 1".to_string(),
+        });
+    }
     let (names, chunks, num_rows) = read_parquet_file(parquet_file_path, col_names)?;
 
     let names: Vec<String> = names
@@ -569,47 +585,4 @@ pub(crate) fn cast_columns(
         })?;
 
     Ok(RecordBatch::from(casted_struct))
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-    use arrow::array::{ArrayRef, Float64Array, Int64Array, StringArray};
-    use itertools::Itertools;
-    use std::{path::PathBuf, sync::Arc};
-
-    #[test]
-    fn test_process_parquet_file_to_df() {
-        let parquet_file_path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/test/test_data.parquet");
-
-        let col_names: &[&str] = &["src", "dst", "time", "weight", "marbles"];
-        let df =
-            process_parquet_file_to_df(parquet_file_path.as_path(), Some(col_names), None, None)
-                .unwrap();
-
-        let expected_names: Vec<String> = ["src", "dst", "time", "weight", "marbles"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let expected_chunks: Vec<Vec<ArrayRef>> = vec![vec![
-            Arc::new(Int64Array::from(vec![1i64, 2, 3, 4, 5])),
-            Arc::new(Int64Array::from(vec![2i64, 3, 4, 5, 6])),
-            Arc::new(Int64Array::from(vec![1i64, 2, 3, 4, 5])),
-            Arc::new(Float64Array::from(vec![1f64, 2f64, 3f64, 4f64, 5f64])),
-            Arc::new(StringArray::from(vec![
-                "red", "blue", "green", "yellow", "purple",
-            ])),
-        ]];
-
-        let actual_names = df.names;
-        let chunks: Vec<Result<DFChunk, GraphError>> = df.chunks.collect_vec();
-        let chunks: Result<Vec<DFChunk>, GraphError> = chunks.into_iter().collect();
-        let chunks: Vec<DFChunk> = chunks.unwrap();
-        let actual_chunks: Vec<Vec<ArrayRef>> =
-            chunks.into_iter().map(|c: DFChunk| c.chunk).collect_vec();
-
-        assert_eq!(actual_names, expected_names);
-        assert_eq!(actual_chunks, expected_chunks);
-    }
 }

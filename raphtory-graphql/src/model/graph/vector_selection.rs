@@ -2,14 +2,61 @@ use super::{
     document::GqlDocument, edge::GqlEdge, node::GqlNode, node_id::GqlNodeId,
     vectorised_graph::VectorisedGraphWindow,
 };
-use crate::{model::graph::vectorised_graph::IntoWindowTuple, rayon::blocking_compute};
-use dynamic_graphql::{InputObject, ResolvedObject, ResolvedObjectFields};
-use raphtory::{
-    db::api::view::MaterializedGraph,
-    errors::GraphResult,
-    vectors::{vector_selection::VectorSelection, Embedding},
+use crate::{
+    model::graph::vectorised_graph::IntoWindowTuple,
+    rayon::{blocking_compute, ComputeError},
+    GQLError,
 };
+use dynamic_graphql::{InputObject, ResolvedObject, ResolvedObjectFields};
+use futures_util::{future::BoxFuture, FutureExt};
+use parking_lot::Mutex;
+use raphtory::{db::api::view::MaterializedGraph, errors::GraphResult};
+use raphtory_vectors::{
+    vector_selection::{QueryPair, VectorSelection},
+    Embedding, VectorsQuery,
+};
+use std::sync::Arc;
 
+/// [`blocking_compute`] as the executor raphtory-vectors runs graph access on, which wants the
+/// plain result back. A failed job (logged where it was caught) finds no matches, which ends
+/// the expansion, and is kept to be returned by [`ComputeExecutor::finish`].
+#[derive(Clone, Default)]
+struct ComputeExecutor(Arc<Mutex<Option<ComputeError>>>);
+
+impl ComputeExecutor {
+    fn executor(
+        &self,
+    ) -> impl Fn(Box<dyn FnOnce() -> QueryPair + Send + 'static>) -> BoxFuture<'static, QueryPair>
+           + Send
+           + Sync
+           + Clone
+           + 'static {
+        let failure = self.0.clone();
+        move |job| {
+            let failure = failure.clone();
+            async move {
+                blocking_compute(job).await.unwrap_or_else(|error| {
+                    failure.lock().get_or_insert(error);
+                    (
+                        VectorsQuery::resolved(Ok(vec![])),
+                        VectorsQuery::resolved(Ok(vec![])),
+                    )
+                })
+            }
+            .boxed()
+        }
+    }
+
+    /// The first job that failed, if any did.
+    fn finish(self) -> Result<(), ComputeError> {
+        match self.0.lock().take() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+/// An edge given by its endpoints.
 #[derive(InputObject)]
 pub struct InputEdge {
     /// Source node id (string or non-negative integer).
@@ -45,7 +92,7 @@ impl GqlVectorSelection {
     }
 
     /// Returns a list of documents in the current selection.
-    pub async fn get_documents(&self) -> GraphResult<Vec<GqlDocument>> {
+    pub async fn get_documents(&self) -> Result<Vec<GqlDocument>, GQLError> {
         let cloned = self.0.clone();
         let docs = cloned.get_documents_with_distances().await?.into_iter();
         Ok(docs
@@ -60,7 +107,6 @@ impl GqlVectorSelection {
 
     /// Add every document associated with the named nodes to the selection.
     /// Documents added this way receive a score of 0 (no similarity ranking).
-
     pub async fn add_nodes(
         &self,
         #[graphql(desc = "Node ids whose documents to include.")] nodes: Vec<GqlNodeId>,
@@ -72,7 +118,6 @@ impl GqlVectorSelection {
 
     /// Add every document associated with the named edges to the selection.
     /// Documents added this way receive a score of 0 (no similarity ranking).
-
     pub async fn add_edges(
         &self,
         #[graphql(desc = "List of `{src, dst}` pairs identifying the edges.")] edges: Vec<
@@ -88,7 +133,6 @@ impl GqlVectorSelection {
     /// Grow the selection by including documents that are within `hops` of any
     /// document already in the selection. Two documents are 1 hop apart if
     /// they're on the same entity or on a connected node/edge pair.
-
     pub async fn expand(
         &self,
         #[graphql(desc = "Number of expansion rounds (1 = direct neighbours).")] hops: usize,
@@ -96,21 +140,20 @@ impl GqlVectorSelection {
             desc = "Optional `{start, end}` to restrict expansion to entities active in that interval."
         )]
         window: Option<VectorisedGraphWindow>,
-    ) -> Self {
+    ) -> Result<Self, GQLError> {
         let window = window.into_window_tuple();
         let mut selection = self.cloned();
-        blocking_compute(move || {
+        Ok(blocking_compute(move || {
             selection.expand(hops, window);
             selection.into()
         })
-        .await
+        .await?)
     }
 
     /// Iteratively expand the selection by similarity to a natural-language
     /// query. Each pass takes the one-hop neighbour set of the current
     /// selection and adds the highest-scoring entities (mixed nodes and
     /// edges); the loop continues until `limit` entities have been added.
-
     pub async fn expand_entities_by_similarity(
         &self,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
@@ -119,19 +162,20 @@ impl GqlVectorSelection {
             desc = "Optional `{start, end}` to restrict matches to entities active in that interval."
         )]
         window: Option<VectorisedGraphWindow>,
-    ) -> GraphResult<Self> {
+    ) -> Result<Self, GQLError> {
         let vector = self.embed_text(query).await?;
         let window = window.into_window_tuple();
         let mut selection = self.cloned();
+        let compute = ComputeExecutor::default();
         selection
-            .expand_entities_by_similarity(&vector, limit, window, blocking_compute)
+            .expand_entities_by_similarity(&vector, limit, window, compute.executor())
             .await?;
+        compute.finish()?;
         Ok(selection.into())
     }
 
     /// Like `expandEntitiesBySimilarity` but restricted to nodes — iteratively
     /// add the highest-scoring adjacent nodes to the selection.
-
     pub async fn expand_nodes_by_similarity(
         &self,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
@@ -140,19 +184,20 @@ impl GqlVectorSelection {
             desc = "Optional `{start, end}` to restrict matches to nodes active in that interval."
         )]
         window: Option<VectorisedGraphWindow>,
-    ) -> GraphResult<Self> {
+    ) -> Result<Self, GQLError> {
         let vector = self.embed_text(query).await?;
         let window = window.into_window_tuple();
         let mut selection = self.cloned();
+        let compute = ComputeExecutor::default();
         selection
-            .expand_nodes_by_similarity(&vector, limit, window, blocking_compute)
+            .expand_nodes_by_similarity(&vector, limit, window, compute.executor())
             .await?;
+        compute.finish()?;
         Ok(selection.into())
     }
 
     /// Like `expandEntitiesBySimilarity` but restricted to edges — iteratively
     /// add the highest-scoring adjacent edges to the selection.
-
     pub async fn expand_edges_by_similarity(
         &self,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
@@ -161,13 +206,15 @@ impl GqlVectorSelection {
             desc = "Optional `{start, end}` to restrict matches to edges active in that interval."
         )]
         window: Option<VectorisedGraphWindow>,
-    ) -> GraphResult<Self> {
+    ) -> Result<Self, GQLError> {
         let vector = self.embed_text(query).await?;
         let window = window.into_window_tuple();
         let mut selection = self.cloned();
+        let compute = ComputeExecutor::default();
         selection
-            .expand_edges_by_similarity(&vector, limit, window, blocking_compute)
+            .expand_edges_by_similarity(&vector, limit, window, compute.executor())
             .await?;
+        compute.finish()?;
         Ok(selection.into())
     }
 }
@@ -178,6 +225,6 @@ impl GqlVectorSelection {
     }
 
     async fn embed_text(&self, text: String) -> GraphResult<Embedding> {
-        self.0.get_vectorised_graph().embed_text(text).await
+        Ok(self.0.get_vectorised_graph().embed_text(text).await?)
     }
 }

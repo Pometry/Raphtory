@@ -162,20 +162,12 @@ where
             // Find triangles on the UV edge
             if u.node > v.node {
                 let intersection_nbs = {
-                    match (
-                        u.entry(&neighbours_set)
-                            .read_ref()
-                            .unwrap_or(&FxHashSet::default()),
-                        v.entry(&neighbours_set)
-                            .read_ref()
-                            .unwrap_or(&FxHashSet::default()),
-                    ) {
-                        (u_set, v_set) => {
-                            let intersection =
-                                u_set.intersection(v_set).cloned().collect::<Vec<_>>();
-                            intersection
-                        }
-                    }
+                    let empty = FxHashSet::default();
+                    let u_entry = u.entry(&neighbours_set);
+                    let v_entry = v.entry(&neighbours_set);
+                    let u_set = u_entry.read_ref().unwrap_or(&empty);
+                    let v_set = v_entry.read_ref().unwrap_or(&empty);
+                    u_set.intersection(v_set).cloned().collect::<Vec<_>>()
                 };
 
                 if intersection_nbs.is_empty() {
@@ -203,7 +195,7 @@ where
                             let (src_id, dst_id) = (e.src().node, e.dst().node);
                             let uid = u.node;
                             if src_id == *w {
-                                new_triangle_edge(
+                                TriangleEdge::new(
                                     false,
                                     if dst_id == uid { 0 } else { 1 },
                                     0,
@@ -211,7 +203,7 @@ where
                                     e.time().unwrap().t(),
                                 )
                             } else if dst_id == *w {
-                                new_triangle_edge(
+                                TriangleEdge::new(
                                     false,
                                     if src_id == uid { 0 } else { 1 },
                                     0,
@@ -219,9 +211,9 @@ where
                                     e.time().unwrap().t(),
                                 )
                             } else if src_id == uid {
-                                new_triangle_edge(true, 1, 0, 1, e.time().unwrap().t())
+                                TriangleEdge::new(true, 1, 0, 1, e.time().unwrap().t())
                             } else {
-                                new_triangle_edge(true, 0, 0, 0, e.time().unwrap().t())
+                                TriangleEdge::new(true, 0, 0, 0, e.time().unwrap().t())
                             }
                         })
                         .collect::<Vec<TriangleEdge>>();
@@ -323,10 +315,11 @@ where
 /// - `threads`: Number of threads to use
 ///
 /// # Returns
-/// A 40 dimensional array with the counts of each motif, given in the same order as described above. Note that the two-node motif counts are symmetrical so it may be more useful just to consider the first four elements.
+/// A 40 dimensional array with the counts of each motif, given in the same order as described above. Elements 0-23 are the star motifs, 24-31 the two-node motifs and 32-39 the triangles.
 ///
 /// # Notes
-/// This is achieved by calling the local motif counting algorithm, summing the resulting arrays and dealing with overcounted motifs: the triangles (by dividing each motif count by three) and two-node motifs (dividing by two).
+/// Star motifs are counted at their centre node and summed over all nodes. Two-node motifs are summed over both of their nodes
+/// and not halved, so each one is counted once from each node's perspective. Each triangle is counted once.
 ///
 pub fn global_temporal_three_node_motif<G: StaticGraphViewOps>(
     graph: &G,

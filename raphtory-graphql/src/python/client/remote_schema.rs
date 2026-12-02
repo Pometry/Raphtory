@@ -1,5 +1,5 @@
 use crate::client::remote_schema::{
-    RemoteEdgeSchema, RemoteGraphSchema, RemoteLayerSchema, RemoteNodeSchema, RemotePropertySchema,
+    RemoteGraphSchema, RemoteLayerSchema, RemoteNodeSchema, RemotePropertySchema,
 };
 use pyo3::{pyclass, pymethods};
 use raphtory_api::core::entities::properties::prop::PropType;
@@ -7,12 +7,7 @@ use raphtory_api::core::entities::properties::prop::PropType;
 /// One property key on a node/edge type, with its observed property type
 /// and (for string-valued properties) the set of distinct values seen.
 #[derive(Clone)]
-#[pyclass(
-    name = "RemotePropertySchema",
-    module = "raphtory.graphql",
-    get_all,
-    skip_from_py_object
-)]
+#[pyclass(name = "RemotePropertySchema", module = "raphtory.graphql", get_all)]
 pub struct PyRemotePropertySchema {
     /// The property name.
     ///
@@ -51,42 +46,31 @@ impl PyRemotePropertySchema {
     }
 }
 
-/// Schema for edges between a specific `(src_type, dst_type)` pair.
+/// Schema for a single edge layer.
 #[derive(Clone)]
-#[pyclass(
-    name = "RemoteEdgeSchema",
-    module = "raphtory.graphql",
-    get_all,
-    skip_from_py_object
-)]
-pub struct PyRemoteEdgeSchema {
-    /// The node type of the edges' source endpoint.
+#[pyclass(name = "RemoteLayerSchema", module = "raphtory.graphql", get_all)]
+pub struct PyRemoteLayerSchema {
+    /// The layer name.
     ///
     /// Returns:
-    ///     str: the source node type.
-    pub src_type: String,
-    /// The node type of the edges' destination endpoint.
-    ///
-    /// Returns:
-    ///     str: the destination node type.
-    pub dst_type: String,
-    /// The temporal property schemas observed on these edges.
+    ///     str: the layer name.
+    pub name: String,
+    /// The temporal property schemas observed on edges in this layer.
     ///
     /// Returns:
     ///     list[RemotePropertySchema]: one entry per property key.
     pub properties: Vec<PyRemotePropertySchema>,
-    /// The metadata schemas observed on these edges.
+    /// The metadata schemas observed on edges in this layer.
     ///
     /// Returns:
     ///     list[RemotePropertySchema]: one entry per metadata key.
     pub metadata: Vec<PyRemotePropertySchema>,
 }
 
-impl From<RemoteEdgeSchema> for PyRemoteEdgeSchema {
-    fn from(v: RemoteEdgeSchema) -> Self {
+impl From<RemoteLayerSchema> for PyRemoteLayerSchema {
+    fn from(v: RemoteLayerSchema) -> Self {
         Self {
-            src_type: v.src_type,
-            dst_type: v.dst_type,
+            name: v.name,
             properties: v.properties.into_iter().map(Into::into).collect(),
             metadata: v.metadata.into_iter().map(Into::into).collect(),
         }
@@ -94,60 +78,18 @@ impl From<RemoteEdgeSchema> for PyRemoteEdgeSchema {
 }
 
 #[pymethods]
-impl PyRemoteEdgeSchema {
-    fn __repr__(&self) -> String {
-        format!(
-            "RemoteEdgeSchema(src_type={:?}, dst_type={:?}, properties=[...], metadata=[...])",
-            self.src_type, self.dst_type
-        )
-    }
-}
-
-/// Schema for a single edge layer.
-#[derive(Clone)]
-#[pyclass(
-    name = "RemoteLayerSchema",
-    module = "raphtory.graphql",
-    get_all,
-    skip_from_py_object
-)]
-pub struct PyRemoteLayerSchema {
-    /// The layer name.
-    ///
-    /// Returns:
-    ///     str: the layer name.
-    pub name: String,
-    /// The edge schemas in this layer, one per `(src_type, dst_type)` pair.
-    ///
-    /// Returns:
-    ///     list[RemoteEdgeSchema]: one entry per endpoint-type pair.
-    pub edges: Vec<PyRemoteEdgeSchema>,
-}
-
-impl From<RemoteLayerSchema> for PyRemoteLayerSchema {
-    fn from(v: RemoteLayerSchema) -> Self {
-        Self {
-            name: v.name,
-            edges: v.edges.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-#[pymethods]
 impl PyRemoteLayerSchema {
     fn __repr__(&self) -> String {
-        format!("RemoteLayerSchema(name={:?}, edges=[...])", self.name)
+        format!(
+            "RemoteLayerSchema(name={:?}, properties=[...], metadata=[...])",
+            self.name
+        )
     }
 }
 
 /// Schema for nodes of a specific type.
 #[derive(Clone)]
-#[pyclass(
-    name = "RemoteNodeSchema",
-    module = "raphtory.graphql",
-    get_all,
-    skip_from_py_object
-)]
+#[pyclass(name = "RemoteNodeSchema", module = "raphtory.graphql", get_all)]
 pub struct PyRemoteNodeSchema {
     /// The node type these nodes share.
     ///
@@ -191,12 +133,7 @@ impl PyRemoteNodeSchema {
 ///
 /// Returned by [RemoteGraph.schema][raphtory.graphql.RemoteGraph.schema].
 #[derive(Clone)]
-#[pyclass(
-    name = "RemoteGraphSchema",
-    module = "raphtory.graphql",
-    get_all,
-    skip_from_py_object
-)]
+#[pyclass(name = "RemoteGraphSchema", module = "raphtory.graphql", get_all)]
 pub struct PyRemoteGraphSchema {
     /// The per-node-type schemas in this graph.
     ///

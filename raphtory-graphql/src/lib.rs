@@ -4,17 +4,40 @@ pub use crate::{
     auth::{
         Access, KeyResolver, ReadOnly, Roles, RolesMissing, StaticKeyResolver, TokenClaimValues,
     },
-    model::graph::{filtering::GraphAccessFilter, property::Value},
+    auth_policy::{DynGraphWithFolder, GraphPin, MaybeCachedFilteredRead},
+    model::graph::{filter_expr_input::GqlFilter, filtering::GraphAccessFilter, property::Value},
     server::GraphServer,
 };
 
-use crate::{data::InsertionError, paths::PathValidationError};
+#[cfg(feature = "rdf")]
+use crate::sparql::SparqlError;
+use crate::{
+    auth::AuthError,
+    auth_policy::AuthPolicyError,
+    data::{DeletionError, InsertionError, ParquetPathError},
+    model::{graph::mutable_graph::BatchFailures, stage::GqlStageError},
+    paths::PathValidationError,
+    permissions::{gql_error_with_code, PermissionError, CODE_ACCESS_DENIED},
+};
 pub use raphtory::db::graph::views::{PropertyRedactedGraph, PropertyRedaction};
-use raphtory::errors::GraphError;
+use raphtory::{
+    algorithms::dynamics::temporal::epidemics::SeedError, db::api::storage::storage::StorageError,
+    errors::GraphError,
+};
+use raphtory_api::core::{
+    entities::properties::prop::PropTypeError, storage::graph_folder::GraphFolderError,
+    utils::time::ParseTimeError,
+};
+#[cfg(feature = "rdf")]
+use raphtory_rdf::RdfError;
+#[cfg(feature = "vectors")]
+use raphtory_vectors::errors::VectorError;
 use std::sync::Arc;
+use tracing::error;
 
 pub mod auth;
 pub mod auth_policy;
+pub mod permissions;
 
 pub mod cache;
 pub mod cli;
@@ -28,6 +51,8 @@ mod paths;
 pub mod rayon;
 mod routes;
 pub mod server;
+#[cfg(feature = "rdf")]
+mod sparql;
 pub mod url_encode;
 
 #[cfg(all(feature = "python", not(doctest)))]
@@ -47,7 +72,141 @@ pub enum GQLError {
     #[error(transparent)]
     Insertion(#[from] InsertionError),
     #[error(transparent)]
-    Arc(#[from] Arc<Self>),
+    Deletion(#[from] DeletionError),
+    #[error(transparent)]
+    ParquetPath(#[from] ParquetPathError),
+    #[error(transparent)]
+    BatchFailures(#[from] BatchFailures),
+    #[error(transparent)]
+    Stage(#[from] GqlStageError),
+    #[error(transparent)]
+    Permission(#[from] PermissionError),
+    #[error(transparent)]
+    Auth(#[from] AuthError),
+    #[cfg(feature = "rdf")]
+    #[error(transparent)]
+    Sparql(#[from] SparqlError),
+    /// A namespace listing's filter or sort is malformed.
+    #[error("Invalid filter: {0}")]
+    InvalidFilter(String),
+    /// A grant's row filter failed to apply; what the filter said is logged, not shown.
+    #[error("access filter could not be applied; the grant is misconfigured")]
+    AccessFilterMisconfigured,
+    /// A server-side I/O failure; never shown to the client.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// A compute job that panicked or never ran; the panic is logged where it was caught, and
+    /// never shown to the client.
+    #[error(transparent)]
+    Compute(#[from] crate::rayon::ComputeError),
+    #[error(transparent)]
+    Arc(Arc<Self>),
+}
+
+impl GQLError {
+    /// An error about the server rather than the request: its text may name server internals.
+    fn is_internal(&self) -> bool {
+        match self {
+            GQLError::Io(_) | GQLError::Compute(_) => true,
+            GQLError::Arc(inner) => inner.is_internal(),
+            GQLError::GraphError(_)
+            | GQLError::Validation(_)
+            | GQLError::Insertion(_)
+            | GQLError::Deletion(_)
+            | GQLError::ParquetPath(_)
+            | GQLError::BatchFailures(_)
+            | GQLError::Stage(_)
+            | GQLError::Permission(_)
+            | GQLError::Auth(_)
+            | GQLError::InvalidFilter(_)
+            | GQLError::AccessFilterMisconfigured => false,
+            #[cfg(feature = "rdf")]
+            GQLError::Sparql(_) => false,
+        }
+    }
+}
+
+/// A policy fault is logged where it becomes a denial, and answered like one.
+impl From<AuthPolicyError> for GQLError {
+    fn from(error: AuthPolicyError) -> Self {
+        PermissionError::from(error).into()
+    }
+}
+
+/// For resolvers returning `async_graphql::Result`: a failed compute job is an internal error.
+impl From<crate::rayon::ComputeError> for async_graphql::Error {
+    fn from(error: crate::rayon::ComputeError) -> Self {
+        GQLError::from(error).into()
+    }
+}
+
+/// What a client is told about an error: its own message, with the `code` a denial carries,
+/// unless the error is about the server, which is logged and answered generically.
+impl From<GQLError> for async_graphql::Error {
+    fn from(error: GQLError) -> Self {
+        match error {
+            GQLError::Permission(error) => error.into_gql_error(),
+            GQLError::Auth(error @ (AuthError::RequireRead | AuthError::RequireWrite)) => {
+                gql_error_with_code(error.to_string(), CODE_ACCESS_DENIED)
+            }
+            #[cfg(feature = "rdf")]
+            GQLError::Sparql(error) => match error.code() {
+                Some(code) => gql_error_with_code(error.to_string(), code),
+                None => async_graphql::Error::new_with_source(error),
+            },
+            error if error.is_internal() => {
+                error!(error = %error, "internal error while serving a request");
+                async_graphql::Error::new("Internal server error")
+            }
+            error => async_graphql::Error::new_with_source(error),
+        }
+    }
+}
+
+/// Errors the graph layer reports through [`GraphError`], spelled out one by one so that
+/// none can reach the client by another route than the one [`GQLError`] gives it.
+impl From<ParseTimeError> for GQLError {
+    fn from(error: ParseTimeError) -> Self {
+        GraphError::from(error).into()
+    }
+}
+
+impl From<PropTypeError> for GQLError {
+    fn from(error: PropTypeError) -> Self {
+        GraphError::from(error).into()
+    }
+}
+
+impl From<SeedError> for GQLError {
+    fn from(error: SeedError) -> Self {
+        GraphError::from(error).into()
+    }
+}
+
+impl From<StorageError> for GQLError {
+    fn from(error: StorageError) -> Self {
+        GraphError::from(error).into()
+    }
+}
+
+impl From<GraphFolderError> for GQLError {
+    fn from(error: GraphFolderError) -> Self {
+        GraphError::from(error).into()
+    }
+}
+
+#[cfg(feature = "rdf")]
+impl From<RdfError> for GQLError {
+    fn from(error: RdfError) -> Self {
+        SparqlError::from(error).into()
+    }
+}
+
+#[cfg(feature = "vectors")]
+impl From<VectorError> for GQLError {
+    fn from(error: VectorError) -> Self {
+        GraphError::from(error).into()
+    }
 }
 
 #[cfg(test)]
@@ -58,8 +217,9 @@ mod graphql_test {
         config::app_config::AppConfig,
         data::{data_tests::save_graphs_to_work_dir, Data},
         model::App,
+        permissions::PermissionError,
         test_support::{
-            assert_is_namespace_dir, run_mutation, run_mutation_as_user, setup_with_graphs,
+            assert_is_namespace_dir, run_query, run_query_as_user, setup_with_graphs,
             setup_with_policy,
         },
         url_encode::{url_decode_graph_at, url_encode_graph},
@@ -109,6 +269,77 @@ mod graphql_test {
         let req = Request::new(query).data(Access::Rw);
         let res = schema.execute(req).await;
         assert_eq!(res.errors, []);
+    }
+
+    /// Work dir with `src` (one edge), and empty `dst` and `other`.
+    fn export_to_work_dir() -> TempDir {
+        let tmp_dir = tempdir().unwrap();
+        let src = Graph::new();
+        // the nodes carry updates of their own, so that exportTo can import them
+        src.add_node(1, "x", NO_PROPS, None, None).unwrap();
+        src.add_node(1, "y", NO_PROPS, None, None).unwrap();
+        src.add_edge(1, "x", "y", NO_PROPS, None).unwrap();
+        src.encode(tmp_dir.path().join("src")).unwrap();
+        for name in ["dst", "other"] {
+            Graph::new().encode(tmp_dir.path().join(name)).unwrap();
+        }
+        tmp_dir
+    }
+
+    async fn count_edges(schema: &Schema, path: &str) -> Value {
+        let query = format!(r#"{{ graph(path: "{path}") {{ countEdges }} }}"#);
+        let res = schema.execute(Request::new(query)).await;
+        assert_eq!(res.errors, []);
+        res.data.into_json().unwrap()["graph"]["countEdges"].clone()
+    }
+
+    const EXPORT_TO: &str = r#"{ graph(path: "src") { exportTo(path: "dst") } }"#;
+
+    // Pometry/v4-storage#293: the destination was left clean, so eviction dropped the import.
+    #[tokio::test]
+    async fn export_to_survives_eviction_of_the_destination() {
+        let tmp_dir = export_to_work_dir();
+        let config = crate::config::app_config::AppConfigBuilder::new()
+            .with_cache_capacity(1)
+            .build();
+        let data = Data::new(tmp_dir.path(), &config, Args::default());
+        let schema = App::create_schema().data(data).finish().unwrap();
+
+        let res = schema
+            .execute(Request::new(EXPORT_TO).data(Access::Rw))
+            .await;
+        assert_eq!(res.errors, []);
+        assert_eq!(count_edges(&schema, "dst").await, json!(1));
+        assert_eq!(count_edges(&schema, "other").await, json!(0)); // capacity 1: evicts dst
+        assert_eq!(count_edges(&schema, "dst").await, json!(1));
+    }
+
+    // Pometry/v4-storage#298: on the compute pool the import could be picked up by a reader that
+    // holds the destination's segment locks. A write runs on the write pool.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn export_to_does_not_run_on_the_compute_pool() {
+        let _serial = crate::rayon::TEST_SERIAL.lock();
+        let tmp_dir = export_to_work_dir();
+        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
+        let schema = App::create_schema().data(data).finish().unwrap();
+        assert_eq!(count_edges(&schema, "src").await, json!(1)); // loads src
+
+        let jam = Arc::new(parking_lot::Mutex::new(()));
+        let guard = jam.lock();
+        let jam_clone = jam.clone();
+        crate::rayon::COMPUTE_POOL.spawn_broadcast(move |_| drop(jam_clone.lock()));
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            schema.execute(Request::new(EXPORT_TO).data(Access::Rw)),
+        )
+        .await;
+        drop(guard);
+        assert_eq!(
+            res.expect("exportTo waited for the compute pool").errors,
+            []
+        );
+        assert_eq!(count_edges(&schema, "dst").await, json!(1));
     }
 
     #[tokio::test]
@@ -244,17 +475,15 @@ mod graphql_test {
           graph(path: "graph") {
             schema {
               layers {
-                edges {
-                  properties {
-                    key
-                    propertyType
-                    variants
-                  }
-                  metadata {
-                    key
-                    propertyType
-                    variants
-                  }
+                properties {
+                  key
+                  propertyType
+                  variants
+                }
+                metadata {
+                  key
+                  propertyType
+                  variants
                 }
               }
               nodes {
@@ -279,7 +508,7 @@ mod graphql_test {
         let data = res.data.into_json().unwrap();
         assert!(res.errors.is_empty(), "errors: {:?}", res.errors);
 
-        fn sort_properties(properties: &mut Vec<Value>) {
+        fn sort_properties(properties: &mut [Value]) {
             properties.sort_by(|a, b| {
                 let a_type = a["propertyType"].as_str().unwrap_or("");
                 let b_type = b["propertyType"].as_str().unwrap_or("");
@@ -305,7 +534,7 @@ mod graphql_test {
         }
 
         if let Value::Array(mut edge_properties) =
-            data["graph"]["schema"]["layers"][0]["edges"][0]["properties"].clone()
+            data["graph"]["schema"]["layers"][0]["properties"].clone()
         {
             sort_properties(&mut edge_properties);
 
@@ -315,7 +544,7 @@ mod graphql_test {
         }
 
         if let Value::Array(mut edge_metadata) =
-            data["graph"]["schema"]["layers"][0]["edges"][0]["metadata"].clone()
+            data["graph"]["schema"]["layers"][0]["metadata"].clone()
         {
             sort_properties(&mut edge_metadata);
 
@@ -558,7 +787,17 @@ mod graphql_test {
         {
           graph(path: "g") {
             filterNodes: filter(
-                expr: { node: { degree: { direction: BOTH, where: { gt: { u64: 0 } } } } }
+                expr: {
+                        node: {
+                          cmp: { op: GT, lhs: { read: { field: { name: DEGREE } } }
+                            rhs: {
+                              const: {
+                                u64: 0
+                              }
+                            }
+                          }
+                        }
+                      }
             ) {
               nodes {
                 list {
@@ -567,7 +806,17 @@ mod graphql_test {
               }
             }
             nodes {
-              select(expr: { node: { degree: { direction: BOTH, where: { gt: { u64: 0 } } } } }) {
+              select(expr: {
+                             node: {
+                               cmp: { op: GT, lhs: { read: { field: { name: DEGREE } } }
+                                 rhs: {
+                                   const: {
+                                     u64: 0
+                                   }
+                                 }
+                               }
+                             }
+                           }) {
                 list {
                   name
                 }
@@ -680,11 +929,11 @@ mod graphql_test {
         assert!(res.errors.is_empty(), "errors: {:?}", res.errors);
         let data = res.data.into_json().unwrap();
 
-        fn sorted_unique<'a>(v: &'a Value) -> Vec<&'a Value> {
+        fn sorted_unique(v: &Value) -> Vec<&Value> {
             let mut out: Vec<&Value> = v["unique"].as_array().unwrap().iter().collect();
             // serde_json::Value has a deterministic total order for same-typed values
             // and groups by type for mixed inputs — fine for this test.
-            out.sort_by(|a, b| a.to_string().cmp(&b.to_string()));
+            out.sort_by_key(|a| a.to_string());
             out
         }
 
@@ -2018,6 +2267,81 @@ mod graphql_test {
     }
 
     #[tokio::test]
+    async fn test_new_graph_allows_marker_file_names() {
+        let tmp_dir = tempdir().unwrap();
+        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
+        let schema = App::create_schema().data(data).finish().unwrap();
+
+        // Users can create graphs with the names of marker files,
+        // but the server should not confuse the parent dir as a graph.
+        let should_work = true;
+        test_new_graph(&schema, "raph.json", should_work).await;
+        test_new_graph(&schema, "ns/raph.json", should_work).await;
+        test_new_graph(&schema, "ns/dirty.json", should_work).await;
+        test_new_graph(&schema, "ns/meta.json", should_work).await;
+        test_new_graph(&schema, "nested/path/raph.json/raph.json", should_work).await;
+        test_new_graph(&schema, "nested/path/dirty.json/dirty.json", should_work).await;
+        test_new_graph(&schema, "nested/path/meta.json/meta.json", should_work).await;
+
+        // Cannot create graphs under existing graphs.
+        let should_work = false;
+        test_new_graph(&schema, "raph.json/nested", should_work).await;
+        test_new_graph(&schema, "raph.json/raph.json", should_work).await;
+        test_new_graph(&schema, "ns/raph.json/child", should_work).await;
+        test_new_graph(&schema, "ns/raph.json/raph.json", should_work).await;
+        test_new_graph(&schema, "ns/dirty.json/dirty.json", should_work).await;
+        test_new_graph(&schema, "ns/meta.json/meta.json", should_work).await;
+        test_new_graph(&schema, "ns/raph.json/data0/meta.json", should_work).await;
+
+        assert_namespace_graphs(&schema, "", vec!["raph.json"], vec!["nested", "ns"]).await;
+
+        assert_namespace_graphs(
+            &schema,
+            "ns",
+            vec!["ns/dirty.json", "ns/meta.json", "ns/raph.json"],
+            vec![],
+        )
+        .await;
+
+        // Server can distinguish graphs and marker files correctly.
+        assert_namespace_graphs(
+            &schema,
+            "nested/path",
+            vec![],
+            vec![
+                "nested/path/dirty.json",
+                "nested/path/meta.json",
+                "nested/path/raph.json",
+            ],
+        )
+        .await;
+
+        assert_namespace_graphs(
+            &schema,
+            "nested/path/raph.json",
+            vec!["nested/path/raph.json/raph.json"],
+            vec![],
+        )
+        .await;
+
+        assert_namespace_graphs(
+            &schema,
+            "nested/path/dirty.json",
+            vec!["nested/path/dirty.json/dirty.json"],
+            vec![],
+        )
+        .await;
+
+        assert_namespace_graphs(
+            &schema,
+            "nested/path/meta.json",
+            vec!["nested/path/meta.json/meta.json"],
+            vec![],
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn test_node_types() {
         // Ensure node types are returned correctly by the server.
         let node_types = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
@@ -2104,7 +2428,7 @@ mod graphql_test {
         {
             let setup = setup_with_graphs(&[], work_dir.path()).await;
 
-            let res = run_mutation(
+            let res = run_query(
                 &setup.schema,
                 r#"mutation { createNamespace(path: "foo") }"#,
             )
@@ -2145,7 +2469,7 @@ mod graphql_test {
         {
             let setup = setup_with_graphs(&[], work_dir.path()).await;
 
-            let res = run_mutation(
+            let res = run_query(
                 &setup.schema,
                 r#"mutation { createNamespace(path: "a/b/c") }"#,
             )
@@ -2184,8 +2508,7 @@ mod graphql_test {
             let g: MaterializedGraph = g.into();
             let setup = setup_with_graphs(&[("g", g)], work_dir.path()).await;
 
-            let res =
-                run_mutation(&setup.schema, r#"mutation { createNamespace(path: "g") }"#).await;
+            let res = run_query(&setup.schema, r#"mutation { createNamespace(path: "g") }"#).await;
             assert!(!res.errors.is_empty(), "expected error, got {:?}", res);
 
             assert!(setup.data.get_graph_for_test("g").await.is_ok());
@@ -2198,12 +2521,10 @@ mod graphql_test {
         {
             let setup = setup_with_graphs(&[], work_dir.path()).await;
 
-            let res =
-                run_mutation(&setup.schema, r#"mutation { createNamespace(path: "ns") }"#).await;
+            let res = run_query(&setup.schema, r#"mutation { createNamespace(path: "ns") }"#).await;
             assert_eq!(res.errors, vec![]);
 
-            let res =
-                run_mutation(&setup.schema, r#"mutation { createNamespace(path: "ns") }"#).await;
+            let res = run_query(&setup.schema, r#"mutation { createNamespace(path: "ns") }"#).await;
             assert!(!res.errors.is_empty(), "expected error, got {:?}", res);
             assert!(
                 res.errors[0].message.contains("Namespace"),
@@ -2231,7 +2552,7 @@ mod graphql_test {
                     r#"mutation {{ createNamespace(path: "{}") }}"#,
                     path.replace('"', r#"\""#),
                 );
-                let res = run_mutation(&setup.schema, &query).await;
+                let res = run_query(&setup.schema, &query).await;
                 assert!(
                     !res.errors.is_empty(),
                     "expected error for path {:?}, got {:?}",
@@ -2259,7 +2580,7 @@ mod graphql_test {
                 Arc::new(FakePolicy::default().with_namespace("", NamespacePermission::Read));
             let setup = setup_with_policy(&[], work_dir.path(), policy).await;
 
-            let res = run_mutation_as_user(
+            let res = run_query_as_user(
                 &setup.schema,
                 r#"mutation { createNamespace(path: "foo") }"#,
             )
@@ -2302,7 +2623,7 @@ mod graphql_test {
                 policy,
             )
             .await;
-            let res = run_mutation_as_user(
+            let res = run_query_as_user(
                 &setup.schema,
                 r#"query { root { graphs { list { path } } } }"#,
             )
@@ -2322,20 +2643,19 @@ mod graphql_test {
                     .with_fault("g_bad"),
             );
             let setup = setup_with_policy(&[], work_dir.path(), policy).await;
-            let res = run_mutation_as_user(
+            let res = run_query_as_user(
                 &setup.schema,
                 r#"query { root { graphs { list { path } } } }"#,
             )
             .await;
-            assert!(
-                !res.errors.is_empty(),
+            assert_eq!(
+                res.errors
+                    .iter()
+                    .map(|e| e.message.as_str())
+                    .collect::<Vec<_>>(),
+                vec![PermissionError::AuthPolicyError.to_string().as_str()],
                 "a fault must fail the listing, got {:?}",
                 res.data,
-            );
-            assert!(
-                res.errors[0].message.contains("test fault"),
-                "the fault, not a denial, must surface: {}",
-                res.errors[0].message,
             );
         }
     }
@@ -2353,7 +2673,7 @@ mod graphql_test {
             let setup = setup_with_policy(&[("g", g)], work_dir.path(), policy).await;
 
             let res =
-                run_mutation_as_user(&setup.schema, r#"query { graph(path: "g") { path } }"#).await;
+                run_query_as_user(&setup.schema, r#"query { graph(path: "g") { path } }"#).await;
             assert_eq!(
                 res.errors,
                 vec![],
@@ -2363,11 +2683,43 @@ mod graphql_test {
         }
     }
 
-    /// The write gate reports a fault as an error carrying the fault's message, not as a
-    /// permission denial: a caller refused because the server is broken should not be told
-    /// they lack access.
     #[tokio::test]
-    async fn test_policy_fault_on_write_gate_reports_the_fault() {
+    async fn test_policy_fault_on_namespace_lookup_stays_hidden() {
+        let work_dir = TempDir::new().unwrap();
+        {
+            let g = Graph::new();
+            let g: MaterializedGraph = g.into();
+            let policy = Arc::new(
+                FakePolicy::default()
+                    .with_fault("namespace")
+                    .with_fault("not_namespace"),
+            );
+            let setup = setup_with_policy(&[("namespace/g", g)], work_dir.path(), policy).await;
+
+            let res = run_query_as_user(
+                &setup.schema,
+                r#"query { namespace(path: "namespace") { path } }"#,
+            )
+            .await;
+            assert_eq!(res.errors.len(), 1);
+            assert!(!res.errors[0].message.contains("test fault resolving"));
+
+            // missing namespace with faulty policy shows the same error
+            let res = run_query_as_user(
+                &setup.schema,
+                r#"query { namespace(path: "not_namespace") { path } }"#,
+            )
+            .await;
+            assert_eq!(res.errors.len(), 1);
+            assert!(!res.errors[0].message.contains("test fault resolving"));
+        }
+    }
+
+    /// The write gate answers a fault as the read gate does: one generic policy error, with the
+    /// fault's own message kept in the log. A caller refused because the server is broken is
+    /// told neither that they lack access nor what broke.
+    #[tokio::test]
+    async fn test_policy_fault_on_write_gate_is_generic() {
         let work_dir = TempDir::new().unwrap();
         {
             let g = Graph::new();
@@ -2375,40 +2727,110 @@ mod graphql_test {
             let policy = Arc::new(FakePolicy::default().with_fault("g"));
             let setup = setup_with_policy(&[("g", g)], work_dir.path(), policy).await;
 
-            let res = run_mutation_as_user(
+            let res = run_query_as_user(
                 &setup.schema,
                 r#"query { updateGraph(path: "g") { addEdge(time: 0, src: "a", dst: "b") { success } } }"#,
             )
             .await;
-            assert!(!res.errors.is_empty(), "expected error, got {:?}", res.data);
-            assert!(
-                res.errors[0].message.contains("test fault"),
-                "the fault, not a denial, must surface: {}",
-                res.errors[0].message,
+            assert_eq!(
+                res.errors
+                    .iter()
+                    .map(|e| e.message.as_str())
+                    .collect::<Vec<_>>(),
+                vec![PermissionError::AuthPolicyError.to_string().as_str()],
             );
         }
     }
 
+    /// A permission error that reaches the client through `?` keeps its machine-readable
+    /// code, so a client can tell a policy fault from a denial without reading the message.
     #[tokio::test]
-    async fn test_delete_namespace_empty() {
+    async fn test_policy_fault_through_question_mark_keeps_its_code() {
         let work_dir = TempDir::new().unwrap();
         {
-            let setup = setup_with_graphs(&[], work_dir.path()).await;
-
+            let g: MaterializedGraph = Graph::new().into();
+            let policy = Arc::new(FakePolicy::default().with_fault("team"));
+            let setup = setup_with_policy(&[("team/g", g)], work_dir.path(), policy).await;
             let res =
-                run_mutation(&setup.schema, r#"mutation { createNamespace(path: "ns") }"#).await;
-            assert_eq!(res.errors, vec![]);
-            assert!(work_dir.path().join("ns").is_dir());
-
-            let res =
-                run_mutation(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
-            assert_eq!(res.errors, vec![]);
+                run_query_as_user(&setup.schema, r#"query { namespaces { list { path } } }"#).await;
+            let errors = serde_json::to_value(&res.errors).unwrap();
+            let seen: Vec<_> = errors
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| (e["message"].clone(), e["extensions"]["code"].clone()))
+                .collect();
             assert_eq!(
-                res.data.into_json().unwrap(),
-                json!({ "deleteNamespace": true }),
+                seen,
+                vec![(
+                    json!(PermissionError::AuthPolicyError.to_string()),
+                    json!(crate::permissions::CODE_AUTH_ERROR),
+                )],
             );
-            assert!(!work_dir.path().join("ns").exists());
-            assert_is_namespace_dir(work_dir.path());
+        }
+    }
+
+    /// The namespace write gate answers a fault with the generic policy error, never with
+    /// the fault's own message.
+    #[tokio::test]
+    async fn test_policy_fault_on_namespace_write_gate_is_generic() {
+        let work_dir = TempDir::new().unwrap();
+        {
+            let policy = Arc::new(FakePolicy::default().with_fault(""));
+            let setup = setup_with_policy(&[], work_dir.path(), policy).await;
+            let res = run_query_as_user(
+                &setup.schema,
+                r#"mutation { newGraph(path: "g", graphType: EVENT) }"#,
+            )
+            .await;
+            assert_eq!(
+                res.errors
+                    .iter()
+                    .map(|e| e.message.as_str())
+                    .collect::<Vec<_>>(),
+                vec![PermissionError::AuthPolicyError.to_string().as_str()],
+            );
+        }
+    }
+
+    /// A caller with no grant on the graph is answered on a write exactly as on a read:
+    /// the graph is missing unless they can already see its namespace, in which case
+    /// the denial may name it.
+    #[tokio::test]
+    async fn test_write_without_a_grant_is_hidden_like_a_read() {
+        let hidden_dir = TempDir::new().unwrap();
+        let visible_dir = TempDir::new().unwrap();
+        {
+            let g = Graph::new();
+            let g: MaterializedGraph = g.into();
+            let write = r#"query { updateGraph(path: "g") { addEdge(time: 0, src: "a", dst: "b") { success } } }"#;
+
+            let hidden = Arc::new(FakePolicy::default());
+            let setup = setup_with_policy(&[("g", g.clone())], hidden_dir.path(), hidden).await;
+            let res = run_query_as_user(&setup.schema, write).await;
+            assert_eq!(
+                res.errors
+                    .iter()
+                    .map(|e| e.message.as_str())
+                    .collect::<Vec<_>>(),
+                vec![PermissionError::GraphNotFound.to_string().as_str()],
+            );
+
+            let namespace_visible =
+                Arc::new(FakePolicy::default().with_namespace("", NamespacePermission::Read));
+            let setup = setup_with_policy(&[("g", g)], visible_dir.path(), namespace_visible).await;
+            let res = run_query_as_user(&setup.schema, write).await;
+            assert_eq!(
+                res.errors
+                    .iter()
+                    .map(|e| e.message.as_str())
+                    .collect::<Vec<_>>(),
+                vec![PermissionError::GraphAccessDenied {
+                    graph: "g".to_string()
+                }
+                .to_string()
+                .as_str()],
+            );
         }
     }
 
@@ -2425,7 +2847,7 @@ mod graphql_test {
             let setup =
                 setup_with_graphs(&[("ns/g1", g1), ("ns/sub/g2", g2)], work_dir.path()).await;
 
-            let res = run_mutation(
+            let res = run_query(
                 &setup.schema,
                 r#"mutation { createNamespace(path: "ns/empty") }"#,
             )
@@ -2433,8 +2855,7 @@ mod graphql_test {
             assert_eq!(res.errors, vec![]);
             assert!(work_dir.path().join("ns/empty").is_dir());
 
-            let res =
-                run_mutation(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
+            let res = run_query(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
             assert_eq!(res.errors, vec![]);
             assert_eq!(
                 res.data.into_json().unwrap(),
@@ -2458,8 +2879,7 @@ mod graphql_test {
         {
             let setup = setup_with_graphs(&[], work_dir.path()).await;
 
-            let res =
-                run_mutation(&setup.schema, r#"mutation { deleteNamespace(path: "") }"#).await;
+            let res = run_query(&setup.schema, r#"mutation { deleteNamespace(path: "") }"#).await;
             assert!(!res.errors.is_empty(), "expected error, got {:?}", res);
         }
     }
@@ -2470,7 +2890,7 @@ mod graphql_test {
         {
             let setup = setup_with_graphs(&[], work_dir.path()).await;
 
-            let res = run_mutation(
+            let res = run_query(
                 &setup.schema,
                 r#"mutation { deleteNamespace(path: "noexist") }"#,
             )
@@ -2501,10 +2921,9 @@ mod graphql_test {
                 setup_with_policy(&[("ns/g1", g1), ("ns/g2", g2)], work_dir.path(), policy).await;
 
             let res =
-                run_mutation_as_user(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#)
+                run_query_as_user(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#)
                     .await;
             assert!(!res.errors.is_empty(), "expected error, got {:?}", res);
-            // Substring is from `require_graph_write` in raphtory-graphql/src/model/mod.rs.
             assert!(
                 res.errors[0]
                     .message
@@ -2536,7 +2955,7 @@ mod graphql_test {
             let setup = setup_with_policy(&[("ns/g", g)], work_dir.path(), policy).await;
 
             let res =
-                run_mutation_as_user(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#)
+                run_query_as_user(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#)
                     .await;
             assert!(!res.errors.is_empty(), "expected error, got {:?}", res);
             assert!(
@@ -2569,7 +2988,7 @@ mod graphql_test {
             let setup = setup_with_policy(&[("ns/g", g)], work_dir.path(), policy).await;
 
             let res =
-                run_mutation_as_user(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#)
+                run_query_as_user(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#)
                     .await;
             assert!(!res.errors.is_empty(), "expected error, got {:?}", res);
             assert!(
@@ -2603,7 +3022,7 @@ mod graphql_test {
             let setup = setup_with_policy(&[("ns/sub/g", g)], work_dir.path(), policy).await;
 
             let res =
-                run_mutation_as_user(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#)
+                run_query_as_user(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#)
                     .await;
             assert!(!res.errors.is_empty(), "expected error, got {:?}", res);
             assert!(
@@ -2632,8 +3051,7 @@ mod graphql_test {
             setup.data.get_graph_for_test("ns/g").await.unwrap();
             assert!(setup.data.get_cached_graph("ns/g").await.is_some());
 
-            let res =
-                run_mutation(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
+            let res = run_query(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
             assert_eq!(res.errors, vec![]);
             assert_eq!(
                 res.data.into_json().unwrap(),
@@ -2650,7 +3068,7 @@ mod graphql_test {
                 inner
                     .into_iter()
                     .sorted_by(|l, r| name_sort_key(l).cmp(&name_sort_key(r)))
-                    .map(|inner_value| json_sort_by_name(inner_value))
+                    .map(json_sort_by_name)
                     .collect(),
             ),
             Value::Object(inner) => Value::Object(
@@ -2684,524 +3102,12 @@ mod graphql_test {
     }
 
     #[tokio::test]
-    async fn test_load_nodes_from_parquet() {
-        use crate::config::app_config::AppConfigBuilder;
-        use arrow::{
-            array::{Int64Array, StringArray},
-            datatypes::{DataType, Field, Schema as ArrowSchema},
-            record_batch::RecordBatch,
-        };
-        use parquet::arrow::ArrowWriter;
-        use std::{fs::File, sync::Arc};
-
-        let graph_dir = tempdir().unwrap();
-        let tmp_dir = tempdir().unwrap();
-
-        // Write a minimal parquet file: two nodes "a" and "b" at t=1 with a weight property.
-        let parquet_path = tmp_dir.path().join("nodes.parquet");
-        let arrow_schema = Arc::new(ArrowSchema::new(vec![
-            Field::new("id", DataType::Utf8, false),
-            Field::new("time", DataType::Int64, false),
-            Field::new("weight", DataType::Int64, true),
-        ]));
-        let batch = RecordBatch::try_new(
-            arrow_schema.clone(),
-            vec![
-                Arc::new(StringArray::from(vec!["a", "b"])),
-                Arc::new(Int64Array::from(vec![1, 1])),
-                Arc::new(Int64Array::from(vec![10, 20])),
-            ],
-        )
-        .unwrap();
-        let file = File::create(&parquet_path).unwrap();
-        let mut writer = ArrowWriter::try_new(file, arrow_schema, None).unwrap();
-        writer.write(&batch).unwrap();
-        writer.close().unwrap();
-
-        // Build an AppConfig that permits the temp dir as a parquet source.
-        let app_config = AppConfigBuilder::new()
-            .with_allowed_parquet_paths(vec![tmp_dir.path().to_path_buf()])
-            .build();
-
-        let data = Data::new(graph_dir.path(), &app_config, Args::default());
-        let folder = data
-            .work_dir_write()
-            .await
-            .validate_path_for_insert("mygraph", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
-            .await
-            .unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
-
-        let parquet_path_str = parquet_path.to_str().unwrap().replace('\\', "/");
-        let mutation = format!(
-            r#"mutation {{
-                loadNodes(
-                    graphPath: "mygraph",
-                    dataPath: "{}",
-                    time: "time",
-                    id: "id",
-                    properties: ["weight"]
-                )
-            }}"#,
-            parquet_path_str
-        );
-        let res = run_mutation(&schema, &mutation).await;
-        assert_eq!(res.errors, vec![], "loadNodes mutation returned errors");
-        assert_eq!(res.data.into_json().unwrap(), json!({"loadNodes": true}));
-
-        // Query the loaded nodes back via GraphQL to confirm they landed.
-        let query = r#"{
-            graph(path: "mygraph") {
-                nodes {
-                    list { name }
-                }
-            }
-        }"#;
-        let res = schema.execute(Request::new(query).data(Access::Rw)).await;
-        assert_eq!(res.errors, vec![], "node query returned errors");
-        let mut names: Vec<String> = res.data.into_json().unwrap()["graph"]["nodes"]["list"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["name"].as_str().unwrap().to_string())
-            .collect();
-        names.sort();
-        assert_eq!(names, vec!["a", "b"]);
-    }
-
-    #[tokio::test]
-    async fn test_load_edges_from_parquet() {
-        use crate::config::app_config::AppConfigBuilder;
-        use arrow::{
-            array::{Int64Array, StringArray},
-            datatypes::{DataType, Field, Schema as ArrowSchema},
-            record_batch::RecordBatch,
-        };
-        use parquet::arrow::ArrowWriter;
-        use std::{fs::File, sync::Arc};
-
-        let graph_dir = tempdir().unwrap();
-        let tmp_dir = tempdir().unwrap();
-
-        // Write a minimal parquet file: two edges a→b and b→c at t=1 with a weight property.
-        let parquet_path = tmp_dir.path().join("edges.parquet");
-        let arrow_schema = Arc::new(ArrowSchema::new(vec![
-            Field::new("src", DataType::Utf8, false),
-            Field::new("dst", DataType::Utf8, false),
-            Field::new("time", DataType::Int64, false),
-            Field::new("weight", DataType::Int64, true),
-        ]));
-        let batch = RecordBatch::try_new(
-            arrow_schema.clone(),
-            vec![
-                Arc::new(StringArray::from(vec!["a", "b"])),
-                Arc::new(StringArray::from(vec!["b", "c"])),
-                Arc::new(Int64Array::from(vec![1, 1])),
-                Arc::new(Int64Array::from(vec![10, 20])),
-            ],
-        )
-        .unwrap();
-        let file = File::create(&parquet_path).unwrap();
-        let mut writer = ArrowWriter::try_new(file, arrow_schema, None).unwrap();
-        writer.write(&batch).unwrap();
-        writer.close().unwrap();
-
-        // Build an AppConfig that permits the temp dir as a parquet source.
-        let app_config = AppConfigBuilder::new()
-            .with_allowed_parquet_paths(vec![tmp_dir.path().to_path_buf()])
-            .build();
-
-        let data = Data::new(graph_dir.path(), &app_config, Args::default());
-        let folder = data
-            .work_dir_write()
-            .await
-            .validate_path_for_insert("mygraph", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
-            .await
-            .unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
-
-        let parquet_path_str = parquet_path.to_str().unwrap().replace('\\', "/");
-        let mutation = format!(
-            r#"mutation {{
-                loadEdges(
-                    graphPath: "mygraph",
-                    dataPath: "{}",
-                    time: "time",
-                    src: "src",
-                    dst: "dst",
-                    properties: ["weight"]
-                )
-            }}"#,
-            parquet_path_str
-        );
-        let res = run_mutation(&schema, &mutation).await;
-        assert_eq!(res.errors, vec![], "loadEdges mutation returned errors");
-        assert_eq!(res.data.into_json().unwrap(), json!({"loadEdges": true}));
-
-        // Query the loaded edges back via GraphQL to confirm they landed.
-        let query = r#"{
-            graph(path: "mygraph") {
-                edges {
-                    list { src { name } dst { name } }
-                }
-            }
-        }"#;
-        let res = schema.execute(Request::new(query).data(Access::Rw)).await;
-        assert_eq!(res.errors, vec![], "edge query returned errors");
-        let mut edges: Vec<(String, String)> = res.data.into_json().unwrap()["graph"]["edges"]
-            ["list"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| {
-                (
-                    e["src"]["name"].as_str().unwrap().to_string(),
-                    e["dst"]["name"].as_str().unwrap().to_string(),
-                )
-            })
-            .collect();
-        edges.sort();
-        assert_eq!(
-            edges,
-            vec![
-                ("a".to_string(), "b".to_string()),
-                ("b".to_string(), "c".to_string())
-            ]
-        );
-    }
-
-    // ── allowed-paths tests ──────────────────────────────────────────────────
-
-    /// Write a one-row nodes parquet file into `dir` and return its path.
-    fn write_nodes_parquet(dir: &std::path::Path) -> std::path::PathBuf {
-        use arrow::{
-            array::{Int64Array, StringArray},
-            datatypes::{DataType, Field, Schema as ArrowSchema},
-            record_batch::RecordBatch,
-        };
-        use parquet::arrow::ArrowWriter;
-        use std::{fs::File, sync::Arc};
-
-        let path = dir.join("nodes.parquet");
-        let schema = Arc::new(ArrowSchema::new(vec![
-            Field::new("id", DataType::Utf8, false),
-            Field::new("time", DataType::Int64, false),
-        ]));
-        let batch = RecordBatch::try_new(
-            schema.clone(),
-            vec![
-                Arc::new(StringArray::from(vec!["x"])),
-                Arc::new(Int64Array::from(vec![1i64])),
-            ],
-        )
-        .unwrap();
-        let file = File::create(&path).unwrap();
-        let mut writer = ArrowWriter::try_new(file, schema, None).unwrap();
-        writer.write(&batch).unwrap();
-        writer.close().unwrap();
-        path
-    }
-
-    #[tokio::test]
-    async fn test_parquet_allowed_path_accepted() {
-        use crate::config::app_config::AppConfigBuilder;
-
-        let graph_dir = tempdir().unwrap();
-        let allowed_dir = tempdir().unwrap();
-        let parquet_path = write_nodes_parquet(allowed_dir.path());
-
-        let app_config = AppConfigBuilder::new()
-            .with_allowed_parquet_paths(vec![allowed_dir.path().to_path_buf()])
-            .build();
-        let data = Data::new(graph_dir.path(), &app_config, Args::default());
-        let folder = data
-            .work_dir_write()
-            .await
-            .validate_path_for_insert("g", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
-            .await
-            .unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
-        let parquet_path_str = parquet_path.to_str().unwrap().replace('\\', "/");
-        let mutation = format!(
-            r#"mutation {{ loadNodes(graphPath: "g", dataPath: "{}", time: "time", id: "id") }}"#,
-            parquet_path_str
-        );
-        let res = run_mutation(&schema, &mutation).await;
-        assert_eq!(
-            res.errors,
-            vec![],
-            "path inside allowlist and outside the work dir should be accepted"
-        );
-    }
-
-    #[tokio::test]
-    async fn test_parquet_path_within_work_dir_rejected() {
-        use crate::config::app_config::AppConfigBuilder;
-
-        let graph_dir = tempdir().unwrap();
-        let parquet_path = write_nodes_parquet(graph_dir.path());
-
-        // Even though the work dir is allowlisted, paths within it must be rejected.
-        let app_config = AppConfigBuilder::new()
-            .with_allowed_parquet_paths(vec![graph_dir.path().to_path_buf()])
-            .build();
-        let data = Data::new(graph_dir.path(), &app_config, Args::default());
-        let folder = data
-            .work_dir_write()
-            .await
-            .validate_path_for_insert("g", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
-            .await
-            .unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
-        let parquet_path_str = parquet_path.to_str().unwrap().replace('\\', "/");
-        let mutation = format!(
-            r#"mutation {{ loadNodes(graphPath: "g", dataPath: "{}", time: "time", id: "id") }}"#,
-            parquet_path_str
-        );
-        let res = run_mutation(&schema, &mutation).await;
-        assert!(
-            !res.errors.is_empty(),
-            "path within the work dir should be rejected"
-        );
-        assert!(
-            res.errors[0]
-                .message
-                .contains("working directory are not permitted"),
-            "unexpected error: {}",
-            res.errors[0].message
-        );
-    }
-
-    #[tokio::test]
-    async fn test_parquet_disallowed_path_rejected() {
-        use crate::config::app_config::AppConfigBuilder;
-
-        let allowed_dir = tempdir().unwrap();
-        let other_dir = tempdir().unwrap();
-        let parquet_path = write_nodes_parquet(other_dir.path());
-
-        let app_config = AppConfigBuilder::new()
-            .with_allowed_parquet_paths(vec![allowed_dir.path().to_path_buf()])
-            .build();
-        let data = Data::new(allowed_dir.path(), &app_config, Args::default());
-        let folder = data
-            .work_dir_write()
-            .await
-            .validate_path_for_insert("g", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
-            .await
-            .unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
-        let parquet_path_str = parquet_path.to_str().unwrap().replace('\\', "/");
-        let mutation = format!(
-            r#"mutation {{ loadNodes(graphPath: "g", dataPath: "{}", time: "time", id: "id") }}"#,
-            parquet_path_str
-        );
-        let res = run_mutation(&schema, &mutation).await;
-        assert!(
-            !res.errors.is_empty(),
-            "path outside allowlist should be rejected"
-        );
-        assert!(
-            res.errors[0]
-                .message
-                .contains("not in the list of allowed paths"),
-            "unexpected error: {}",
-            res.errors[0].message
-        );
-    }
-
-    #[tokio::test]
-    async fn test_parquet_empty_allowlist_denies_any_path() {
-        use crate::config::app_config::AppConfigBuilder;
-
-        let graph_dir = tempdir().unwrap();
-        let other_dir = tempdir().unwrap();
-        let parquet_path = write_nodes_parquet(other_dir.path());
-
-        // No allowed paths configured → nothing is permitted.
-        let app_config = AppConfigBuilder::new()
-            .with_allowed_parquet_paths(vec![])
-            .build();
-        let data = Data::new(graph_dir.path(), &app_config, Args::default());
-        let folder = data
-            .work_dir_write()
-            .await
-            .validate_path_for_insert("g", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
-            .await
-            .unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
-        let parquet_path_str = parquet_path.to_str().unwrap().replace('\\', "/");
-        let mutation = format!(
-            r#"mutation {{ loadNodes(graphPath: "g", dataPath: "{}", time: "time", id: "id") }}"#,
-            parquet_path_str
-        );
-        let res = run_mutation(&schema, &mutation).await;
-        assert!(
-            !res.errors.is_empty(),
-            "empty allowlist should deny any path"
-        );
-        assert!(
-            res.errors[0]
-                .message
-                .contains("not in the list of allowed paths"),
-            "unexpected error: {}",
-            res.errors[0].message
-        );
-    }
-
-    #[tokio::test]
-    async fn test_load_nodes_schema_parameter() {
-        use crate::config::app_config::AppConfigBuilder;
-        use arrow::{
-            array::{Float32Array, Int64Array, StringArray},
-            datatypes::{DataType, Field, Schema as ArrowSchema},
-            record_batch::RecordBatch,
-        };
-        use parquet::arrow::ArrowWriter;
-        use std::{fs::File, sync::Arc};
-
-        let graph_dir = tempdir().unwrap();
-        let tmp_dir = tempdir().unwrap();
-
-        // Write a parquet file where 'score' is stored as Float32.
-        let parquet_path = tmp_dir.path().join("nodes.parquet");
-        let arrow_schema = Arc::new(ArrowSchema::new(vec![
-            Field::new("id", DataType::Utf8, false),
-            Field::new("time", DataType::Int64, false),
-            Field::new("score", DataType::Float32, true),
-        ]));
-        let batch = RecordBatch::try_new(
-            arrow_schema.clone(),
-            vec![
-                Arc::new(StringArray::from(vec!["a", "b"])),
-                Arc::new(Int64Array::from(vec![1, 1])),
-                Arc::new(Float32Array::from(vec![1.5f32, 2.5f32])),
-            ],
-        )
-        .unwrap();
-        let file = File::create(&parquet_path).unwrap();
-        let mut writer = ArrowWriter::try_new(file, arrow_schema, None).unwrap();
-        writer.write(&batch).unwrap();
-        writer.close().unwrap();
-
-        let app_config = AppConfigBuilder::new()
-            .with_allowed_parquet_paths(vec![tmp_dir.path().to_path_buf()])
-            .build();
-        let data = Data::new(graph_dir.path(), &app_config, Args::default());
-        let folder = data
-            .work_dir_write()
-            .await
-            .validate_path_for_insert("g", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
-            .await
-            .unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
-        let parquet_path_str = parquet_path.to_str().unwrap().replace('\\', "/");
-        // Cast 'score' from Float32 (on-disk type) to Float64 via the schema parameter.
-        let mutation = format!(
-            r#"mutation {{
-                loadNodes(
-                    graphPath: "g",
-                    dataPath: "{}",
-                    time: "time",
-                    id: "id",
-                    properties: ["score"],
-                    schema: "{{\"score\": \"Float64\"}}"
-                )
-            }}"#,
-            parquet_path_str
-        );
-        let res = run_mutation(&schema, &mutation).await;
-        assert_eq!(
-            res.errors,
-            vec![],
-            "schema parameter cast Float32 → Float64 should succeed"
-        );
-        assert_eq!(res.data.into_json().unwrap(), json!({"loadNodes": true}));
-
-        // Confirm both nodes loaded.
-        let query = r#"{
-            graph(path: "g") {
-                nodes { list { name } }
-            }
-        }"#;
-        let res = schema.execute(Request::new(query).data(Access::Rw)).await;
-        assert_eq!(res.errors, vec![], "node query returned errors");
-        let mut names: Vec<String> = res.data.into_json().unwrap()["graph"]["nodes"]["list"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n["name"].as_str().unwrap().to_string())
-            .collect();
-        names.sort();
-        assert_eq!(names, vec!["a", "b"]);
-    }
-
-    #[tokio::test]
-    async fn test_load_nodes_nested_directory_within_allowed_path() {
-        use crate::config::app_config::AppConfigBuilder;
-
-        let graph_dir = tempdir().unwrap();
-        let tmp_dir = tempdir().unwrap();
-        // Create a subdirectory inside the allowed root.
-        let sub_dir = tmp_dir.path().join("subdir");
-        fs::create_dir_all(&sub_dir).unwrap();
-        let parquet_path = write_nodes_parquet(&sub_dir);
-
-        // The allowlist only contains the top-level directory, not subdir directly.
-        let app_config = AppConfigBuilder::new()
-            .with_allowed_parquet_paths(vec![tmp_dir.path().to_path_buf()])
-            .build();
-        let data = Data::new(graph_dir.path(), &app_config, Args::default());
-        let folder = data
-            .work_dir_write()
-            .await
-            .validate_path_for_insert("g", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
-            .await
-            .unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
-        let parquet_path_str = parquet_path.to_str().unwrap().replace('\\', "/");
-        let mutation = format!(
-            r#"mutation {{ loadNodes(graphPath: "g", dataPath: "{}", time: "time", id: "id") }}"#,
-            parquet_path_str
-        );
-        let res = run_mutation(&schema, &mutation).await;
-        assert_eq!(
-            res.errors,
-            vec![],
-            "parquet nested inside an allowed path should be accepted"
-        );
-    }
-
-    #[tokio::test]
     async fn test_flush() {
         let tmp_dir = tempdir().unwrap();
         let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
         let folder = data
-            .work_dir_write()
+            .work_dir()
+            .write()
             .await
             .validate_path_for_insert("g", false)
             .unwrap();
@@ -3210,7 +3116,7 @@ mod graphql_test {
             .unwrap();
 
         let schema = App::create_schema().data(data).finish().unwrap();
-        let res = run_mutation(&schema, r#"mutation { flush(graphPath: "g") }"#).await;
+        let res = run_query(&schema, r#"mutation { flush(graphPath: "g") }"#).await;
         assert_eq!(res.errors, vec![], "flush mutation returned errors");
         assert_eq!(res.data.into_json().unwrap(), json!({"flush": true}));
     }
@@ -3223,14 +3129,12 @@ mod graphql_test {
     /// this reported 0/0.
     #[tokio::test]
     async fn test_namespace_listing_counts_after_flush() {
-        use crate::test_support::{run_mutation, setup_with_graphs};
-
         let work_dir = tempdir().unwrap();
 
         let session = setup_with_graphs(&[], work_dir.path()).await;
 
         // Graph lives inside the `people` namespace so we can list it below.
-        let created = run_mutation(
+        let created = run_query(
             &session.schema,
             r#"mutation { newGraph(path: "people/g", graphType: EVENT) }"#,
         )
@@ -3239,7 +3143,7 @@ mod graphql_test {
 
         // `updateGraph` is a side-effecting field on the query root.
         // `addEdge` implicitly creates both endpoints: 2 nodes, 1 edge.
-        let written = run_mutation(
+        let written = run_query(
             &session.schema,
             r#"query { updateGraph(path: "people/g") { addEdge(time: 0, src: "a", dst: "b") { success } } }"#,
         )
@@ -3247,7 +3151,7 @@ mod graphql_test {
         assert_eq!(written.errors, vec![], "addEdge errored");
 
         // Separate request so `flush` is ordered after the writes.
-        let flushed = run_mutation(
+        let flushed = run_query(
             &session.schema,
             r#"query { updateGraph(path: "people/g") { flush } }"#,
         )
@@ -3684,7 +3588,7 @@ mod graphql_test {
             mutation {
                 createSubgraph(newPath: "sg", parentPath: "g", nodes: [1], overwrite: false)
             }"#;
-        let res = run_mutation(&setup.schema, query).await;
+        let res = run_query(&setup.schema, query).await;
         assert_eq!(res.errors, vec![], "{:?}", res.errors);
     }
 }

@@ -16,9 +16,6 @@ on:
 permissions:
   contents: read
 
-env:
-  RUST_VERSION: "1.91.1"
-
 jobs:
   python-linux:
     runs-on: ubuntu-latest
@@ -44,9 +41,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.base }}
+      - name: Read rust version
+        shell: bash
+        run: echo "RUST_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')" >> $GITHUB_ENV
       - uses: actions/setup-python@v7
         with:
           python-version: |
+            3.10
             3.11
             3.12
             3.13
@@ -58,7 +59,7 @@ jobs:
           command: build
           target: ${{ matrix.target }}
           rust-toolchain: ${{ env.RUST_VERSION }}
-          args: --release --out dist -i python3.11 -i python3.12 -i python3.13 -i python3.14
+          args: --release --out dist -i python3.10 -i python3.11 -i python3.12 -i python3.13 -i python3.14
           manylinux: 2_28
           before-script-linux: |
             if [[ -f /etc/os-release ]]; then
@@ -120,7 +121,7 @@ jobs:
             rm $FILE
             ln -s /usr/local/bin/protoc /usr/bin/protoc
       - name: Upload wheels to gh artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: pyartifacts-linux-${{ matrix.target }}
           path: ./python/dist
@@ -137,9 +138,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.base }}
+      - name: Read rust version
+        shell: bash
+        run: echo "RUST_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')" >> $GITHUB_ENV
       - uses: actions/setup-python@v7
         with:
           python-version: |
+            3.10
             3.11
             3.12
             3.13
@@ -152,9 +157,9 @@ jobs:
           command: build
           target: ${{ matrix.target }}
           rust-toolchain: ${{ env.RUST_VERSION }}
-          args: --release --out dist -i python3.11 -i python3.12 -i python3.13 -i python3.14
+          args: --release --out dist -i python3.10 -i python3.11 -i python3.12 -i python3.13 -i python3.14
       - name: Upload wheels to gh artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: pyartifacts-windows-${{ matrix.target }}
           path: ./python/dist
@@ -182,9 +187,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.base }}
+      - name: Read rust version
+        shell: bash
+        run: echo "RUST_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')" >> $GITHUB_ENV
       - uses: actions/setup-python@v7
         with:
           python-version: |
+            3.10
             3.11
             3.12
             3.13
@@ -196,9 +205,9 @@ jobs:
           command: build
           target: ${{ matrix.target }}
           rust-toolchain: ${{ env.RUST_VERSION }}
-          args: --release --out dist -i python3.11 -i python3.12 -i python3.13 -i python3.14
+          args: --release --out dist -i python3.10 -i python3.11 -i python3.12 -i python3.13 -i python3.14
       - name: Upload wheels to gh artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: pyartifacts-macos-${{ matrix.target }}
           path: ./python/dist
