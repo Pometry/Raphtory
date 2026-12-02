@@ -325,7 +325,7 @@ class UsizeIterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float: The mean, or 0.0 if the iterable is empty.
+            float: The mean, or NaN if the iterable is empty.
         """
 
     def min(self) -> Optional[int]:
@@ -576,7 +576,7 @@ class NestedUsizeIterable(object):
 
     def mean(self) -> Float64Iterable:
         """
-        Per-row mean of values (one entry per outer row, 0.0 for empty rows).
+        Per-row mean of values (one entry per outer row, NaN for empty rows).
 
         Returns:
             Float64Iterable: The mean of each row.
@@ -1563,7 +1563,7 @@ class I64Iterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float: The mean, or 0.0 if the iterable is empty.
+            float: The mean, or NaN if the iterable is empty.
         """
 
     def min(self) -> Optional[int]:
@@ -1868,7 +1868,7 @@ class NestedI64Iterable(object):
 
     def mean(self) -> Float64Iterable:
         """
-        Per-row mean of values (one entry per outer row, 0.0 for empty rows).
+        Per-row mean of values (one entry per outer row, NaN for empty rows).
 
         Returns:
             Float64Iterable: The mean of each row.
@@ -2925,7 +2925,7 @@ class Float64Iterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float: The mean, or 0.0 if the iterable is empty.
+            float: The mean, or NaN if the iterable is empty.
         """
 
     def min(self) -> Optional[float]:

@@ -1,3 +1,5 @@
+import math
+
 from raphtory import Graph, PersistentGraph
 from raphtory import algorithms
 from raphtory import graph_loader
@@ -273,3 +275,18 @@ def test_pytemporalprops():
     assert res.count() == 3
     assert res.mean() == res.average() == 40.0
     assert res.median() == (2, 10)
+
+
+def test_mean_of_an_empty_input_is_nan():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    g.add_node(2, "z")
+
+    empty = g.window(10, 20)
+    assert math.isnan(empty.edges.src.degree().mean())
+    assert math.isnan(empty.nodes.degree().mean())
+
+    # z has no neighbours, so its row is empty
+    row_means = g.nodes.neighbours.degree().mean().collect()
+    assert row_means[:2] == [1.0, 1.0]
+    assert math.isnan(row_means[2])

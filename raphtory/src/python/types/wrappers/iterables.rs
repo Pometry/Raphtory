@@ -21,7 +21,7 @@ where
         if count > 0 {
             sum.as_() / (count as f64)
         } else {
-            0.0
+            f64::NAN
         }
     }
 }

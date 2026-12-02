@@ -15,7 +15,7 @@ macro_rules! _py_numeric_methods {
             /// Mean of all values in the iterable.
             ///
             /// Returns:
-            ///     float: The mean, or 0.0 if the iterable is empty.
+            ///     float: The mean, or NaN if the iterable is empty.
             pub fn mean(&self) -> f64 {
                 use $crate::python::types::wrappers::iterables::MeanExt;
                 self.iter().mean()

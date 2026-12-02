@@ -5061,7 +5061,7 @@ class UsizeIterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float: The mean, or 0.0 if the iterable is empty.
+            float: The mean, or NaN if the iterable is empty.
         """
 
     def min(self) -> Optional[int]:
