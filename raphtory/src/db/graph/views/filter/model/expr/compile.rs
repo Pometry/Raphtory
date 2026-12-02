@@ -43,9 +43,9 @@ use crate::{
                     edge_expr::{
                         ops::{
                             AllOfEdgeOp, AnyOfEdgeOp, BinaryValueEdgeOp, EdgeEndpointNodeOp,
-                            EdgeExistsOp, EdgeMetaOp, EdgePropOp, ExplodedAnyOp,
-                            IsActiveEdgePropOp, IsDeletedEdgePropOp, IsSelfLoopEdgePropOp,
-                            IsValidEdgePropOp, TemporalEdgePropOp, UnaryValueEdgeOp,
+                            EdgeExistsOp, EdgeMetaOp, EdgePropOp, IsActiveEdgePropOp,
+                            IsDeletedEdgePropOp, IsSelfLoopEdgePropOp, IsValidEdgePropOp,
+                            TemporalEdgePropOp, UnaryValueEdgeOp,
                         },
                         EdgeOp,
                     },
@@ -938,12 +938,11 @@ impl Leaf for ExplodedEdgeLeaf {
     }
 
     fn path_filter<'g>(
-        expr: &Expr<Self>,
-        graph: DynGraphArc<'g>,
-        select: DynGraphArc<'g>,
+        _expr: &Expr<Self>,
+        _graph: DynGraphArc<'g>,
+        _select: DynGraphArc<'g>,
     ) -> Result<DynGraphArc<'g>, GraphError> {
-        let edge_filter = Self::edge_filter(expr, graph)?;
-        Ok(ExplodedEdgeExprFilteredGraph::new(select, edge_filter).into_dyn_graph_arc())
+        Err(GraphError::NotPathFilter)
     }
 
     fn property(views: Vec<ViewOp>, name: String, temporal: bool) -> Self {
@@ -1606,14 +1605,7 @@ impl CreateFilter for FilterExpr {
             Ok(match expr {
                 FilterExpr::Node(filter) => Either::Left(filter.node_test(graph)?),
                 FilterExpr::Edge(filter) => Either::Right(filter.edge_test(graph)?),
-                FilterExpr::ExplodedEdge(filter) => {
-                    let exploded_op = filter.edge_test(graph.clone())?;
-                    let filter = ExplodedAnyOp {
-                        view: graph.clone(),
-                        exploded_op,
-                    };
-                    Either::Right(Arc::new(filter))
-                }
+                FilterExpr::ExplodedEdge(_) => return Err(GraphError::NotPathFilter),
                 expr @ FilterExpr::View(_) => {
                     let edge_filter = expr.create_edge_filter(graph.clone())?;
                     Either::Right(edge_filter)
@@ -1686,15 +1678,7 @@ impl CreateFilter for FilterExpr {
                         let edge_op = EdgeExpr::Not(Box::new(expr)).edge_test(graph)?;
                         Either::Right(edge_op)
                     }
-                    FilterExpr::ExplodedEdge(expr) => {
-                        let exploded_op =
-                            ExplodedEdgeExpr::Not(Box::new(expr)).edge_test(graph.clone())?;
-                        let filter = ExplodedAnyOp {
-                            view: graph,
-                            exploded_op,
-                        };
-                        Either::Right(Arc::new(filter))
-                    }
+                    FilterExpr::ExplodedEdge(_) => return Err(GraphError::NotPathFilter),
                     expr @ FilterExpr::View(_) => {
                         let edge_op = FilterExpr::Not(Box::new(expr)).create_edge_filter(graph)?;
                         Either::Right(edge_op)

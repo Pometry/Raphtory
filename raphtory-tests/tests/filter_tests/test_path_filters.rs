@@ -7,8 +7,10 @@ use raphtory::{
             ViewWrapOps,
         },
     },
+    errors::GraphError,
     prelude::*,
 };
+use std::assert_matches;
 
 fn test_graph() -> Graph {
     let g = Graph::new();
@@ -383,36 +385,38 @@ fn test_type_filter() {
 }
 
 #[test]
-fn test_exploded_filter() {
+fn test_exploded_filter_is_err() {
     let g = test_graph();
     let node0 = g.node(0).unwrap();
-    let ids: Vec<_> = node0
+    let err = node0
         .neighbours()
         .select(
             GraphFilter
                 .default_layer()
                 .and(ExplodedEdgeFilter.property("p1").gt(100)),
         )
-        .unwrap()
-        .id()
-        .collect();
-    assert_eq!(ids, [100]);
+        .unwrap_err();
+    assert_matches!(err, GraphError::NotPathFilter);
 
-    let ids: Vec<_> = node0
+    let err = node0
         .neighbours()
         .select(ExplodedEdgeFilter.property("p1").gt(100))
-        .unwrap()
-        .id()
-        .collect();
-    assert_eq!(ids, [100]);
+        .unwrap_err();
+    assert_matches!(err, GraphError::NotPathFilter);
 
-    let ids: Vec<_> = node0
+    let err = g
+        .nodes()
         .neighbours()
         .select(ExplodedEdgeFilter.property("p1").gt(101))
-        .unwrap()
-        .id()
-        .collect();
-    assert!(ids.is_empty());
+        .unwrap_err();
+    assert_matches!(err, GraphError::NotPathFilter);
+
+    let err = g
+        .nodes()
+        .neighbours()
+        .select(ExplodedEdgeFilter.property("p1").gt(101).not())
+        .unwrap_err();
+    assert_matches!(err, GraphError::NotPathFilter);
 }
 
 #[test]

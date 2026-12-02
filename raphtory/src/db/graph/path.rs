@@ -22,7 +22,10 @@ use crate::{
     prelude::*,
 };
 use raphtory_storage::{core_ops::CoreGraphOps, graph::graph::GraphStorage};
-use std::sync::Arc;
+use std::{
+    fmt::{Debug, Formatter},
+    sync::Arc,
+};
 
 type GraphPathOp<'graph> =
     Arc<dyn Fn(DynGraphArc<'graph>, VID) -> BoxedLIter<'graph, VID> + Send + Sync + 'graph>;
@@ -33,6 +36,19 @@ pub struct PathFromGraph<'graph, G> {
     pub(crate) select: DynGraphArc<'graph>,
     pub(crate) nodes: Arc<dyn Fn() -> BoxedLIter<'graph, VID> + Send + Sync + 'graph>,
     pub(crate) op: GraphPathOp<'graph>,
+}
+
+impl<'graph, G: GraphView + 'graph> Debug for PathFromGraph<'graph, G> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let mut iter = self.iter();
+        let mut dbg = f.debug_list();
+        dbg.entries(iter.by_ref().take(10));
+        if iter.next().is_some() {
+            dbg.finish_non_exhaustive()
+        } else {
+            dbg.finish()
+        }
+    }
 }
 
 impl<'graph, G: GraphViewOps<'graph>> PathFromGraph<'graph, G> {
@@ -332,6 +348,19 @@ pub struct PathFromNode<'graph, G: 'graph> {
     pub(crate) base_graph: G,
     pub(crate) select: DynGraphArc<'graph>,
     pub(crate) op: NodePathOp<'graph>,
+}
+
+impl<'graph, G: GraphView + 'graph> Debug for PathFromNode<'graph, G> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let mut nodes = self.iter();
+        let mut dbg = f.debug_list();
+        dbg.entries(nodes.as_mut().take(10));
+        if nodes.next().is_some() {
+            dbg.finish_non_exhaustive()
+        } else {
+            dbg.finish()
+        }
+    }
 }
 
 impl<'graph, G: IntoDynamic> PathFromNode<'graph, G> {
