@@ -164,6 +164,7 @@ pub struct GraphServer {
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
     ready_checks: Vec<ReadyCheck>,
     graphql_wrappers: Vec<GraphqlWrapper>,
+    routes: Vec<(String, BoxEndpoint<'static>)>,
     stop: watch::Sender<()>,
 }
 
@@ -198,6 +199,7 @@ impl GraphServer {
             schema_plugins: Vec::new(),
             ready_checks: Vec::new(),
             graphql_wrappers: Vec::new(),
+            routes: Vec::new(),
             stop: watch::channel(()).0,
         };
         #[cfg(feature = "rdf")]
@@ -290,6 +292,12 @@ impl GraphServer {
         wrap: impl FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync + 'static,
     ) -> Self {
         self.graphql_wrappers.push(Box::new(wrap));
+        self
+    }
+
+    /// Serve `endpoint` at `path`, beside the server's own routes.
+    pub fn with_route(mut self, path: &str, endpoint: BoxEndpoint<'static>) -> Self {
+        self.routes.push((path.to_owned(), endpoint));
         self
     }
 
@@ -520,6 +528,7 @@ impl GraphServer {
         let key_resolver = self.key_resolver.clone();
         let ready_checks = take(&mut self.ready_checks);
         let wrappers = take(&mut self.graphql_wrappers);
+        let routes = take(&mut self.routes);
         #[cfg(feature = "rdf")]
         let jobs = RdfJobs::new(&config.concurrency);
         #[cfg(feature = "rdf")]
@@ -553,7 +562,10 @@ impl GraphServer {
                     ready(ready_checks.iter().all(|check| check()))
                 })),
             )
-            .at("/version", get(version))
+            .at("/version", get(version));
+        let app = routes
+            .into_iter()
+            .fold(app, |app, (path, endpoint)| app.at(path, endpoint))
             .with(Cors::new());
         // `Cors` replaces `Vary`, so `Vary: Accept` is added outside it
         #[cfg(feature = "rdf")]
@@ -710,7 +722,7 @@ async fn server_termination(
 mod server_tests {
     use crate::{config::app_config::AppConfigBuilder, server::GraphServer};
     use chrono::prelude::*;
-    use poem::{http::StatusCode, Endpoint, EndpointExt, IntoResponse};
+    use poem::{endpoint::make_sync, http::StatusCode, Endpoint, EndpointExt, IntoResponse};
     use raphtory::prelude::Args;
     use raphtory_api::core::utils::logging::global_info_logger;
     use serde_json::json;
@@ -987,6 +999,24 @@ mod server_tests {
         let passed = post().send().await.unwrap();
         assert_eq!(passed.status(), 200);
         assert!(passed.text().await.unwrap().contains(r#""version""#));
+
+        running.stop().await
+    }
+
+    #[tokio::test]
+    async fn test_an_added_route_is_served() {
+        let work_dir = tempdir().unwrap();
+        let running = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
+            .unwrap()
+            .with_route("/extra", make_sync(|_| "extra").map_to_response().boxed())
+            .start_with_port(0)
+            .await
+            .unwrap();
+        let url = format!("http://localhost:{}/extra", running.port());
+        assert_eq!(
+            reqwest::get(&url).await.unwrap().text().await.unwrap(),
+            "extra"
+        );
 
         running.stop().await
     }
