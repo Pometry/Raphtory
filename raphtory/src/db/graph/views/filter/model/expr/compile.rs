@@ -53,8 +53,7 @@ use crate::{
                     expr::typing::{
                         cmp_kernel, comparison_shape, list, not_kernel, presence_kernel,
                         qualified_type, require_bool, set_kernel, set_shape, str_kernel,
-                        string_shape, truthy, BinaryKernel, SetMembers, Shape, ShapeError,
-                        UnaryKernel,
+                        string_shape, BinaryKernel, SetMembers, Shape, ShapeError, UnaryKernel,
                     },
                     filter_operator::{BinaryOp, StringOp, UnaryOp},
                     node_expr::ops::{
@@ -519,9 +518,7 @@ impl Leaf for NodeLeaf {
         expr: &NodeExpr,
         graph: DynGraphArc<'g>,
     ) -> Result<DynEdgeFilter<'g>, GraphError> {
-        Ok(Arc::new(
-            both_ends_value(expr, graph)?.map(|value| truthy(&value)),
-        ))
+        Ok(Arc::new(both_ends_value(expr, graph)?.map(Truthy::truthy)))
     }
 
     fn graph_filter<'g>(
@@ -537,14 +534,13 @@ impl Leaf for NodeLeaf {
         graph: DynGraphArc<'g>,
         select: DynGraphArc<'g>,
     ) -> Result<DynGraphArc<'g>, GraphError> {
-        let node_filter = Arc::new(Self::node_filter(expr, graph)?.map(|v| Some(Prop::Bool(v))));
+        let node_filter = Self::node_filter(expr, graph)?;
         let filtered = EdgeExprFilteredGraph::new(
             select,
             EdgeEndpointNodeOp {
                 node_op: node_filter,
                 endpoint: Endpoint::Nbr,
-            }
-            .map(|v| truthy(&v)),
+            },
         );
         Ok(filtered.into_dyn_graph_arc())
     }
@@ -1579,7 +1575,7 @@ impl CreateFilter for FilterExpr {
     ) -> Result<Self::NodeFilter<'graph, G>, GraphError> {
         Ok(Arc::new(
             self.node_value(graph.into_dyn_graph_arc())?
-                .map(|value| truthy(&value)),
+                .map(Truthy::truthy),
         ))
     }
 
@@ -1589,7 +1585,7 @@ impl CreateFilter for FilterExpr {
     ) -> Result<Self::EdgeFilter<'graph, G>, GraphError> {
         Ok(Arc::new(
             self.edge_value(graph.into_dyn_graph_arc())?
-                .map(|value| truthy(&value)),
+                .map(Truthy::truthy),
         ))
     }
 
@@ -1618,7 +1614,7 @@ impl CreateFilter for FilterExpr {
                         let node_op = AllOfNodeOp {
                             items: nested_node_filters,
                         };
-                        Either::Left(Arc::new(node_op.map(|v| truthy(&v))))
+                        Either::Left(Arc::new(node_op.map(Truthy::truthy)))
                     } else {
                         if !nested_node_filters.is_empty() {
                             let node_op = Arc::new(
