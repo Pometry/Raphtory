@@ -42,8 +42,9 @@ pub trait RecoveryOps: DurabilityOps + InternalAdditionOps {
                 control_file.set_db_state(DBState::CrashRecovery);
                 control_file.save()?;
 
-                let mut write_locked_graph = self.write_lock()?;
-                let end_of_wal_lsn = wal.replay_to_graph(&mut write_locked_graph, redo_lsn)?;
+                let graph = self.mutable()?;
+                let _alone = graph.storage().bulk_load_exclusive();
+                let end_of_wal_lsn = wal.replay_to_graph(&mut &*graph, redo_lsn)?;
 
                 // Set the next LSN for future writes to the end of the WAL stream.
                 wal.set_position(end_of_wal_lsn)?;
