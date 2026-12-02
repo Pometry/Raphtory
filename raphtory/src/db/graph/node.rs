@@ -25,11 +25,12 @@ use crate::{
                 StaticGraphViewOps,
             },
         },
-        graph::{edges::Edges, path::PathFromNode},
+        graph::{edges::Edges, merge_latest_prop_rows, path::PathFromNode},
     },
     errors::{into_graph_err, GraphError},
     prelude::*,
 };
+use itertools::Itertools;
 use raphtory_api::core::{
     entities::{
         properties::{meta::STATIC_GRAPH_LAYER_ID, prop::PropType},
@@ -317,6 +318,25 @@ impl<'graph, G: GraphView + 'graph> NodeView<'graph, G> {
                 .into_dyn_boxed()
         })
         .into_dyn_boxed()
+    }
+
+    /// The updates that set the latest value of a temporal property in `prop_ids`, like
+    /// [`rows`](Self::rows) but each with just the properties whose latest value it set, in time order.
+    pub fn latest_rows(
+        &self,
+        prop_ids: &[usize],
+    ) -> impl Iterator<Item = NodeUpdateRow> + Send + Sync {
+        let semantics = self.graph.node_time_semantics();
+        let node = self.graph.core_node(self.node);
+        let latest = prop_ids
+            .iter()
+            .filter_map(|&prop_id| {
+                let (t, layer_id, prop) =
+                    semantics.node_tprop_last_with_layer(node.as_ref(), &self.graph, prop_id)?;
+                Some(((t, layer_id), (prop_id, prop)))
+            })
+            .collect_vec();
+        merge_latest_prop_rows(latest)
     }
 
     pub fn rows_gs<'a>(&'a self, gs: &'a GraphStorage) -> BoxedLIter<'a, NodeUpdateRow>

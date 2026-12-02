@@ -1,21 +1,29 @@
 use crate::{
-    db::api::properties::{dyn_props::DynMetadata, internal::InternalPropertiesOps, Metadata},
-    prelude::PropertiesOps,
+    db::api::{
+        properties::{dyn_props::DynMetadata, internal::InternalPropertiesOps, Metadata},
+        state::NodeStateOps,
+        view::NodeViewOps,
+    },
+    prelude::{EdgeViewOps, PropertiesOps},
     python::{
         graph::properties::{
-            props::PyPropsComp, PyMetadataListListCmp, PyPropValueList, PyPropValueListList,
-            PyPropsListCmp,
+            props::PyPropsComp, CollectionOf, PyMetadataListListCmp, PyPropValueList,
+            PyPropValueListList, PyPropsListCmp,
         },
-        types::repr::{iterator_dict_repr, Repr},
-        utils::PyGenericIterator,
+        types::{
+            iterable::Iterable,
+            repr::{iterator_dict_repr, Repr},
+        },
+        utils::{table_stream, PyGenericIterator},
     },
 };
 use pyo3::{
     exceptions::{PyKeyError, PyTypeError},
     prelude::*,
+    types::PyCapsule,
 };
 use raphtory_api::core::{entities::properties::prop::Prop, storage::arc_str::ArcStr};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::Deref, sync::Arc};
 
 impl<'py, P: InternalPropertiesOps + Send + Sync + 'static> IntoPyObject<'py>
     for Metadata<'static, P>
@@ -160,12 +168,48 @@ impl Repr for PyMetadata {
     }
 }
 
-py_iterable_base!(
-    /// The metadata of a collection of nodes or edges, such as `nodes.metadata`.
-    MetadataView,
-    DynMetadata,
-    PyMetadata
-);
+/// The metadata of a collection of nodes or edges.
+///
+/// It can also be read as a table through the Arrow PyCapsule interface, for example with
+/// `pyarrow.table(g.nodes.metadata)`, and loaded into a graph with `load_node_metadata` or
+/// `load_edge_metadata`.
+#[pyclass(frozen, module = "raphtory")]
+pub struct MetadataView {
+    metadata: Iterable<DynMetadata, PyMetadata>,
+    collection: CollectionOf,
+}
+
+impl MetadataView {
+    pub(crate) fn new(collection: CollectionOf) -> Self {
+        let name = "MetadataView";
+        let metadata = match collection.clone() {
+            CollectionOf::Nodes(nodes) => {
+                Iterable::new(name, move || nodes.metadata().into_iter_values())
+            }
+            CollectionOf::Path(path) => Iterable::new(name, move || path.metadata()),
+            CollectionOf::Edges(edges) => Iterable::new(name, move || edges.metadata()),
+        };
+        Self {
+            metadata,
+            collection,
+        }
+    }
+}
+
+impl Deref for MetadataView {
+    type Target = Iterable<DynMetadata, PyMetadata>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.metadata
+    }
+}
+
+impl Repr for MetadataView {
+    fn repr(&self) -> String {
+        self.metadata.repr()
+    }
+}
+
 py_eq!(MetadataView, PyPropsListCmp);
 
 #[pymethods]
@@ -241,6 +285,28 @@ impl MetadataView {
             .into_iter()
             .map(|(k, v)| (k, v.collect()))
             .collect()
+    }
+
+    /// Export the metadata as an Arrow table through the Arrow PyCapsule interface.
+    ///
+    /// The metadata of nodes has one row per node, with the columns "rap_node_gid" and
+    /// "rap_node_type". The metadata of edges has one row per layer of each edge, with the columns
+    /// "rap_src_gid", "rap_dst_gid" and "rap_layer". These are followed by one column per metadata
+    /// key. A cell is empty when the node or edge has no value for that key.
+    ///
+    /// Arguments:
+    ///     requested_schema (object | None): A PyCapsule holding a C ArrowSchema to cast the table to, if the columns can be cast to it.
+    ///
+    /// Returns:
+    ///     object: A PyCapsule holding a C ArrowArrayStream.
+    #[pyo3(signature = (requested_schema = None))]
+    pub fn __arrow_c_stream__<'py>(
+        &self,
+        py: Python<'py>,
+        requested_schema: Option<Bound<'py, PyCapsule>>,
+    ) -> PyResult<Bound<'py, PyCapsule>> {
+        let table = py.detach(|| self.collection.metadata_arrow_table())?;
+        table_stream(py, table, requested_schema)
     }
 }
 

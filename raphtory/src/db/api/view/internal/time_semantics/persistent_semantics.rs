@@ -348,15 +348,15 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
             .kmerge_by(|(a, _), (b, _)| a >= b)
     }
 
-    fn node_tprop_last<'graph, G: GraphView + 'graph>(
+    fn node_tprop_last_with_layer<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<(EventTime, Prop)> {
-        node.filtered_tprops(view, prop_id)
-            .filter_map(|prop| prop.last())
-            .max_by_key(|(t, _)| *t)
+    ) -> Option<(EventTime, LayerId, Prop)> {
+        node.filtered_tprops_with_layer(view, prop_id)
+            .filter_map(|(layer_id, prop)| prop.last().map(|(t, prop)| (t, layer_id, prop)))
+            .max_by_key(|(t, _, _)| *t)
     }
 
     fn node_tprop_last_at<'graph, G: GraphViewOps<'graph>>(
@@ -543,10 +543,11 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
                 if prop.active(w.start..EventTime::start(w.start.t().saturating_add(1))) {
                     None
                 } else {
-                    prop.last_before(w.start).map(|(t, v)| (t.max(w.start), v))
+                    prop.last_before(w.start)
                 }
             })
-            .max_by_key(|(t, _)| *t);
+            .max_by_key(|(t, _)| *t)
+            .map(|(t, v)| (t.max(w.start), v));
         let window_iter = tprops
             .into_iter()
             .map(move |prop| prop.iter_window(w.clone()))
@@ -569,10 +570,11 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
                 if prop.active(w.start..EventTime::start(w.start.t().saturating_add(1))) {
                     None
                 } else {
-                    prop.last_before(w.start).map(|(t, v)| (t.max(w.start), v))
+                    prop.last_before(w.start)
                 }
             })
-            .max_by_key(|(t, _)| *t);
+            .max_by_key(|(t, _)| *t)
+            .map(|(t, v)| (t.max(w.start), v));
         let window_iter_rev = tprops
             .into_iter()
             .map(move |prop| prop.iter_window_rev(w.clone()))
@@ -580,16 +582,20 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
         window_iter_rev.chain(first)
     }
 
-    fn node_tprop_last_window<'graph, G: GraphView + 'graph>(
+    fn node_tprop_last_with_layer_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
         w: Range<EventTime>,
-    ) -> Option<(EventTime, Prop)> {
-        node.filtered_tprops(view, prop_id)
-            .filter_map(|prop| prop.last_before(w.end))
-            .max_by_key(|(t, _)| *t)
+    ) -> Option<(EventTime, LayerId, Prop)> {
+        // a value set before the window is seen at the start of the window
+        node.filtered_tprops_with_layer(view, prop_id)
+            .filter_map(|(layer_id, prop)| {
+                prop.last_before(w.end).map(|(t, prop)| (t, layer_id, prop))
+            })
+            .max_by_key(|(t, _, _)| *t)
+            .map(|(t, layer_id, prop)| (t.max(w.start), layer_id, prop))
     }
 
     fn node_tprop_last_at_window<'graph, G: GraphViewOps<'graph>>(
@@ -602,8 +608,9 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
     ) -> Option<(EventTime, Prop)> {
         if w.contains(&t) {
             node.filtered_tprops(view, prop_id)
-                .filter_map(|prop| prop.last_before(t.next()).map(|(t, v)| (t.max(w.start), v)))
+                .filter_map(|prop| prop.last_before(t.next()))
                 .max_by_key(|(t, _)| *t)
+                .map(|(t, v)| (t.max(w.start), v))
         } else {
             None
         }
@@ -928,13 +935,13 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         EventSemantics.temporal_edge_prop_last_at(e, view, prop_id, t) // TODO: double check this
     }
 
-    fn temporal_edge_prop_last<'graph, G: GraphView + 'graph>(
+    fn temporal_edge_prop_last_with_layer<'graph, G: GraphView + 'graph>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<Prop> {
-        EventSemantics.temporal_edge_prop_last(e, view, prop_id)
+    ) -> Option<(EventTime, LayerId, Prop)> {
+        EventSemantics.temporal_edge_prop_last_with_layer(e, view, prop_id)
     }
 
     fn temporal_edge_prop_hist<'graph, G: GraphViewOps<'graph>>(
@@ -1399,27 +1406,39 @@ impl EdgeTimeSemanticsWindowOps for PersistentSemantics {
         }
     }
 
-    fn temporal_edge_prop_last_window<'graph, G: GraphView + 'graph>(
+    fn temporal_edge_prop_last_with_layer_window<'graph, G: GraphView + 'graph>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
         w: Range<EventTime>,
-    ) -> Option<Prop> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         e.filtered_updates_iter(&view, view.layer_ids())
             .filter_map(|(layer, additions, deletions)| {
                 let start = deletions
-                    .merge(additions.invert())
+                    .merge(additions.clone().invert())
                     .range(EventTime::MIN..w.end)
                     .last()
                     .map(|t| t.next())
                     .unwrap_or(EventTime::MIN);
-                e.filtered_temporal_prop_layer(layer, prop_id, &view)
+                let (t, v) = e
+                    .filtered_temporal_prop_layer(layer, prop_id, &view)
                     .iter_inner_rev(Some(start..w.end))
-                    .next()
+                    .next()?;
+                // a value set before the window is seen at the start of the window, on the event
+                // that carries the edge into it
+                let seen_at = if t < w.start {
+                    persisted_secondary_index(w.start, additions)
+                        .map_or(w.start, |index| w.start.set_event_id(index))
+                } else {
+                    t
+                };
+                Some((t, seen_at, layer, v))
             })
-            .max_by(|(t1, _), (t2, _)| t1.cmp(t2))
-            .map(|(_, v)| v)
+            // compare the times the values were set: values set before the window are all seen at
+            // its start, which would lose their order
+            .max_by(|(t1, _, _, _), (t2, _, _, _)| t1.cmp(t2))
+            .map(|(_, seen_at, layer, v)| (seen_at, layer, v))
     }
 
     fn temporal_edge_prop_last_at_window<'graph, G: GraphViewOps<'graph>>(

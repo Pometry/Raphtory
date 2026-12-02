@@ -12,6 +12,7 @@ use crate::{
     },
     errors::GraphError,
     parquet_encoder::{
+        derive_schema,
         model::{ParquetCNode, ParquetTNode},
         run_encode_indexed, RecordBatchSink, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
         ROW_GROUP_SIZE, SECONDARY_INDEX_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
@@ -21,10 +22,14 @@ use crate::{
 use arrow::datatypes::{DataType, Field, SchemaRef};
 use either::Either;
 use itertools::Itertools;
-use raphtory_api::{core::entities::properties::meta::STATIC_GRAPH_LAYER_ID, iter::IntoDynBoxed};
+use raphtory_api::{
+    core::entities::properties::meta::{DEFAULT_NODE_TYPE_ID, STATIC_GRAPH_LAYER_ID},
+    iter::IntoDynBoxed,
+};
 use raphtory_core::entities::VID;
 use raphtory_storage::graph::nodes::nodes_ref::NodesStorageEntry;
 use rayon::prelude::*;
+use std::ops::Deref;
 
 pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(
     g: &'a G,
@@ -86,6 +91,31 @@ pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(
     }
 }
 
+/// The columns every node update row starts with; one column per temporal property follows.
+pub(crate) fn node_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
+    vec![
+        Field::new(NODE_GID_COL, id_type.clone(), false),
+        Field::new(NODE_VID_COL, DataType::UInt64, false),
+        Field::new(TYPE_COL, DataType::Utf8, true),
+        Field::new(TIME_COL, DataType::Int64, false),
+        Field::new(SECONDARY_INDEX_COL, DataType::UInt64, true),
+        Field::new(LAYER_COL, DataType::Utf8, true),
+        Field::new(LAYER_ID_COL, DataType::UInt64, false),
+    ]
+}
+
+/// The schema of the batches [`encode_node_rows`] produces for `g`; a hidden prop in view `g` gets
+/// no column.
+pub(crate) fn node_tprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
+    derive_schema(
+        &g.node_meta()
+            .temporal_prop_mapper()
+            .deep_clone_ids(g.node_visible_temporal_prop_ids()),
+        g.id_type(),
+        node_tprop_fixed_fields,
+    )
+}
+
 pub(crate) fn encode_nodes_tprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
@@ -93,45 +123,73 @@ pub(crate) fn encode_nodes_tprop<G: GraphView, S: RecordBatchSink>(
     let graph_locked = g.core_graph().lock();
     let nodes_locked = graph_locked.nodes();
     let (node_list, list_trusted) = g.trusted_node_list();
+    encode_node_rows(
+        g,
+        get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked),
+        false,
+        sink_factory_fn,
+    )
+}
+
+/// Encodes one row per update of the given nodes, as seen through `g`. With `latest_only`, only the
+/// updates that hold the latest value of a property are encoded, each with just those properties.
+pub(crate) fn encode_node_rows<'a, G, I, S>(
+    g: &'a G,
+    nodes: impl ParallelIterator<Item = (usize, I)>,
+    latest_only: bool,
+    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
+) -> Result<(), GraphError>
+where
+    G: GraphView,
+    I: Iterator<Item = NodeView<'a, &'a G>>,
+    S: RecordBatchSink,
+{
+    // get read locks on the mappers once
+    let cols = g.node_meta().temporal_prop_mapper().all_keys();
+    let node_types = g.node_meta().node_type_meta().all_keys();
+    let layers = g.node_meta().layer_meta().all_keys();
+    let prop_ids = g.node_visible_temporal_prop_ids().collect_vec();
+    let (cols, node_types, layers, prop_ids) = (
+        cols.deref(),
+        node_types.deref(),
+        layers.deref(),
+        prop_ids.deref(),
+    );
     run_encode_indexed(
         g,
         &g.node_meta()
             .temporal_prop_mapper()
             .deep_clone_ids(g.node_visible_temporal_prop_ids()),
-        get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked),
+        nodes,
         sink_factory_fn,
-        |id_type| {
-            vec![
-                Field::new(NODE_GID_COL, id_type.clone(), false),
-                Field::new(NODE_VID_COL, DataType::UInt64, false),
-                Field::new(TYPE_COL, DataType::Utf8, true),
-                Field::new(TIME_COL, DataType::Int64, false),
-                Field::new(SECONDARY_INDEX_COL, DataType::UInt64, true),
-                Field::new(LAYER_COL, DataType::Utf8, true),
-                Field::new(LAYER_ID_COL, DataType::UInt64, false),
-            ]
-        },
-        |nodes, g, decoder, sink| {
-            let cols = g.node_meta().temporal_prop_mapper().all_keys();
-            let cols = &cols;
-            let layer_meta = g.node_meta().layer_meta();
+        node_tprop_fixed_fields,
+        |nodes, _g, decoder, sink| {
             for node_rows in nodes
                 .flat_map(move |node| {
                     GenLockedIter::from(node, |node| {
-                        node.rows()
-                            .map(|(t, layer_id, props)| ParquetTNode {
-                                export_id: node.id(),
-                                export_vid: node.node.0,
-                                export_node_type: node.node_type(),
-                                // null for STATIC_GRAPH_LAYER
-                                export_layer: (layer_id != STATIC_GRAPH_LAYER_ID)
-                                    .then(|| layer_meta.get_name(layer_id.0)),
-                                export_layer_id: layer_id.0,
-                                cols,
-                                t,
-                                props,
-                            })
-                            .into_dyn_boxed()
+                        let rows = if latest_only {
+                            node.latest_rows(prop_ids).into_dyn_boxed()
+                        } else {
+                            node.rows()
+                        };
+                        // the same for every row of the node
+                        let export_id = node.id();
+                        let type_id = node.node_type_id();
+                        let export_node_type =
+                            (type_id != DEFAULT_NODE_TYPE_ID).then(|| &node_types[type_id]);
+                        rows.map(move |(t, layer_id, props)| ParquetTNode {
+                            export_id: export_id.clone(),
+                            export_vid: node.node.0,
+                            export_node_type,
+                            // null for STATIC_GRAPH_LAYER
+                            export_layer: (layer_id != STATIC_GRAPH_LAYER_ID)
+                                .then(|| &layers[layer_id.0]),
+                            export_layer_id: layer_id.0,
+                            cols,
+                            t,
+                            props,
+                        })
+                        .into_dyn_boxed()
                     })
                 })
                 .chunks(ROW_GROUP_SIZE)
@@ -148,6 +206,28 @@ pub(crate) fn encode_nodes_tprop<G: GraphView, S: RecordBatchSink>(
     )
 }
 
+/// The columns every node metadata row starts with; one column per metadata key follows.
+pub(crate) fn node_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
+    vec![
+        Field::new(NODE_GID_COL, id_type.clone(), false),
+        Field::new(NODE_VID_COL, DataType::UInt64, false),
+        Field::new(TYPE_COL, DataType::Utf8, true),
+        Field::new(TYPE_ID_COL, DataType::UInt64, true),
+    ]
+}
+
+/// The schema of the batches [`encode_node_metadata`] produces for `g`; a hidden prop in view `g` gets
+/// no column.
+pub(crate) fn node_cprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
+    derive_schema(
+        &g.node_meta()
+            .metadata_mapper()
+            .deep_clone_ids(g.node_visible_metadata_ids()),
+        g.id_type(),
+        node_cprop_fixed_fields,
+    )
+}
+
 pub(crate) fn encode_nodes_cprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
@@ -155,27 +235,50 @@ pub(crate) fn encode_nodes_cprop<G: GraphView, S: RecordBatchSink>(
     let graph_locked = g.core_graph().lock();
     let nodes_locked = graph_locked.nodes();
     let (node_list, list_trusted) = g.trusted_node_list();
+    encode_node_metadata(
+        g,
+        get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked),
+        sink_factory_fn,
+    )
+}
+
+/// Encodes one metadata row for each of the given nodes, as seen through `g`.
+pub(crate) fn encode_node_metadata<'a, G, I, S>(
+    g: &'a G,
+    nodes: impl ParallelIterator<Item = (usize, I)>,
+    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
+) -> Result<(), GraphError>
+where
+    G: GraphView,
+    I: Iterator<Item = NodeView<'a, &'a G>>,
+    S: RecordBatchSink,
+{
+    // get read locks on the mappers once
+    let cols = g.node_meta().metadata_mapper().all_keys();
+    let node_types = g.node_meta().node_type_meta().all_keys();
+    let metadata_ids = g.node_visible_metadata_ids().collect_vec();
+    let (cols, node_types, metadata_ids) = (cols.deref(), node_types.deref(), metadata_ids.deref());
     run_encode_indexed(
         g,
         &g.node_meta()
             .metadata_mapper()
             .deep_clone_ids(g.node_visible_metadata_ids()),
-        get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked),
+        nodes,
         sink_factory_fn,
-        |id_type| {
-            vec![
-                Field::new(NODE_GID_COL, id_type.clone(), false),
-                Field::new(NODE_VID_COL, DataType::UInt64, false),
-                Field::new(TYPE_COL, DataType::Utf8, true),
-                Field::new(TYPE_ID_COL, DataType::UInt64, true),
-            ]
-        },
+        node_cprop_fixed_fields,
         |nodes, _g, decoder, sink| {
             for node_rows in nodes
-                .map(move |node| ParquetCNode {
-                    node,
-                    export_vid: node.node.0,
-                    export_node_type_id: node.node_type_id(),
+                .map(move |node| {
+                    let type_id = node.node_type_id();
+                    ParquetCNode {
+                        node,
+                        export_vid: node.node.0,
+                        export_node_type: (type_id != DEFAULT_NODE_TYPE_ID)
+                            .then(|| &node_types[type_id]),
+                        export_node_type_id: type_id,
+                        cols,
+                        metadata_ids,
+                    }
                 })
                 .chunks(ROW_GROUP_SIZE)
                 .into_iter()

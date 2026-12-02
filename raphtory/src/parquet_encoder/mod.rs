@@ -22,11 +22,18 @@ mod nodes;
 
 mod graph;
 
-pub(crate) use edges::{encode_edge_cprop, encode_edge_deletions, encode_edge_tprop};
+pub(crate) use edges::{
+    edge_cprop_fixed_fields, edge_cprop_schema, edge_tprop_fixed_fields, edge_tprop_schema,
+    encode_edge_cprop, encode_edge_deletions, encode_edge_metadata, encode_edge_rows,
+    encode_edge_tprop,
+};
 pub(crate) use graph::{encode_graph_cprop, encode_graph_tprop};
-pub(crate) use nodes::{encode_nodes_cprop, encode_nodes_tprop};
+pub(crate) use nodes::{
+    encode_node_metadata, encode_node_rows, encode_nodes_cprop, encode_nodes_tprop,
+    node_cprop_fixed_fields, node_cprop_schema, node_tprop_fixed_fields, node_tprop_schema,
+};
 
-const ROW_GROUP_SIZE: usize = 100_000;
+pub(crate) const ROW_GROUP_SIZE: usize = 100_000;
 pub const NODE_GID_COL: &str = "rap_node_gid";
 pub const NODE_VID_COL: &str = "rap_node_vid";
 pub const TYPE_COL: &str = "rap_node_type";
