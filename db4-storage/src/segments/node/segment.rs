@@ -592,7 +592,7 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
     }
 
     fn locked(&self) -> Self::ArcLockedSegment {
-        ArcLockedSegmentView::new(self.inner.read_arc(), self.num_nodes())
+        ArcLockedSegmentView::new(self.head_arc(), self.num_nodes())
     }
 
     fn flush_with_head(

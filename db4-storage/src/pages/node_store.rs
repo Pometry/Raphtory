@@ -449,7 +449,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         // Important invariants to be upheld:
         //
         // 1. Do not hold segment locks when acquiring the free_segments slot! (Deadlock)
-        // 2. Node segment locks should always be acquired in segment id order! (Deadlock)
+        // 2. Never wait for a node segment while holding another one! (Deadlock with readers)
         // 3. Before reserving new rows, the segment lock has to be acquired and cannot be released until the rows are initialised!
         //
         // If 3. is violated, this will leak uninitialised nodes into the graph!
@@ -457,29 +457,14 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         let (mut slot, writer_and_row) = match existing_full_segment {
             Some(existing_writer) => {
                 // need to unlock the existing writer before acquiring free segment slot
-                let existing_segment_id = existing_writer.segment.segment_id();
-                let (slot, mut writer_and_row) = existing_writer.unlocked(|| {
-                    let slot = self.free_segments.slot().write();
-                    let free_segment_id = *slot;
-
-                    if existing_segment_id <= free_segment_id {
-                        // node segment lock order: relock existing writer before acquiring segment!
-                        (slot, None)
-                    } else {
-                        // node segment lock order: get free writer before relocking existing segment!
-                        let writer = self.writer(free_segment_id);
-                        let row = self.reserve_segment_rows(writer.segment, num_rows);
-                        (slot, Some((writer, row)))
-                    }
-                });
-
+                let slot = existing_writer.unlocked(|| self.free_segments.slot().write());
                 let free_segment_id = *slot;
-                if existing_segment_id < free_segment_id {
-                    let writer = self.writer(free_segment_id);
-                    let row = self.reserve_segment_rows(writer.segment, num_rows);
-                    writer_and_row = Some((writer, row));
-                }
-
+                let writer_and_row = (existing_writer.segment.segment_id() != free_segment_id)
+                    .then(|| {
+                        let writer = self.writer_beside(existing_writer, free_segment_id);
+                        let row = self.reserve_segment_rows(writer.segment, num_rows);
+                        (writer, row)
+                    });
                 (slot, writer_and_row)
             }
             None => {
@@ -579,6 +564,21 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     ) -> NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
         let segment = self.wait_for_segment(head.segment_id());
         NodeWriter::new(head, segment, &self.stats)
+    }
+
+    /// Get a writer for `segment_id` while keeping `held` locked, never waiting for one while
+    /// holding the other.
+    fn writer_beside<'a>(
+        &'a self,
+        held: &mut NodeWriter<'_, ArcRwLockWriteGuard<MemNodeSegment>, NS>,
+        segment_id: usize,
+    ) -> NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
+        loop {
+            if let Some(writer) = self.try_writer(segment_id) {
+                return writer;
+            }
+            held.unlocked(|| drop(self.writer(segment_id)));
+        }
     }
 
     /// try to get a writer for an existing segment (None if the segment is read-locked currently)
