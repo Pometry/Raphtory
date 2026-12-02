@@ -75,6 +75,8 @@ pub trait EdgeSegmentOps: Send + Sync + Debug + 'static {
 
     fn head_mut_arc(&self) -> ArcRwLockWriteGuard<MemEdgeSegment>;
 
+    fn try_head_mut_arc(&self) -> Option<ArcRwLockWriteGuard<MemEdgeSegment>>;
+
     fn try_head_mut(&self) -> Option<RwLockWriteGuard<'_, MemEdgeSegment>>;
 
     fn set_dirty(&self, dirty: bool);

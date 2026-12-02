@@ -650,13 +650,12 @@ impl GraphMutationOps for TemporalGraph {
                 .src
                 .get_out_edge(src_pos, dst_id.inner(), STATIC_GRAPH_LAYER_ID);
 
-        let (edge_id, edge_writer) = match e_id.or(existing_eid) {
-            Some(edge_id) => (
-                MaybeNew::Existing(edge_id),
-                self.storage().edge_writer(edge_id),
-            ),
-            None => {
-                let mut edge_writer = self.storage().get_free_writer();
+        let edges = self.storage().edges();
+        let edge = match e_id.or(existing_eid) {
+            Some(edge_id) => edges
+                .try_get_writer(edge_id)
+                .map(|edge_writer| (MaybeNew::Existing(edge_id), edge_writer)),
+            None => edges.try_get_free_writer().map(|mut edge_writer| {
                 let edge_pos = None;
                 let already_counted = false;
                 let edge_pos = edge_writer.add_static_edge(
@@ -679,7 +678,29 @@ impl GraphMutationOps for TemporalGraph {
                     edge_id,
                 );
                 (MaybeNew::New(edge_id), edge_writer)
+            }),
+        };
+
+        let Some((edge_id, edge_writer)) = edge else {
+            // A reader holding the edge segment may be waiting for one of our node segments:
+            // wait for the edge segment holding no node writer, then start again.
+            drop(node_writers);
+            match e_id.or(existing_eid) {
+                Some(edge_id) => drop(edges.get_writer(edge_id)),
+                None => drop(edges.get_free_writer()),
             }
+            let mut add = self.atomic_add_edge(
+                NodeRef::Internal(src_id.inner()),
+                NodeRef::Internal(dst_id.inner()),
+                e_id,
+            )?;
+            if src_id.is_new() {
+                add.src = src_id;
+            }
+            if dst_id.is_new() {
+                add.dst = dst_id;
+            }
+            return Ok(add);
         };
 
         Ok(AtomicAddEdge {
