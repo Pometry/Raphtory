@@ -492,7 +492,7 @@ impl LockedESegment for ArcLockedSegmentView {
         window: &TimeWindow,
         layers: impl Iterator<Item = LayerId>,
     ) -> WindowRows {
-        window.segment_rows(false, self.num_edges, layers, |layer, updates, _| {
+        window.segment_rows(false, layers, |layer, updates, _| {
             let head = self.inner.get_layer(layer);
             window.layer_rows(std::iter::empty(), head, updates, updates)
         })

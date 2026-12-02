@@ -204,7 +204,14 @@ impl GraphStorage {
         if layers.is_none() {
             return None;
         }
-        self.temporal_graph().disk_storage_path()?;
+        if !self
+            .temporal_graph()
+            .storage()
+            .extension()
+            .time_index_reads()
+        {
+            return None;
+        }
         let layers = || self.layer_ids_iter(layers);
         Some(match self {
             // the snapshot this graph already holds
@@ -224,22 +231,17 @@ impl GraphStorage {
         if layers.is_none() {
             return None;
         }
-        self.temporal_graph().disk_storage_path()?;
+        if !self
+            .temporal_graph()
+            .storage()
+            .extension()
+            .time_index_reads()
+        {
+            return None;
+        }
         Some(
             self.edges()
                 .window_rows(window, || self.layer_ids_iter(layers)),
-        )
-    }
-
-    /// No-op for backends without a time index.
-    pub fn build_time_index(&self) -> Result<(), StorageError> {
-        let storage = self.temporal_graph().storage();
-        let (nodes, edges) = (storage.nodes(), storage.edges());
-        storage.extension().build_time_index(
-            nodes.segments_iter(),
-            nodes.max_segment_len(),
-            edges.segments().iter().map(|(_, segment)| segment.as_ref()),
-            edges.max_page_len(),
         )
     }
 

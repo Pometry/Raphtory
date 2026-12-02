@@ -9,11 +9,11 @@ use crate::{
     },
 };
 use itertools::Itertools;
+use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
 use raphtory_storage::{
     core_ops::CoreGraphOps,
     graph::{graph::GraphStorage, nodes::node_entry::NodeStorageEntry},
 };
-use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
 use std::{hash::Hash, sync::Arc};
 use storage::{api::node_type_index::NodeTypeIndexOps, utils::Iter3};
 

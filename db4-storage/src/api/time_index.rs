@@ -24,7 +24,10 @@ pub struct WindowBitmaps {
 
 impl WindowBitmaps {
     /// Segment `i`'s answer is the `i`th of `rows`.
-    pub fn from_segments(stride: u32, rows: impl IndexedParallelIterator<Item = WindowRows>) -> Self {
+    pub fn from_segments(
+        stride: u32,
+        rows: impl IndexedParallelIterator<Item = WindowRows>,
+    ) -> Self {
         let (sure, maybe) = rows.map(|rows| (rows.sure, rows.maybe)).unzip();
         let stride = stride as usize;
         Self {
@@ -69,16 +72,6 @@ pub struct WindowRows {
 }
 
 impl WindowRows {
-    /// Every row of a segment of `len` rows, to be checked.
-    fn all(len: u32) -> Self {
-        let mut maybe = RoaringBitmap::new();
-        maybe.insert_range(0..len);
-        Self {
-            sure: RoaringBitmap::new(),
-            maybe,
-        }
-    }
-
     fn union(&mut self, other: WindowRows) {
         self.sure |= other.sure;
         self.maybe |= other.maybe;
@@ -109,55 +102,45 @@ pub struct PartAnswer {
 }
 
 impl TimeWindow {
-    /// The answer of a segment of `len` rows over the selected `layers`.
-    /// `layer(layer, act, prop)` answers one layer, `None` when a part of it has no index:
-    /// then every row is checked. Node history always reads the static layer's properties.
-    /// Nothing is sure when the window is empty. A graph without edge layers selects none,
-    /// and its nodes are still answered from the static layer.
+    /// The answer of a segment over the selected `layers`. `layer(layer, act, prop)` answers
+    /// one layer. Node history always reads the static layer's properties. Nothing is sure
+    /// when the window is empty. A graph without edge layers selects none, and its nodes are
+    /// still answered from the static layer.
     pub fn segment_rows(
         &self,
         nodes: bool,
-        len: u32,
         layers: impl IntoIterator<Item = LayerId>,
-        layer: impl Fn(LayerId, bool, bool) -> Option<WindowRows>,
+        layer: impl Fn(LayerId, bool, bool) -> WindowRows,
     ) -> WindowRows {
         let mut has_static = false;
-        let answer = || {
-            let mut rows = WindowRows::default();
-            for id in layers {
-                has_static |= id == STATIC_GRAPH_LAYER_ID;
-                rows.union(layer(id, true, nodes)?);
-            }
-            if nodes && !has_static {
-                rows.union(layer(STATIC_GRAPH_LAYER_ID, false, true)?);
-            }
-            Some(rows)
-        };
-        match answer() {
-            Some(rows) => rows.settle(self.start == self.end),
-            None => WindowRows::all(len),
+        let mut rows = WindowRows::default();
+        for id in layers {
+            has_static |= id == STATIC_GRAPH_LAYER_ID;
+            rows.union(layer(id, true, nodes));
         }
+        if nodes && !has_static {
+            rows.union(layer(STATIC_GRAPH_LAYER_ID, false, true));
+        }
+        rows.settle(self.start == self.end)
     }
 
-    /// One layer's answer from its `parts` (`None`: a part without an index) and its rows in
-    /// `heads`, the mutable and frozen heads. `props` and `events` pick the heads' reverse time
-    /// indexes.
+    /// One layer's answer from its `parts`' answers (a part without times has none) and its
+    /// rows in `heads`, the mutable and frozen heads. `props` and `events` pick the heads'
+    /// reverse time indexes.
     pub fn layer_rows<'a, T: HasRow + 'a>(
         &self,
-        parts: impl IntoIterator<Item = Option<PartAnswer>>,
+        parts: impl IntoIterator<Item = PartAnswer>,
         heads: impl IntoIterator<Item = &'a SegmentContainer<T>>,
         props: bool,
         events: bool,
-    ) -> Option<WindowRows> {
+    ) -> WindowRows {
         let head = self.head_rows(heads, props, events);
         let mut rows = LayerRows::new(self.persistent, &head.maybe);
-        for part in parts {
-            rows.add(part?);
-        }
+        parts.into_iter().for_each(|part| rows.add(part));
         let mut rows = rows.finish();
         rows.sure |= head.sure;
         rows.maybe -= &rows.sure;
-        Some(rows)
+        rows
     }
 
     /// Rows of `heads` updated in the window. Rows at a bound time are `maybe`: event ids

@@ -75,14 +75,16 @@ use crate::{
     },
     errors::GraphError,
 };
-use raphtory_api::core::entities::{
-    properties::{
-        meta::NODE_ID_PROP_ID,
-        prop::{prop_hashable::HashableProp, CastBound, IntoProp, Prop, PropType},
+use raphtory_api::core::{
+    entities::{
+        properties::{
+            meta::NODE_ID_PROP_ID,
+            prop::{prop_hashable::HashableProp, CastBound, IntoProp, Prop, PropType},
+        },
+        GidRef, GidType, LayerIds,
     },
-    GidRef, GidType, LayerIds,
+    storage::segmented_bitset::SegmentedBitset,
 };
-use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
 use raphtory_core::entities::nodes::node_ref::NodeRef;
 use raphtory_storage::{
     core_ops::CoreGraphOps,
@@ -679,7 +681,10 @@ fn nodes_with_ids<'a>(
     vids.dedup();
     let vids = vids.into_iter().map(|vid| vid.0);
     NodeList::List {
-        elems: Index::from_segmented(SegmentedBitset::from_sorted(graph.core_graph().node_stride(), vids), false),
+        elems: Index::from_segmented(
+            SegmentedBitset::from_sorted(graph.core_graph().node_stride(), vids),
+            false,
+        ),
     }
 }
 

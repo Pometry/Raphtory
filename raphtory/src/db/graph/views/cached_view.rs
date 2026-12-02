@@ -23,7 +23,10 @@ use either::Either;
 use raphtory_api::{
     core::{
         entities::{properties::meta::STATIC_GRAPH_LAYER_ID, LayerId, ELID},
-        storage::timeindex::{AsTime, EventTime},
+        storage::{
+            segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
+            timeindex::{AsTime, EventTime},
+        },
         Direction,
     },
     inherit::Base,
@@ -33,7 +36,6 @@ use raphtory_storage::graph::{
     nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
 };
 use rayon::prelude::*;
-use raphtory_api::core::storage::segmented_bitset::{SegmentedBitset, SegmentedBitsetMut};
 use roaring::RoaringTreemap;
 use std::{
     fmt::{Debug, Formatter},

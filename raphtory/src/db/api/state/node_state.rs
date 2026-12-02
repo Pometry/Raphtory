@@ -199,7 +199,9 @@ impl<'a, K: Copy + Eq + Hash + Into<usize> + From<usize>> Iterator for IndexIter
                 )
             }
             Index::Partial(set) => *set.get_index(pos).unwrap(),
-            Index::Segmented { .. } => K::from(self.bits.as_mut().and_then(Iterator::next).unwrap()),
+            Index::Segmented { .. } => {
+                K::from(self.bits.as_mut().and_then(Iterator::next).unwrap())
+            }
         })
     }
 
@@ -231,9 +233,12 @@ impl<'a, K: Copy + Eq + Hash + Into<usize> + From<usize>> DoubleEndedIterator fo
                 )
             }
             Index::Partial(set) => *set.get_index(pos).unwrap(),
-            Index::Segmented { .. } => {
-                K::from(self.bits.as_mut().and_then(DoubleEndedIterator::next_back).unwrap())
-            }
+            Index::Segmented { .. } => K::from(
+                self.bits
+                    .as_mut()
+                    .and_then(DoubleEndedIterator::next_back)
+                    .unwrap(),
+            ),
         })
     }
 }
@@ -551,7 +556,9 @@ impl<K: From<usize>> Iterator for SegmentedIndexIntoIter<K> {
 
 impl<K: From<usize>> DoubleEndedIterator for SegmentedIndexIntoIter<K> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.walk.with_iter_mut(|iter| iter.next_back()).map(K::from)
+        self.walk
+            .with_iter_mut(|iter| iter.next_back())
+            .map(K::from)
     }
 }
 

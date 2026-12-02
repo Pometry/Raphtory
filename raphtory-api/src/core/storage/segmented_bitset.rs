@@ -25,7 +25,10 @@ pub type SegmentedBitsetMut = SegmentedBitset<Vec<RoaringBitmap>>;
 pub trait Segments: AsRef<[RoaringBitmap]> {
     /// Ids in the set.
     fn count(&self) -> usize {
-        self.as_ref().iter().map(|segment| segment.len() as usize).sum()
+        self.as_ref()
+            .iter()
+            .map(|segment| segment.len() as usize)
+            .sum()
     }
 }
 
@@ -94,10 +97,7 @@ impl<S: Segments> SegmentedBitset<S> {
     }
 
     fn assert_stride(&self, other: usize) {
-        assert_eq!(
-            self.stride, other,
-            "combining id sets of different strides"
-        );
+        assert_eq!(self.stride, other, "combining id sets of different strides");
     }
 }
 

@@ -37,7 +37,6 @@
 //!  assert_eq!(wg.edge(1, 2).unwrap().src().id(), GID::U64(1));
 //! ```
 
-use crate::db::graph::views::deletion_graph::PersistentGraph;
 use crate::{
     core::entities::LayerIds,
     db::{
@@ -58,7 +57,10 @@ use crate::{
                 BoxedLIter, IntoDynBoxed,
             },
         },
-        graph::{graph::graph_equal, views::layer_graph::LayeredGraph},
+        graph::{
+            graph::graph_equal,
+            views::{deletion_graph::PersistentGraph, layer_graph::LayeredGraph},
+        },
     },
     prelude::GraphViewOps,
 };
@@ -71,6 +73,7 @@ use raphtory_api::{
         },
         storage::{
             arc_str::ArcStr,
+            segmented_bitset::SegmentedBitset,
             timeindex::{AsTime, EventTime},
         },
     },
@@ -90,7 +93,6 @@ use std::{
     ops::Range,
     sync::{Arc, OnceLock},
 };
-use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
 use storage::api::time_index::{TimeWindow, WindowBitmaps};
 
 /// A struct that represents a windowed view of a `Graph`.
@@ -1105,8 +1107,7 @@ fn verified_window<G: GraphView>(
         Ids::Nodes => {
             candidates.verified(|vid| scan.filter_node(scan.core_node(VID(vid)).as_ref()))
         }
-        Ids::Edges => candidates.verified(|eid| {
-            scan.filter_edge(scan.core_edge(Either::Left(EID(eid))).as_ref())
-        }),
+        Ids::Edges => candidates
+            .verified(|eid| scan.filter_edge(scan.core_edge(Either::Left(EID(eid))).as_ref())),
     }
 }

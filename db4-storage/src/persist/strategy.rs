@@ -119,20 +119,10 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
         None
     }
 
-    /// No-op without a time index.
-    fn build_time_index<'a>(
-        &self,
-        _nodes: impl Iterator<Item = &'a Self::NS> + Send,
-        _node_stride: u32,
-        _edges: impl Iterator<Item = &'a Self::ES> + Send,
-        _edge_stride: u32,
-    ) -> Result<(), StorageError>
-    where
-        Self: Sized,
-        Self::NS: 'a,
-        Self::ES: 'a,
-    {
-        Ok(())
+    /// Window answers come from the segments' time indexes; `false` leaves windows to the
+    /// scan. Strategies without a time index never answer.
+    fn time_index_reads(&self) -> bool {
+        false
     }
 
     /// Rebuild the property indexes over `selected`. A no-op for
