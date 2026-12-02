@@ -396,27 +396,27 @@ fn test_exploded_filter_is_err() {
                 .and(ExplodedEdgeFilter.property("p1").gt(100)),
         )
         .unwrap_err();
-    assert_matches!(err, GraphError::NotPathFilter);
+    assert!(matches!(err, GraphError::NotPathFilter));
 
     let err = node0
         .neighbours()
         .select(ExplodedEdgeFilter.property("p1").gt(100))
         .unwrap_err();
-    assert_matches!(err, GraphError::NotPathFilter);
+    assert!(matches!(err, GraphError::NotPathFilter));
 
     let err = g
         .nodes()
         .neighbours()
         .select(ExplodedEdgeFilter.property("p1").gt(101))
         .unwrap_err();
-    assert_matches!(err, GraphError::NotPathFilter);
+    assert!(matches!(err, GraphError::NotPathFilter));
 
     let err = g
         .nodes()
         .neighbours()
         .select(ExplodedEdgeFilter.property("p1").gt(101).not())
         .unwrap_err();
-    assert_matches!(err, GraphError::NotPathFilter);
+    assert!(matches!(err, GraphError::NotPathFilter));
 }
 
 #[test]

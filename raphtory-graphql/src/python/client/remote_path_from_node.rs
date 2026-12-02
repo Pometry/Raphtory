@@ -65,9 +65,9 @@ impl PyRemotePathFromNode {
 
     /// `path[filter]` — narrow this collection's membership by a filter
     /// expression (matches the local
-    /// `PathFromNode.__getitem__`). Node predicates, graph views (which
-    /// narrow membership to the nodes present in the view), and combinations
-    /// all apply. Lazy — no RPC.
+    /// `PathFromNode.__getitem__`). Node predicates, edge predicates, graph views, and combinations
+    /// all apply. Node predicates apply to the neighbour node, edge predicates and graph views filter
+    /// the edges. Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): a filter expression from `raphtory.filter`.

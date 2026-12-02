@@ -620,62 +620,6 @@ impl<'g, P: Send + Sync> EdgeOp for UnaryValueEdgeOp<'g, P> {
     }
 }
 
-/// Translates a filter over exploded edges into a filter on edges
-pub struct ExplodedAnyOp<G, Op> {
-    pub view: G,
-    pub exploded_op: Op,
-}
-
-impl<G: GraphView, Op: EdgeOp<Output = bool>> EdgeOp for ExplodedAnyOp<G, Op> {
-    type Output = bool;
-
-    fn apply(&self, storage: &GraphStorage, edge: EdgeEntryRef) -> Self::Output {
-        let time_semantics = self.view.edge_time_semantics();
-        time_semantics
-            .edge_exploded(edge, &self.view, self.view.layer_ids())
-            .any(|(ts, layer)| self.exploded_op.apply_exploded(storage, edge, layer, ts))
-    }
-
-    fn apply_layer(
-        &self,
-        storage: &GraphStorage,
-        edge: EdgeEntryRef,
-        layer: LayerId,
-    ) -> Self::Output {
-        let time_semantics = self.view.edge_time_semantics();
-        if self.view.layer_ids().contains(&layer) {
-            time_semantics
-                .edge_exploded(edge, &self.view, &LayerIds::One(layer))
-                .any(|(ts, layer)| self.exploded_op.apply_exploded(storage, edge, layer, ts))
-        } else {
-            false
-        }
-    }
-
-    fn apply_exploded(
-        &self,
-        storage: &GraphStorage,
-        edge: EdgeEntryRef,
-        layer: LayerId,
-        t: EventTime,
-    ) -> Self::Output {
-        let time_semantics = self.view.edge_time_semantics();
-        time_semantics.include_exploded_edge(
-            edge.edge_id().into_layer_addition(layer, edge.dir()),
-            t,
-            &self.view,
-        ) && self.exploded_op.apply_exploded(storage, edge, layer, t)
-    }
-
-    fn prop_type(&self) -> PropType {
-        PropType::Bool
-    }
-
-    fn const_value(&self) -> Option<Self::Output> {
-        self.exploded_op.const_value()
-    }
-}
-
 /// `and` over boolean values, stopping at the first that does not hold.
 pub struct AllOfEdgeOp<'g, V> {
     pub(crate) items: Vec<Arc<dyn EdgeOp<Output = V> + 'g>>,
