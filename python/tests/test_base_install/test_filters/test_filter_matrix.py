@@ -63,7 +63,7 @@ def refused(on_filter=None, on_nodes=None, on_edges=None, everywhere=None):
     return {site: refusal or everywhere for sites, refusal in groups for site in sites}
 
 
-ACCEPTED = refused()
+ACCEPTED = {site: None for site in SITES}
 
 
 def expected(filter_nodes, nodes, edges, updates):
