@@ -368,7 +368,9 @@ impl GraphStorage {
     #[inline(always)]
     pub fn edge_entry(&self, eid: Either<EID, EdgeRef>, dir: Dir) -> EdgeStorageEntry<'_> {
         match self {
-            GraphStorage::Locked(storage) => EdgeStorageEntry::Mem(storage.edges().edge_ref(eid, dir)),
+            GraphStorage::Locked(storage) => {
+                EdgeStorageEntry::Mem(storage.edges().edge_ref(eid, dir))
+            }
             GraphStorage::Unlocked(storage) => {
                 EdgeStorageEntry::Unlocked(storage.storage().edges().edge(eid, dir))
             }
