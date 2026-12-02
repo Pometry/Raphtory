@@ -3590,6 +3590,18 @@ fn test_create_node() {
 }
 
 #[test]
+fn create_node_does_not_type_an_existing_node() {
+    let g = Graph::new();
+    g.add_node(0, 1, NO_PROPS, None, None).unwrap();
+    let result = g.create_node(1, 1, NO_PROPS, Some("person"), None);
+    assert!(matches!(result, Err(GraphError::NodeExistsError(id)) if id == GID::U64(1)));
+    assert_eq!(g.node(1).unwrap().node_type(), None);
+
+    let created = g.create_node(1, 2, NO_PROPS, Some("person"), None).unwrap();
+    assert_eq!(created.node_type().as_deref(), Some("person"));
+}
+
+#[test]
 fn test_materialize_edge_metadata() {
     let g = Graph::new();
     g.add_edge(0, 1, 2, NO_PROPS, Some("a")).unwrap();
