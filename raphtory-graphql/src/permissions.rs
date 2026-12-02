@@ -264,7 +264,8 @@ pub(crate) fn require_namespace_write(
         .check_write(new_path, GraphWrite::Other)
 }
 
-pub(crate) fn require_graph_write(
+/// Fails unless the caller may write the graph at `path`. Server plugins may call it.
+pub fn require_graph_write(
     ctx: &Context<'_>,
     policy: &Option<Arc<dyn AuthorizationPolicy>>,
     path: &str,
