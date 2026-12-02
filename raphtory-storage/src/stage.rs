@@ -4,6 +4,8 @@ use crate::{
         graph::{GraphStorage, Immutable},
         locked::ReadLockedGraph,
     },
+    mutation::MutationError,
+    recovery_ops::RecoveryOps,
 };
 use db4_graph::TemporalGraph;
 use parking_lot::{lock_api::ArcMutexGuard, RawMutex};
@@ -176,6 +178,9 @@ impl GraphStorage {
         let extension = Extension::load(&staged_graph_path, config)?;
 
         let temporal_graph = TemporalGraph::load(staged_graph_path, extension)?;
+
+        // Moves the WAL position past the copied records so new writes get higher LSNs.
+        temporal_graph.run_recovery()?;
         let graph = G::from_storage(src, GraphStorage::from(temporal_graph));
 
         Ok(Stage {
@@ -200,6 +205,9 @@ pub enum StageError {
 
     #[error(transparent)]
     Immutable(#[from] Immutable),
+
+    #[error(transparent)]
+    Mutation(#[from] MutationError),
 
     #[error("graph directory is missing")]
     MissingGraphDir,
