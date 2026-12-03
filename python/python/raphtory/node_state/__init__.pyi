@@ -6285,6 +6285,9 @@ class OutputNodeState(object):
 
         Returns:
             OutputNodeState: The merged node state.
+
+        Raises:
+            Exception: if every column is excluded.
         """
 
     def nodes(self) -> Nodes:

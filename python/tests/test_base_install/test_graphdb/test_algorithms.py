@@ -829,6 +829,16 @@ def test_nodestate_merge_keeps_the_other_sides_columns():
     assert pr.merge(pr_sub, default_column_merge_priority="left").get(1) == pr.get(1)
 
 
+def test_nodestate_merge_excluding_every_column_is_refused():
+    g = _path_graph()
+    pr = algorithms.pagerank(g)
+
+    with pytest.raises(Exception, match="merge keeps no columns"):
+        pr.merge(pr, default_column_merge_priority="exclude")
+    with pytest.raises(Exception, match="merge keeps no columns"):
+        pr.merge(pr, column_merge_priority_map={"pagerank_score": "exclude"})
+
+
 def test_max_weight_matching():
     g = Graph()
     g.add_edge(0, 1, 2, {"weight": 5})

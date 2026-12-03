@@ -605,13 +605,14 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     // Merge with another GenericNodeState. Produces a new GenericNodeState.
     // Options for merging index sets are exclusively use left or right, or to union the sets
     // Options for merging columns are to prioritize left or right, or exclude the column
+    // Fails if every column is excluded
     pub fn merge<G2: GraphView + 'graph>(
         &self,
         other: &GenericNodeState<'graph, G2>,
         index_merge_priority: MergePriority, // Exclude = Union of index sets
         default_column_merge_priority: MergePriority,
         column_merge_priority_map: Option<HashMap<String, MergePriority>>,
-    ) -> Self {
+    ) -> Result<Self, GraphError> {
         // if any columns contain nodes, you need to preserve that information in the node_cols structure
         let mut merge_node_cols = HashMap::default();
 
@@ -672,12 +673,17 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
             }
         }
 
-        GenericNodeState::new(
+        if fields.is_empty() {
+            return Err(GraphError::InvalidValue {
+                reason: "merge keeps no columns: every column is excluded".to_string(),
+            });
+        }
+        Ok(GenericNodeState::new(
             self.base_graph.clone(),
             RecordBatch::try_new(Schema::new(fields).into(), cols).unwrap(),
             tgt_idx_set,
             Some(merge_node_cols),
-        )
+        ))
     }
 
     // `None` if the column is excluded.

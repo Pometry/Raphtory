@@ -289,6 +289,9 @@ impl PyOutputNodeState {
     ///
     /// Returns:
     ///     OutputNodeState: The merged node state.
+    ///
+    /// Raises:
+    ///     Exception: if every column is excluded.
     #[pyo3(signature = (other, index_merge_priority="left".to_string(), default_column_merge_priority="left".to_string(), column_merge_priority_map=None::<HashMap<String, String>>))]
     fn merge<'py>(
         &self,
@@ -319,7 +322,7 @@ impl PyOutputNodeState {
                 index_merge_priority,
                 default_column_merge_priority,
                 column_priority_map,
-            )
+            )?
         } else {
             return Ok(PyNotImplemented::get(py).to_owned().into_any());
         };

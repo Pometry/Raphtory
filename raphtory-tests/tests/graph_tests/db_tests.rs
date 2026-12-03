@@ -2925,26 +2925,32 @@ fn test_node_state_merge() {
     let degs = degree_centrality(&graph);
     let pr = page_rank(&sg, None, None, None, None, false, None);
 
-    let m1 = pr.state.merge(
-        &degs.state,
-        MergePriority::Left,
-        MergePriority::Left,
-        Some(HashMap::from([(
-            "degree_centrality".to_string(),
-            MergePriority::Right,
-        )])),
-    );
+    let m1 = pr
+        .state
+        .merge(
+            &degs.state,
+            MergePriority::Left,
+            MergePriority::Left,
+            Some(HashMap::from([(
+                "degree_centrality".to_string(),
+                MergePriority::Right,
+            )])),
+        )
+        .unwrap();
     assert_eq!(m1.values().num_rows(), sg.count_nodes());
 
-    let m2 = degs.state.merge(
-        &pr.state,
-        MergePriority::Left,
-        MergePriority::Left,
-        Some(HashMap::from([(
-            "pagerank_score".to_string(),
-            MergePriority::Right,
-        )])),
-    );
+    let m2 = degs
+        .state
+        .merge(
+            &pr.state,
+            MergePriority::Left,
+            MergePriority::Left,
+            Some(HashMap::from([(
+                "pagerank_score".to_string(),
+                MergePriority::Right,
+            )])),
+        )
+        .unwrap();
     assert_eq!(m2.values().num_rows(), graph.count_nodes());
 }
 
@@ -2960,7 +2966,8 @@ fn test_node_state_merge_keeps_the_other_sides_columns() {
     for priority in [MergePriority::Left, MergePriority::Right] {
         let merged = degs
             .state
-            .merge(&pr.state, MergePriority::Left, priority, None);
+            .merge(&pr.state, MergePriority::Left, priority, None)
+            .unwrap();
         let names: Vec<_> = merged
             .values()
             .schema()
@@ -2971,6 +2978,18 @@ fn test_node_state_merge_keeps_the_other_sides_columns() {
             .collect();
         assert_eq!(names, ["degree_centrality", "pagerank_score"]);
     }
+}
+
+#[test]
+fn test_node_state_merge_excluding_every_column_is_refused() {
+    let graph = Graph::new();
+    graph.add_edge(1, 1, 2, NO_PROPS, None).unwrap();
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+
+    let merged = pr
+        .state
+        .merge(&pr.state, MergePriority::Left, MergePriority::Exclude, None);
+    assert!(matches!(merged, Err(GraphError::InvalidValue { .. })));
 }
 
 #[test]
