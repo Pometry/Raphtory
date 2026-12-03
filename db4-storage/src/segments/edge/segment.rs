@@ -535,8 +535,8 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
         self.segment.write_arc()
     }
 
-    fn try_head_mut(&self) -> Option<parking_lot::RwLockWriteGuard<'_, MemEdgeSegment>> {
-        self.segment.try_write()
+    fn try_head_mut_arc(&self) -> Option<ArcRwLockWriteGuard<MemEdgeSegment>> {
+        self.segment.try_write_arc()
     }
 
     fn set_dirty(&self, _dirty: bool) {}

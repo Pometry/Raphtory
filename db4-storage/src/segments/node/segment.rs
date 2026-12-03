@@ -423,7 +423,7 @@ pub struct NodeSegmentView<EXT> {
     inner: Arc<RwLock<MemNodeSegment>>,
     segment_id: usize,
     max_num_node: AtomicU32,
-    _ext: EXT,
+    ext: EXT,
 }
 
 #[derive(Debug)]
@@ -504,13 +504,17 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         Self {
             inner,
             segment_id,
-            _ext: ext,
+            ext: ext,
             max_num_node: AtomicU32::new(0),
         }
     }
 
     fn segment_id(&self) -> usize {
         self.segment_id
+    }
+
+    fn max_segment_len(&self) -> u32 {
+        self.ext.config().max_node_page_len()
     }
 
     fn is_dirty(&self) -> bool {

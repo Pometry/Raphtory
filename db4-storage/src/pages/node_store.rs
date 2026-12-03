@@ -8,12 +8,14 @@ use crate::{
     error::StorageError,
     pages::{
         SegmentCounts,
+        edge_page::writer::EdgeWriter,
         layer_counter::GraphStats,
         locked::nodes::{WriteLockedNodeSegment, WriteLockedNodeSegments},
         row_group_par_iter,
     },
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
     segments::{
+        edge::segment::MemEdgeSegment,
         free_segment_slots::{FreeSegmentSlots, N},
         node::segment::MemNodeSegment,
     },
@@ -21,7 +23,10 @@ use crate::{
 use parking_lot::RwLock;
 use raphtory_api::{
     ArcRwLockWriteGuard,
-    core::entities::{GidType, LayerId, properties::meta::Meta},
+    core::{
+        entities::{GidType, LayerId, properties::meta::Meta},
+        storage::dict_mapper::MaybeNew,
+    },
 };
 use raphtory_core::{
     entities::{EID, VID},
@@ -430,6 +435,58 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
                     (segment_id, LocalPOS(pos), Some(guard))
                 }
             }
+        }
+    }
+
+    /// Get a free writer for inserting a new node if it can be acquired without waiting.
+    ///
+    /// The segment should at least have `free_capacity` free rows. If we manage to acquire a segment
+    /// lock and it has fewer rows available, it is replaced and the new free segment is returned instead (marked as new)
+    pub fn try_free_writer<'a>(
+        &'a self,
+        free_capacity: u32,
+    ) -> Option<NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS>> {
+        assert!(
+            free_capacity <= self.max_segment_len(),
+            "Cannot reserve more rows than segment capacity!"
+        );
+        let mut slot = self.free_segments.slot().write();
+        let segment = self.wait_for_segment(*slot);
+        let guard = segment.try_head_mut_arc()?;
+        if segment.num_nodes() <= self.max_segment_len() - free_capacity {
+            Some(NodeWriter::new(guard, segment, self.stats()))
+        } else {
+            //existing segment is full and needs to be replaced
+            let new_guard = self.push_new_segment();
+            let segment = self.wait_for_segment(new_guard.segment_id());
+            *slot = new_guard.segment_id();
+            Some(NodeWriter::new(new_guard, segment, self.stats()))
+        }
+    }
+
+    /// Get a free writer for inserting a new node.
+    ///
+    /// The segment should at least have `free_capacity` free rows, if we manage to acquire a segment
+    /// lock and it has fewer rows available, it is replaced and the new free segment is returned instead
+    pub fn free_writer<'a>(
+        &'a self,
+        free_capacity: u32,
+    ) -> NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
+        assert!(
+            free_capacity <= self.max_segment_len(),
+            "Cannot reserve more rows than segment capacity!"
+        );
+        let mut slot = self.free_segments.slot().write();
+        let segment = self.wait_for_segment(*slot);
+        let guard = segment.head_mut_arc();
+        if segment.num_nodes() <= self.max_segment_len() - free_capacity {
+            NodeWriter::new(guard, segment, self.stats())
+        } else {
+            //existing segment is full and needs to be replaced
+            let new_guard = self.push_new_segment();
+            let segment = self.wait_for_segment(new_guard.segment_id());
+            *slot = new_guard.segment_id();
+            NodeWriter::new(new_guard, segment, self.stats())
         }
     }
 

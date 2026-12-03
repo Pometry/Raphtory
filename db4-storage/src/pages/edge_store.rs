@@ -19,9 +19,12 @@ use either::Either;
 use parking_lot::RwLock;
 use raphtory_api::{
     ArcRwLockWriteGuard,
-    core::entities::{
-        EID, LayerId, VID,
-        properties::meta::{Meta, STATIC_GRAPH_LAYER_ID},
+    core::{
+        entities::{
+            EID, LayerId, VID,
+            properties::meta::{Meta, STATIC_GRAPH_LAYER_ID},
+        },
+        storage::dict_mapper::MaybeNew,
     },
 };
 use raphtory_core::{
@@ -535,7 +538,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             .sum()
     }
 
-    pub fn get_writer<'a>(
+    pub fn writer<'a>(
         &'a self,
         e_id: EID,
     ) -> EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
@@ -544,23 +547,36 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         EdgeWriter::new(page.head_mut_arc(), page, &self.layer_counter)
     }
 
+    pub fn try_writer<'a>(
+        &'a self,
+        e_id: EID,
+    ) -> Option<EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES>> {
+        let (chunk, _) = resolve_pos(e_id, self.max_page_len());
+        let page = self.wait_for_segment(chunk); // segment for EID must already exist
+        Some(EdgeWriter::new(
+            page.try_head_mut_arc()?,
+            page,
+            &self.layer_counter,
+        ))
+    }
+
     /// Get a free writer for inserting a new edge.
     ///
     /// Deadlock safety: Do not hold any edge writer locks when calling this function!
-    pub fn get_free_writer<'a>(
+    pub fn try_free_writer<'a>(
         &'a self,
-    ) -> EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
+    ) -> Option<EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES>> {
         let mut slot = self.free_segments.slot().write();
         let segment = self.wait_for_segment(*slot);
-        let guard = segment.head_mut_arc();
+        let guard = segment.try_head_mut_arc()?;
         if segment.num_edges() < self.max_page_len() {
-            EdgeWriter::new(guard, segment, &self.layer_counter)
+            Some(EdgeWriter::new(guard, segment, &self.layer_counter))
         } else {
             //existing segment is full and needs to be replaced
             let new_guard = self.push_new_segment();
             let segment = self.wait_for_segment(new_guard.segment_id());
             *slot = new_guard.segment_id();
-            EdgeWriter::new(new_guard, segment, &self.layer_counter)
+            Some(EdgeWriter::new(new_guard, segment, &self.layer_counter))
         }
     }
 

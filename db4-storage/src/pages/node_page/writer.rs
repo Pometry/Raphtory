@@ -45,6 +45,16 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         }
     }
 
+    pub fn free_capacity(&self) -> u32 {
+        self.max_segment_len() - self.segment.num_nodes()
+    }
+
+    pub fn add_node(&mut self, gid: GID) -> Option<LocalPOS> {
+        let pos = self.segment.reserve_pos()?;
+        self.store_node_id(pos, gid);
+        Some(pos)
+    }
+
     pub fn add_outbound_edge<T: AsTime>(
         &mut self,
         t: Option<T>,
@@ -180,6 +190,10 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
 
     pub fn segment_id(&self) -> usize {
         self.segment.segment_id()
+    }
+
+    pub fn max_segment_len(&self) -> u32 {
+        self.segment.max_segment_len()
     }
 
     pub fn check_metadata<P: AsPropEntry>(
@@ -347,11 +361,11 @@ pub struct NodeWriters<'a, MP: DerefMut<Target = MemNodeSegment>, NS: NodeSegmen
 }
 
 impl<'a, MP: DerefMut<Target = MemNodeSegment>, NS: NodeSegmentOps> NodeWriters<'a, MP, NS> {
-    pub fn get_mut_src(&mut self) -> &mut NodeWriter<'a, MP, NS> {
+    pub fn src(&mut self) -> &mut NodeWriter<'a, MP, NS> {
         &mut self.src
     }
 
-    pub fn get_mut_dst(&mut self) -> &mut NodeWriter<'a, MP, NS> {
+    pub fn dst(&mut self) -> &mut NodeWriter<'a, MP, NS> {
         self.dst.as_mut().unwrap_or(&mut self.src)
     }
 
