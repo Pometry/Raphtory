@@ -169,6 +169,7 @@ SITES = BySite(
         ),
         "edges.filter": lambda graph, expr: graph.edges.filter(expr),
         "edge.filter": lambda graph, expr: graph.edge("a", "b").filter(expr),
+        "nodes.edges.filter": lambda graph, expr: graph.nodes.edges.filter(expr),
     },
     nodes={
         "nodes[]": lambda graph, expr: graph.nodes[expr],
