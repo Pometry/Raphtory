@@ -1317,6 +1317,10 @@ impl Data {
 async fn flush_graph(graph: Option<GraphWithVectors>) {
     if let Some(old_graph) = graph {
         let inner = old_graph.into_inner().await;
+        // A read-only graph takes no writes, so it has nothing to flush.
+        if inner.graph.core_graph().is_immutable() {
+            return;
+        }
         // The flush waits for queries still reading this graph. It waits on its own pool, so
         // queries and writes on other graphs are not held up.
         // best effort: a panic is logged where it is caught
