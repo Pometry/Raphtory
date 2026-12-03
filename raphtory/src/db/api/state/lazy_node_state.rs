@@ -585,10 +585,7 @@ impl<
     }
 
     fn par_iter_values(&'a self) -> impl ParallelIterator<Item = Self::Value> + 'a {
-        let storage = self.graph().core_graph().clone();
-        self.nodes
-            .par_iter_refs(storage.clone())
-            .map(move |vid| self.op.apply(&storage, vid))
+        self.nodes.par_map_vids(|g, vid| self.op.apply(g, vid))
     }
 
     #[allow(refining_impl_trait)]
@@ -601,10 +598,8 @@ impl<
 
     #[allow(refining_impl_trait)]
     fn into_par_iter_values(self) -> impl ParallelIterator<Item = Self::OwnedValue> + 'graph {
-        let storage = self.graph().core_graph().clone();
-        self.nodes
-            .par_iter_refs(storage.clone())
-            .map(move |vid| self.op.apply(&storage, vid))
+        let op = self.op;
+        self.nodes.par_map_vids(move |g, vid| op.apply(g, vid))
     }
 
     fn iter(&'a self) -> impl Iterator<Item = (NodeView<'a, &'a Self::Graph>, Self::Value)> + 'a {
@@ -621,10 +616,12 @@ impl<
     fn par_iter(
         &'a self,
     ) -> impl ParallelIterator<Item = (NodeView<'a, &'a Self::Graph>, Self::Value)> {
-        let storage = self.graph().core_graph().clone();
-        self.nodes
-            .par_iter()
-            .map(move |node| (node, self.op.apply(&storage, node.node)))
+        self.nodes.par_map_vids(|g, vid| {
+            (
+                NodeView::new_internal(&self.nodes.graph, vid),
+                self.op.apply(g, vid),
+            )
+        })
     }
 
     fn get_by_index(
