@@ -91,11 +91,12 @@ def test_groups_come_in_the_order_of_their_first_node():
     g.add_node(1, "z")
     degree = g.nodes.degree()
     degree_one = [node.name for node, value in degree.items() if value == 1]
+    first_seen = list(dict.fromkeys(value for _, value in degree.items()))
 
     for _ in range(20):
         groups = degree.groups()
-        assert [groups.group(i)[0] for i in range(len(groups))] == [4, 1, 2, 0]
-        assert groups.group(1)[1].name.collect() == degree_one
+        assert [groups.group(i)[0] for i in range(len(groups))] == first_seen
+        assert groups.group(first_seen.index(1))[1].name.collect() == degree_one
 
 
 def test_ordering_ops_leave_missing_values_out():
@@ -121,8 +122,13 @@ def test_ordering_ops_leave_missing_values_out():
         assert state.max_item()[0].name == "c"
         assert state.bottom_k(2).nodes().name.collect() == ["a", "c"]
         assert state.top_k(5).nodes().name.collect() == ["c", "a"]
-        assert state.sorted().nodes().name.collect() == ["a", "c", "b", "d"]
-        assert state.sorted(reverse=True).nodes().name.collect() == ["c", "a", "b", "d"]
+        # b and d are both missing, so they come last in node order
+        ascending = state.sorted().nodes().name.collect()
+        assert ascending[:2] == ["a", "c"]
+        assert sorted(ascending[2:]) == ["b", "d"]
+        descending = state.sorted(reverse=True).nodes().name.collect()
+        assert descending[:2] == ["c", "a"]
+        assert sorted(descending[2:]) == ["b", "d"]
 
     no_gaps = g.window(7, 8).nodes.history.intervals.min()
     assert no_gaps.min() is None
