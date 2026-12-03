@@ -53,42 +53,14 @@ def build(graph):
     return graph
 
 
-def score():
-    return Node.property("score") > 15
-
-
-def person():
-    return Node.node_type() == "person"
-
-
-def heavy():
-    return Edge.property("w") > 3
-
-
-def update():
-    return ExplodedEdge.property("w") > 3
-
-
-def window():
-    return GraphView.window(2, 7)
-
-
-def work():
-    return GraphView.layer("work")
-
-
-def abc():
-    return GraphView.subgraph(["a", "b", "c"])
-
-
 # Every test and view a filter can be built from, by kind.
 PARTS = {
     "node test": {
-        "property": score,
+        "property": lambda: Node.property("score") > 15,
         "metadata": lambda: Node.metadata("rank") == 1,
         "name": lambda: Node.name() == "a",
         "id": lambda: Node.id() == "a",
-        "node_type": person,
+        "node_type": lambda: Node.node_type() == "person",
         "degree": lambda: Node.degree() > 1,
         "in_degree": lambda: Node.in_degree() > 1,
         "out_degree": lambda: Node.out_degree() > 1,
@@ -98,7 +70,7 @@ PARTS = {
         "layered degree": lambda: Node.layer("work").degree() > 0,
     },
     "edge test": {
-        "property": heavy,
+        "property": lambda: Edge.property("w") > 3,
         "metadata": lambda: Edge.metadata("since") == 1,
         "src": lambda: Edge.src().name() == "a",
         "dst": lambda: Edge.dst().property("score") > 15,
@@ -110,7 +82,7 @@ PARTS = {
         "windowed exists": lambda: Edge.window(2, 7).exists(),
     },
     "update test": {
-        "property": update,
+        "property": lambda: ExplodedEdge.property("w") > 3,
         "metadata": lambda: ExplodedEdge.metadata("since") == 1,
         "is_active": lambda: ExplodedEdge.is_active(),
         "is_deleted": lambda: ExplodedEdge.is_deleted(),
@@ -119,7 +91,7 @@ PARTS = {
         "windowed exists": lambda: ExplodedEdge.window(0, 5).exists(),
     },
     "time view": {
-        "window": window,
+        "window": lambda: GraphView.window(2, 7),
         "at": lambda: GraphView.at(6),
         "before": lambda: GraphView.before(5),
         "after": lambda: GraphView.after(5),
@@ -130,7 +102,7 @@ PARTS = {
         "shrink_end": lambda: GraphView.shrink_end(9),
     },
     "layer view": {
-        "layer": work,
+        "layer": lambda: GraphView.layer("work"),
         "layers": lambda: GraphView.layers(["work", "friends"]),
         "exclude_layer": lambda: GraphView.exclude_layer("work"),
         "exclude_layers": lambda: GraphView.exclude_layers(["work"]),
@@ -141,7 +113,7 @@ PARTS = {
         ),
     },
     "other view": {
-        "subgraph": abc,
+        "subgraph": lambda: GraphView.subgraph(["a", "b", "c"]),
         "exclude_nodes": lambda: GraphView.exclude_nodes(["d"]),
         "subgraph_node_types": lambda: GraphView.subgraph_node_types(["person"]),
         "valid": lambda: GraphView.valid(),
@@ -367,44 +339,65 @@ COMBINATIONS = {
     ),
 }
 
-# Filters nested deeper than a pair of parts, and where each is refused.
+# Filters nested deeper than a pair of parts, and where each is refused. `score` is
+# `Node.property("score") > 15`, `person` is `Node.node_type() == "person"`,
+# `heavy` is `Edge.property("w") > 3`, `update` is `ExplodedEdge.property("w") > 3`,
+# `window` is `GraphView.window(2, 7)` and `work` is `GraphView.layer("work")`.
 NESTED = {
     "~score | ~window": (
-        lambda: ~score() | ~window(),
+        lambda: ~(Node.property("score") > 15) | ~GraphView.window(2, 7),
         refused(on_filter=VIEW_BESIDE_A_TEST),
     ),
-    "~score & ~window": (lambda: ~score() & ~window(), ACCEPTED),
+    "~score & ~window": (
+        lambda: ~(Node.property("score") > 15) & ~GraphView.window(2, 7),
+        ACCEPTED,
+    ),
     "score & (person | window)": (
-        lambda: score() & (person() | window()),
+        lambda: (Node.property("score") > 15)
+        & ((Node.node_type() == "person") | GraphView.window(2, 7)),
         refused(on_filter=VIEW_BESIDE_A_TEST),
     ),
     "score | (person & window)": (
-        lambda: score() | (person() & window()),
+        lambda: (Node.property("score") > 15)
+        | ((Node.node_type() == "person") & GraphView.window(2, 7)),
         refused(on_filter=VIEW_BESIDE_A_TEST),
     ),
-    "score & ~(person | window)": (lambda: score() & ~(person() | window()), ACCEPTED),
+    "score & ~(person | window)": (
+        lambda: (Node.property("score") > 15)
+        & ~((Node.node_type() == "person") | GraphView.window(2, 7)),
+        ACCEPTED,
+    ),
     "(score | window) & heavy": (
-        lambda: (score() | window()) & heavy(),
+        lambda: ((Node.property("score") > 15) | GraphView.window(2, 7))
+        & (Edge.property("w") > 3),
         refused(on_filter=VIEW_BESIDE_A_TEST, on_nodes=NOT_A_NODE_FILTER),
     ),
     "(window | work) & score": (
-        lambda: (window() | work()) & score(),
+        lambda: (GraphView.window(2, 7) | GraphView.layer("work"))
+        & (Node.property("score") > 15),
         refused(on_filter=OR_OF_TIME_AND_LAYER),
     ),
     "~(~score & ~window)": (
-        lambda: ~(~score() & ~window()),
+        lambda: ~(~(Node.property("score") > 15) & ~GraphView.window(2, 7)),
         refused(everywhere=VIEW_BESIDE_A_TEST),
     ),
     "~(score & (person | heavy))": (
-        lambda: ~(score() & (person() | heavy())),
+        lambda: ~(
+            (Node.property("score") > 15)
+            & ((Node.node_type() == "person") | (Edge.property("w") > 3))
+        ),
         refused(on_nodes=NOT_A_NODE_FILTER),
     ),
     "~(score | (person & heavy))": (
-        lambda: ~(score() | (person() & heavy())),
+        lambda: ~(
+            (Node.property("score") > 15)
+            | ((Node.node_type() == "person") & (Edge.property("w") > 3))
+        ),
         refused(on_nodes=NOT_A_NODE_FILTER),
     ),
     "(score & heavy) | (person & update)": (
-        lambda: (score() & heavy()) | (person() & update()),
+        lambda: ((Node.property("score") > 15) & (Edge.property("w") > 3))
+        | ((Node.node_type() == "person") & (ExplodedEdge.property("w") > 3)),
         refused(on_nodes=NOT_A_NODE_FILTER),
     ),
 }
@@ -473,7 +466,7 @@ def test_each_nested_filter_is_refused_where_the_table_says(name, site):
 @with_variants(build)
 def test_exploding_filtered_edges_lists_only_the_updates_the_filter_keeps():
     def check(graph):
-        updates = graph.edges.filter(window()).explode()
+        updates = graph.edges.filter(GraphView.window(2, 7)).explode()
         assert all(2 <= edge.time.t < 7 for edge in updates)
 
     return check
