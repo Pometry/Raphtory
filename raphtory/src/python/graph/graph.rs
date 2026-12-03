@@ -53,7 +53,7 @@ use std::{
 ///     path (str | PathLike, optional): The path for persisting the graph (only works with disk storage enabled)
 ///     config (dict[str, Any], optional): The configuration options for the graph, as nested
 ///         sections: `base` (page sizes), `persistence`, `merge` and `index`. `index.time`
-///         sets the time index: `bucket_updates` (int, default 4096), `max_buckets` (int,
+///         sets the time index: `bucket_rows` (int, default 4096), `max_buckets` (int,
 ///         default 16384), `checkpoint` (int, default the square root of a part's bucket
 ///         count) and `reads` (bool, answer windows from the index; default on with a path)
 #[derive(Clone)]
