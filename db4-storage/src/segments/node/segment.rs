@@ -2,9 +2,9 @@ use crate::{
     LocalPOS,
     api::nodes::{LockedNSSegment, NodeSegmentOps},
     error::StorageError,
-    loop_lock_write, loop_lock_write_arc,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
     properties::PropEntry,
+    read_arc_after_writer,
     segments::{
         HasRow, SegmentContainer,
         node::entry::{MemNodeEntry, MemNodeRef},
@@ -519,12 +519,12 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
 
     #[inline(always)]
     fn head_arc(&self) -> ArcRwLockReadGuard<MemNodeSegment> {
-        self.inner.read_arc_recursive()
+        read_arc_after_writer(&self.inner)
     }
 
     #[inline(always)]
     fn head_mut_arc(&self) -> ArcRwLockWriteGuard<MemNodeSegment> {
-        loop_lock_write_arc(&self.inner)
+        self.inner.write_arc()
     }
 
     fn try_head_mut_arc(&self) -> Option<ArcRwLockWriteGuard<MemNodeSegment>> {
@@ -538,7 +538,7 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
 
     #[inline(always)]
     fn head_mut(&self) -> parking_lot::RwLockWriteGuard<'_, MemNodeSegment> {
-        loop_lock_write(&self.inner)
+        self.inner.write()
     }
 
     #[inline(always)]
@@ -592,7 +592,7 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
     }
 
     fn locked(&self) -> Self::ArcLockedSegment {
-        ArcLockedSegmentView::new(self.inner.read_arc(), self.num_nodes())
+        ArcLockedSegmentView::new(self.head_arc(), self.num_nodes())
     }
 
     fn flush_with_head(

@@ -594,28 +594,23 @@ impl GraphMutationOps for TemporalGraph {
                         MaybeNew::Existing(dst_id),
                     )
                 } else {
-                    let node_writers = if src_chunk < dst_chunk {
-                        loop {
-                            if let Some(src_writer) = nodes.try_writer(src_chunk) {
-                                if let Some(dst_writer) = nodes.try_writer(dst_chunk) {
-                                    break NodeWritersT {
-                                        src: src_writer,
-                                        dst: Some(dst_writer),
-                                    };
-                                }
-                            }
+                    // Wait on one segment and only try the other, swapping on failure, so no
+                    // segment is waited on while another is held.
+                    let mut order = (src_chunk.min(dst_chunk), src_chunk.max(dst_chunk));
+                    let node_writers = loop {
+                        let first = nodes.writer(order.0);
+                        if let Some(second) = nodes.try_writer(order.1) {
+                            let (src, dst) = if order.0 == src_chunk {
+                                (first, second)
+                            } else {
+                                (second, first)
+                            };
+                            break NodeWritersT {
+                                src,
+                                dst: Some(dst),
+                            };
                         }
-                    } else {
-                        loop {
-                            if let Some(dst_writer) = nodes.try_writer(dst_chunk) {
-                                if let Some(src_writer) = nodes.try_writer(src_chunk) {
-                                    break NodeWritersT {
-                                        src: src_writer,
-                                        dst: Some(dst_writer),
-                                    };
-                                }
-                            }
-                        }
+                        order = (order.1, order.0);
                     };
                     (
                         node_writers,

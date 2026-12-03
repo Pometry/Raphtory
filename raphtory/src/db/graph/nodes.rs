@@ -22,7 +22,7 @@ use crate::{
 use itertools::Itertools;
 use raphtory_core::utils::iter::GenLockedIter;
 use raphtory_storage::{core_ops::is_view_compatible, graph::graph::GraphStorage};
-use rayon::iter::ParallelIterator;
+use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use std::{
     cmp::Ordering,
     collections::HashSet,
@@ -32,6 +32,8 @@ use std::{
     sync::Arc,
 };
 use storage::api::{node_type_index::NodeTypeIndexOps, nodes::NodeRefOps};
+
+const PAR_CHUNK_LEN: usize = 1 << 14;
 
 #[derive(Clone)]
 pub struct Nodes<'graph, G, GH = G, F = Const<bool>> {
@@ -161,16 +163,36 @@ where
         }
     }
 
-    pub(crate) fn par_iter_refs(
+    /// Maps `f` over the selected nodes in parallel. The graph is read-locked once per chunk of
+    /// `PAR_CHUNK_LEN` nodes, so threads don't contend on a lock per node and writers get in
+    /// between chunks.
+    pub(crate) fn par_map_vids<
+        'a,
+        T: Send + 'a,
+        Fun: Fn(&GraphStorage, VID) -> T + Send + Sync + 'a,
+    >(
         &self,
-        g: GraphStorage,
-    ) -> impl ParallelIterator<Item = VID> + 'graph {
-        let view = self.base_graph.clone();
-        let node_select = self.predicate.clone();
-        self.node_list().nodes_par_iter(&g).filter(move |&vid| {
-            g.try_core_node(vid)
-                .is_some_and(|node| view.filter_node(node.as_ref()) && node_select.apply(&g, vid))
-        })
+        f: Fun,
+    ) -> impl ParallelIterator<Item = T> + use<'a, 'graph, G, GH, F, T, Fun>
+    where
+        'graph: 'a,
+    {
+        let g = self.core_storage();
+        let scan = Arc::new((self.base_graph.clone(), self.predicate.clone(), f));
+        self.node_list()
+            .nodes_par_iter(&g)
+            .chunks(PAR_CHUNK_LEN)
+            .flat_map(move |vids| {
+                let (g, scan) = (g.lock(), scan.clone());
+                vids.into_par_iter().filter_map(move |vid| {
+                    let (view, node_select, f) = &*scan;
+                    g.try_core_node(vid)
+                        .is_some_and(|node| {
+                            view.filter_node(node.as_ref()) && node_select.apply(&g, vid)
+                        })
+                        .then(|| f(&g, vid))
+                })
+            })
     }
 
     /// Reorder this collection by an ordered list of sort keys: members
@@ -198,14 +220,13 @@ where
         )
     }
 
-    fn locked_storage(&self) -> GraphStorage {
-        self.base_graph.core_graph().lock()
+    fn core_storage(&self) -> GraphStorage {
+        self.base_graph.core_graph().clone()
     }
 
     #[inline]
     pub(crate) fn iter_refs(&self) -> impl Iterator<Item = VID> + Send + Sync + 'graph {
-        let g = self.base_graph.core_graph().lock();
-        self.iter_vids(g)
+        self.iter_vids(self.core_storage())
     }
 
     pub(crate) fn iter_vids(
@@ -262,15 +283,12 @@ where
     pub fn par_iter(
         &self,
     ) -> impl ParallelIterator<Item = NodeView<'_, &GH>> + use<'_, 'graph, G, GH, F> {
-        let g = self.base_graph.core_graph().lock();
-        self.par_iter_refs(g)
-            .map(|v| NodeView::new_internal(&self.graph, v))
+        self.par_map_vids(|_, v| NodeView::new_internal(&self.graph, v))
     }
 
     pub fn into_par_iter(self) -> impl ParallelIterator<Item = NodeView<'graph, GH>> + 'graph {
-        let g = self.locked_storage();
-        self.par_iter_refs(g)
-            .map(move |n| NodeView::new_internal(self.graph.clone(), n))
+        let graph = self.graph.clone();
+        self.par_map_vids(move |_, n| NodeView::new_internal(graph.clone(), n))
     }
 
     /// Returns the number of nodes in the graph.
@@ -282,8 +300,7 @@ where
             }
         }
         if self.is_list_filtered() {
-            let g = self.locked_storage();
-            self.par_iter_refs(g).count()
+            self.par_map_vids(|_, _| ()).count()
         } else {
             match &self.nodes {
                 NodeList::All

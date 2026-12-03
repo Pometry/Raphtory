@@ -452,7 +452,7 @@ impl<'graph, G: GraphViewOps<'graph>> BaseNodeViewOps<'graph> for PathFromNode<'
     where
         <F as NodeOp>::Output: 'graph,
     {
-        let storage = self.base_graph.core_graph().lock();
+        let storage = self.base_graph.core_graph().clone();
         Box::new(self.iter_refs().map(move |node| op.apply(&storage, node)))
     }
 

@@ -190,18 +190,14 @@ pub trait GraphViewOps<'graph>: GraphView + 'graph {
 }
 
 #[inline]
-fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'graph, G> {
+fn edges_inner<'graph, G: GraphView + 'graph>(g: &G) -> Edges<'graph, G> {
     let edges: Arc<
         dyn Fn(DynGraphArc<'graph>) -> BoxedLIter<'graph, EdgeRef> + Send + Sync + 'graph,
     > = Arc::new(move |graph| match graph.trusted_node_list() {
         (NodeList::All, _) => {
             let layer_ids = graph.layer_ids().clone();
             let graph = graph.clone();
-            let gs = if locked {
-                graph.core_graph().lock()
-            } else {
-                graph.core_graph().clone()
-            };
+            let gs = graph.core_graph().clone();
 
             GenLockedIter::from((gs, layer_ids, graph), move |(gs, layer_ids, graph)| {
                 let edges = gs.edges();
@@ -217,11 +213,7 @@ fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'gra
         }
         (node_list, list_trusted) => {
             let graph = graph.clone();
-            let gs = if locked {
-                graph.core_graph().lock()
-            } else {
-                graph.core_graph().clone()
-            };
+            let gs = graph.core_graph().clone();
             let nodes = node_list.nodes_iter(&gs);
             // The `node_edges` function below trusts the local node (it only filters
             // the remote endpoint of each edge). For an untrusted node list, — e.g. the intersection of an enumerable filter with a non-enumerable one,
@@ -689,11 +681,11 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 
 impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
     fn edges(&self) -> Edges<'graph, Self> {
-        edges_inner(self, true)
+        edges_inner(self)
     }
 
     fn edges_unlocked(&self) -> Edges<'graph, Self> {
-        edges_inner(self, false)
+        edges_inner(self)
     }
 
     fn nodes(&self) -> Nodes<'graph, Self> {

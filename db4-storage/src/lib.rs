@@ -28,7 +28,7 @@ use crate::{
 };
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use raphtory_api::{
-    ArcRwLockWriteGuard,
+    ArcRwLockReadGuard, ArcRwLockWriteGuard,
     core::entities::{EID, VID},
 };
 use segments::{
@@ -38,7 +38,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub mod api;
@@ -232,6 +232,18 @@ pub fn collect_tree_paths(path: &Path) -> Vec<PathBuf> {
         paths.push(path.to_path_buf());
     }
     paths
+}
+
+/// Read guard for a scan entering a segment: a writer waiting on it gets up to 1 ms to go first.
+/// The wait is bounded, so a thread already reading the segment cannot deadlock on it.
+pub fn read_arc_after_writer<A>(l: &Arc<RwLock<A>>) -> ArcRwLockReadGuard<A> {
+    if l.is_locked_exclusive() {
+        let until = Instant::now() + Duration::from_millis(1);
+        while l.is_locked_exclusive() && Instant::now() < until {
+            thread::yield_now();
+        }
+    }
+    l.read_arc_recursive()
 }
 
 pub fn loop_lock_write<A>(l: &RwLock<A>) -> RwLockWriteGuard<'_, A> {
