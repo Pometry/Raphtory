@@ -14,7 +14,7 @@ use db4_graph::{TemporalGraph, WriteLockedGraph};
 use raphtory_api::{
     core::{
         entities::{
-            edges::edge_ref::EdgeRef,
+            edges::edge_ref::{Dir, EdgeRef},
             properties::{
                 meta::{Meta, DEFAULT_NODE_TYPE_ID, NODE_TYPE_PROP_ID, STATIC_GRAPH_LAYER_ID},
                 prop::{AsPropEntry, Prop, PropType, PropUnwrap},
@@ -28,9 +28,9 @@ use raphtory_api::{
 use raphtory_core::{
     entities::{
         nodes::node_ref::{AsNodeRef, NodeRef},
-        GidRef, EID, ELID, GID, VID,
+        GidRef, EID, GID, VID,
     },
-    storage::timeindex::{AsTime, EventTime},
+    storage::timeindex::EventTime,
 };
 use storage::{
     api::nodes::{NodeEntryOps, NodeSegmentOps},
@@ -67,7 +67,8 @@ impl<'a> PropertyMutationOps for AtomicAddEdge<'a> {
             t,
             self.src.inner(),
             self.dst.inner(),
-            self.eid.map(|eid| eid.with_layer(layer)),
+            self.eid,
+            layer,
             props,
         );
     }
@@ -97,12 +98,7 @@ impl<'a> MetadataMutationOps for AtomicAddEdge<'a> {
 
 impl<'a> AtomicAddEdge<'a> {
     pub fn internal_delete_edge(&mut self, t: EventTime, layer: LayerId) {
-        self.delete_edge_from_layer(
-            t,
-            self.src.inner(),
-            self.dst.inner(),
-            self.eid.map(|eid| eid.with_layer_deletion(layer)),
-        );
+        self.delete_edge_from_layer(t, self.src.inner(), self.dst.inner(), self.eid, layer);
     }
 
     pub fn src(&self) -> MaybeNew<VID> {
@@ -122,18 +118,18 @@ impl<'a> AtomicAddEdge<'a> {
         self.edge_writer.set_lsn(lsn);
     }
 
-    fn add_edge_into_layer<T: AsTime>(
+    pub fn add_edge_into_layer(
         &mut self,
-        t: T,
-        src: impl Into<VID>,
-        dst: impl Into<VID>,
-        edge: MaybeNew<ELID>,
+        t: EventTime,
+        src: VID,
+        dst: VID,
+        edge: MaybeNew<EID>,
+        layer: LayerId,
         props: impl IntoIterator<Item = (usize, Prop)>,
     ) {
         let src = src.into();
         let dst = dst.into();
         let e_id = edge.inner();
-        let layer = e_id.layer();
 
         let (_, src_pos) = resolve_pos(src, self.node_writers.src().head.max_page_len());
         let (_, dst_pos) = resolve_pos(dst, self.node_writers.dst().head.max_page_len());
@@ -143,43 +139,49 @@ impl<'a> AtomicAddEdge<'a> {
             .head
             .get_or_create_layer(layer)
             .max_page_len();
-        let (_, edge_pos) = resolve_pos(e_id.eid(), edge_max_page_len);
+        let (_, edge_pos) = resolve_pos(e_id, edge_max_page_len);
 
         self.edge_writer
             .add_edge(t, edge_pos, src, dst, props, layer);
 
         let edge_id = edge.inner();
+        let out_edge_lid = edge_id.into_layer_addition(layer, Dir::Out);
+        let inb_edge_lid = edge_id.into_layer_addition(layer, Dir::Into);
 
         if edge.is_new()
             || self
                 .node_writers
                 .src()
-                .get_out_edge(src_pos, dst, edge_id.layer())
+                .get_out_edge(src_pos, dst, layer)
                 .is_none()
         {
             self.node_writers
                 .src()
-                .add_outbound_edge(Some(t), src_pos, dst, edge_id);
+                .add_outbound_edge(Some(t), src_pos, dst, out_edge_lid);
             self.node_writers
                 .dst()
-                .add_inbound_edge(Some(t), dst_pos, src, edge_id);
+                .add_inbound_edge(Some(t), dst_pos, src, inb_edge_lid);
         }
 
-        self.node_writers.src().update_timestamp(t, src_pos, e_id);
-        self.node_writers.dst().update_timestamp(t, dst_pos, e_id);
+        self.node_writers
+            .src()
+            .update_timestamp(t, src_pos, out_edge_lid);
+        self.node_writers
+            .dst()
+            .update_timestamp(t, dst_pos, inb_edge_lid);
     }
 
-    fn delete_edge_from_layer<T: AsTime>(
+    pub fn delete_edge_from_layer(
         &mut self,
-        t: T,
-        src: impl Into<VID>,
-        dst: impl Into<VID>,
-        edge: MaybeNew<ELID>,
+        t: EventTime,
+        src: VID,
+        dst: VID,
+        edge: MaybeNew<EID>,
+        layer: LayerId,
     ) {
         let src = src.into();
         let dst = dst.into();
         let e_id = edge.inner();
-        let layer = e_id.layer();
 
         let (_, src_pos) = resolve_pos(src, self.node_writers.src().head.max_page_len());
         let (_, dst_pos) = resolve_pos(dst, self.node_writers.dst().head.max_page_len());
@@ -189,36 +191,45 @@ impl<'a> AtomicAddEdge<'a> {
             .head
             .get_or_create_layer(layer)
             .max_page_len();
-        let (_, edge_pos) = resolve_pos(e_id.eid(), edge_max_page_len);
+        let (_, edge_pos) = resolve_pos(e_id, edge_max_page_len);
 
         self.edge_writer.delete_edge(t, edge_pos, src, dst, layer);
 
         let edge_id = edge.inner();
 
-        if edge_id.layer() > STATIC_GRAPH_LAYER_ID {
+        if layer > STATIC_GRAPH_LAYER_ID {
+            let outbound_elid = edge_id.into_layer_deletion(layer, Dir::Out);
+            let inbound_elid = edge_id.into_layer_deletion(layer, Dir::Into);
+
             if edge.is_new()
                 || self
                     .node_writers
                     .src()
-                    .get_out_edge(src_pos, dst, edge_id.layer())
+                    .get_out_edge(src_pos, dst, layer)
                     .is_none()
             {
-                self.node_writers
-                    .src()
-                    .add_outbound_edge(Some(t), src_pos, dst, edge_id);
+                self.node_writers.src().add_outbound_edge(
+                    Some(t),
+                    src_pos,
+                    dst,
+                    outbound_elid,
+                );
 
-                self.node_writers
-                    .dst()
-                    .add_inbound_edge(Some(t), dst_pos, src, edge_id);
+                self.node_writers.dst().add_inbound_edge(
+                    Some(t),
+                    dst_pos,
+                    src,
+                    inbound_elid,
+                );
             }
 
             self.node_writers
                 .src()
-                .update_deletion_time(t, src_pos, e_id);
+                .update_deletion_time(t, src_pos, outbound_elid);
 
             self.node_writers
                 .dst()
-                .update_deletion_time(t, dst_pos, e_id);
+                .update_deletion_time(t, dst_pos, inbound_elid);
         }
     }
 

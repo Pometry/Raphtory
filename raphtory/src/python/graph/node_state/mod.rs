@@ -8,6 +8,7 @@ mod output_node_state;
 
 use crate::{
     add_classes,
+    db::api::state::ops::DynNodeFilter,
     python::{
         graph::node_state::{
             group_by::PyNodeGroups,
@@ -32,6 +33,9 @@ use crate::{
 pub use node_state::*;
 pub use output_node_state::*;
 use pyo3::prelude::*;
+
+pub type DynLazyNodeState<Op> =
+    LazyNodeState<'static, Op, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>;
 
 pub fn base_node_state_module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, "node_state")?;

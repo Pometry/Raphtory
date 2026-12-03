@@ -5,6 +5,7 @@
 use crate::WriteLockedGraph;
 use raphtory_api::core::{
     entities::{
+        edges::edge_ref::Dir,
         properties::{
             meta::{Meta, DEFAULT_NODE_TYPE_ID, STATIC_GRAPH_LAYER_ID},
             prop::Prop,
@@ -111,9 +112,18 @@ where
 
                 // Add the edge to the layer if it doesn't already exist, else just record the timestamp.
                 if is_new_edge_in_layer {
-                    writer.add_outbound_edge(Some(t), src_pos, dst_id, eid.with_layer(layer_id));
+                    writer.add_outbound_edge(
+                        Some(t),
+                        src_pos,
+                        dst_id,
+                        eid.into_layer_addition(layer_id, Dir::Out),
+                    );
                 } else {
-                    writer.update_timestamp(t, src_pos, eid.with_layer(layer_id));
+                    writer.update_timestamp(
+                        t,
+                        src_pos,
+                        eid.into_layer_addition(layer_id, Dir::Out),
+                    );
                 }
             }
 
@@ -139,9 +149,18 @@ where
 
                 // Add the edge to the layer if it doesn't already exist, else just record the timestamp.
                 if is_new_edge_in_layer {
-                    writer.add_inbound_edge(Some(t), dst_pos, src_id, eid.with_layer(layer_id));
+                    writer.add_inbound_edge(
+                        Some(t),
+                        dst_pos,
+                        src_id,
+                        eid.into_layer_addition(layer_id, Dir::Into),
+                    );
                 } else {
-                    writer.update_timestamp(t, dst_pos, eid.with_layer(layer_id));
+                    writer.update_timestamp(
+                        t,
+                        dst_pos,
+                        eid.into_layer_addition(layer_id, Dir::Into),
+                    );
                 }
             }
 
@@ -297,7 +316,6 @@ where
         self.resize_segments_to_vid(dst_id);
 
         let dst_segment = (dst_segment_id != src_segment_id).then_some(dst_segment_id);
-        let elid = eid.with_layer_deletion(layer_id);
 
         for segment_id in iter::once(src_segment_id).chain(dst_segment) {
             let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
@@ -316,6 +334,7 @@ where
             let mut writer = writer.writer();
 
             if segment_id == src_segment_id {
+                let elid = eid.into_layer_deletion(layer_id, Dir::Out);
                 // Increment the node counter for this segment if this is a new node.
                 if !writer.has_node(src_pos, STATIC_GRAPH_LAYER_ID) {
                     writer.increment_seg_num_nodes();
@@ -348,6 +367,7 @@ where
             // using the same writer and set the LSN. The `dst_segment` iteration will
             // be skipped on the LSN check.
             if segment_id == dst_segment_id {
+                let elid = eid.into_layer_deletion(layer_id, Dir::Into);
                 // Increment the node counter for this segment if this is a new node.
                 if !writer.has_node(dst_pos, STATIC_GRAPH_LAYER_ID) {
                     writer.increment_seg_num_nodes();
