@@ -186,7 +186,7 @@ pub enum GraphWrite {
 /// Why a write gate turned a write away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteRefused {
-    /// This server does not take the write now. Another server does.
+    /// This server does not take the write now.
     Elsewhere,
     /// This kind of write is not available for this graph.
     Unsupported,

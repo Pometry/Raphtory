@@ -111,7 +111,7 @@ pub enum GQLError {
         version: u32,
         active: u32,
     },
-    #[error("graph {graph} does not take writes on this server now; another server does")]
+    #[error("graph {graph} does not take writes on this server now")]
     WriteElsewhere { graph: String },
     #[error("this write is not available for graph {graph}")]
     WriteUnsupported { graph: String },

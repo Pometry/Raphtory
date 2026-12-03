@@ -72,7 +72,7 @@ pub const CODE_VERSION_BEHIND: &str = "VERSION_BEHIND";
 pub const CODE_VERSION_CONFLICT: &str = "VERSION_CONFLICT";
 /// `graph(version:)` named an old version of a writable graph.
 pub const CODE_VERSION_UNSUPPORTED: &str = "VERSION_UNSUPPORTED";
-/// This server does not take the write now; another server does.
+/// This server does not take the write now.
 pub const CODE_WRITE_ELSEWHERE: &str = "WRITE_ELSEWHERE";
 /// This kind of write is not available for the graph.
 pub const CODE_WRITE_UNSUPPORTED: &str = "WRITE_UNSUPPORTED";
