@@ -289,7 +289,7 @@ impl<
     // Convert LazyNodeState to GenericNodeState
     pub fn arrow_compute(&self) -> GenericNodeState<'graph, G> {
         if self.nodes.is_filtered() {
-            let storage = self.graph().core_graph().lock();
+            let storage = self.graph().core_graph().clone();
             let (keys, values): (IndexSet<_, ahash::RandomState>, Vec<_>) = self
                 .nodes
                 .par_iter()
@@ -302,7 +302,7 @@ impl<
                 None,
             )
         } else {
-            let storage = self.graph().core_graph().lock();
+            let storage = self.graph().core_graph().clone();
             let values = self
                 .nodes
                 .par_iter_refs(storage.clone())
@@ -608,14 +608,14 @@ impl<
     }
 
     fn iter_values(&'a self) -> impl Iterator<Item = Self::Value> + 'a {
-        let storage = self.graph().core_graph().lock();
+        let storage = self.graph().core_graph().clone();
         self.nodes
             .iter_vids(storage.clone())
             .map(move |vid| self.op.apply(&storage, vid))
     }
 
     fn par_iter_values(&'a self) -> impl ParallelIterator<Item = Self::Value> + 'a {
-        let storage = self.graph().core_graph().lock();
+        let storage = self.graph().core_graph().clone();
         self.nodes
             .par_iter_refs(storage.clone())
             .map(move |vid| self.op.apply(&storage, vid))
@@ -623,7 +623,7 @@ impl<
 
     #[allow(refining_impl_trait)]
     fn into_iter_values(self) -> impl Iterator<Item = Self::OwnedValue> + Send + Sync + 'graph {
-        let storage = self.graph().core_graph().lock();
+        let storage = self.graph().core_graph().clone();
         self.nodes
             .iter_vids(storage.clone())
             .map(move |vid| self.op.apply(&storage, vid))
@@ -631,14 +631,14 @@ impl<
 
     #[allow(refining_impl_trait)]
     fn into_par_iter_values(self) -> impl ParallelIterator<Item = Self::OwnedValue> + 'graph {
-        let storage = self.graph().core_graph().lock();
+        let storage = self.graph().core_graph().clone();
         self.nodes
             .par_iter_refs(storage.clone())
             .map(move |vid| self.op.apply(&storage, vid))
     }
 
     fn iter(&'a self) -> impl Iterator<Item = (NodeView<'a, &'a Self::Graph>, Self::Value)> + 'a {
-        let storage = self.graph().core_graph().lock();
+        let storage = self.graph().core_graph().clone();
         self.nodes
             .iter()
             .map(move |node| (node, self.op.apply(&storage, node.node)))
@@ -651,7 +651,7 @@ impl<
     fn par_iter(
         &'a self,
     ) -> impl ParallelIterator<Item = (NodeView<'a, &'a Self::Graph>, Self::Value)> {
-        let storage = self.graph().core_graph().lock();
+        let storage = self.graph().core_graph().clone();
         self.nodes
             .par_iter()
             .map(move |node| (node, self.op.apply(&storage, node.node)))

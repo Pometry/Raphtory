@@ -4,6 +4,7 @@ use crate::{
     error::StorageError,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
     properties::PropMutEntry,
+    read_arc_after_writer,
     segments::{
         HasRow, SegmentContainer,
         edge::entry::{MemEdgeEntry, MemEdgeRef},
@@ -524,7 +525,7 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
     }
 
     fn head_arc(&self) -> ArcRwLockReadGuard<MemEdgeSegment> {
-        self.segment.read_arc_recursive()
+        read_arc_after_writer(&self.segment)
     }
 
     fn head_mut(&self) -> parking_lot::RwLockWriteGuard<'_, MemEdgeSegment> {

@@ -198,14 +198,13 @@ where
         )
     }
 
-    fn locked_storage(&self) -> GraphStorage {
-        self.base_graph.core_graph().lock()
+    fn core_storage(&self) -> GraphStorage {
+        self.base_graph.core_graph().clone()
     }
 
     #[inline]
     pub(crate) fn iter_refs(&self) -> impl Iterator<Item = VID> + Send + Sync + 'graph {
-        let g = self.base_graph.core_graph().lock();
-        self.iter_vids(g)
+        self.iter_vids(self.core_storage())
     }
 
     pub(crate) fn iter_vids(
@@ -262,13 +261,12 @@ where
     pub fn par_iter(
         &self,
     ) -> impl ParallelIterator<Item = NodeView<'_, &GH>> + use<'_, 'graph, G, GH, F> {
-        let g = self.base_graph.core_graph().lock();
-        self.par_iter_refs(g)
+        self.par_iter_refs(self.core_storage())
             .map(|v| NodeView::new_internal(&self.graph, v))
     }
 
     pub fn into_par_iter(self) -> impl ParallelIterator<Item = NodeView<'graph, GH>> + 'graph {
-        let g = self.locked_storage();
+        let g = self.core_storage();
         self.par_iter_refs(g)
             .map(move |n| NodeView::new_internal(self.graph.clone(), n))
     }
@@ -282,7 +280,7 @@ where
             }
         }
         if self.is_list_filtered() {
-            let g = self.locked_storage();
+            let g = self.core_storage();
             self.par_iter_refs(g).count()
         } else {
             match &self.nodes {
