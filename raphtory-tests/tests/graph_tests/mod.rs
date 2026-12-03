@@ -5,4 +5,5 @@ mod test_edge_lock_order;
 mod test_history;
 mod test_materialize;
 mod test_node_lock_order;
+mod test_scan_write_progress;
 mod valid_graph;
