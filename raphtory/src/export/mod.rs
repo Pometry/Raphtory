@@ -135,8 +135,10 @@ fn lazy_chunks<T: Send>(
         let chunk: Vec<T> = items.by_ref().take(ROW_GROUP_SIZE).collect();
         (!chunk.is_empty()).then(|| chunk.into_iter())
     })
-    .enumerate()
+    .enumerate() // we enumerate because par_bridge loses ordering
     .par_bridge()
+    // par_bridge should be fine performance-wise because these chunks get encoded,
+    // which is a heavy operation, so we don't expect contention when parallelizing the iterator
 }
 
 /// Gathers the batches an encoder produces, keeping each chunk's batches together so they can be
