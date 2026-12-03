@@ -419,6 +419,11 @@ impl<
 > Drop for GraphStore<NS, ES, GS, EXT>
 {
     fn drop(&mut self) {
+        // a graph without a path has nothing to keep: flushing it would only encode its
+        // heads into memory runs that are freed right after
+        if self.graph_dir.is_none() {
+            return;
+        }
         let wal = self.ext.wal();
         let control_file = self.ext.control_file();
 

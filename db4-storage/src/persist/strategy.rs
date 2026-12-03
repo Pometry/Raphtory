@@ -267,4 +267,12 @@ impl PersistenceStrategy for NoOpStrategy {
     fn should_pause(&self) -> bool {
         false
     }
+
+    /// Window answers come from the segments' time indexes; `false` leaves windows to the
+    /// scan. Strategies without a time index never answer.
+    /// This is used for benchmarks and tests to check indexes match the scan results.
+    /// It is not used in production, where the time index is always used.
+    fn time_index_reads(&self) -> bool {
+        true
+    }
 }
