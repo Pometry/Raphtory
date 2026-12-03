@@ -76,7 +76,7 @@ use tracing_subscriber::{
     fmt::{self, format::FmtSpan},
     layer::SubscriberExt,
     util::SubscriberInitExt,
-    Registry,
+    Layer, Registry,
 };
 use url::ParseError;
 
@@ -165,6 +165,7 @@ pub struct GraphServer {
     ready_checks: Vec<ReadyCheck>,
     graphql_wrappers: Vec<GraphqlWrapper>,
     routes: Vec<(String, BoxEndpoint<'static>)>,
+    log_layers: Vec<Box<dyn Layer<Registry> + Send + Sync>>,
     stop: watch::Sender<()>,
 }
 
@@ -200,6 +201,7 @@ impl GraphServer {
             ready_checks: Vec::new(),
             graphql_wrappers: Vec::new(),
             routes: Vec::new(),
+            log_layers: Vec::new(),
             stop: watch::channel(()).0,
         };
         #[cfg(feature = "rdf")]
@@ -301,6 +303,13 @@ impl GraphServer {
         self
     }
 
+    /// Add a layer to the process-wide log subscriber this server installs when it starts. It sees
+    /// the events the server's log filter lets through.
+    pub fn with_log_layer(mut self, layer: impl Layer<Registry> + Send + Sync + 'static) -> Self {
+        self.log_layers.push(Box::new(layer));
+        self
+    }
+
     /// For background tasks: `changed()` on it fails once the server stops or is dropped unstarted.
     pub fn stop_signal(&self) -> watch::Receiver<()> {
         self.stop.subscribe()
@@ -379,7 +388,7 @@ impl GraphServer {
             .await?;
         self.start_with_acceptor(acceptor).await
     }
-    async fn start_with_acceptor(self, acceptor: TcpAcceptor) -> IoResult<RunningGraphServer> {
+    async fn start_with_acceptor(mut self, acceptor: TcpAcceptor) -> IoResult<RunningGraphServer> {
         // Setup opentelemetry tracing and logging providers.
         let config = self.config.clone();
         let filter = config.logging.get_log_env();
@@ -388,6 +397,7 @@ impl GraphServer {
 
         // Create the base registry.
         let registry = Registry::default()
+            .with(take(&mut self.log_layers))
             .with(filter)
             .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
 
