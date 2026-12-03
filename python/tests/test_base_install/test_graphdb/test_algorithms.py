@@ -854,6 +854,25 @@ def test_nodestate_merge_excluding_every_column_is_refused():
         pr.merge(pr, column_merge_priority_map={"pagerank_score": "exclude"})
 
 
+def test_nodestate_top_k_default_direction():
+    g = _path_graph()
+    pr = algorithms.pagerank(g)
+    by_score = sorted(pr.items(), key=lambda item: item[1]["pagerank_score"])
+    smallest = [node.id for node, _ in by_score[:2]]
+    largest = [node.id for node, _ in by_score[::-1][:2]]
+
+    assert [n.id for n in pr.top_k({"pagerank_score": None}, 2).nodes()] == largest
+    assert [n.id for n in pr.top_k({"pagerank_score": "DESC"}, 2).nodes()] == largest
+    assert [n.id for n in pr.top_k({"pagerank_score": "asc"}, 2).nodes()] == smallest
+    assert [n.id for n in pr.sort_by({"pagerank_score": None}).nodes()][:2] == smallest
+
+    for direction in ["descending", "sideways"]:
+        with pytest.raises(Exception, match="must be 'asc' or 'desc'"):
+            pr.top_k({"pagerank_score": direction}, 2)
+        with pytest.raises(Exception, match="must be 'asc' or 'desc'"):
+            pr.sort_by({"pagerank_score": direction})
+
+
 def test_max_weight_matching():
     g = Graph()
     g.add_edge(0, 1, 2, {"weight": 5})

@@ -1314,32 +1314,37 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         ))
     }
 
+    // A column without a direction is sorted descending if `default_descending`, ascending otherwise.
     #[cfg(feature = "datafusion")]
     fn get_sort_exprs(
         sort_params: IndexMap<String, Option<String>>,
         schema: &Schema,
+        default_descending: bool,
     ) -> Result<Vec<PhysicalSortExpr>, GraphError> {
-        let sort_exprs: Result<Vec<PhysicalSortExpr>, ArrowError> = sort_params
+        sort_params
             .into_iter()
             .map(|(name, sort_opt)| {
-                let options = match sort_opt.as_deref().map(|s| s.to_lowercase()).as_deref() {
-                    Some("desc") => SortOptions {
-                        descending: true,
-                        nulls_first: false,
-                    },
-                    Some("asc") => SortOptions {
-                        descending: false,
-                        nulls_first: true,
-                    },
-                    _ => SortOptions::default(),
+                let descending = match sort_opt.as_deref().map(|s| s.to_lowercase()).as_deref() {
+                    None => default_descending,
+                    Some("desc") => true,
+                    Some("asc") => false,
+                    Some(other) => {
+                        return Err(GraphError::InvalidValue {
+                            reason: format!(
+                            "sort order of column '{name}' must be 'asc' or 'desc', got '{other}'"
+                        ),
+                        })
+                    }
                 };
                 Ok(PhysicalSortExpr {
-                    expr: col(&name, schema)?,
-                    options,
+                    expr: col(&name, schema).map_err(ArrowError::from)?,
+                    options: SortOptions {
+                        descending,
+                        nulls_first: !descending,
+                    },
                 })
             })
-            .collect();
-        Ok(sort_exprs?)
+            .collect()
     }
 
     // NOTE(wyatt): maybe just steal this
@@ -1354,7 +1359,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         }
 
         let sort_exprs: Vec<PhysicalSortExpr> =
-            Self::get_sort_exprs(sort_params, &self.values().schema())?;
+            Self::get_sort_exprs(sort_params, &self.values().schema(), false)?;
 
         // Build SortField configuration for arrow-row
         let sort_fields: Vec<SortField> = sort_exprs
@@ -1437,8 +1442,8 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
 
     /// Given a single `RecordBatch`, return the top `k` rows according to `sort_exprs`.
     ///
-    /// The returned batch has at most `k` rows, sorted from lowest to highest
-    /// in the order defined by `sort_exprs` (which may individually be ASC or DESC).
+    /// The returned batch has the first `k` rows in the order defined by `sort_params` (each
+    /// column ASC or DESC). A column without a direction is sorted DESC, so it keeps the largest.
     #[cfg(feature = "datafusion")]
     pub fn top_k(
         &self,
@@ -1450,7 +1455,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         }
 
         let sort_exprs: Vec<PhysicalSortExpr> =
-            Self::get_sort_exprs(sort_params, &self.values().schema())?;
+            Self::get_sort_exprs(sort_params, &self.values().schema(), true)?;
 
         // Build a RowConverter that encodes the sort key (handles asc/desc/nulls).
         let sort_fields: Vec<SortField> = sort_exprs

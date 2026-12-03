@@ -213,7 +213,7 @@ impl PyOutputNodeState {
     /// Sort the nodes by one or more columns and keep the first k
     ///
     /// Arguments:
-    ///     sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "desc"}`. None defaults to 'asc'
+    ///     sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "asc"}`. None defaults to 'desc', so the k largest are kept
     ///     k (int): Number of top entries to return.
     ///
     /// Returns:
