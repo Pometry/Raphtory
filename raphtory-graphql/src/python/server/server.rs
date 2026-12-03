@@ -87,6 +87,8 @@ use {
 ///                                (int, based on the number of fields selected),
 ///                                `max_recursive_depth` (int, safety limit against stack
 ///                                overflows from pathologically structured queries),
+///                                `max_nesting_depth` (int, how deeply `{`, `[` and `(` may nest
+///                                anywhere in a query, argument values included; default 128),
 ///                                `max_directives_per_field` (int),
 ///                                `disable_introspection` (bool),
 ///                                `disable_ui` (bool, do not serve the browser UI),
