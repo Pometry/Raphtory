@@ -812,6 +812,21 @@ def _path_graph():
     return g
 
 
+def test_nodestate_merge_union_of_whole_graph_states():
+    g = _path_graph()
+    pr = algorithms.pagerank(g)
+    dc = algorithms.degree_centrality(g)
+
+    union = pr.merge(dc, index_merge_priority="union")
+    assert len(union) == 4
+    for node in [1, 2, 3, 4]:
+        assert union.get(node) == {
+            "pagerank_score": pr.get(node)["pagerank_score"],
+            "degree_centrality": dc.get(node)["degree_centrality"],
+        }
+    repr(union)
+
+
 def test_nodestate_merge_keeps_the_other_sides_columns():
     g = _path_graph()
     dc = algorithms.degree_centrality(g)

@@ -2955,6 +2955,30 @@ fn test_node_state_merge() {
 }
 
 #[test]
+fn test_node_state_merge_union_of_whole_graph_states() {
+    let graph = Graph::new();
+    for i in 1..4u64 {
+        graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
+    }
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph);
+
+    let union = pr
+        .state
+        .merge(
+            &degs.state,
+            MergePriority::Exclude,
+            MergePriority::Left,
+            None,
+        )
+        .unwrap();
+    assert_eq!(union.values().num_rows(), 4);
+    for name in ["pagerank_score", "degree_centrality"] {
+        assert_eq!(union.values().column_by_name(name).unwrap().null_count(), 0);
+    }
+}
+
+#[test]
 fn test_node_state_merge_keeps_the_other_sides_columns() {
     let graph = Graph::new();
     for i in 1..4u64 {
