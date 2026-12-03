@@ -71,11 +71,7 @@ use raphtory_api::{
             properties::prop::{Prop, PropType},
             LayerId, EID, ELID, VID,
         },
-        storage::{
-            arc_str::ArcStr,
-            segmented_bitset::SegmentedBitset,
-            timeindex::{AsTime, EventTime},
-        },
+        storage::{arc_str::ArcStr, segmented_bitset::SegmentedBitset, timeindex::EventTime},
     },
     inherit::Base,
     iter::IntoDynDBoxed,
@@ -723,8 +719,8 @@ impl<'graph, G: GraphViewOps<'graph>> WindowedGraph<G> {
         let exact = !self.graph.filtered_excluding_layers();
         let window = TimeWindow {
             persistent,
-            start: start.map_or(i64::MIN, |start| start.t()),
-            end: end.map_or(i64::MAX, |end| end.t()),
+            start: start.unwrap_or(EventTime::MIN),
+            end: end.unwrap_or(EventTime::MAX),
         };
         let core = self.graph.core_graph();
         let candidates = match ids {

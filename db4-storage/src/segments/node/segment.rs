@@ -774,7 +774,7 @@ mod test {
             },
             properties::WriteMode,
         };
-        use raphtory_api::core::entities::LayerId;
+        use raphtory_api::core::{entities::LayerId, storage::timeindex::EventTime};
         use roaring::RoaringBitmap;
 
         let meta = Arc::new(Meta::default());
@@ -792,8 +792,8 @@ mod test {
         let rows = |persistent, layers: &[usize]| {
             let window = TimeWindow {
                 persistent,
-                start: 2,
-                end: 6,
+                start: EventTime::start(2),
+                end: EventTime::start(6),
             };
             locked.window_rows(&window, layers.iter().copied().map(LayerId))
         };
@@ -802,12 +802,12 @@ mod test {
             sure: set(sure),
             maybe: set(maybe),
         };
-        assert_eq!(rows(false, &[1]), expected(&[2, 7], &[4, 6]));
+        assert_eq!(rows(false, &[1]), expected(&[2, 4, 7], &[]));
         // layer 1 holds the edge events; the static layer's properties are always read
-        assert_eq!(rows(false, &[0]), expected(&[2], &[4, 6]));
-        assert_eq!(rows(true, &[1]), expected(&[], &[2, 4, 5, 6, 7]));
+        assert_eq!(rows(false, &[0]), expected(&[2, 4], &[]));
+        assert_eq!(rows(true, &[1]), expected(&[], &[2, 4, 5, 7]));
         // no layer selected, as in a graph without edge layers: the static layer answers
-        assert_eq!(rows(false, &[]), expected(&[2], &[4, 6]));
+        assert_eq!(rows(false, &[]), expected(&[2, 4], &[]));
     }
 
     #[test]

@@ -729,7 +729,7 @@ mod test {
     }
 
     /// A memory segment answers a window from its reverse time indexes, additions and
-    /// deletions alike: positions updated inside are sure, at a bound time maybe.
+    /// deletions alike: an event window exactly by event time, a persistent one as maybe.
     #[test]
     fn memory_segment_answers_a_window() {
         use crate::api::time_index::{TimeWindow, WindowRows};
@@ -750,8 +750,8 @@ mod test {
         let rows = |persistent, layers: &[usize]| {
             let window = TimeWindow {
                 persistent,
-                start: 2,
-                end: 6,
+                start: EventTime::start(2),
+                end: EventTime::start(6),
             };
             locked.window_rows(&window, layers.iter().copied().map(LayerId))
         };
@@ -760,9 +760,10 @@ mod test {
             sure: set(sure),
             maybe: set(maybe),
         };
-        assert_eq!(rows(false, &[1]), expected(&[1, 4], &[2, 6]));
+        // the update at the start is in, the one at the end is not
+        assert_eq!(rows(false, &[1]), expected(&[1, 2, 4], &[]));
         assert_eq!(rows(false, &[0]), expected(&[], &[]));
-        assert_eq!(rows(true, &[1]), expected(&[], &[1, 2, 4, 6]));
+        assert_eq!(rows(true, &[1]), expected(&[], &[1, 2, 4]));
     }
 
     #[test]

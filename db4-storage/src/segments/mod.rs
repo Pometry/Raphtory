@@ -18,7 +18,7 @@ use rayon::prelude::*;
 use std::{
     fmt::{Debug, Formatter},
     iter,
-    ops::RangeInclusive,
+    ops::Range,
     sync::Arc,
 };
 
@@ -402,8 +402,8 @@ impl<T: HasRow> SegmentContainer<T> {
         &self,
         props: bool,
         events: bool,
-        window: RangeInclusive<i64>,
-    ) -> impl Iterator<Item = (LocalPOS, i64)> + '_ {
+        window: Range<EventTime>,
+    ) -> impl Iterator<Item = (LocalPOS, EventTime)> + '_ {
         self.properties.positions_updated_in(props, events, window)
     }
 

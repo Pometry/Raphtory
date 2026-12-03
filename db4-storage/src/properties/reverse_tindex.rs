@@ -2,7 +2,7 @@ use crate::LocalPOS;
 use either::Either;
 use raphtory_api::core::storage::sorted_vec_map::SVM;
 use raphtory_core::storage::timeindex::EventTime;
-use std::{collections::BTreeMap, ops::RangeInclusive};
+use std::{collections::BTreeMap, ops::Range};
 
 /// Online writes flip a [`ReverseTIndex`] past this many entries to a `BTreeMap`, so an
 /// out-of-order insert stops costing a shift of the whole vector.
@@ -80,20 +80,20 @@ impl<V> ReverseTIndex<V> {
     }
 
     /// The `(time, position)` entries within `range` with their values, in order.
-    pub fn range(&self, range: RangeInclusive<Entry>) -> impl Iterator<Item = (&Entry, &V)> {
-        if range.start() > range.end() {
+    pub fn range(&self, range: Range<Entry>) -> impl Iterator<Item = (&Entry, &V)> {
+        if range.start >= range.end {
             return Either::Left(std::iter::empty());
         }
         Either::Right(match self {
             Self::Svm(svm) => {
                 let entries = svm.as_slice();
-                let start = entries.partition_point(|(e, _)| e < range.start());
-                let end = *range.end();
+                let start = entries.partition_point(|(e, _)| *e < range.start);
+                let end = range.end;
                 Either::Left(
                     entries[start..]
                         .iter()
                         .map(|(e, v)| (e, v))
-                        .take_while(move |(e, _)| **e <= end),
+                        .take_while(move |(e, _)| **e < end),
                 )
             }
             Self::BTree(map) => Either::Right(map.range(range)),
@@ -102,7 +102,10 @@ impl<V> ReverseTIndex<V> {
 
     /// Every entry with its value, in order.
     pub fn iter(&self) -> impl Iterator<Item = (&Entry, &V)> {
-        self.range((EventTime::MIN, LocalPOS(0))..=(EventTime::MAX, LocalPOS(u32::MAX)))
+        match self {
+            Self::Svm(svm) => Either::Left(svm.as_slice().iter().map(|(e, v)| (e, v))),
+            Self::BTree(map) => Either::Right(map.iter()),
+        }
     }
 }
 
@@ -162,14 +165,14 @@ mod tests {
         assert!(matches!(index, ReverseTIndex::BTree(_)));
         assert_eq!(index.len(), 201);
         let at_50: Vec<_> = index
-            .range((t(50), p(0))..=(t(50), p(u32::MAX)))
+            .range((t(50), p(0))..(t(51), p(0)))
             .map(|(e, _)| *e)
             .collect();
         assert_eq!(at_50, vec![(t(50), p(50)), (t(50), p(999))]);
     }
 
     #[test]
-    fn range_is_inclusive_in_both_variants() {
+    fn range_is_half_open_in_both_variants() {
         let mut svm = ReverseTIndex::default();
         let mut btree = ReverseTIndex::BTree(BTreeMap::new());
         for i in 0..10u32 {
@@ -178,11 +181,12 @@ mod tests {
         }
         for index in [&svm, &btree] {
             let got: Vec<_> = index
-                .range((t(2), p(0))..=(t(4), p(u32::MAX)))
+                .range((t(2), p(0))..(t(4), p(0)))
                 .map(|(e, _)| e.0.0)
                 .collect();
-            assert_eq!(got, vec![2, 3, 4]);
-            assert_eq!(index.range((t(4), p(0))..=(t(2), p(u32::MAX))).count(), 0);
+            assert_eq!(got, vec![2, 3]);
+            assert_eq!(index.range((t(4), p(0))..(t(2), p(0))).count(), 0);
+            assert_eq!(index.range((t(4), p(0))..(t(4), p(0))).count(), 0);
         }
     }
 }

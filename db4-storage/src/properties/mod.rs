@@ -20,7 +20,7 @@ use raphtory_core::{
     storage::{PropColumn, TColumns, timeindex::EventTime},
 };
 use reverse_tindex::ReverseTIndex;
-use std::{ops::RangeInclusive, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 pub mod props_meta_writer;
 pub mod reverse_tindex;
@@ -349,17 +349,16 @@ impl Properties {
         &self,
         props: bool,
         events: bool,
-        window: RangeInclusive<i64>,
-    ) -> impl Iterator<Item = (LocalPOS, i64)> + '_ {
+        window: Range<EventTime>,
+    ) -> impl Iterator<Item = (LocalPOS, EventTime)> + '_ {
         debug_assert!(!self.unsorted, "reverse time index read during a bulk load");
-        let range = (EventTime::start(*window.start()), LocalPOS(0))
-            ..=(EventTime::end(*window.end()), LocalPOS(u32::MAX));
-        let open = window.start() <= window.end();
+        let open = window.start < window.end;
+        let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
         let props = (props && open).then(|| self.prop_update_positions.range(range.clone()));
         let events = (events && open).then(|| self.event_positions.range(range));
         let props = props.into_iter().flatten().map(|(entry, _)| entry);
         let events = events.into_iter().flatten().map(|(entry, _)| entry);
-        props.chain(events).map(|&(t, pos)| (pos, t.0))
+        props.chain(events).map(|&(t, pos)| (pos, t))
     }
 
     /// The reverse time index of property updates, `(time, position)` in order.
@@ -578,7 +577,8 @@ mod tests {
 
     fn events(props: &Properties) -> Vec<(LocalPOS, i64)> {
         props
-            .positions_updated_in(false, true, i64::MIN..=i64::MAX)
+            .positions_updated_in(false, true, EventTime::MIN..EventTime::MAX)
+            .map(|(pos, t)| (pos, t.0))
             .collect()
     }
 

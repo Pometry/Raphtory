@@ -1,17 +1,21 @@
 use crate::segments::{HasRow, SegmentContainer};
 use raphtory_api::core::{
     entities::{LayerId, properties::meta::STATIC_GRAPH_LAYER_ID},
-    storage::segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
+    storage::{
+        segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
+        timeindex::EventTime,
+    },
 };
 use rayon::prelude::*;
 use roaring::RoaringBitmap;
 
-/// A window `[start, end)` by timestamp.
+/// A window `[start, end)` by event time; an unbounded side is `EventTime::MIN` or
+/// `EventTime::MAX`.
 #[derive(Debug, Clone, Copy)]
 pub struct TimeWindow {
     pub persistent: bool,
-    pub start: i64,
-    pub end: i64,
+    pub start: EventTime,
+    pub end: EventTime,
 }
 
 /// The ids in a window, as per-segment bitmaps: `sure` are in it, nothing outside
@@ -143,9 +147,9 @@ impl TimeWindow {
         rows
     }
 
-    /// Rows of `heads` updated in the window. Rows at a bound time are `maybe`: event ids
-    /// decide them. Persistent windows also read updates before the start, which may decide
-    /// a row, and so are all `maybe`.
+    /// Rows of `heads` updated in the window: the heads hold every update's event time, so
+    /// an event window is answered exactly. Persistent windows also read updates before the
+    /// start, which may decide a row, and so are all `maybe`.
     fn head_rows<'a, T: HasRow + 'a>(
         &self,
         heads: impl IntoIterator<Item = &'a SegmentContainer<T>>,
@@ -153,21 +157,20 @@ impl TimeWindow {
         events: bool,
     ) -> WindowRows {
         let from = if self.persistent {
-            i64::MIN
+            EventTime::MIN
         } else {
             self.start
         };
         let mut rows = WindowRows::default();
         let updates = heads
             .into_iter()
-            .flat_map(|head| head.updated_in(props, events, from..=self.end));
-        for (pos, t) in updates {
-            if self.persistent || t == self.start || t == self.end {
-                rows.maybe.insert(pos.0);
-            } else {
-                rows.sure.insert(pos.0);
-            }
-        }
+            .flat_map(|head| head.updated_in(props, events, from..self.end));
+        let found = if self.persistent {
+            &mut rows.maybe
+        } else {
+            &mut rows.sure
+        };
+        found.extend(updates.map(|(pos, _)| pos.0));
         rows
     }
 }
