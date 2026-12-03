@@ -1,8 +1,7 @@
-use crate::{db::graph::views::filter::model::FilterOperator, errors::GraphError};
+use crate::db::graph::views::filter::model::FilterOperator;
 use itertools::Itertools;
-use raphtory_api::core::entities::properties::{
-    meta::Meta,
-    prop::{prop_hashable::HashableProp, sort_comparable_props, Prop, PropType},
+use raphtory_api::core::entities::properties::prop::{
+    prop_hashable::HashableProp, sort_comparable_props, Prop,
 };
 use std::{collections::HashSet, fmt, fmt::Display, sync::Arc};
 
@@ -139,51 +138,6 @@ impl<M> Display for PropertyFilter<M> {
 }
 
 impl<M> PropertyFilter<M> {
-    #[inline]
-    pub fn with_op(mut self, op: Op) -> Self {
-        self.ops.push(op);
-        self
-    }
-
-    #[inline]
-    pub fn with_ops(mut self, ops: impl IntoIterator<Item = Op>) -> Self {
-        self.ops.extend(ops);
-        self
-    }
-
-    pub fn resolve_prop_id(&self, meta: &Meta, expect_map: bool) -> Result<usize, GraphError> {
-        let (name, is_static, is_temporal) = match &self.prop_ref {
-            PropertyRef::Metadata(n) => (n.as_str(), true, false),
-            PropertyRef::Property(n) => (n.as_str(), false, false),
-            PropertyRef::TemporalProperty(n) => (n.as_str(), false, true),
-        };
-
-        let (id, original_dtype) = match meta.get_prop_id_and_type(name, is_static) {
-            None => {
-                return if is_static {
-                    Err(GraphError::MetadataMissingError(name.to_string()))
-                } else {
-                    Err(GraphError::PropertyMissingError(name.to_string()))
-                }
-            }
-            Some((id, dtype)) => (id, dtype),
-        };
-
-        let is_original_map = matches!(original_dtype, PropType::Map(..));
-        let rhs_is_map = matches!(self.prop_value, PropertyFilterValue::Single(Prop::Map(_)));
-        let expect_map_now = if is_static && rhs_is_map {
-            true
-        } else {
-            is_static && expect_map && is_original_map
-        };
-
-        let eff = self.validate_chain_and_infer_effective_dtype(&original_dtype, is_temporal)?;
-
-        self.validate_operator_against_dtype(&eff, expect_map_now)?;
-
-        Ok(id)
-    }
-
     pub fn matches(&self, other: Option<&Prop>) -> bool {
         if self.ops.is_empty() {
             return self.operator.apply_to_property(&self.prop_value, other);

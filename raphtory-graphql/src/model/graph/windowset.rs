@@ -152,7 +152,7 @@ impl<T: WindowItem> GqlWindowSet<T> {
 pub type GqlGraphWindowSet = GqlWindowSet<DynamicGraph>;
 pub type GqlNodeWindowSet = GqlWindowSet<NodeView<'static, DynamicGraph>>;
 pub type GqlNodesWindowSet =
-    GqlWindowSet<Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>>;
+    GqlWindowSet<Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>>;
 pub type GqlPathFromNodeWindowSet = GqlWindowSet<PathFromNode<'static, DynamicGraph>>;
 pub type GqlEdgeWindowSet = GqlWindowSet<EdgeView<DynamicGraph>>;
 pub type GqlEdgesWindowSet = GqlWindowSet<Edges<'static, DynamicGraph, DynEdgeItem>>;
@@ -188,7 +188,7 @@ impl WindowItem for NodeView<'static, DynamicGraph> {
     }
 }
 
-impl WindowItem for Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+impl WindowItem for Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>> {
     type Gql = GqlNodes;
     type Ctx = ();
     type Description = WindowSetDescription<Self>;
