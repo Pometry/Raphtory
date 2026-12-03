@@ -696,6 +696,60 @@ pub fn run_graph_ops_benches(
         make_graph,
     );
 
+    // A fresh window per iteration: a window view keeps its masks once answered, so the
+    // groups below measure the answer once and then the masks. This is the cost of answering
+    // a window, by window size. Compare runs with and without
+    // `RAPHTORY_TIME_INDEX_READS=true` (criterion baselines) to see from which size the time
+    // index beats the scan.
+    let mut fresh = c.benchmark_group(format!("{graph_name}_fresh_window"));
+    for (label, divisor) in [
+        ("100", 1),
+        ("10", 10),
+        ("1", 100),
+        ("0_1", 1_000),
+        ("0_01", 10_000),
+    ] {
+        let start = latest - (latest - earliest) / divisor;
+        let window = || graph.window(start, latest + 1);
+        fresh.bench_function(BenchmarkId::new("count_edges", label), |b| {
+            b.iter(|| black_box(window().count_edges()))
+        });
+        fresh.bench_function(BenchmarkId::new("count_nodes", label), |b| {
+            b.iter(|| black_box(window().count_nodes()))
+        });
+        fresh.bench_function(BenchmarkId::new("iterate_edges", label), |b| {
+            b.iter(|| {
+                window().edges().iter().for_each(|e| {
+                    black_box(e);
+                })
+            })
+        });
+        fresh.bench_function(BenchmarkId::new("iterate_nodes", label), |b| {
+            b.iter(|| {
+                window().nodes().iter().for_each(|n| {
+                    black_box(n);
+                })
+            })
+        });
+    }
+    fresh.finish();
+
+    // narrower windows, the last 1%, 0.1% and 0.01% of the time range: where answering a
+    // window from a time index instead of scanning every row should start to pay. Compare
+    // runs with and without `RAPHTORY_TIME_INDEX_READS=true` (criterion baselines).
+    for (label, divisor) in [("1", 100), ("0_1", 1_000), ("0_01", 10_000)] {
+        let start = latest - (latest - earliest) / divisor;
+        let make_graph = || graph.window(start, latest + 1);
+        let mut group = c.benchmark_group(format!("{graph_name}_window_{label}"));
+        run_analysis_benchmarks(&mut group, make_graph, None);
+        group.finish();
+        bench_materialise(
+            &format!("{graph_name}_window_{label}_materialise"),
+            c,
+            make_graph,
+        );
+    }
+
     // subgraph
     let mut rng = rand::rngs::StdRng::seed_from_u64(73);
     let nodes = (&&graph)

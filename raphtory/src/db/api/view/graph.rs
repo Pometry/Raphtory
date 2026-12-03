@@ -193,7 +193,41 @@ pub trait GraphViewOps<'graph>: GraphView + 'graph {
 fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'graph, G> {
     let edges: Arc<
         dyn Fn(DynGraphArc<'graph>) -> BoxedLIter<'graph, EdgeRef> + Send + Sync + 'graph,
-    > = Arc::new(move |graph| match graph.trusted_node_list() {
+    > = Arc::new(move |graph| {
+        // a listed domain (a window's edge mask): walk it rather than every listed node's
+        // adjacency, which visits each node's whole edge history. A domain, not an answer:
+        // every listed edge is still checked, endpoints included (`filter_edge`)
+        if let EdgeList::List { elems } = graph.edge_list() {
+            let graph = graph.clone();
+            let gs = if locked {
+                graph.core_graph().lock()
+            } else {
+                graph.core_graph().clone()
+            };
+            return GenLockedIter::from((gs, elems, graph), move |(gs, elems, graph)| {
+                let edges = gs.edges();
+                elems
+                    .iter()
+                    .filter_map(move |eid| {
+                        let edge = edges.edge(eid);
+                        graph.filter_edge(edge.as_ref()).then(|| edge.out_ref())
+                    })
+                    .into_dyn_boxed()
+            })
+            .into_dyn_boxed();
+        }
+        edges_from_node_list(graph, locked)
+    });
+    Edges::new(g.clone(), edges)
+}
+
+/// The edges of a graph without a listed edge domain: every edge, or the out-edges of its
+/// listed nodes.
+fn edges_from_node_list<'graph>(
+    graph: DynGraphArc<'graph>,
+    locked: bool,
+) -> BoxedLIter<'graph, EdgeRef> {
+    match graph.trusted_node_list() {
         (NodeList::All, _) => {
             let layer_ids = graph.layer_ids().clone();
             let graph = graph.clone();
@@ -249,8 +283,7 @@ fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'gra
                     .into_dyn_boxed()
             }
         }
-    });
-    Edges::new(g.clone(), edges)
+    }
 }
 
 fn df_view_from_record_batch(
