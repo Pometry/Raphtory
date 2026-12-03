@@ -450,7 +450,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
             free_capacity <= self.max_segment_len(),
             "Cannot reserve more rows than segment capacity!"
         );
-        let mut slot = self.free_segments.slot().write();
+        let mut slot = self.free_segments.slot().try_write()?;
         let segment = self.wait_for_segment(*slot);
         let guard = segment.try_head_mut_arc()?;
         if segment.num_nodes() <= self.max_segment_len() - free_capacity {

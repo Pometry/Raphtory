@@ -565,7 +565,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn try_free_writer<'a>(
         &'a self,
     ) -> Option<EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES>> {
-        let mut slot = self.free_segments.slot().write();
+        let mut slot = self.free_segments.slot().try_write()?;
         let segment = self.wait_for_segment(*slot);
         let guard = segment.try_head_mut_arc()?;
         if segment.num_edges() < self.max_page_len() {

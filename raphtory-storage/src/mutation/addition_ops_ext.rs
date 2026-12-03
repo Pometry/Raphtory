@@ -208,19 +208,13 @@ impl<'a> AtomicAddEdge<'a> {
                     .get_out_edge(src_pos, dst, layer)
                     .is_none()
             {
-                self.node_writers.src().add_outbound_edge(
-                    Some(t),
-                    src_pos,
-                    dst,
-                    outbound_elid,
-                );
+                self.node_writers
+                    .src()
+                    .add_outbound_edge(Some(t), src_pos, dst, outbound_elid);
 
-                self.node_writers.dst().add_inbound_edge(
-                    Some(t),
-                    dst_pos,
-                    src,
-                    inbound_elid,
-                );
+                self.node_writers
+                    .dst()
+                    .add_inbound_edge(Some(t), dst_pos, src, inbound_elid);
             }
 
             self.node_writers
@@ -588,28 +582,32 @@ impl GraphMutationOps for TemporalGraph {
                     let dst_writer = nodes.writer(dst_chunk);
                     if dst_writer.free_capacity() > 0 {
                         if let Some(edge_writer) = self.storage().edges().try_free_writer() {
-                            break (
+                            break Some((
                                 NodeWriters {
                                     src: dst_writer,
                                     dst: None,
                                 },
                                 edge_writer,
-                            );
+                            ));
                         }
                     } else {
-                        if let Some(src_writer) = nodes.try_free_writer(1) {
-                            if let Some(edge_writer) = self.storage().edges().try_free_writer() {
-                                break (
-                                    NodeWriters {
-                                        src: src_writer,
-                                        dst: Some(dst_writer),
-                                    },
-                                    edge_writer,
-                                );
-                            }
+                        break None;
+                    }
+                }
+                .unwrap_or_else(|| loop {
+                    let src_writer = nodes.free_writer(1);
+                    if let Some(dst_writer) = nodes.try_writer(dst_chunk) {
+                        if let Some(edge_writer) = self.storage().edges().try_free_writer() {
+                            break (
+                                NodeWriters {
+                                    src: src_writer,
+                                    dst: Some(dst_writer),
+                                },
+                                edge_writer,
+                            );
                         }
                     }
-                };
+                });
                 let src_pos = node_writers
                     .src()
                     .add_node(src_init.gid().to_owned())
@@ -645,28 +643,32 @@ impl GraphMutationOps for TemporalGraph {
                     let src_writer = nodes.writer(src_chunk);
                     if src_writer.free_capacity() > 0 {
                         if let Some(edge_writer) = self.storage().edges().try_free_writer() {
-                            break (
+                            break Some((
                                 NodeWriters {
                                     src: src_writer,
                                     dst: None,
                                 },
                                 edge_writer,
-                            );
+                            ));
                         }
                     } else {
-                        if let Some(dst_writer) = nodes.try_free_writer(1) {
-                            if let Some(edge_writer) = self.storage().edges().try_free_writer() {
-                                break (
-                                    NodeWriters {
-                                        src: src_writer,
-                                        dst: Some(dst_writer),
-                                    },
-                                    edge_writer,
-                                );
-                            }
+                        break None;
+                    }
+                }
+                .unwrap_or_else(|| loop {
+                    let dst_writer = nodes.free_writer(1);
+                    if let Some(src_writer) = nodes.try_writer(src_chunk) {
+                        if let Some(edge_writer) = self.storage().edges().try_free_writer() {
+                            break (
+                                NodeWriters {
+                                    src: src_writer,
+                                    dst: Some(dst_writer),
+                                },
+                                edge_writer,
+                            );
                         }
                     }
-                };
+                });
                 let dst_pos = node_writers
                     .dst()
                     .add_node(dst_init.gid().to_owned())
@@ -849,20 +851,17 @@ impl GraphMutationOps for TemporalGraph {
             NodeRef::External(gid) => match self.gid_resolver.get_or_init(gid)? {
                 MaybeInit::VID(vid) => vid,
                 MaybeInit::Init(init) => {
+                    let mut node_writer = self.storage().nodes().free_writer(1);
+                    let pos = node_writer
+                        .add_node(init.gid().to_owned())
+                        .expect("free segment should have reserved space");
                     // This is a new node, reserve a pos and fill in node data.
-                    let (pos, node_writer) =
-                        self.storage().nodes().reserve_and_lock_segment(1, None);
-                    let vid = pos.as_vid(
-                        node_writer.segment.segment_id(),
-                        node_writer.head.max_page_len(),
-                    );
+                    let vid = pos.as_vid(node_writer.segment_id(), node_writer.max_segment_len());
 
                     init.init(vid)?;
 
                     let mut atomic =
                         AtomicAddNode::new(MaybeNew::New(vid), type_index_writer, node_writer);
-
-                    atomic.store_node_id(gid.to_owned());
 
                     if let Some(node_type) = node_type {
                         let node_type_id = self
