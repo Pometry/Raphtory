@@ -45,9 +45,10 @@ fn filtered_neighbour_walk_does_not_deadlock_with_add_edge() {
 
     let stop = Arc::new(AtomicBool::new(false));
     let (done, finished) = mpsc::channel();
+    let mut spawned = vec![];
     for w in 0..4u64 {
         let (g, stop, done) = (g.clone(), stop.clone(), done.clone());
-        thread::spawn(move || {
+        let handle = thread::spawn(move || {
             let mut t = 1;
             while !stop.load(Ordering::Relaxed) {
                 let i = (t * 13 + w) % NODES;
@@ -57,10 +58,11 @@ fn filtered_neighbour_walk_does_not_deadlock_with_add_edge() {
             }
             done.send(()).unwrap();
         });
+        spawned.push(handle);
     }
     for r in 0..4u64 {
         let (view, stop, done) = (view.clone(), stop.clone(), done.clone());
-        thread::spawn(move || {
+        let handle = thread::spawn(move || {
             let mut k = r;
             while !stop.load(Ordering::Relaxed) {
                 if let Some(node) = view.node(k % NODES) {
@@ -70,13 +72,17 @@ fn filtered_neighbour_walk_does_not_deadlock_with_add_edge() {
             }
             done.send(()).unwrap();
         });
+        spawned.push(handle);
     }
 
     thread::sleep(Duration::from_secs(3));
     stop.store(true, Ordering::Relaxed);
-    for _ in 0..8 {
+    for _ in &spawned {
         finished
             .recv_timeout(Duration::from_secs(10))
             .expect("a reader or writer is stuck");
+    }
+    for handle in spawned {
+        handle.join().unwrap();
     }
 }
