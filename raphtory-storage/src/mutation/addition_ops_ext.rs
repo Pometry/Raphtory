@@ -750,21 +750,19 @@ impl GraphMutationOps for TemporalGraph {
                         }
                     }
                 } else {
+                    // Wait on one segment and only try the other, swapping on failure.
+                    let mut order = (src_chunk.min(dst_chunk), src_chunk.max(dst_chunk));
                     loop {
-                        let (mut src_writer, mut dst_writer) = if src_chunk < dst_chunk {
-                            let src_writer = nodes.writer(src_chunk);
-                            let dst_writer = match nodes.try_writer(dst_chunk) {
-                                Some(dst_writer) => dst_writer,
-                                None => continue,
-                            };
-                            (src_writer, dst_writer)
+                        let first = nodes.writer(order.0);
+                        let Some(second) = nodes.try_writer(order.1) else {
+                            drop(first);
+                            order = (order.1, order.0);
+                            continue;
+                        };
+                        let (mut src_writer, mut dst_writer) = if order.0 == src_chunk {
+                            (first, second)
                         } else {
-                            let dst_writer = nodes.writer(dst_chunk);
-                            let src_writer = match nodes.try_writer(src_chunk) {
-                                Some(src_writer) => src_writer,
-                                None => continue,
-                            };
-                            (src_writer, dst_writer)
+                            (second, first)
                         };
                         if existing_eid.is_none() {
                             // could have been added since we last had the lock
