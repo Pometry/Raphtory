@@ -6280,7 +6280,7 @@ class OutputNodeState(object):
         Arguments:
             other (OutputNodeState): OutputNodeState to merge with
             index_merge_priority (str): "left" or "right" to take left or right index, "union" to union index sets. Defaults to "left".
-            default_column_merge_priority (str): "left" or "right" to prioritize left or right columns by default, "exclude" to exclude columns by default. Defaults to "left".
+            default_column_merge_priority (str): "left" or "right" to keep the columns of both sides, taking a column both have from the left or right, "exclude" to exclude columns by default. Defaults to "left".
             column_merge_priority_map (dict, optional): map of column names (str) to merge priority ("left", "right", or "exclude"). Defaults to None.
 
         Returns:

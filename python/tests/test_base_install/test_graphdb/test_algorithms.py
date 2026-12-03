@@ -805,6 +805,30 @@ def test_nodestate_merge():
     print(f"finished left merge in: {time.time() - now}")
 
 
+def _path_graph():
+    g = Graph()
+    for t, (src, dst) in enumerate([(1, 2), (2, 3), (3, 4)]):
+        g.add_edge(t, src, dst)
+    return g
+
+
+def test_nodestate_merge_keeps_the_other_sides_columns():
+    g = _path_graph()
+    dc = algorithms.degree_centrality(g)
+    pr = algorithms.pagerank(g)
+    pr_sub = algorithms.pagerank(g.subgraph([1, 2]))
+
+    for priority in ["left", "right"]:
+        merged = dc.merge(pr, default_column_merge_priority=priority)
+        assert sorted(merged.get(1)) == ["degree_centrality", "pagerank_score"]
+
+    # a column both sides have is taken from the prioritised side
+    assert pr.merge(pr_sub, default_column_merge_priority="right").get(1) == pr_sub.get(
+        1
+    )
+    assert pr.merge(pr_sub, default_column_merge_priority="left").get(1) == pr.get(1)
+
+
 def test_max_weight_matching():
     g = Graph()
     g.add_edge(0, 1, 2, {"weight": 5})

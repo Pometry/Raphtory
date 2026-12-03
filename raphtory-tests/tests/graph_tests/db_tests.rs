@@ -2949,6 +2949,31 @@ fn test_node_state_merge() {
 }
 
 #[test]
+fn test_node_state_merge_keeps_the_other_sides_columns() {
+    let graph = Graph::new();
+    for i in 1..4u64 {
+        graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
+    }
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph);
+
+    for priority in [MergePriority::Left, MergePriority::Right] {
+        let merged = degs
+            .state
+            .merge(&pr.state, MergePriority::Left, priority, None);
+        let names: Vec<_> = merged
+            .values()
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .sorted()
+            .collect();
+        assert_eq!(names, ["degree_centrality", "pagerank_score"]);
+    }
+}
+
+#[test]
 fn test_node_type_changes() {
     let g = Graph::new();
     g.add_node(0, "A", NO_PROPS, Some("typeA"), None).unwrap();
