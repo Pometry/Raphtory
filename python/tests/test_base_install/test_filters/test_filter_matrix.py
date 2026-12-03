@@ -55,11 +55,13 @@ class ByType(Generic[T]):
 @dataclass(frozen=True)
 class BySite(Generic[T]):
     """One value per group of sites. A filter is accepted or refused alike at every
-    site of a group: `filter` is `.filter(f)` anywhere, `nodes` is `[f]` on nodes
-    and on neighbours, and `edges` is `[f]` on edges and on exploded edges."""
+    site of a group: `filter` is `.filter(f)` anywhere, `nodes` is `nodes[f]`,
+    `neighbours` is `[f]` on neighbours, and `edges` is `[f]` on edges and on
+    exploded edges."""
 
     filter: T = None
     nodes: T = None
+    neighbours: T = None
     edges: T = None
 
 
@@ -173,6 +175,8 @@ SITES = BySite(
     },
     nodes={
         "nodes[]": lambda graph, expr: graph.nodes[expr],
+    },
+    neighbours={
         "neighbours[]": lambda graph, expr: graph.nodes.neighbours[expr],
         "node.neighbours[]": lambda graph, expr: graph.node("a").neighbours[expr],
     },
@@ -201,7 +205,7 @@ NOT_OF_TIME_AND_LAYER = (
 
 ACCEPTED = BySite()
 # An edge or update test, which a node cannot be tested by.
-NOT_ON_NODES = BySite(nodes=NOT_A_NODE_FILTER)
+NOT_ON_NODES = BySite(nodes=NOT_A_NODE_FILTER, neighbours=NOT_A_NODE_FILTER)
 
 # Where a part alone or negated is refused, by its test type.
 SINGLE = {
@@ -227,6 +231,7 @@ SINGLE = {
             other_view=BySite(
                 filter=ONLY_TIME_AND_LAYER,
                 nodes=ONLY_TIME_AND_LAYER,
+                neighbours=ONLY_TIME_AND_LAYER,
                 edges=ONLY_TIME_AND_LAYER,
             ),
         ),
@@ -306,14 +311,17 @@ PAIRS = {
                 time_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 layer_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 other_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
             ),
             update_test=ByType(
@@ -323,14 +331,17 @@ PAIRS = {
                 time_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 layer_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 other_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
             ),
             time_view=ByType(
@@ -338,10 +349,12 @@ PAIRS = {
                 edge_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 update_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 time_view=ACCEPTED,
                 layer_view=BySite(filter=OR_OF_TIME_AND_LAYER),
@@ -352,10 +365,12 @@ PAIRS = {
                 edge_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 update_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 time_view=BySite(filter=OR_OF_TIME_AND_LAYER),
                 layer_view=ACCEPTED,
@@ -366,10 +381,12 @@ PAIRS = {
                 edge_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 update_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                 ),
                 time_view=BySite(filter=ONLY_TIME_AND_LAYER),
                 layer_view=BySite(filter=ONLY_TIME_AND_LAYER),
@@ -387,16 +404,19 @@ PAIRS = {
                 time_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=VIEW_BESIDE_A_TEST,
+                    neighbours=VIEW_BESIDE_A_TEST,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 layer_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=VIEW_BESIDE_A_TEST,
+                    neighbours=VIEW_BESIDE_A_TEST,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 other_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=VIEW_BESIDE_A_TEST,
+                    neighbours=VIEW_BESIDE_A_TEST,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
             ),
@@ -407,16 +427,19 @@ PAIRS = {
                 time_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 layer_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 other_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
             ),
@@ -427,16 +450,19 @@ PAIRS = {
                 time_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 layer_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 other_view=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
             ),
@@ -444,27 +470,32 @@ PAIRS = {
                 node_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=VIEW_BESIDE_A_TEST,
+                    neighbours=VIEW_BESIDE_A_TEST,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 edge_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 update_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 time_view=ACCEPTED,
                 layer_view=BySite(
                     filter=NOT_OF_TIME_AND_LAYER,
                     nodes=NOT_OF_TIME_AND_LAYER,
+                    neighbours=NOT_OF_TIME_AND_LAYER,
                     edges=NOT_OF_TIME_AND_LAYER,
                 ),
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -472,27 +503,32 @@ PAIRS = {
                 node_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=VIEW_BESIDE_A_TEST,
+                    neighbours=VIEW_BESIDE_A_TEST,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 edge_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 update_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 time_view=BySite(
                     filter=NOT_OF_TIME_AND_LAYER,
                     nodes=NOT_OF_TIME_AND_LAYER,
+                    neighbours=NOT_OF_TIME_AND_LAYER,
                     edges=NOT_OF_TIME_AND_LAYER,
                 ),
                 layer_view=ACCEPTED,
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -500,31 +536,37 @@ PAIRS = {
                 node_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=VIEW_BESIDE_A_TEST,
+                    neighbours=VIEW_BESIDE_A_TEST,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 edge_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 update_test=BySite(
                     filter=VIEW_BESIDE_A_TEST,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=VIEW_BESIDE_A_TEST,
                 ),
                 time_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
                 layer_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -542,6 +584,7 @@ PAIRS = {
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -554,6 +597,7 @@ PAIRS = {
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -566,6 +610,7 @@ PAIRS = {
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -577,11 +622,13 @@ PAIRS = {
                 layer_view=BySite(
                     filter=OR_OF_TIME_AND_LAYER,
                     nodes=OR_OF_TIME_AND_LAYER,
+                    neighbours=OR_OF_TIME_AND_LAYER,
                     edges=OR_OF_TIME_AND_LAYER,
                 ),
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -592,12 +639,14 @@ PAIRS = {
                 time_view=BySite(
                     filter=OR_OF_TIME_AND_LAYER,
                     nodes=OR_OF_TIME_AND_LAYER,
+                    neighbours=OR_OF_TIME_AND_LAYER,
                     edges=OR_OF_TIME_AND_LAYER,
                 ),
                 layer_view=ACCEPTED,
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -605,31 +654,37 @@ PAIRS = {
                 node_test=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
                 edge_test=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
                 update_test=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=NOT_A_NODE_FILTER,
+                    neighbours=NOT_A_NODE_FILTER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
                 time_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
                 layer_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
                 other_view=BySite(
                     filter=ONLY_TIME_AND_LAYER,
                     nodes=ONLY_TIME_AND_LAYER,
+                    neighbours=ONLY_TIME_AND_LAYER,
                     edges=ONLY_TIME_AND_LAYER,
                 ),
             ),
@@ -671,6 +726,7 @@ NESTED = {
         BySite(
             filter=VIEW_BESIDE_A_TEST,
             nodes=NOT_A_NODE_FILTER,
+            neighbours=NOT_A_NODE_FILTER,
         ),
     ),
     "(window | work) & score": (
@@ -683,6 +739,7 @@ NESTED = {
         BySite(
             filter=VIEW_BESIDE_A_TEST,
             nodes=VIEW_BESIDE_A_TEST,
+            neighbours=VIEW_BESIDE_A_TEST,
             edges=VIEW_BESIDE_A_TEST,
         ),
     ),
