@@ -141,6 +141,16 @@ pub type NodeCols<'graph> = HashMap<
     ),
 >;
 
+// The two sides of a merge, prioritised side first: their keys, values and node columns.
+type MergeSides<'a, 'graph> = (
+    &'a Index<VID>,
+    &'a Index<VID>,
+    &'a RecordBatch,
+    &'a RecordBatch,
+    &'a NodeCols<'graph>,
+    &'a NodeCols<'graph>,
+);
+
 // Then, using node_cols, the values which are actually nodes get converted into the correct NodeStateOutput variant.
 pub type TransformedPropMap<'graph, G> = IndexMap<String, NodeStateOutput<'graph, G>>;
 
@@ -595,27 +605,22 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     // Merge with another GenericNodeState. Produces a new GenericNodeState.
     // Options for merging index sets are exclusively use left or right, or to union the sets
     // Options for merging columns are to prioritize left or right, or exclude the column
+    // Fails if every column is excluded
     pub fn merge<G2: GraphView + 'graph>(
         &self,
         other: &GenericNodeState<'graph, G2>,
         index_merge_priority: MergePriority, // Exclude = Union of index sets
         default_column_merge_priority: MergePriority,
         column_merge_priority_map: Option<HashMap<String, MergePriority>>,
-    ) -> Self {
+    ) -> Result<Self, GraphError> {
         // if any columns contain nodes, you need to preserve that information in the node_cols structure
         let mut merge_node_cols = HashMap::default();
-        let default_node_cols = if default_column_merge_priority == MergePriority::Left {
-            &self.node_cols
-        } else {
-            &other.node_cols
-        };
 
         let tgt_idx_set = match index_merge_priority {
             MergePriority::Left => self.keys_ref().clone(),
             MergePriority::Right => other.keys_ref().clone(),
             MergePriority::Exclude => self.keys_ref().union(other.keys_ref()),
         };
-        let tgt_index_set_len = tgt_idx_set.len();
 
         let mut cols: Vec<Arc<dyn Array>> = vec![];
         let mut fields: Vec<Field> = vec![];
@@ -623,107 +628,119 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         // iterate over priority map first and merge accordingly
         if column_merge_priority_map.as_ref().is_some() {
             for (col_name, priority) in column_merge_priority_map.as_ref().unwrap() {
-                let (lh, rh, lh_batch, rh_batch) = match priority {
-                    MergePriority::Left => {
-                        if self.node_cols.contains_key(col_name) {
-                            merge_node_cols.insert(
-                                col_name.to_string(),
-                                self.node_cols.get(col_name).unwrap().clone(),
-                            );
-                        }
-                        (
-                            self.keys_ref(),
-                            other.keys_ref(),
-                            &self.values,
-                            &other.values,
-                        )
-                    }
-                    MergePriority::Right => {
-                        if other.node_cols.contains_key(col_name) {
-                            merge_node_cols.insert(
-                                col_name.to_string(),
-                                other.node_cols.get(col_name).unwrap().clone(),
-                            );
-                        }
-                        (
-                            other.keys_ref(),
-                            self.keys_ref(),
-                            &other.values,
-                            &self.values,
-                        )
-                    }
-                    MergePriority::Exclude => continue,
+                let Some(sides) = self.merge_sides(other, priority) else {
+                    continue;
                 };
-                let (col, field) = GenericNodeState::<'graph, G>::merge_columns(
+                Self::merge_column(
                     col_name,
+                    sides,
                     &tgt_idx_set,
-                    tgt_index_set_len,
-                    lh,
-                    rh,
-                    lh_batch,
-                    rh_batch,
+                    &mut merge_node_cols,
+                    &mut cols,
+                    &mut fields,
                 );
-                cols.push(col);
-                fields.push(field);
             }
         }
 
-        // if default is not exclude
-        // merge remaining columns accordingly
-        let (lh, rh, lh_batch, rh_batch) = match default_column_merge_priority {
-            MergePriority::Left => (
-                self.keys_ref(),
-                other.keys_ref(),
-                &self.values,
-                &other.values,
-            ),
-            MergePriority::Right => (
-                other.keys_ref(),
-                self.keys_ref(),
-                &other.values,
-                &self.values,
-            ),
-            MergePriority::Exclude => {
-                return GenericNodeState::new(
-                    self.base_graph.clone(),
-                    RecordBatch::try_new(Schema::new(fields).into(), cols).unwrap(),
-                    tgt_idx_set,
-                    Some(merge_node_cols),
-                );
-            }
-        };
-        // iterate over columns in lh, if not in priority_map, merge columns
-        for column in lh_batch.schema().fields().iter() {
-            let col_name = column.name();
-            if column_merge_priority_map
-                .as_ref()
-                .is_none_or(|map| !map.contains_key(col_name))
-            {
-                if default_node_cols.contains_key(col_name) {
-                    merge_node_cols.insert(
-                        col_name.to_string(),
-                        default_node_cols.get(col_name).unwrap().clone(),
-                    );
-                }
-                let (col, field) = GenericNodeState::<'graph, G>::merge_columns(
+        // if default is not exclude, merge the remaining columns of both sides accordingly
+        if let Some(sides) = self.merge_sides(other, &default_column_merge_priority) {
+            let (_, _, lh_batch, rh_batch, _, _) = sides;
+            let rh_only = rh_batch
+                .schema_ref()
+                .fields()
+                .iter()
+                .filter(|field| lh_batch.column_by_name(field.name()).is_none());
+            let remaining = lh_batch
+                .schema_ref()
+                .fields()
+                .iter()
+                .chain(rh_only)
+                .map(|field| field.name())
+                .filter(|col_name| {
+                    column_merge_priority_map
+                        .as_ref()
+                        .is_none_or(|map| !map.contains_key(*col_name))
+                });
+            for col_name in remaining {
+                Self::merge_column(
                     col_name,
+                    sides,
                     &tgt_idx_set,
-                    tgt_index_set_len,
-                    lh,
-                    rh,
-                    lh_batch,
-                    rh_batch,
+                    &mut merge_node_cols,
+                    &mut cols,
+                    &mut fields,
                 );
-                cols.push(col);
-                fields.push(field);
             }
         }
-        GenericNodeState::new(
+
+        if fields.is_empty() {
+            return Err(GraphError::InvalidValue {
+                reason: "merge keeps no columns: every column is excluded".to_string(),
+            });
+        }
+        Ok(GenericNodeState::new(
             self.base_graph.clone(),
             RecordBatch::try_new(Schema::new(fields).into(), cols).unwrap(),
             tgt_idx_set,
             Some(merge_node_cols),
-        )
+        ))
+    }
+
+    // `None` if the column is excluded.
+    fn merge_sides<'a, G2: GraphView + 'graph>(
+        &'a self,
+        other: &'a GenericNodeState<'graph, G2>,
+        priority: &MergePriority,
+    ) -> Option<MergeSides<'a, 'graph>> {
+        match priority {
+            MergePriority::Left => Some((
+                self.keys_ref(),
+                other.keys_ref(),
+                &self.values,
+                &other.values,
+                &self.node_cols,
+                &other.node_cols,
+            )),
+            MergePriority::Right => Some((
+                other.keys_ref(),
+                self.keys_ref(),
+                &other.values,
+                &self.values,
+                &other.node_cols,
+                &self.node_cols,
+            )),
+            MergePriority::Exclude => None,
+        }
+    }
+
+    // Merge one column, taking whether it holds nodes from the side its field comes from.
+    fn merge_column(
+        col_name: &str,
+        (lh, rh, lh_batch, rh_batch, lh_node_cols, rh_node_cols): MergeSides<'_, 'graph>,
+        tgt_idx_set: &Index<VID>,
+        merge_node_cols: &mut NodeCols<'graph>,
+        cols: &mut Vec<Arc<dyn Array>>,
+        fields: &mut Vec<Field>,
+    ) {
+        let node_col = if lh_batch.column_by_name(col_name).is_some() {
+            lh_node_cols.get(col_name)
+        } else {
+            rh_node_cols.get(col_name)
+        };
+        if let Some(node_col) = node_col {
+            merge_node_cols.insert(col_name.to_string(), node_col.clone());
+        }
+        let (col, field) = Self::merge_columns(
+            col_name,
+            tgt_idx_set,
+            tgt_idx_set.len(),
+            lh,
+            rh,
+            lh_batch,
+            rh_batch,
+        );
+        cols.push(col);
+        fields.push(field);
     }
 
     // by default RecordBatch columns aren't nullable. This post-processing step makes them nullable
@@ -1297,32 +1314,37 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         ))
     }
 
+    // A column without a direction is sorted descending if `default_descending`, ascending otherwise.
     #[cfg(feature = "datafusion")]
     fn get_sort_exprs(
         sort_params: IndexMap<String, Option<String>>,
         schema: &Schema,
+        default_descending: bool,
     ) -> Result<Vec<PhysicalSortExpr>, GraphError> {
-        let sort_exprs: Result<Vec<PhysicalSortExpr>, ArrowError> = sort_params
+        sort_params
             .into_iter()
             .map(|(name, sort_opt)| {
-                let options = match sort_opt.as_deref().map(|s| s.to_lowercase()).as_deref() {
-                    Some("desc") => SortOptions {
-                        descending: true,
-                        nulls_first: false,
-                    },
-                    Some("asc") => SortOptions {
-                        descending: false,
-                        nulls_first: true,
-                    },
-                    _ => SortOptions::default(),
+                let descending = match sort_opt.as_deref().map(|s| s.to_lowercase()).as_deref() {
+                    None => default_descending,
+                    Some("desc") => true,
+                    Some("asc") => false,
+                    Some(other) => {
+                        return Err(GraphError::InvalidValue {
+                            reason: format!(
+                            "sort order of column '{name}' must be 'asc' or 'desc', got '{other}'"
+                        ),
+                        })
+                    }
                 };
                 Ok(PhysicalSortExpr {
-                    expr: col(&name, schema)?,
-                    options,
+                    expr: col(&name, schema).map_err(ArrowError::from)?,
+                    options: SortOptions {
+                        descending,
+                        nulls_first: !descending,
+                    },
                 })
             })
-            .collect();
-        Ok(sort_exprs?)
+            .collect()
     }
 
     // NOTE(wyatt): maybe just steal this
@@ -1337,7 +1359,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         }
 
         let sort_exprs: Vec<PhysicalSortExpr> =
-            Self::get_sort_exprs(sort_params, &self.values().schema())?;
+            Self::get_sort_exprs(sort_params, &self.values().schema(), false)?;
 
         // Build SortField configuration for arrow-row
         let sort_fields: Vec<SortField> = sort_exprs
@@ -1420,8 +1442,8 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
 
     /// Given a single `RecordBatch`, return the top `k` rows according to `sort_exprs`.
     ///
-    /// The returned batch has at most `k` rows, sorted from lowest to highest
-    /// in the order defined by `sort_exprs` (which may individually be ASC or DESC).
+    /// The returned batch has the first `k` rows in the order defined by `sort_params` (each
+    /// column ASC or DESC). A column without a direction is sorted DESC, so it keeps the largest.
     #[cfg(feature = "datafusion")]
     pub fn top_k(
         &self,
@@ -1433,7 +1455,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         }
 
         let sort_exprs: Vec<PhysicalSortExpr> =
-            Self::get_sort_exprs(sort_params, &self.values().schema())?;
+            Self::get_sort_exprs(sort_params, &self.values().schema(), true)?;
 
         // Build a RowConverter that encodes the sort key (handles asc/desc/nulls).
         let sort_fields: Vec<SortField> = sort_exprs
