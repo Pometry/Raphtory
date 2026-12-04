@@ -17,7 +17,7 @@ use crate::{
 use arrow::{
     array::RecordBatch,
     compute::cast,
-    datatypes::{DataType, Schema, SchemaBuilder, SchemaRef, TimeUnit},
+    datatypes::{DataType, Field, Schema, SchemaBuilder, SchemaRef, TimeUnit},
 };
 use parking_lot::Mutex;
 use rayon::prelude::*;
@@ -39,14 +39,14 @@ fn datetime_type() -> DataType {
 ///
 /// pyarrow has no take, filter or sort kernels for string views at the moment, so pandas and
 /// pyarrow can't filter, sort or even print a table that has them.
-fn without_string_views(data_type: &DataType) -> DataType {
+fn datatype_without_string_views(data_type: &DataType) -> DataType {
     match data_type {
         DataType::Utf8View => DataType::Utf8,
         DataType::LargeList(field) => DataType::LargeList(Arc::new(
             field
                 .as_ref()
                 .clone()
-                .with_data_type(without_string_views(field.data_type())),
+                .with_data_type(datatype_without_string_views(field.data_type())),
         )),
         DataType::Struct(fields) => DataType::Struct(
             fields
@@ -55,12 +55,28 @@ fn without_string_views(data_type: &DataType) -> DataType {
                     field
                         .as_ref()
                         .clone()
-                        .with_data_type(without_string_views(field.data_type()))
+                        .with_data_type(datatype_without_string_views(field.data_type()))
                 })
                 .collect(),
         ),
         data_type => data_type.clone(),
     }
+}
+
+/// `schema` with every string view in it replaced by a string. Needed because string views don't
+/// interact well with pandas in Python when the column dtypes are backed by arrow.
+fn schema_without_string_views(schema: SchemaRef) -> SchemaRef {
+    let fields: Vec<Field> = schema
+        .fields()
+        .iter()
+        .map(|field| {
+            field
+                .as_ref()
+                .clone()
+                .with_data_type(datatype_without_string_views(field.data_type()))
+        })
+        .collect();
+    Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone()))
 }
 
 /// The columns of the encoder schema `encoded_schema` to export: its first `num_fixed` columns
@@ -80,8 +96,7 @@ fn exported_columns_idx(
 }
 
 /// Keeps the columns at `indices` of `batches`, which follow the encoder schema `encoded_schema`,
-/// and converts string views to strings and, when `convert_datetime` is set, converts the time
-/// column to UTC datetimes.
+/// and, when `convert_datetime` is set, converts the time column to UTC datetimes.
 fn select_and_cast_columns(
     encoded_schema: &Schema,
     batches: Vec<RecordBatch>,
@@ -89,23 +104,14 @@ fn select_and_cast_columns(
     convert_datetime: bool,
 ) -> Result<ArrowExportTable, GraphError> {
     let projected_schema = encoded_schema.project(indices)?;
-    let time = convert_datetime
-        .then(|| projected_schema.index_of(TIME_COL))
-        .transpose()?;
     let mut schema_builder = SchemaBuilder::from(&projected_schema);
-    for (i, field) in projected_schema.fields().iter().enumerate() {
-        let data_type = if Some(i) == time {
-            datetime_type()
-        } else {
-            without_string_views(field.data_type())
-        };
-        if &data_type != field.data_type() {
-            Arc::make_mut(schema_builder.field_mut(i)).set_data_type(data_type);
-        }
+    if convert_datetime {
+        let time = projected_schema.index_of(TIME_COL)?;
+        Arc::make_mut(schema_builder.field_mut(time)).set_data_type(datetime_type());
     }
     let schema = Arc::new(schema_builder.finish());
     let batches = batches
-        .iter()
+        .into_iter()
         .map(|batch| {
             let columns = batch
                 .project(indices)?

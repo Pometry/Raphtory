@@ -132,9 +132,10 @@ fn edge_row<'a, G: GraphView>(
     }
 }
 
-/// Encodes the given edge update rows, chunk by chunk.
+/// Encodes the given edge update rows into batches of `schema`, chunk by chunk.
 fn encode_edge_update_rows<'a, G, I, S>(
     g: &'a G,
+    schema: SchemaRef,
     rows: impl ParallelIterator<Item = (usize, I)>,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError>
@@ -145,12 +146,9 @@ where
 {
     run_encode_indexed(
         g,
-        &g.edge_meta()
-            .temporal_prop_mapper()
-            .deep_clone_ids(g.edge_visible_temporal_prop_ids()),
+        schema,
         rows,
         sink_factory_fn,
-        edge_tprop_fixed_fields,
         |rows, _g, decoder, sink| {
             for edge_rows in rows
                 .chunks(ROW_GROUP_SIZE)
@@ -180,6 +178,7 @@ pub(crate) fn encode_edge_tprop<G: GraphView, S: RecordBatchSink>(
     let layers = g.edge_meta().layer_meta().all_keys();
     let prop_ids = g.edge_visible_temporal_prop_ids().collect_vec();
     let (cols, layers, prop_ids) = (cols.deref(), layers.deref(), prop_ids.deref());
+    let schema = edge_tprop_schema(g)?;
     // if we go layer by layer, we save a lot of disk space for graphs saved on disk
     for layer_id in active_layers(g) {
         let layer_filter = LayerIds::One(layer_id);
@@ -198,16 +197,18 @@ pub(crate) fn encode_edge_tprop<G: GraphView, S: RecordBatchSink>(
                 .map(move |edge| edge_row(edge, None, cols, layers, prop_ids));
             (chunk, rows)
         });
-        encode_edge_update_rows(g, rows, &sink_factory_fn)?;
+        encode_edge_update_rows(g, schema.clone(), rows, &sink_factory_fn)?;
     }
     Ok(())
 }
 
 /// Encodes one row per update of the given edge views, as seen through `g`, with the rows of each edge
-/// together. With `latest_only`, only the updates that hold the latest value of a property are
-/// encoded, each with just those properties.
+/// together, into batches of `schema`, which should have the columns of [`edge_tprop_schema`]. With
+/// `latest_only`, only the updates that hold the latest value of a property are encoded, each with
+/// just those properties.
 pub(crate) fn encode_edge_rows<'a, G, I, S>(
     g: &'a G,
+    schema: SchemaRef,
     edges: impl ParallelIterator<Item = (usize, I)>,
     latest_only: bool,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
@@ -239,7 +240,7 @@ where
         });
         (chunk, rows)
     });
-    encode_edge_update_rows(g, rows, sink_factory_fn)
+    encode_edge_update_rows(g, schema, rows, sink_factory_fn)
 }
 
 pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
@@ -253,13 +254,13 @@ pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
     // get a read lock on the layer mapper once
     let layers = g.edge_meta().layer_meta().all_keys();
     let layers = layers.deref();
+    // deletions have the same columns as updates, with every property left empty
+    let schema = edge_tprop_schema(g)?;
     for layer_id in active_layers(g) {
         let layer_filter = LayerIds::One(layer_id);
         run_encode_indexed(
             g,
-            &g.edge_meta()
-                .temporal_prop_mapper()
-                .deep_clone_ids(g.edge_visible_temporal_prop_ids()),
+            schema.clone(),
             get_edges_par_iter(
                 g,
                 &edges_locked,
@@ -269,19 +270,6 @@ pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
                 &layer_filter,
             ),
             &sink_factory_fn,
-            |id_type| {
-                vec![
-                    Field::new(TIME_COL, DataType::Int64, false),
-                    Field::new(SECONDARY_INDEX_COL, DataType::UInt64, true),
-                    Field::new(SRC_VID_COL, DataType::UInt64, false),
-                    Field::new(SRC_GID_COL, id_type.clone(), false),
-                    Field::new(DST_VID_COL, DataType::UInt64, false),
-                    Field::new(DST_GID_COL, id_type.clone(), false),
-                    Field::new(EDGE_COL_ID, DataType::UInt64, false),
-                    Field::new(LAYER_COL, DataType::Utf8, true),
-                    Field::new(LAYER_ID_COL, DataType::UInt64, true),
-                ]
-            },
             |edges, _g, decoder, sink| {
                 for edge_rows in edges
                     .into_iter()
@@ -365,9 +353,10 @@ fn edge_metadata_row<'a, G: GraphView>(
     }
 }
 
-/// Encodes the given edge metadata rows, chunk by chunk.
+/// Encodes the given edge metadata rows into batches of `schema`, chunk by chunk.
 fn encode_edge_metadata_rows<'a, G, I, S>(
     g: &'a G,
+    schema: SchemaRef,
     rows: impl ParallelIterator<Item = (usize, I)>,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError>
@@ -378,12 +367,9 @@ where
 {
     run_encode_indexed(
         g,
-        &g.edge_meta()
-            .metadata_mapper()
-            .deep_clone_ids(g.edge_visible_metadata_ids()),
+        schema,
         rows,
         sink_factory_fn,
-        edge_cprop_fixed_fields,
         |rows, _g, decoder, sink| {
             for edge_rows in rows
                 .chunks(ROW_GROUP_SIZE)
@@ -413,6 +399,7 @@ pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
     let layers = g.edge_meta().layer_meta().all_keys();
     let metadata_ids = g.edge_visible_metadata_ids().collect_vec();
     let (cols, layers, metadata_ids) = (cols.deref(), layers.deref(), metadata_ids.deref());
+    let schema = edge_cprop_schema(g)?;
     for layer_id in active_layers(g) {
         let layer_filter = LayerIds::One(layer_id);
         let rows = get_edges_par_iter(
@@ -430,15 +417,17 @@ pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
                 .map(move |edge| edge_metadata_row(edge, cols, layers, metadata_ids));
             (chunk, rows)
         });
-        encode_edge_metadata_rows(g, rows, &sink_factory_fn)?;
+        encode_edge_metadata_rows(g, schema.clone(), rows, &sink_factory_fn)?;
     }
     Ok(())
 }
 
 /// Encodes one metadata row for each layer of the given edge views, as seen through `g`, with the
-/// rows of each edge together.
+/// rows of each edge together, into batches of `schema`, which should have the columns of
+/// [`edge_cprop_schema`].
 pub(crate) fn encode_edge_metadata<'a, G, I, S>(
     g: &'a G,
+    schema: SchemaRef,
     edges: impl ParallelIterator<Item = (usize, I)>,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError>
@@ -458,5 +447,5 @@ where
             .map(move |edge| edge_metadata_row(edge, cols, layers, metadata_ids));
         (chunk, rows)
     });
-    encode_edge_metadata_rows(g, rows, sink_factory_fn)
+    encode_edge_metadata_rows(g, schema, rows, sink_factory_fn)
 }

@@ -125,16 +125,19 @@ pub(crate) fn encode_nodes_tprop<G: GraphView, S: RecordBatchSink>(
     let (node_list, list_trusted) = g.trusted_node_list();
     encode_node_rows(
         g,
+        node_tprop_schema(g)?,
         get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked),
         false,
         sink_factory_fn,
     )
 }
 
-/// Encodes one row per update of the given nodes, as seen through `g`. With `latest_only`, only the
-/// updates that hold the latest value of a property are encoded, each with just those properties.
+/// Encodes one row per update of the given nodes, as seen through `g`, into batches of `schema`,
+/// which should have the columns of [`node_tprop_schema`]. With `latest_only`, only the updates that hold
+/// the latest value of a property are encoded, each with just those properties.
 pub(crate) fn encode_node_rows<'a, G, I, S>(
     g: &'a G,
+    schema: SchemaRef,
     nodes: impl ParallelIterator<Item = (usize, I)>,
     latest_only: bool,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
@@ -157,12 +160,9 @@ where
     );
     run_encode_indexed(
         g,
-        &g.node_meta()
-            .temporal_prop_mapper()
-            .deep_clone_ids(g.node_visible_temporal_prop_ids()),
+        schema,
         nodes,
         sink_factory_fn,
-        node_tprop_fixed_fields,
         |nodes, _g, decoder, sink| {
             for node_rows in nodes
                 .flat_map(move |node| {
@@ -237,14 +237,17 @@ pub(crate) fn encode_nodes_cprop<G: GraphView, S: RecordBatchSink>(
     let (node_list, list_trusted) = g.trusted_node_list();
     encode_node_metadata(
         g,
+        node_cprop_schema(g)?,
         get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked),
         sink_factory_fn,
     )
 }
 
-/// Encodes one metadata row for each of the given nodes, as seen through `g`.
+/// Encodes one metadata row for each of the given nodes, as seen through `g`, into batches of
+/// `schema`, which should have the columns of [`node_cprop_schema`].
 pub(crate) fn encode_node_metadata<'a, G, I, S>(
     g: &'a G,
+    schema: SchemaRef,
     nodes: impl ParallelIterator<Item = (usize, I)>,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError>
@@ -260,12 +263,9 @@ where
     let (cols, node_types, metadata_ids) = (cols.deref(), node_types.deref(), metadata_ids.deref());
     run_encode_indexed(
         g,
-        &g.node_meta()
-            .metadata_mapper()
-            .deep_clone_ids(g.node_visible_metadata_ids()),
+        schema,
         nodes,
         sink_factory_fn,
-        node_cprop_fixed_fields,
         |nodes, _g, decoder, sink| {
             for node_rows in nodes
                 .map(move |node| {

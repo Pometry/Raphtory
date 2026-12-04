@@ -86,6 +86,7 @@ pub(crate) fn run_encode<G: GraphView, S: RecordBatchSink>(
     Ok(())
 }
 
+/// Encodes each chunk of `items` into batches of `schema`, sent to the chunk's own sink.
 pub(crate) fn run_encode_indexed<
     Index,
     II: Iterator<Item = Index>,
@@ -93,14 +94,11 @@ pub(crate) fn run_encode_indexed<
     S: RecordBatchSink,
 >(
     g: &G,
-    meta: &PropMapper,
+    schema: SchemaRef,
     items: impl ParallelIterator<Item = (usize, II)>,
     make_sink_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
-    default_fields_fn: impl Fn(&DataType) -> Vec<Field>,
     encode_fn: impl Fn(II, &G, &mut Decoder, &mut S) -> Result<(), GraphError> + Sync,
 ) -> Result<(), GraphError> {
-    let schema = derive_schema(meta, g.id_type(), default_fields_fn)?;
-
     let num_digits = 8;
 
     items.try_for_each(|(chunk, items)| {

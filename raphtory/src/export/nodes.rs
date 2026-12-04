@@ -1,5 +1,6 @@
 use super::{
-    exported_columns_idx, lazy_chunks, select_and_cast_columns, ArrowExportTable, ChunkCollector,
+    exported_columns_idx, lazy_chunks, schema_without_string_views, select_and_cast_columns,
+    ArrowExportTable, ChunkCollector,
 };
 use crate::{
     core::entities::VID,
@@ -78,14 +79,18 @@ where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>>,
 {
-    let encoded_schema = node_tprop_schema(graph)?;
+    let encoded_schema = schema_without_string_views(node_tprop_schema(graph)?);
     let num_fixed = node_tprop_fixed_fields(encoded_schema.field(0).data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
-    encode_node_rows(graph, chunks, latest_only, |_, chunk, _| {
-        Ok(collector.sink(chunk))
-    })?;
+    encode_node_rows(
+        graph,
+        encoded_schema.clone(),
+        chunks,
+        latest_only,
+        |_, chunk, _| Ok(collector.sink(chunk)),
+    )?;
     select_and_cast_columns(
         &encoded_schema,
         collector.into_batches(),
@@ -134,12 +139,14 @@ where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>>,
 {
-    let encoded_schema = node_cprop_schema(graph)?;
+    let encoded_schema = schema_without_string_views(node_cprop_schema(graph)?);
     let num_fixed = node_cprop_fixed_fields(encoded_schema.field(0).data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
-    encode_node_metadata(graph, chunks, |_, chunk, _| Ok(collector.sink(chunk)))?;
+    encode_node_metadata(graph, encoded_schema.clone(), chunks, |_, chunk, _| {
+        Ok(collector.sink(chunk))
+    })?;
     select_and_cast_columns(&encoded_schema, collector.into_batches(), &columns, false)
 }
 

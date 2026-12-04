@@ -1,5 +1,6 @@
 use super::{
-    exported_columns_idx, lazy_chunks, select_and_cast_columns, ArrowExportTable, ChunkCollector,
+    exported_columns_idx, lazy_chunks, schema_without_string_views, select_and_cast_columns,
+    ArrowExportTable, ChunkCollector,
 };
 use crate::{
     db::graph::edges::{EdgeItem, Edges},
@@ -33,7 +34,7 @@ where
 {
     let graph = &edges.base_graph;
 
-    let encoded_schema = edge_tprop_schema(graph)?;
+    let encoded_schema = schema_without_string_views(edge_tprop_schema(graph)?);
     let num_fixed =
         edge_tprop_fixed_fields(encoded_schema.field_with_name(SRC_GID_COL)?.data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &EDGE_INTERNAL_COLS);
@@ -41,6 +42,7 @@ where
     let collector = ChunkCollector::default();
     encode_edge_rows(
         graph,
+        encoded_schema.clone(),
         lazy_chunks(edges.iter()),
         latest_only,
         |_, chunk, _| Ok(collector.sink(chunk)),
@@ -67,14 +69,17 @@ where
 {
     let graph = &edges.base_graph;
 
-    let encoded_schema = edge_cprop_schema(graph)?;
+    let encoded_schema = schema_without_string_views(edge_cprop_schema(graph)?);
     let num_fixed =
         edge_cprop_fixed_fields(encoded_schema.field_with_name(SRC_GID_COL)?.data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &EDGE_INTERNAL_COLS);
 
     let collector = ChunkCollector::default();
-    encode_edge_metadata(graph, lazy_chunks(edges.iter()), |_, chunk, _| {
-        Ok(collector.sink(chunk))
-    })?;
+    encode_edge_metadata(
+        graph,
+        encoded_schema.clone(),
+        lazy_chunks(edges.iter()),
+        |_, chunk, _| Ok(collector.sink(chunk)),
+    )?;
     select_and_cast_columns(&encoded_schema, collector.into_batches(), &columns, false)
 }
