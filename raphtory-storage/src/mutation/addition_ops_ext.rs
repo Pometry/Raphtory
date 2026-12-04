@@ -686,7 +686,7 @@ impl GraphMutationOps for TemporalGraph {
                     .add_static_outbound_edge(src_pos, dst_id, eid);
                 node_writers
                     .dst()
-                    .add_static_inbound_edge(src_pos, src_id, eid);
+                    .add_static_inbound_edge(dst_pos, src_id, eid);
 
                 dst_init.init(dst_id)?;
                 Ok(AtomicAddEdge {
