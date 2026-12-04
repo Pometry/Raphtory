@@ -383,8 +383,9 @@ impl PyProp {
     ///
     /// Arguments:
     ///     value (Decimal | str | int | float): the value to wrap. Strings must
-    ///         parse as a decimal. Note that floats only have ~15-17 digits of
-    ///         precision — pass a string or `decimal.Decimal` for higher precision.
+    ///         parse as a decimal. A float is read through its shortest repr, as
+    ///         `Decimal(str(value))`, so `0.1` gives `Decimal("0.1")`; pass a string or
+    ///         `decimal.Decimal` for more digits than a float holds.
     ///
     /// Returns:
     ///     Prop: The typed property value.
@@ -400,7 +401,8 @@ impl PyProp {
         } else if let Ok(u) = value.extract::<u64>() {
             BigDecimal::from(u)
         } else if let Ok(f) = value.extract::<f64>() {
-            BigDecimal::try_from(f)
+            // the shortest digits that read back as `f`, not its exact binary expansion
+            BigDecimal::from_str(&f.to_string())
                 .map_err(|_| PyTypeError::new_err(format!("Could not convert {f} to Decimal")))?
         } else if let Ok(s) = value.extract::<String>() {
             BigDecimal::from_str(&s)

@@ -286,6 +286,19 @@ def test_decimal_from_negative_float():
     assert "Decimal" in str(p.dtype())
 
 
+@pytest.mark.parametrize("value", [0.1, 3.14, -2.5e-7, 1e20])
+def test_decimal_from_float_reads_its_shortest_repr(value):
+    g = Graph()
+    g.add_node(1, "n", properties={"x": Prop.decimal(value)})
+    assert g.node("n").properties.get("x") == Decimal(str(value))
+
+
+@pytest.mark.parametrize("value", [1e300, float("nan"), float("inf")])
+def test_decimal_rejects_float_without_a_decimal(value):
+    with pytest.raises(TypeError):
+        Prop.decimal(value)
+
+
 def test_decimal_rejects_non_numeric_string():
     with pytest.raises(TypeError):
         Prop.decimal("not a number")
