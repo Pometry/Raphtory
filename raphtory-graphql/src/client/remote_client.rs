@@ -1,14 +1,60 @@
 use crate::{
-    client::{error::classify_graphql_errors, ClientError, RemoteGraph},
+    client::{
+        error::{classify_graphql_errors, has_code, is_coded},
+        ClientError, RemoteGraph,
+    },
     model::graph::GqlGraphType,
+    permissions::CODE_WRITE_ELSEWHERE,
     url_encode::url_decode_graph,
 };
 use raphtory::{db::api::view::MaterializedGraph, prelude::Args};
 use raphtory_api::core::storage::graph_folder::GraphFolder;
-use reqwest::{multipart, multipart::Part, Client};
+use reqwest::{multipart, multipart::Part, Client, StatusCode};
 use serde_json::{json, Value as JsonValue};
-use std::{collections::HashMap, io::Cursor};
+use std::{
+    collections::HashMap,
+    io::Cursor,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::{Mutex, OnceCell};
 use url::Url;
+
+/// The header naming the producer of a write.
+const PRODUCER_HEADER: &str = "X-Producer-Id";
+/// The header numbering a write among those of its producer.
+const SEQUENCE_HEADER: &str = "X-Sequence";
+/// How long a write that may not have reached the server is sent again.
+const RESEND_FOR: Duration = Duration::from_secs(30);
+/// The pause before a write is sent again; it doubles up to [`RESEND_PAUSE_MAX`].
+const RESEND_PAUSE: Duration = Duration::from_millis(100);
+const RESEND_PAUSE_MAX: Duration = Duration::from_secs(2);
+
+/// The producer a client numbers its writes under, on a server that issues one: the server
+/// then applies a write once however often it is sent, so a write whose answer was lost can be
+/// sent again.
+#[derive(Debug, Default)]
+struct Producer {
+    /// Asked of the server before the first write; `None` inside when it issues none.
+    id: OnceCell<Option<String>>,
+    /// The number of the last write. Held while a write is sent: the server keeps the highest
+    /// number applied, so a producer's writes go one at a time, in order.
+    last: Mutex<u64>,
+}
+
+/// What a failed request tells its sender.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Failure {
+    /// It may not have run, or no server took it just then: sending it again may succeed.
+    Again,
+    /// GraphQL errors with no code, as a server gives for a field it does not have.
+    Uncoded,
+    /// Anything else the server refused.
+    Refused,
+}
+
+/// A request that failed, and what that says about sending it again.
+type Failed = (ClientError, Failure);
 
 /// Client for interacting with a Raphtory GraphQL server.
 #[derive(Clone, Debug)]
@@ -16,6 +62,7 @@ pub struct RemoteClient {
     pub(crate) url: Url,
     pub(crate) token: String,
     client: Client,
+    producer: Arc<Producer>,
 }
 
 impl RemoteClient {
@@ -25,6 +72,7 @@ impl RemoteClient {
             url,
             token: token.unwrap_or_default(),
             client: Client::new(),
+            producer: Arc::default(),
         }
     }
 
@@ -52,7 +100,12 @@ impl RemoteClient {
             )));
         }
 
-        Ok(Self { url, token, client })
+        Ok(Self {
+            url,
+            token,
+            client,
+            producer: Arc::default(),
+        })
     }
 
     /// Return a copy of this client that authenticates with `token` instead of
@@ -63,6 +116,7 @@ impl RemoteClient {
             url: self.url.clone(),
             token: token.into(),
             client: self.client.clone(),
+            producer: self.producer.clone(),
         }
     }
 
@@ -101,38 +155,122 @@ impl RemoteClient {
         query: &str,
         variables: JsonValue,
     ) -> Result<HashMap<String, JsonValue>, ClientError> {
+        let sent = self.send(query, &variables, None).await;
+        sent.map_err(|(error, _)| error)
+    }
+
+    /// Execute a GraphQL query that writes to a graph. On a server that issues producers the
+    /// write is numbered and, when it may not have arrived (the connection was lost, or no
+    /// server took writes just then), sent again for up to 30 seconds: the server applies it
+    /// once and answers a repeat with [`ClientError::Duplicate`]. Writes of one client, and of
+    /// its copies, are then sent one at a time. On any other server this is [`Self::query`].
+    pub async fn write(
+        &self,
+        query: &str,
+        variables: JsonValue,
+    ) -> Result<HashMap<String, JsonValue>, ClientError> {
+        let Some(producer) = self.producer().await? else {
+            return self.query(query, variables).await;
+        };
+        let mut last = self.producer.last.lock().await;
+        *last += 1;
+        let (started, mut pause) = (Instant::now(), RESEND_PAUSE);
+        loop {
+            let sequenced = Some((producer, *last));
+            match self.send(query, &variables, sequenced).await {
+                Err((_, Failure::Again)) if started.elapsed() < RESEND_FOR => {}
+                sent => return sent.map_err(|(error, _)| error),
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(RESEND_PAUSE_MAX);
+        }
+    }
+
+    /// The id this client's writes are numbered under, asked of the server once. `None` when
+    /// the server issues none; a server that could not be asked, or refused this caller, is
+    /// asked again.
+    async fn producer(&self) -> Result<Option<&str>, ClientError> {
+        let ask = || async {
+            let none = json!({});
+            match self.send("mutation { newProducer }", &none, None).await {
+                Ok(data) => {
+                    let id = data.get("newProducer").and_then(|id| id.as_str());
+                    Ok(id.map(str::to_owned))
+                }
+                // It has no such call.
+                Err((_, Failure::Uncoded)) => Ok(None),
+                // Not reached, not just then, or not for this caller: nothing to remember.
+                Err(failed) => Err(failed),
+            }
+        };
+        let id = self.producer.id.get_or_try_init(ask).await;
+        id.map(Option::as_deref).map_err(|(error, _)| error)
+    }
+
+    /// Sends one GraphQL request, as write `sequenced.1` of the producer `sequenced.0` when given.
+    async fn send(
+        &self,
+        query: &str,
+        variables: &JsonValue,
+        sequenced: Option<(&str, u64)>,
+    ) -> Result<HashMap<String, JsonValue>, Failed> {
         let request_body = json!({
             "query": query,
             "variables": variables
         });
 
-        let response = self
+        let mut request = self
             .client
             .post(self.url.clone())
             .bearer_auth(&self.token)
-            .json(&request_body)
-            .send()
-            .await?;
+            .json(&request_body);
+        if let Some((producer, sequence)) = sequenced {
+            request = request
+                .header(PRODUCER_HEADER, producer)
+                .header(SEQUENCE_HEADER, sequence);
+        }
+        // Lost on the way there or back: the request may or may not have run.
+        let lost = |error: reqwest::Error| (ClientError::from(error), Failure::Again);
+        let response = request.send().await.map_err(lost)?;
 
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
+        let status = response.status();
+        if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
-            return Err(ClientError::HttpError(format!(
-                "HTTP error: status {status}, body: {text}"
-            )));
+            let unavailable = [
+                StatusCode::BAD_GATEWAY,
+                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::GATEWAY_TIMEOUT,
+            ];
+            let error = ClientError::HttpError(format!(
+                "HTTP error: status {}, body: {text}",
+                status.as_u16()
+            ));
+            let failure = match unavailable.contains(&status) {
+                true => Failure::Again,
+                false => Failure::Refused,
+            };
+            return Err((error, failure));
         }
 
-        let mut graphql_result: HashMap<String, JsonValue> = response.json().await?;
+        let mut graphql_result: HashMap<String, JsonValue> = response.json().await.map_err(lost)?;
 
         if let Some(errors) = graphql_result.remove("errors") {
-            return Err(classify_graphql_errors(&errors, query));
+            let failure = match has_code(&errors, CODE_WRITE_ELSEWHERE) {
+                true => Failure::Again,
+                false if is_coded(&errors) => Failure::Refused,
+                false => Failure::Uncoded,
+            };
+            return Err((classify_graphql_errors(&errors, query), failure));
         }
 
         match graphql_result.remove("data") {
             Some(JsonValue::Object(data)) => Ok(data.into_iter().collect()),
-            _ => Err(ClientError::InvalidResponse(format!(
-                "Error while reading server response for query:\n\t{query}"
-            ))),
+            _ => Err((
+                ClientError::InvalidResponse(format!(
+                    "Error while reading server response for query:\n\t{query}"
+                )),
+                Failure::Refused,
+            )),
         }
     }
 

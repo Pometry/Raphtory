@@ -76,6 +76,8 @@ pub const CODE_VERSION_UNSUPPORTED: &str = "VERSION_UNSUPPORTED";
 pub const CODE_WRITE_ELSEWHERE: &str = "WRITE_ELSEWHERE";
 /// This kind of write is not available for the graph.
 pub const CODE_WRITE_UNSUPPORTED: &str = "WRITE_UNSUPPORTED";
+/// The write was applied before, under the same producer and sequence, and was not applied again.
+pub const CODE_DUPLICATE: &str = "DUPLICATE";
 
 /// Build an `async_graphql::Error` carrying a `code` in its extensions. The
 /// human-readable message is preserved unchanged; only the structured code is

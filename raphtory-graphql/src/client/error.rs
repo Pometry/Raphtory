@@ -1,7 +1,7 @@
 //! Error type for the GraphQL client, plus the classification of server-side
 //! GraphQL errors into it.
 
-use crate::permissions::{CODE_ACCESS_DENIED, CODE_GRAPH_NOT_FOUND};
+use crate::permissions::{CODE_ACCESS_DENIED, CODE_DUPLICATE, CODE_GRAPH_NOT_FOUND};
 use itertools::Itertools;
 use raphtory_api::core::{storage::graph_folder::GraphFolderError, utils::time::ParseTimeError};
 use serde_json::Value as JsonValue;
@@ -60,6 +60,11 @@ pub enum ClientError {
     #[error("The request did not succeed.")]
     UnsuccessfulResponse,
 
+    /// The server had applied this write before, under the same producer and
+    /// sequence, and did not apply it again.
+    #[error("The write was already applied")]
+    Duplicate,
+
     #[error(transparent)]
     GraphFolder(#[from] GraphFolderError),
 }
@@ -89,6 +94,18 @@ fn error_code(error: &JsonValue) -> Option<&str> {
     error.get("extensions")?.get("code")?.as_str()
 }
 
+/// Whether any error of a GraphQL `errors` array carries `code`.
+pub(crate) fn has_code(errors: &JsonValue, code: &str) -> bool {
+    let errors = errors.as_array().map(Vec::as_slice).unwrap_or_default();
+    errors.iter().any(|error| error_code(error) == Some(code))
+}
+
+/// Whether any error of a GraphQL `errors` array carries a code.
+pub(crate) fn is_coded(errors: &JsonValue) -> bool {
+    let errors = errors.as_array().map(Vec::as_slice).unwrap_or_default();
+    errors.iter().any(|error| error_code(error).is_some())
+}
+
 /// Turn a GraphQL `errors` array into the appropriate `ClientError`, keying off
 /// the structured `extensions.code` the server attaches rather than message
 /// wording.
@@ -98,6 +115,9 @@ fn error_code(error: &JsonValue) -> Option<&str> {
 /// permission error. Classifying one of them as a permission error would restore
 /// the distinction the server took care to remove.
 pub(crate) fn classify_graphql_errors(errors: &JsonValue, query: &str) -> ClientError {
+    if has_code(errors, CODE_DUPLICATE) {
+        return ClientError::Duplicate;
+    }
     let mut access_denied = false;
     let mut graph_not_found = false;
     let mut not_found_message: Option<String> = None;
@@ -190,6 +210,16 @@ mod error_classification_tests {
         let err = ClientError::GraphNotFound("Graph 'g' does not exist".to_owned());
         assert_eq!(format!("{err}"), "Graph 'g' does not exist");
         assert!(!format!("{err}").contains("not found in view"));
+    }
+
+    #[test]
+    fn a_write_applied_before_is_told_from_an_error() {
+        let repeated = json!([{"message": "this write was already applied",
+                               "extensions": {"code": "DUPLICATE"}}]);
+        assert!(matches!(
+            classify_graphql_errors(&repeated, "q"),
+            ClientError::Duplicate
+        ));
     }
 
     #[test]
