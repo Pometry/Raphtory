@@ -51,6 +51,34 @@ def test_numpy_bool_is_stored_as_bool():
     assert props.get_dtype_of("yes") == PropType.bool()
 
 
+@pytest.mark.parametrize("value", [2**63 - 1, -(2**63)])
+def test_int_at_the_i64_bounds_is_stored_as_i64(value):
+    g = Graph()
+    g.add_node(1, "a", properties={"x": value})
+    props = g.node("a").properties
+    assert props.get("x") == value
+    assert props.get_dtype_of("x") == PropType.i64()
+
+
+@pytest.mark.parametrize("value", [2**63, 2**64, -(2**63) - 1, 2**200])
+def test_int_beyond_i64_is_refused(value):
+    g = Graph()
+    with pytest.raises(TypeError, match="must fit in i64"):
+        g.add_node(1, "a", properties={"x": value})
+    with pytest.raises(TypeError):
+        g.add_node(1, "a", properties={"xs": [1, value]})
+
+
+def test_int_beyond_i64_through_an_explicit_type():
+    g = Graph()
+    g.add_node(
+        1, "a", properties={"u": Prop.u64(2**64 - 1), "d": Prop.decimal(2**64 + 1)}
+    )
+    props = g.node("a").properties
+    assert props.get("u") == 2**64 - 1
+    assert props.get("d") == Decimal(2**64 + 1)
+
+
 def test_list_from_decimals():
     xs = Prop.list([Decimal("1.25"), Decimal("2.50")])
     assert xs.dtype() == PropType.list(PropType.decimal(2))
