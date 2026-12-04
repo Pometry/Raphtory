@@ -44,14 +44,15 @@ pub struct MemNodeSegment {
     segment_id: usize,
     max_page_len: u32,
     layers: Vec<SegmentContainer<AdjEntry>>,
-    global_mem_tracker: Arc<AtomicUsize>,
+    /// Counter that tracks the memory usage of the entire graph.
+    global_memory_tracker: Arc<AtomicUsize>,
     est_size: usize,
     lsn: LSN,
 }
 
 impl Drop for MemNodeSegment {
     fn drop(&mut self) {
-        self.global_mem_tracker
+        self.global_memory_tracker
             .fetch_sub(self.est_size, Ordering::Relaxed);
     }
 }
@@ -107,12 +108,12 @@ impl MemNodeSegment {
         self.est_size
     }
 
-    pub fn memory_tracker(&self) -> &Arc<AtomicUsize> {
-        &self.global_mem_tracker
+    pub fn global_memory_tracker(&self) -> &Arc<AtomicUsize> {
+        &self.global_memory_tracker
     }
 
-    pub(crate) fn increment_global_est_size(&self, increment: usize) {
-        self.global_mem_tracker
+    pub(crate) fn increment_global_memory_tracker(&self, increment: usize) {
+        self.global_memory_tracker
             .fetch_add(increment, Ordering::Relaxed);
     }
 
@@ -168,7 +169,7 @@ impl MemNodeSegment {
         Self {
             segment_id: self.segment_id,
             max_page_len: self.max_page_len,
-            global_mem_tracker: self.global_mem_tracker.clone(),
+            global_memory_tracker: self.global_memory_tracker.clone(),
             layers,
             est_size,
             lsn: self.lsn,
@@ -229,13 +230,13 @@ impl MemNodeSegment {
         segment_id: usize,
         max_page_len: u32,
         meta: Arc<Meta>,
-        global_mem_tracker: Arc<AtomicUsize>,
+        global_memory_tracker: Arc<AtomicUsize>,
     ) -> Self {
         Self {
             segment_id,
             max_page_len,
             layers: vec![SegmentContainer::new(segment_id, max_page_len, meta)],
-            global_mem_tracker,
+            global_memory_tracker,
             est_size: 0,
             lsn: 0,
         }
@@ -245,11 +246,10 @@ impl MemNodeSegment {
         &mut self,
         t: Option<T>,
         src_pos: LocalPOS,
-        dst: impl Into<VID>,
-        e_id: impl Into<ELID>,
+        dst: VID,
+        e_id: ELID,
     ) -> (bool, usize) {
         let dst = dst.into();
-        let e_id = e_id.into();
         let layer_id = e_id.layer();
         let layer = self.get_or_create_layer(layer_id);
         let est_size = layer.est_size();
@@ -264,7 +264,7 @@ impl MemNodeSegment {
         };
         layer.inc_out_count(is_new_edge as usize);
         if let Some(t) = t {
-            self.update_timestamp_inner(t, row, e_id);
+            self.update_timestamp_inner(t, row, e_id.into_outbound());
         }
         let layer_est_size = self.layers[layer_id.0].est_size();
         let added_size =
@@ -275,12 +275,10 @@ impl MemNodeSegment {
     pub fn add_inbound_edge(
         &mut self,
         t: Option<impl AsTime>,
-        dst_pos: impl Into<LocalPOS>,
-        src: impl Into<VID>,
-        e_id: impl Into<ELID>,
+        dst_pos: LocalPOS,
+        src: VID,
+        e_id: ELID,
     ) -> (bool, usize) {
-        let src = src.into();
-        let e_id = e_id.into();
         let layer_id = e_id.layer();
         let dst_pos = dst_pos.into();
 
@@ -299,7 +297,7 @@ impl MemNodeSegment {
         layer.inc_inb_count(is_new_edge as usize);
 
         if let Some(t) = t {
-            self.update_timestamp_inner(t, row, e_id);
+            self.update_timestamp_inner(t, row, e_id.into_inbound());
         }
         let layer_est_size = self.layers[layer_id.0].est_size();
         let added_size =
@@ -329,9 +327,9 @@ impl MemNodeSegment {
         layer_est_size - est_size
     }
 
-    pub fn add_props<T: AsTime, P: AsPropRef>(
+    pub fn add_props<P: AsPropRef>(
         &mut self,
-        t: T,
+        t: EventTime,
         node_pos: LocalPOS,
         layer_id: LayerId,
         props: impl IntoIterator<Item = (usize, P)>,
@@ -342,8 +340,7 @@ impl MemNodeSegment {
         let is_new = row.is_new();
         let row = row.inner().row;
         let mut prop_mut_entry = layer.properties_mut().get_mut_entry(row);
-        let ts = EventTime::new(t.t(), t.i());
-        prop_mut_entry.append_t_props(ts, props);
+        prop_mut_entry.append_t_props(t, props);
         let layer_est_size = layer.est_size();
         (is_new, layer_est_size - est_size)
     }
@@ -658,9 +655,15 @@ mod test {
             strategy::{NoOpStrategy, PersistenceStrategy},
         },
     };
-    use raphtory_api::core::entities::properties::{
-        meta::{Meta, STATIC_GRAPH_LAYER_ID},
-        prop::{Prop, PropType},
+    use raphtory_api::core::{
+        entities::{
+            edges::edge_ref::Dir,
+            properties::{
+                meta::{Meta, STATIC_GRAPH_LAYER_ID},
+                prop::{Prop, PropType},
+            },
+        },
+        storage::timeindex::EventTime,
     };
     use raphtory_core::entities::{EID, ELID, VID};
     use std::sync::Arc;
@@ -671,7 +674,9 @@ mod test {
         let node_meta = Arc::new(Meta::default());
         let edge_meta = Arc::new(Meta::default());
         let path = tempdir().unwrap();
-        let config = BaseConfig::new(10, 10);
+        let config = BaseConfig::default()
+            .with_max_node_page_len(10)
+            .with_max_edge_page_len(10);
         let ext = NoOpStrategy::new(None, config).unwrap();
         let segment_id = 0;
         let segment = NodeSegmentView::new(
@@ -683,32 +688,32 @@ mod test {
         );
 
         let stats = GraphStats::default();
-        let mut writer = NodeWriter::new(&segment, &stats, segment.head_mut());
+        let mut writer = NodeWriter::new(segment.head_mut(), &segment, &stats);
 
-        let est_size1 = writer.writer.est_size();
+        let est_size1 = writer.head.est_size();
         assert_eq!(est_size1, 0);
 
         writer.add_outbound_edge(
-            Some(1),
+            Some(EventTime::start(1)),
             LocalPOS(1),
             VID(3),
-            EID(7).with_layer(STATIC_GRAPH_LAYER_ID),
+            EID(7).into_layer_addition(STATIC_GRAPH_LAYER_ID, Dir::Out),
         );
 
-        let est_size2 = writer.writer.est_size();
+        let est_size2 = writer.head.est_size();
         assert!(
             est_size2 > est_size1,
             "Estimated size should be greater than 0 after adding an edge"
         );
 
         writer.add_inbound_edge(
-            Some(1),
+            Some(EventTime::start(1)),
             LocalPOS(2),
             VID(4),
-            EID(8).with_layer(STATIC_GRAPH_LAYER_ID),
+            EID(8).into_layer_addition(STATIC_GRAPH_LAYER_ID, Dir::Into),
         );
 
-        let est_size3 = writer.writer.est_size();
+        let est_size3 = writer.head.est_size();
         assert!(
             est_size3 > est_size2,
             "Estimated size should increase after adding an inbound edge"
@@ -716,14 +721,14 @@ mod test {
 
         // no change when adding the same edge again
 
-        writer.add_outbound_edge::<i64>(
+        writer.add_outbound_edge(
             None,
             LocalPOS(1),
             VID(3),
-            EID(7).with_layer(STATIC_GRAPH_LAYER_ID),
+            EID(7).into_layer_addition(STATIC_GRAPH_LAYER_ID, Dir::Out),
         );
 
-        let est_size4 = writer.writer.est_size();
+        let est_size4 = writer.head.est_size();
         assert_eq!(
             est_size4, est_size3,
             "Estimated size should not change when adding the same edge again"
@@ -743,15 +748,19 @@ mod test {
             [(prop_id, Prop::U64(73))],
         );
 
-        let est_size5 = writer.writer.est_size();
+        let est_size5 = writer.head.est_size();
         assert!(
             est_size5 > est_size4,
             "Estimated size should increase after adding constant properties"
         );
 
-        writer.update_timestamp(17, LocalPOS(1), ELID::new(EID(0), STATIC_GRAPH_LAYER_ID));
+        writer.update_timestamp(
+            17,
+            LocalPOS(1),
+            ELID::new_addition(EID(0), STATIC_GRAPH_LAYER_ID, Dir::Out),
+        );
 
-        let est_size6 = writer.writer.est_size();
+        let est_size6 = writer.head.est_size();
         assert!(
             est_size6 > est_size5,
             "Estimated size should increase after updating timestamp"
@@ -765,26 +774,26 @@ mod test {
             .inner();
 
         writer.add_props(
-            42,
+            EventTime::start(42),
             LocalPOS(1),
             STATIC_GRAPH_LAYER_ID,
             [(prop_id, Prop::F64(4.13))],
         );
 
-        let est_size7 = writer.writer.est_size();
+        let est_size7 = writer.head.est_size();
         assert!(
             est_size7 > est_size6,
             "Estimated size should increase after adding temporal properties"
         );
 
         writer.add_props(
-            72,
+            EventTime::start(72),
             LocalPOS(1),
             STATIC_GRAPH_LAYER_ID,
             [(prop_id, Prop::F64(5.41))],
         );
 
-        let est_size8 = writer.writer.est_size();
+        let est_size8 = writer.head.est_size();
         assert!(
             est_size8 > est_size7,
             "Estimated size should increase after adding another temporal property"
@@ -793,11 +802,11 @@ mod test {
         drop(writer);
 
         // after drop the global estimated size should be the same as the last estimated size of the writer
-        assert_eq!(ext.estimated_size(), est_size8);
+        assert_eq!(ext.memory_usage(), est_size8);
 
         drop(segment);
 
         // after the segment is dropped, the global estimated size should be zero (no more usage)
-        assert_eq!(ext.estimated_size(), 0);
+        assert_eq!(ext.memory_usage(), 0);
     }
 }

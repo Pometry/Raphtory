@@ -163,7 +163,7 @@ impl GraphServer {
     ///
     /// Returns:
     ///     IoResult:
-    pub async fn new(
+    pub fn new(
         work_dir: PathBuf,
         app_config: Option<AppConfig>,
         graph_args: Args,
@@ -198,11 +198,11 @@ impl GraphServer {
         extensions.process(server)
     }
 
-    pub async fn new_from_args(args: ServerArgs) -> Result<Self, ServerError> {
+    pub fn new_from_args(args: ServerArgs) -> Result<Self, ServerError> {
         let app_config = AppConfigBuilder::new_from_args(args.config_args)?.build();
         let work_dir = args.work_dir;
         let graph_config = args.graph_config;
-        GraphServer::new(work_dir, Some(app_config), graph_config).await
+        GraphServer::new(work_dir, Some(app_config), graph_config)
     }
 
     /// Returns the working directory for this server.
@@ -440,7 +440,7 @@ impl GraphServer {
         })
     }
 
-    pub async fn build_schema(self, tracer: Option<Tracer>) -> Result<Schema, ServerError> {
+    pub fn build_schema(self, tracer: Option<Tracer>) -> Result<Schema, ServerError> {
         let schema_cfg = &self.config.schema;
 
         let mut schema_builder = App::create_schema_with_plugins(&self.schema_plugins)
@@ -486,7 +486,7 @@ impl GraphServer {
         let server = self.with_schema_data(jobs.clone());
         #[cfg(not(feature = "rdf"))]
         let server = self;
-        let schema = server.build_schema(tracer).await?;
+        let schema = server.build_schema(tracer)?;
         let graphql = Arc::new(AuthenticatedGraphQL::new(
             schema,
             config.clone(),
@@ -686,7 +686,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -774,7 +773,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let (proxy_port, proxy) = start_prefix_proxy(PREFIX, running.port()).await;
@@ -841,7 +839,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -877,7 +874,6 @@ mod server_tests {
     async fn test_schema_data_is_returned_by_type() {
         let work_dir = tempdir().unwrap();
         let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
-            .await
             .unwrap()
             .with_schema_data(7usize);
 
@@ -894,7 +890,6 @@ mod server_tests {
                 .with_cache_read_only(read_only)
                 .build();
             GraphServer::new(work_dir.to_path_buf(), Some(config), Args::default())
-                .await
                 .unwrap()
                 .start_with_port(0)
                 .await
@@ -922,9 +917,8 @@ mod server_tests {
     async fn test_stop_does_not_wait_forever_for_a_stuck_request() {
         let _serial = crate::rayon::TEST_SERIAL.lock();
         let work_dir = tempdir().unwrap();
-        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server =
+            GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
 
@@ -974,9 +968,8 @@ mod server_tests {
     async fn test_batch_size_limit_enforced() {
         let work_dir = tempdir().unwrap();
         // Default config: max_batch_size defaults to 10.
-        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server =
+            GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
 
@@ -994,7 +987,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -1011,7 +1003,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -1031,9 +1022,7 @@ mod server_tests {
     async fn test_server_start_stop() {
         global_info_logger();
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         info!("Calling start at time {}", Local::now());
         let handler = server.start_with_port(0);
         sleep(Duration::from_secs(1)).await;
@@ -1050,9 +1039,7 @@ mod server_tests {
         graph.encode(tmp_dir.path().join("g")).unwrap();
 
         global_info_logger();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let template = DocumentTemplate {
             node_template: Some("{{ name }}".to_owned()),
             ..Default::default()

@@ -169,9 +169,8 @@ pest = "2.8.6"
 pest_derive = "2.8.6"
 minijinja = { version = "3.0.1", features = ["serde"] }
 minijinja-contrib = { version = "3.0.1", features = ["datetime"] }
-lancedb = { version = "0.33.0", features = [] }
+lancedb = { version = "0.42.1", features = [] }
 heed = "0.23.1"
-sqlparser = "0.62.0"
 futures = "0.3"
 arrow = { version = "59.3.2" }
 parquet = { version = "59.3.2" }

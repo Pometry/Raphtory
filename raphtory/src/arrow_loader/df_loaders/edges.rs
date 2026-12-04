@@ -26,9 +26,10 @@ use itertools::{izip, Itertools};
 use raphtory_api::{
     atomic_extra::{atomic_usize_from_mut_slice, atomic_vid_from_mut_slice},
     core::{
-        entities::{properties::prop::AsPropRef, LayerId, EID},
+        entities::{edges::edge_ref::Dir, properties::prop::AsPropRef, LayerId, EID},
         storage::{dict_mapper::MaybeNew, timeindex::EventTime},
     },
+    ArcRwLockWriteGuard,
 };
 use raphtory_core::entities::{GidRef, VID};
 use raphtory_storage::mutation::addition_ops::{GraphMutationOps, InternalAdditionOps};
@@ -46,10 +47,11 @@ use storage::{
     pages::{
         locked::{
             edges::{LockedEdgeSegment, WriteLockedEdgeSegments},
-            nodes::{MemNodeSegmentGuards, WriteLockedNodeSegment},
+            nodes::WriteLockedNodeSegment,
         },
         resolve_pos,
     },
+    segments::node::segment::MemNodeSegment,
     Extension,
 };
 use tracing::error;
@@ -536,7 +538,7 @@ fn resolve_node_vids_with_cache<'a>(
         &'a [VID],
         &'a [VID],
         Vec<(GidRef<'a>, VID)>,
-        MemNodeSegmentGuards,
+        Vec<ArcRwLockWriteGuard<MemNodeSegment>>,
     ),
     GraphError,
 > {
@@ -594,7 +596,7 @@ fn resolve_node_vids_with_cache<'a>(
             }
             Ok::<_, GraphError>(new_segment_guards)
         })
-        .collect::<Result<Vec<MemNodeSegmentGuards>, GraphError>>()?
+        .collect::<Result<Vec<Vec<ArcRwLockWriteGuard<MemNodeSegment>>>, GraphError>>()?
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
@@ -636,7 +638,7 @@ pub fn get_or_resolve_node_vids<'a: 'c, 'b: 'c, 'c>(
         &'c [VID],
         &'c [VID],
         Vec<(GidRef<'a>, VID)>,
-        MemNodeSegmentGuards,
+        Vec<ArcRwLockWriteGuard<MemNodeSegment>>,
     ),
     GraphError,
 > {
@@ -751,9 +753,9 @@ fn update_inbound_edges<NS: NodeSegmentOps<Extension = Extension>>(
                 writer.add_static_inbound_edge(dst_pos, src, eid);
             }
             let elid = if delete {
-                eid.with_layer_deletion(LayerId(layer))
+                eid.into_layer_deletion(LayerId(layer), Dir::Into)
             } else {
-                eid.with_layer(LayerId(layer))
+                eid.into_layer_addition(LayerId(layer), Dir::Into)
             };
 
             if src != dst {
@@ -765,7 +767,7 @@ fn update_inbound_edges<NS: NodeSegmentOps<Extension = Extension>>(
             } else {
                 // self-loop edge, only add once
                 if !edge_exists_in_layer {
-                    writer.add_inbound_edge::<i64>(None, dst_pos, src, elid);
+                    writer.add_inbound_edge(None, dst_pos, src, elid);
                 }
             }
         }
@@ -809,9 +811,9 @@ fn add_and_resolve_outbound_edges<
 
             let edge_id = edge_id.map(|eid| {
                 if delete {
-                    eid.with_layer_deletion(LayerId(layer))
+                    eid.into_layer_deletion(LayerId(layer), Dir::Out)
                 } else {
-                    eid.with_layer(LayerId(layer))
+                    eid.into_layer_addition(LayerId(layer), Dir::Out)
                 }
             });
 
