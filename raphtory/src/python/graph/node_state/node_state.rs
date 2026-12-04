@@ -52,7 +52,7 @@ macro_rules! impl_node_state_ops {
             ///
             /// Returns:
             ///     Nodes: The nodes
-            fn nodes(&self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+            fn nodes(&self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>> {
                 self.inner.nodes().into_dyn()
             }
 
@@ -324,13 +324,13 @@ macro_rules! impl_lazy_node_state {
         $(#[$meta])*
         #[pyclass(module = "raphtory.node_state", frozen)]
         pub struct $name {
-            inner: LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter>,
+            inner: LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>,
         }
 
         impl $name {
             pub fn inner(
                 &self,
-            ) -> &LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter> {
+            ) -> &LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter<'static>> {
                 &self.inner
             }
         }
@@ -365,7 +365,7 @@ macro_rules! impl_lazy_node_state {
         impl_node_state_ops!(
             $name,
             <$op as NodeOp>::Output,
-            LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter>,
+            LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>,
             |v: <$op as NodeOp>::Output| v,
             $computed,
             $py_value
@@ -394,7 +394,7 @@ macro_rules! impl_lazy_node_state {
         }
 
         impl<'py> FromPyObject<'_, 'py>
-            for LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter>
+            for LazyNodeState<'static, $op, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>
         {
             type Error = PyErr;
             fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
@@ -474,7 +474,7 @@ macro_rules! impl_lazy_node_state_ord {
         impl_lazy_node_state!($(#[$meta])* $name<$value>, $computed, $py_value);
         impl_node_state_ord_ops!(
             $name,
-            LazyNodeState<'static, $value, DynamicGraph, DynamicGraph, DynNodeFilter>, //<$value as NodeOp>::Output,
+            LazyNodeState<'static, $value, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>, //<$value as NodeOp>::Output,
             |v: <$value as NodeOp>::Output| v,
             $computed,
             $py_value,

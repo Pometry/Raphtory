@@ -79,7 +79,6 @@ async fn setup_for_span_tests(
         Some(app_config.clone()),
         Args::default(),
     )
-    .await
     .unwrap();
 
     let handler = server.start_with_port(0).await.unwrap();

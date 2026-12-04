@@ -29,7 +29,6 @@ use raphtory_core::entities::nodes::node_ref::{AsNodeRef, NodeRef};
 use rayon::prelude::*;
 use std::{cmp::Ordering, collections::HashMap};
 
-use crate::db::{api::state::OutputTypedNodeState, graph::nodes::IntoDynNodes};
 pub(crate) use crate::{
     db::api::{
         state::{ops::IntoDynNodeOp, NodeStateGroupBy, NodeStateOps, OptionalOrderedNodeStateOps},
@@ -37,6 +36,10 @@ pub(crate) use crate::{
     },
     prelude::*,
     python::graph::node_state::node_state::ops::NodeFilterOp,
+};
+use crate::{
+    db::{api::state::OutputTypedNodeState, graph::nodes::IntoDynNodes},
+    python::graph::{node::DynNodes, node_state::DynLazyNodeState},
 };
 
 impl_lazy_node_state_ord!(
@@ -55,15 +58,7 @@ impl LatestTimeView {
     /// Returns:
     ///     LatestTimestampView: A lazy view over the latest times for each node as timestamps.
     #[getter]
-    fn t(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        LatestTimestamp<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn t(&self) -> DynLazyNodeState<LatestTimestamp<DynamicGraph>> {
         self.inner.t()
     }
 
@@ -72,15 +67,7 @@ impl LatestTimeView {
     /// Returns:
     ///     LatestDateTimeView: A lazy view over the latest times for each node as datetimes.
     #[getter]
-    fn dt(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        LatestDateTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn dt(&self) -> DynLazyNodeState<LatestDateTime<DynamicGraph>> {
         self.inner.dt()
     }
 
@@ -89,15 +76,7 @@ impl LatestTimeView {
     /// Returns:
     ///     LatestEventIdView: A lazy view over the event ids of the latest times for each node.
     #[getter]
-    fn event_id(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        LatestEventId<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn event_id(&self) -> DynLazyNodeState<LatestEventId<DynamicGraph>> {
         self.inner.event_id()
     }
 }
@@ -128,25 +107,11 @@ impl_node_state_group_by_ops!(LatestEventIdView, Option<usize>);
 /// A lazy view over the latest time of each node as a UTC datetime.
 #[pyclass(module = "raphtory.node_state", frozen)]
 pub struct LatestDateTimeView {
-    inner: LazyNodeState<
-        'static,
-        LatestDateTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    >,
+    inner: DynLazyNodeState<LatestDateTime<DynamicGraph>>,
 }
 
 impl LatestDateTimeView {
-    pub fn inner(
-        &self,
-    ) -> &LazyNodeState<
-        'static,
-        LatestDateTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    pub fn inner(&self) -> &DynLazyNodeState<LatestDateTime<DynamicGraph>> {
         &self.inner
     }
 
@@ -209,7 +174,7 @@ impl LatestDateTimeView {
     ///
     /// Returns:
     ///     Nodes: The nodes
-    fn nodes(&self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn nodes(&self) -> DynNodes {
         self.inner.nodes().into_dyn()
     }
 
@@ -261,13 +226,7 @@ impl LatestDateTimeView {
     fn __iter__(&self) -> PyBorrowingIterator {
         py_borrowing_iter_result!(
             self.inner.clone(),
-            LazyNodeState<
-                'static,
-                LatestDateTime<DynamicGraph>,
-                DynamicGraph,
-                DynamicGraph,
-                DynNodeFilter,
-            >,
+            DynLazyNodeState<LatestDateTime<DynamicGraph>>,
             |inner| inner.iter_values()
         )
     }
@@ -279,13 +238,7 @@ impl LatestDateTimeView {
     fn iter_valid(&self) -> PyBorrowingIterator {
         py_borrowing_iter!(
             self.inner.clone(),
-            LazyNodeState<
-                'static,
-                LatestDateTime<DynamicGraph>,
-                DynamicGraph,
-                DynamicGraph,
-                DynNodeFilter,
-            >,
+            DynLazyNodeState<LatestDateTime<DynamicGraph>>,
             |inner| inner.iter_values().filter_map(|r| r.ok().flatten())
         )
     }
@@ -339,13 +292,7 @@ impl LatestDateTimeView {
     fn items(&self) -> PyBorrowingIterator {
         py_borrowing_iter_tuple_result!(
             self.inner.clone(),
-            LazyNodeState<
-                'static,
-                LatestDateTime<DynamicGraph>,
-                DynamicGraph,
-                DynamicGraph,
-                DynNodeFilter,
-            >,
+            DynLazyNodeState<LatestDateTime<DynamicGraph>>,
             |inner| inner.iter().map(|(n, v)| (n.cloned(), v))
         )
     }
@@ -357,13 +304,7 @@ impl LatestDateTimeView {
     fn items_valid(&self) -> PyBorrowingIterator {
         py_borrowing_iter!(
             self.inner.clone(),
-            LazyNodeState<
-                'static,
-                LatestDateTime<DynamicGraph>,
-                DynamicGraph,
-                DynamicGraph,
-                DynNodeFilter,
-            >,
+            DynLazyNodeState<LatestDateTime<DynamicGraph>>,
             |inner| inner
                 .iter()
                 .filter(|(_, v)| v.as_ref().is_ok_and(|opt| opt.is_some()))
@@ -610,39 +551,13 @@ impl LatestDateTimeView {
     }
 }
 
-impl
-    From<
-        LazyNodeState<
-            'static,
-            LatestDateTime<DynamicGraph>,
-            DynamicGraph,
-            DynamicGraph,
-            DynNodeFilter,
-        >,
-    > for LatestDateTimeView
-{
-    fn from(
-        inner: LazyNodeState<
-            'static,
-            LatestDateTime<DynamicGraph>,
-            DynamicGraph,
-            DynamicGraph,
-            DynNodeFilter,
-        >,
-    ) -> Self {
+impl From<DynLazyNodeState<LatestDateTime<DynamicGraph>>> for LatestDateTimeView {
+    fn from(inner: DynLazyNodeState<LatestDateTime<DynamicGraph>>) -> Self {
         LatestDateTimeView { inner }
     }
 }
 
-impl<'py> pyo3::IntoPyObject<'py>
-    for LazyNodeState<
-        'static,
-        LatestDateTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    >
-{
+impl<'py> pyo3::IntoPyObject<'py> for DynLazyNodeState<LatestDateTime<DynamicGraph>> {
     type Target = LatestDateTimeView;
     type Output = Bound<'py, Self::Target>;
     type Error = <Self::Target as pyo3::IntoPyObject<'py>>::Error;
@@ -652,15 +567,7 @@ impl<'py> pyo3::IntoPyObject<'py>
     }
 }
 
-impl<'py> FromPyObject<'_, 'py>
-    for LazyNodeState<
-        'static,
-        LatestDateTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    >
-{
+impl<'py> FromPyObject<'_, 'py> for DynLazyNodeState<LatestDateTime<DynamicGraph>> {
     type Error = PyErr;
     fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
         Ok(ob.cast::<LatestDateTimeView>()?.get().inner().clone())

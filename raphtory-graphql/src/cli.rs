@@ -347,7 +347,7 @@ where
             let port = server_args.port;
             let print_config = server_args.print_config;
             let print_config_schema = server_args.print_config_schema;
-            let server = GraphServer::new_from_args(server_args).await?;
+            let server = GraphServer::new_from_args(server_args)?;
             if print_config_schema {
                 let schema = server.config().config_schema_json()?;
                 println!("{}", schema);
