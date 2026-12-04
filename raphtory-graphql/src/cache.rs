@@ -2,7 +2,7 @@ use crate::{
     auth_policy::AuthorizationPolicy,
     data::{InsertionError, MutationErrorInner},
     graph::GraphWithVectors,
-    paths::ValidGraphPaths,
+    paths::{canonical_path, ValidGraphPaths},
     rayon::EVICT_POOL,
 };
 use quick_cache::{
@@ -18,8 +18,13 @@ use tracing::{debug, error, warn};
 /// A graph's path and version; `None` is the active version.
 type GraphKey = (String, Option<u32>);
 
+// Keyed by the canonical path: "g/" is the graph "g", never a second entry.
+fn key(path: &str, version: Option<u32>) -> GraphKey {
+    (canonical_path(path).into_owned(), version)
+}
+
 fn active(path: &str) -> GraphKey {
-    (path.to_owned(), None)
+    key(path, None)
 }
 
 /// Keeps graphs that are in use or unflushed, and tells the policy when one is evicted.
@@ -114,7 +119,7 @@ impl GraphCache {
 
     /// The cached `version` of the graph at `path`, if it is cached as an old version.
     pub fn get_version(&self, path: &str, version: u32) -> Option<GraphWithVectors> {
-        self.cache.get(&(path.to_owned(), Some(version)))
+        self.cache.get(&key(path, Some(version)))
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
@@ -128,7 +133,8 @@ impl GraphCache {
     /// Drops the cached old versions of a graph being deleted or replaced. Nothing on disk is
     /// touched; holders keep their handles.
     pub fn forget_versions(&self, path: &str) {
-        self.cache.retain(|(p, v), _| p != path || v.is_none());
+        let path = canonical_path(path);
+        self.cache.retain(|(p, v), _| p.as_str() != &*path || v.is_none());
     }
 
     /// Get item for key. If the item is not found, insert it using the provided future
@@ -148,7 +154,7 @@ impl GraphCache {
         with: impl Future<Output = Result<GraphWithVectors, E>>,
     ) -> Result<GraphWithVectors, E> {
         self.cache
-            .get_or_insert_async(&(path.to_owned(), Some(version)), with)
+            .get_or_insert_async(&key(path, Some(version)), with)
             .await
     }
 

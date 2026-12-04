@@ -327,7 +327,7 @@ impl Mut {
         require_namespace_write(ctx, &data.auth_policy, ns, &path, "create")?;
         let overwrite = false;
         let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await
+            data.write_work_dir_replacing(&path).await?
         } else {
             data.work_dir().write().await
         };
@@ -364,7 +364,7 @@ impl Mut {
         require_graph_write(ctx, &data.auth_policy, &path)?;
         let src_ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, src_ns, &path, "delete")?;
-        data.delete_graph(&path).await?;
+        data.delete_graph_checked(&path).await?;
         Ok(true)
     }
 
@@ -391,7 +391,7 @@ impl Mut {
         if path != new_path {
             // copy_graph handles dst namespace WRITE check (and src READ, which WRITE implies)
             Self::copy_graph(ctx, path, new_path, overwrite).await?;
-            data.delete_graph(path).await?;
+            data.delete_graph_checked(path).await?;
         }
         Ok(true)
     }
@@ -419,7 +419,7 @@ impl Mut {
         let graph = src.graph().clone();
         drop(src);
         let work_dir = if overwrite {
-            data.write_work_dir_replacing(new_path).await
+            data.write_work_dir_replacing(new_path).await?
         } else {
             data.work_dir().write().await
         };
@@ -448,7 +448,7 @@ impl Mut {
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &path, "upload")?;
         let in_file = graph.value(ctx)?.content;
         let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await
+            data.write_work_dir_replacing(&path).await?
         } else {
             data.work_dir().write().await
         };
@@ -476,7 +476,7 @@ impl Mut {
         let dst_ns = parent_namespace(path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, path, "send")?;
         let work_dir = if overwrite {
-            data.write_work_dir_replacing(path).await
+            data.write_work_dir_replacing(path).await?
         } else {
             data.work_dir().write().await
         };
@@ -522,9 +522,9 @@ impl Mut {
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         require_graph_write(ctx, &data.auth_policy, &graph_path)?;
-        data.check_write(&graph_path, GraphWrite::Other)?;
         // a swap must not race a running stage of this graph
         let _claim = data.claim_stage(&graph_path)?;
+        data.check_write(&graph_path, GraphWrite::Other)?;
         data.set_active_version(&graph_path, version).await?;
         versions::record(ctx, &graph_path, version);
         Ok(true)
@@ -609,7 +609,7 @@ impl Mut {
             .get_graph_requiring_read(ctx, parent_path, None)
             .await?;
         let work_dir = if overwrite {
-            data.write_work_dir_replacing(&new_path).await
+            data.write_work_dir_replacing(&new_path).await?
         } else {
             data.work_dir().write().await
         };

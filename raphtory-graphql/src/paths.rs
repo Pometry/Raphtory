@@ -27,6 +27,7 @@ use raphtory_api::core::storage::graph_folder::{
 pub(crate) const DIRTY_DIRECTORY: &str = ".dirty_directory";
 
 use std::{
+    borrow::Cow,
     cmp::Ordering,
     fs,
     fs::File,
@@ -115,6 +116,25 @@ pub trait ValidGraphPaths {
 }
 
 pub struct ValidPath(PathBuf);
+
+/// The one name for what a valid `path` opens: "g/" and "g/." open "g". A path that fails
+/// validation is returned as it is, so it never takes the name of a valid one.
+pub(crate) fn canonical_path(path: &str) -> Cow<'_, str> {
+    if path.contains("//") || path.contains('\\') {
+        return Cow::Borrowed(path);
+    }
+    let names: Option<Vec<_>> = Path::new(path)
+        .components()
+        .map(|component| match component {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect();
+    match names.map(|names| names.join("/")) {
+        Some(canonical) if canonical != path => Cow::Owned(canonical),
+        _ => Cow::Borrowed(path),
+    }
+}
 
 fn valid_path_inner(
     base_path: PathBuf,
@@ -259,7 +279,7 @@ impl ExistingGraphFolder {
             Ok(Self {
                 folder: ValidGraphFolder {
                     global_path: graph_folder,
-                    local_path: relative_path.to_string(),
+                    local_path: canonical_path(relative_path).into_owned(),
                     work_dir_guard,
                 },
             })
@@ -535,7 +555,7 @@ impl ValidWriteableGraphFolder {
             work_dir_write_guard,
             global_path: data_path,
             dirty_marker: valid_path.cleanup,
-            local_path: graph_name.to_string(),
+            local_path: canonical_path(graph_name).into_owned(),
         })
     }
 

@@ -20,7 +20,8 @@ use crate::{
         stage::StagedGraph,
     },
     paths::{
-        get_relative_path, mark_dirty, validate_path_for_namespace_create, ExistingGraphFolder,
+        canonical_path, get_relative_path, mark_dirty, validate_path_for_namespace_create,
+        ExistingGraphFolder,
         InternalPathValidationError, PathValidationError, UnlockedGraphFolder, ValidGraphPaths,
         ValidPath, ValidWriteableGraphFolder,
     },
@@ -47,6 +48,7 @@ use raphtory_storage::{core_ops::CoreGraphOps, stage::StageError};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    convert::Infallible,
     fmt::{self, Debug, Formatter},
     fs, io,
     io::{Read, Seek},
@@ -259,6 +261,7 @@ impl WorkDir {
     pub async fn write(self: &Arc<Self>) -> WorkDirWriteGuard {
         WorkDirWriteGuard {
             _guard: Arc::new(self.lock.clone().write_owned().await),
+            _stage: None,
             dir: Arc::clone(self),
         }
     }
@@ -283,6 +286,8 @@ impl WorkDirReadGuard {
 #[derive(Debug, Clone)]
 pub struct WorkDirWriteGuard {
     _guard: Arc<OwnedRwLockWriteGuard<()>>,
+    /// Keeps a stage of the graph being replaced or deleted from starting under this guard.
+    _stage: Option<Arc<StageClaim>>,
     pub(crate) dir: Arc<WorkDir>,
 }
 
@@ -434,16 +439,18 @@ impl Data {
     /// Serves the graph at `path` writable from its next open, whatever the read-only settings
     /// say (`true`), or by those settings again (`false`). An open handle keeps its mode.
     pub fn set_writable(&self, path: &str, writable: bool) {
+        let path = canonical_path(path);
         let mut paths = self.inner.writable.write();
         if writable {
-            paths.insert(path.to_owned());
+            paths.insert(path.into_owned());
         } else {
-            paths.remove(path);
+            paths.remove(&*path);
         }
     }
 
     fn is_read_only(&self, path: &str) -> bool {
-        !self.inner.writable.read().contains(path) && self.inner.read_only.is_read_only(path)
+        let path = canonical_path(path);
+        !self.inner.writable.read().contains(&*path) && self.inner.read_only.is_read_only(&path)
     }
 
     /// Runs the write gate, if one is set.
@@ -469,7 +476,7 @@ impl Data {
         self.inner
             .staging
             .lock()
-            .entry(path.to_owned())
+            .entry(canonical_path(path).into_owned())
             .or_default()
             .clone()
     }
@@ -659,20 +666,40 @@ impl Data {
 
     /// The work dir write lock, for replacing or deleting the graph at `path`. The graph is first
     /// taken out of the cache and flushed, which waits for queries still using it. Waiting here
-    /// rather than under the lock leaves other graphs loadable meanwhile.
-    pub(crate) async fn write_work_dir_replacing(&self, path: &str) -> WorkDirWriteGuard {
+    /// rather than under the lock leaves other graphs loadable meanwhile. The write gate is asked
+    /// again after each wait.
+    pub(crate) async fn write_work_dir_replacing(
+        &self,
+        path: &str,
+    ) -> Result<WorkDirWriteGuard, GQLError> {
+        self.replacing(path, || self.check_write(path, GraphWrite::Other))
+            .await
+    }
+
+    /// [`Self::write_work_dir_replacing`], with `ask` standing for the write gate.
+    async fn replacing<E>(
+        &self,
+        path: &str,
+        ask: impl Fn() -> Result<(), E>,
+    ) -> Result<WorkDirWriteGuard, E> {
         let stage = self.stage_lock(path);
         loop {
             // A read-only swap does not wait for a running stage, so wait here: it writes under
             // this root. The lock is not held while waiting, so a new stage is not refused falsely.
             drop(stage.clone().lock_owned().await);
+            // Before the graph is taken out: a refused graph may have a user that never lets go.
+            ask()?;
             self.inner.cache.invalidate_with(path, flush_graph).await;
-            let guard = self.inner.work_dir.write().await;
+            let mut guard = self.inner.work_dir.write().await;
             // A stage that started meanwhile needs the work dir to finish, so wait for it unguarded.
-            if stage.try_lock().is_ok() {
+            if let Ok(claim) = stage.clone().try_lock_owned() {
                 // Under the write guard: no open of an old version is in flight.
                 self.inner.cache.forget_versions(path);
-                return guard;
+                // Let go with the guard: a stage starting before then is refused, never waited for.
+                guard._stage = Some(Arc::new(claim));
+                // The answer cannot change while the claim is held.
+                ask()?;
+                return Ok(guard);
             }
         }
     }
@@ -747,7 +774,22 @@ impl Data {
     }
 
     pub async fn delete_graph(&self, path: &str) -> Result<(), DeletionError> {
-        let work_dir = self.write_work_dir_replacing(path).await;
+        let ungated = self.replacing(path, || Ok::<_, Infallible>(())).await;
+        let work_dir = ungated.unwrap_or_else(|never| match never {});
+        self.delete_graph_under(work_dir, path).await
+    }
+
+    /// [`Self::delete_graph`] for a request: the write gate is asked again once the wait is over.
+    pub(crate) async fn delete_graph_checked(&self, path: &str) -> Result<(), GQLError> {
+        let work_dir = self.write_work_dir_replacing(path).await?;
+        Ok(self.delete_graph_under(work_dir, path).await?)
+    }
+
+    async fn delete_graph_under(
+        &self,
+        work_dir: WorkDirWriteGuard,
+        path: &str,
+    ) -> Result<(), DeletionError> {
         let graph_folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
         let key = graph_folder.local_path().to_string();
         let dirty_file = mark_dirty(graph_folder.root()).map_err(|err| {
@@ -776,26 +818,28 @@ impl Data {
         &self,
         namespace: Namespace,
         descendants: &Vec<NamespacedItem>,
-    ) -> Result<(), DeletionError> {
+    ) -> Result<(), GQLError> {
         let path = namespace.local_path();
         if path.is_empty() {
-            return Err(DeletionError::PathValidation(
-                PathValidationError::EmptyPath,
-            ));
+            return Err(DeletionError::PathValidation(PathValidationError::EmptyPath).into());
         }
         // The caller holds the work dir write lock, which a finishing stage waits for: fail, never wait.
-        let _stages = descendants
-            .iter()
-            .filter_map(|item| match item {
-                NamespacedItem::MetaGraph(g) => Some(g.local_path()),
-                _ => None,
-            })
+        let graphs = descendants.iter().filter_map(|item| match item {
+            NamespacedItem::MetaGraph(g) => Some(g.local_path()),
+            _ => None,
+        });
+        let _stages = graphs
+            .clone()
             .map(|graph| {
                 self.claim_stage(graph).map_err(|e| {
                     DeletionError::from_inner(graph, MutationErrorInner::GraphError(e))
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // The answer the gate gave the caller may no longer hold, and cannot change under the claims.
+        for graph in graphs {
+            self.check_write(graph, GraphWrite::Other)?;
+        }
         let root = namespace.current_dir().to_path_buf();
         let dirty_file = mark_dirty(&root).map_err(|err| {
             DeletionError::from_inner(path, MutationErrorInner::InvalidInternal(err))
@@ -2676,6 +2720,36 @@ pub(crate) mod data_tests {
             .await
             .unwrap()
             .unwrap();
+
+        // A gate that starts to refuse during the wait ends it, with the graph still in use.
+        let refuse = Arc::new(AtomicBool::new(false));
+        let refused = refuse.clone();
+        data.work_dir().set_write_gate(move |_, _| {
+            match refused.load(Ordering::Relaxed) {
+                true => Err(WriteRefused::Unsupported),
+                false => Ok(()),
+            }
+        });
+        let reader = data.get_graph_for_test("ns/g").await.unwrap();
+        let claim = data.claim_stage("ns/g").unwrap();
+        let replacing = data.clone();
+        let delete = tokio::spawn(async move { replacing.delete_graph_checked("ns/g").await });
+        sleep(Duration::from_millis(300)).await;
+        assert!(!delete.is_finished(), "the delete waits for the stage");
+        refuse.store(true, Ordering::Relaxed);
+        drop(claim);
+        let deleted = timeout(Duration::from_secs(5), delete).await.unwrap();
+        assert!(matches!(
+            deleted.unwrap(),
+            Err(GQLError::WriteUnsupported { .. })
+        ));
+        assert!(data.get_cached_graph("ns/g").await.is_some());
+        let namespace = data.get_namespace("ns").await.unwrap();
+        let descendants = namespace.get_all_children().collect();
+        let deleted = data.delete_namespace(namespace, &descendants).await;
+        assert!(matches!(deleted, Err(GQLError::WriteUnsupported { .. })));
+        assert!(tmp.path().join("ns/g").join(ROOT_RAPH_PATH).is_file());
+        drop(reader);
     }
 
     #[cfg(feature = "vectors")]
