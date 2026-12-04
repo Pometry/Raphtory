@@ -1,6 +1,6 @@
 use super::{
-    exported_columns_idx, lazy_chunks, schema_without_string_views, select_and_cast_columns,
-    ArrowExportTable, ChunkCollector,
+    exported_columns_idx, lazy_chunks, schema_for_export, select_columns, ArrowExportTable,
+    ChunkCollector,
 };
 use crate::{
     core::entities::VID,
@@ -79,7 +79,7 @@ where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>>,
 {
-    let encoded_schema = schema_without_string_views(node_tprop_schema(graph)?);
+    let encoded_schema = schema_for_export(node_tprop_schema(graph)?, convert_datetime)?;
     let num_fixed = node_tprop_fixed_fields(encoded_schema.field(0).data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
 
@@ -91,12 +91,7 @@ where
         latest_only,
         |_, chunk, _| Ok(collector.sink(chunk)),
     )?;
-    select_and_cast_columns(
-        &encoded_schema,
-        collector.into_batches(),
-        &columns,
-        convert_datetime,
-    )
+    select_columns(&encoded_schema, collector.into_batches(), &columns)
 }
 
 /// Builds the node metadata table of `nodes`: one row per node, in the order of the collection.
@@ -139,7 +134,7 @@ where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>>,
 {
-    let encoded_schema = schema_without_string_views(node_cprop_schema(graph)?);
+    let encoded_schema = schema_for_export(node_cprop_schema(graph)?, false)?;
     let num_fixed = node_cprop_fixed_fields(encoded_schema.field(0).data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
 
@@ -147,7 +142,7 @@ where
     encode_node_metadata(graph, encoded_schema.clone(), chunks, |_, chunk, _| {
         Ok(collector.sink(chunk))
     })?;
-    select_and_cast_columns(&encoded_schema, collector.into_batches(), &columns, false)
+    select_columns(&encoded_schema, collector.into_batches(), &columns)
 }
 
 /// Splits `nodes`, whose positions are given by `index`, into chunks for parallel encoding.

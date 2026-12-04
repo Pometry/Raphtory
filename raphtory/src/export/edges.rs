@@ -1,6 +1,6 @@
 use super::{
-    exported_columns_idx, lazy_chunks, schema_without_string_views, select_and_cast_columns,
-    ArrowExportTable, ChunkCollector,
+    exported_columns_idx, lazy_chunks, schema_for_export, select_columns, ArrowExportTable,
+    ChunkCollector,
 };
 use crate::{
     db::graph::edges::{EdgeItem, Edges},
@@ -34,7 +34,7 @@ where
 {
     let graph = &edges.base_graph;
 
-    let encoded_schema = schema_without_string_views(edge_tprop_schema(graph)?);
+    let encoded_schema = schema_for_export(edge_tprop_schema(graph)?, convert_datetime)?;
     let num_fixed =
         edge_tprop_fixed_fields(encoded_schema.field_with_name(SRC_GID_COL)?.data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &EDGE_INTERNAL_COLS);
@@ -47,12 +47,7 @@ where
         latest_only,
         |_, chunk, _| Ok(collector.sink(chunk)),
     )?;
-    select_and_cast_columns(
-        &encoded_schema,
-        collector.into_batches(),
-        &columns,
-        convert_datetime,
-    )
+    select_columns(&encoded_schema, collector.into_batches(), &columns)
 }
 
 /// Builds the edge metadata table of `edges`: one row per layer of each edge, in the order of the
@@ -69,7 +64,7 @@ where
 {
     let graph = &edges.base_graph;
 
-    let encoded_schema = schema_without_string_views(edge_cprop_schema(graph)?);
+    let encoded_schema = schema_for_export(edge_cprop_schema(graph)?, false)?;
     let num_fixed =
         edge_cprop_fixed_fields(encoded_schema.field_with_name(SRC_GID_COL)?.data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &EDGE_INTERNAL_COLS);
@@ -81,5 +76,5 @@ where
         lazy_chunks(edges.iter()),
         |_, chunk, _| Ok(collector.sink(chunk)),
     )?;
-    select_and_cast_columns(&encoded_schema, collector.into_batches(), &columns, false)
+    select_columns(&encoded_schema, collector.into_batches(), &columns)
 }

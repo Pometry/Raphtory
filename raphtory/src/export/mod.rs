@@ -16,8 +16,7 @@ use crate::{
 };
 use arrow::{
     array::RecordBatch,
-    compute::cast,
-    datatypes::{DataType, Field, Schema, SchemaBuilder, SchemaRef, TimeUnit},
+    datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit},
 };
 use parking_lot::Mutex;
 use rayon::prelude::*;
@@ -63,10 +62,13 @@ fn datatype_without_string_views(data_type: &DataType) -> DataType {
     }
 }
 
-/// `schema` with every string view in it replaced by a string. Needed because string views don't
-/// interact well with pandas in Python when the column dtypes are backed by arrow.
-fn schema_without_string_views(schema: SchemaRef) -> SchemaRef {
-    let fields: Vec<Field> = schema
+/// The schema the export encodes `schema`'s rows with. Every string view in it becomes a string,
+/// because string views don't interact well with pandas in Python since the column dtypes are backed
+/// by arrow.
+/// When `convert_datetime` is set, the time column holds UTC datetimes, which the encoder
+/// builds straight from the epoch milliseconds.
+fn schema_for_export(schema: SchemaRef, convert_datetime: bool) -> Result<SchemaRef, GraphError> {
+    let mut fields: Vec<Field> = schema
         .fields()
         .iter()
         .map(|field| {
@@ -76,7 +78,14 @@ fn schema_without_string_views(schema: SchemaRef) -> SchemaRef {
                 .with_data_type(datatype_without_string_views(field.data_type()))
         })
         .collect();
-    Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone()))
+    if convert_datetime {
+        let time = schema.index_of(TIME_COL)?;
+        fields[time].set_data_type(datetime_type());
+    }
+    Ok(Arc::new(Schema::new_with_metadata(
+        fields,
+        schema.metadata().clone(),
+    )))
 }
 
 /// The columns of the encoder schema `encoded_schema` to export: its first `num_fixed` columns
@@ -95,37 +104,17 @@ fn exported_columns_idx(
         .collect()
 }
 
-/// Keeps the columns at `indices` of `batches`, which follow the encoder schema `encoded_schema`,
-/// and, when `convert_datetime` is set, converts the time column to UTC datetimes.
-fn select_and_cast_columns(
+/// Keeps the columns at `indices` of `batches`, which follow the encoder schema `encoded_schema`.
+fn select_columns(
     encoded_schema: &Schema,
     batches: Vec<RecordBatch>,
     indices: &[usize],
-    convert_datetime: bool,
 ) -> Result<ArrowExportTable, GraphError> {
-    let projected_schema = encoded_schema.project(indices)?;
-    let mut schema_builder = SchemaBuilder::from(&projected_schema);
-    if convert_datetime {
-        let time = projected_schema.index_of(TIME_COL)?;
-        Arc::make_mut(schema_builder.field_mut(time)).set_data_type(datetime_type());
-    }
-    let schema = Arc::new(schema_builder.finish());
+    let schema = Arc::new(encoded_schema.project(indices)?);
     let batches = batches
         .into_iter()
         .map(|batch| {
-            let columns = batch
-                .project(indices)?
-                .columns()
-                .iter()
-                .zip(schema.fields())
-                .map(|(column, field)| {
-                    if column.data_type() == field.data_type() {
-                        Ok(column.clone())
-                    } else {
-                        cast(column, field.data_type())
-                    }
-                })
-                .collect::<Result<_, _>>()?;
+            let columns = indices.iter().map(|&i| batch.column(i).clone()).collect();
             Ok(RecordBatch::try_new(schema.clone(), columns)?)
         })
         .collect::<Result<_, GraphError>>()?;
