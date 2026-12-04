@@ -17,7 +17,7 @@ use pyo3::{
     prelude::*,
     pybacked::PyBackedStr,
     sync::PyOnceLock,
-    types::{PyBool, PyDict, PyType},
+    types::{PyDict, PyInt, PyType},
     Bound, FromPyObject, IntoPyObject, IntoPyObjectExt, Py, PyAny, PyErr, PyResult, Python,
 };
 use pyo3_arrow::{PyArray, PyDataType};
@@ -383,8 +383,9 @@ impl PyProp {
     ///
     /// Arguments:
     ///     value (Decimal | str | int | float): the value to wrap. Strings must
-    ///         parse as a decimal. Note that floats only have ~15-17 digits of
-    ///         precision — pass a string or `decimal.Decimal` for higher precision.
+    ///         parse as a decimal. A float is read through its shortest repr, as
+    ///         `Decimal(str(value))`, so `0.1` gives `Decimal("0.1")`; pass a string or
+    ///         `decimal.Decimal` for more digits than a float holds.
     ///
     /// Returns:
     ///     Prop: The typed property value.
@@ -399,8 +400,14 @@ impl PyProp {
             BigDecimal::from(i)
         } else if let Ok(u) = value.extract::<u64>() {
             BigDecimal::from(u)
+        } else if value.is_instance_of::<PyInt>() {
+            // an int beyond u64 is read exactly, not through `f64`
+            let s = value.str()?.to_cow()?.into_owned();
+            BigDecimal::from_str(&s)
+                .map_err(|_| PyTypeError::new_err(format!("Could not convert {s} to Decimal")))?
         } else if let Ok(f) = value.extract::<f64>() {
-            BigDecimal::try_from(f)
+            // the shortest digits that read back as `f`, not its exact binary expansion
+            BigDecimal::from_str(&f.to_string())
                 .map_err(|_| PyTypeError::new_err(format!("Could not convert {f} to Decimal")))?
         } else if let Ok(s) = value.extract::<String>() {
             BigDecimal::from_str(&s)
@@ -444,8 +451,19 @@ impl<'py> FromPyObject<'_, 'py> for Prop {
             return Ok(pyref.0.clone());
         }
 
-        if ob.is_instance_of::<PyBool>() {
-            return Ok(Prop::Bool(ob.extract()?));
+        // pyo3's bool extraction also takes `numpy.bool_`, which `__index__` would read as an int
+        if let Ok(b) = ob.extract::<bool>() {
+            return Ok(Prop::Bool(b));
+        }
+
+        // a Python int is always an `I64`, so a key's type does not depend on the first value's size
+        if ob.is_instance_of::<PyInt>() {
+            return ob.extract().map(Prop::I64).map_err(|_| {
+                PyTypeError::new_err(format!(
+                    "Could not convert {ob:?} to Prop: an int must fit in i64, use Prop.u64() or \
+                     Prop.decimal() for a larger value"
+                ))
+            });
         }
 
         if let Ok(v) = ob.extract() {
