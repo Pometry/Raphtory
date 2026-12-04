@@ -1,7 +1,7 @@
 use crate::{
     client::{
         error::{classify_graphql_errors, has_code, is_coded},
-        ClientError, RemoteGraph,
+        ClientError, RemoteGraph, RemoteStage,
     },
     model::graph::GqlGraphType,
     permissions::CODE_WRITE_ELSEWHERE,
@@ -55,6 +55,13 @@ enum Failure {
 
 /// A request that failed, and what that says about sending it again.
 type Failed = (ClientError, Failure);
+
+/// The `data` of an answer, and its `extensions`.
+type Answer = (HashMap<String, JsonValue>, JsonValue);
+
+/// Asks the server where a version it reported as pending stands.
+const VERSION_STATUS: &str =
+    "query VersionStatus($path: String!, $version: Int!) { versionStatus(path: $path, version: $version) { status error } }";
 
 /// Client for interacting with a Raphtory GraphQL server.
 #[derive(Clone, Debug)]
@@ -156,7 +163,9 @@ impl RemoteClient {
         variables: JsonValue,
     ) -> Result<HashMap<String, JsonValue>, ClientError> {
         let sent = self.send(query, &variables, None).await;
-        sent.map_err(|(error, _)| error)
+        let (data, extensions) = sent.map_err(|(error, _)| error)?;
+        self.settle(&extensions).await?;
+        Ok(data)
     }
 
     /// Execute a GraphQL query that writes to a graph. On a server that issues producers the
@@ -179,7 +188,12 @@ impl RemoteClient {
             let sequenced = Some((producer, *last));
             match self.send(query, &variables, sequenced).await {
                 Err((_, Failure::Again)) if started.elapsed() < RESEND_FOR => {}
-                sent => return sent.map_err(|(error, _)| error),
+                Err((error, _)) => return Err(error),
+                Ok((data, extensions)) => {
+                    drop(last);
+                    self.settle(&extensions).await?;
+                    return Ok(data);
+                }
             }
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(RESEND_PAUSE_MAX);
@@ -193,7 +207,7 @@ impl RemoteClient {
         let ask = || async {
             let none = json!({});
             match self.send("mutation { newProducer }", &none, None).await {
-                Ok(data) => {
+                Ok((data, _)) => {
                     let id = data.get("newProducer").and_then(|id| id.as_str());
                     Ok(id.map(str::to_owned))
                 }
@@ -213,7 +227,7 @@ impl RemoteClient {
         query: &str,
         variables: &JsonValue,
         sequenced: Option<(&str, u64)>,
-    ) -> Result<HashMap<String, JsonValue>, Failed> {
+    ) -> Result<Answer, Failed> {
         let request_body = json!({
             "query": query,
             "variables": variables
@@ -263,8 +277,9 @@ impl RemoteClient {
             return Err((classify_graphql_errors(&errors, query), failure));
         }
 
+        let extensions = graphql_result.remove("extensions").unwrap_or_default();
         match graphql_result.remove("data") {
-            Some(JsonValue::Object(data)) => Ok(data.into_iter().collect()),
+            Some(JsonValue::Object(data)) => Ok((data.into_iter().collect(), extensions)),
             _ => Err((
                 ClientError::InvalidResponse(format!(
                     "Error while reading server response for query:\n\t{query}"
@@ -274,7 +289,48 @@ impl RemoteClient {
         }
     }
 
-    /// Send a graph (base64-encoded string) to the server.
+    /// Returns once every version an answer's `extensions.pending` names (by path) is committed,
+    /// asking the server where each stands. A version the server will not commit is
+    /// [`ClientError::VersionLost`]. An answer without pending versions returns at once.
+    async fn settle(&self, extensions: &JsonValue) -> Result<(), ClientError> {
+        let Some(pending) = extensions.get("pending").and_then(JsonValue::as_object) else {
+            return Ok(());
+        };
+        for (path, version) in pending {
+            let variables = json!({ "path": path, "version": version });
+            let mut pause = RESEND_PAUSE;
+            loop {
+                match self.send(VERSION_STATUS, &variables, None).await {
+                    Ok((mut data, _)) => {
+                        let status = data.remove("versionStatus").unwrap_or_default();
+                        match status["status"].as_str() {
+                            Some("COMMITTED") => break,
+                            Some("LOST") => {
+                                return Err(ClientError::VersionLost {
+                                    path: path.clone(),
+                                    version: version.as_u64().unwrap_or_default(),
+                                    message: status["error"].as_str().unwrap_or_default().into(),
+                                })
+                            }
+                            Some("PENDING") => {}
+                            _ => {
+                                return Err(ClientError::InvalidResponse(format!(
+                                    "Unexpected version status: {status}"
+                                )))
+                            }
+                        }
+                    }
+                    Err((_, Failure::Again)) => {}
+                    Err((error, _)) => return Err(error),
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(RESEND_PAUSE_MAX);
+            }
+        }
+        Ok(())
+    }
+
+    /// Send a graph (base64-encoded string) to the server. Returns once the version is committed.
     pub async fn send_graph(
         &self,
         path: &str,
@@ -302,7 +358,8 @@ impl RemoteClient {
         }
     }
 
-    /// Upload a graph from a local file path (zip) via multipart.
+    /// Upload a graph from a local file path (zip) via multipart. Returns once the version is
+    /// committed.
     pub async fn upload_graph(
         &self,
         path: &str,
@@ -348,7 +405,10 @@ impl RemoteClient {
 
         let mut data: HashMap<String, JsonValue> = serde_json::from_str(&text)?;
         match data.remove("data") {
-            Some(JsonValue::Object(_)) => Ok(()),
+            Some(JsonValue::Object(_)) => {
+                let extensions = data.remove("extensions").unwrap_or_default();
+                self.settle(&extensions).await
+            }
             // Route errors through the shared classifier so `ACCESS_DENIED` /
             // `GRAPH_NOT_FOUND` map to `PermissionDenied` / `GraphNotFound` here
             // too — keeping the existence-non-disclosure shape consistent with
@@ -363,7 +423,7 @@ impl RemoteClient {
         }
     }
 
-    /// Copy graph on the server.
+    /// Copy graph on the server. Returns once the new version is committed.
     pub async fn copy_graph(&self, path: &str, new_path: &str) -> Result<(), ClientError> {
         let query = r#"
             mutation CopyGraph($path: String!, $newPath: String!) {
@@ -384,7 +444,7 @@ impl RemoteClient {
         }
     }
 
-    /// Move graph on the server.
+    /// Move graph on the server. Returns once the new version is committed.
     pub async fn move_graph(&self, path: &str, new_path: &str) -> Result<(), ClientError> {
         let query = r#"
             mutation MoveGraph($path: String!, $newPath: String!) {
@@ -454,7 +514,7 @@ impl RemoteClient {
         url_decode_graph(encoded, Args::default()).map_err(ClientError::from)
     }
 
-    /// Create a new empty graph on the server.
+    /// Create a new empty graph on the server. Returns once its version is committed.
     pub async fn new_graph(&self, path: &str, graph_type: GqlGraphType) -> Result<(), ClientError> {
         // `graphType` is a GraphQL enum, so the value is spliced in as a bare
         // token. Taking the enum rather than a string means there is no
@@ -481,5 +541,12 @@ impl RemoteClient {
 
     pub fn remote_graph(&self, path: String) -> RemoteGraph {
         RemoteGraph::new(path, self.clone())
+    }
+
+    /// Starts a stage of the graph at `path`: loads added to it build a new version on the
+    /// server, which [`RemoteStage::finish`] returns once it is committed. With `set_active`
+    /// the version becomes the active one.
+    pub fn stage(&self, path: impl Into<String>, set_active: bool) -> RemoteStage {
+        RemoteStage::new(self.clone(), path.into(), set_active)
     }
 }

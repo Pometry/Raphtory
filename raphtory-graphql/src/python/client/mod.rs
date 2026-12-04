@@ -33,6 +33,7 @@ pub mod remote_nodes;
 pub mod remote_path_from_graph;
 pub mod remote_path_from_node;
 pub mod remote_schema;
+pub mod remote_stage;
 pub(crate) mod view_ops;
 
 /// Convert a node-collection `select` / `nodes[expr]` subscript into the

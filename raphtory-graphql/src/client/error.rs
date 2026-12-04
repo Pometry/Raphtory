@@ -65,6 +65,15 @@ pub enum ClientError {
     #[error("The write was already applied")]
     Duplicate,
 
+    /// The server built `version` of the graph at `path` and will not commit it, as its
+    /// message says: the request has to be sent again.
+    #[error("{message}")]
+    VersionLost {
+        path: String,
+        version: u64,
+        message: String,
+    },
+
     #[error(transparent)]
     GraphFolder(#[from] GraphFolderError),
 }
