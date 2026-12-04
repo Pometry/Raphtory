@@ -28,7 +28,7 @@ use raphtory_api::{
 };
 use raphtory_core::{
     entities::{ELID, nodes::structure::adj::Adj},
-    storage::timeindex::{AsTime, EventTime},
+    storage::timeindex::EventTime,
 };
 use std::{
     ops::{Deref, DerefMut},
@@ -274,7 +274,7 @@ impl MemNodeSegment {
 
     pub fn add_inbound_edge(
         &mut self,
-        t: Option<impl AsTime>,
+        t: Option<EventTime>,
         dst_pos: LocalPOS,
         src: VID,
         e_id: ELID,

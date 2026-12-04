@@ -275,7 +275,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         self.update_c_props(pos, STATIC_GRAPH_LAYER_ID, props);
     }
 
-    pub fn update_deletion_time<T: AsTime>(&mut self, t: T, node: LocalPOS, e_id: ELID) {
+    pub fn update_deletion_time(&mut self, t: EventTime, node: LocalPOS, e_id: ELID) {
         self.update_timestamp(t, node, e_id);
     }
 
