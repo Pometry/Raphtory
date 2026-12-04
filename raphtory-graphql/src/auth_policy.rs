@@ -261,12 +261,17 @@ pub trait AuthorizationPolicy: Send + Sync + 'static {
     /// so an implementation may perform I/O (further lookups, queries) while deciding the final
     /// permission.
     ///
+    /// `version` is the version being read; `None` is the active version. A view the policy
+    /// builds must be over it (`Data::load_filtered_pinned(path, version, ..)`). Views of `None`
+    /// must not outlive [`Self::on_graph_mutated`].
+    ///
     /// The default returns `perm` unchanged: policies that need no refinement — and the no-policy
     /// case — are unaffected. Returning `Err` denies the request.
     fn refine_permission<'a>(
         &'a self,
         _ctx: &'a async_graphql::Context<'_>,
         _path: &'a str,
+        _version: Option<u32>,
         _graph_type: Option<GqlGraphType>,
         perm: GraphPermission,
     ) -> BoxFuture<'a, Result<MaybeCachedFilteredRead, AuthPolicyError>> {
@@ -298,8 +303,9 @@ pub trait AuthorizationPolicy: Send + Sync + 'static {
     fn on_graph_mutated(&self, _path: &str) {}
 
     /// Called when the graph at `path` is evicted from memory, so the policy can drop anything
-    /// that would keep it loaded. Default no-op.
-    fn on_graph_evicted(&self, _path: &str) {}
+    /// that would keep it loaded. `version` is the evicted instance's version: views over it,
+    /// and views of the active version, must be dropped. Default no-op.
+    fn on_graph_evicted(&self, _path: &str, _version: u32) {}
 
     /// Called after a graph is successfully created to auto-grant `Write` for the creator's role.
     /// Returns an error if the grant cannot be persisted; the caller is responsible for rolling

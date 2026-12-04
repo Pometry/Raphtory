@@ -17,7 +17,11 @@ use crate::{
     data::{DeletionError, InsertionError, ParquetPathError},
     model::{graph::mutable_graph::BatchFailures, stage::GqlStageError},
     paths::PathValidationError,
-    permissions::{gql_error_with_code, PermissionError, CODE_ACCESS_DENIED},
+    permissions::{
+        gql_error_with_code, PermissionError, CODE_ACCESS_DENIED, CODE_VERSION_BEHIND,
+        CODE_VERSION_CONFLICT, CODE_VERSION_NOT_FOUND, CODE_VERSION_UNSUPPORTED,
+        CODE_WRITE_ELSEWHERE, CODE_WRITE_UNSUPPORTED,
+    },
 };
 pub use raphtory::db::graph::views::{PropertyRedactedGraph, PropertyRedaction};
 use raphtory::{
@@ -54,6 +58,7 @@ pub mod server;
 #[cfg(feature = "rdf")]
 mod sparql;
 pub mod url_encode;
+pub mod versions;
 
 #[cfg(all(feature = "python", not(doctest)))]
 // no doctests in python as the docstrings are python not rust format
@@ -92,6 +97,24 @@ pub enum GQLError {
     /// A grant's row filter failed to apply; what the filter said is logged, not shown.
     #[error("access filter could not be applied; the grant is misconfigured")]
     AccessFilterMisconfigured,
+    #[error("graph {graph} is at version {active}, below minVersion {min}")]
+    VersionBehind {
+        graph: String,
+        active: u32,
+        min: u32,
+    },
+    #[error("version {version} is below minVersion {min}")]
+    VersionConflict { version: u32, min: u32 },
+    #[error("graph {graph} is writable: only its active version {active} can be read, not {version}; old versions of writable graphs are not supported yet")]
+    VersionUnsupported {
+        graph: String,
+        version: u32,
+        active: u32,
+    },
+    #[error("graph {graph} does not take writes on this server now")]
+    WriteElsewhere { graph: String },
+    #[error("this write is not available for graph {graph}")]
+    WriteUnsupported { graph: String },
     /// A server-side I/O failure; never shown to the client.
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -119,7 +142,12 @@ impl GQLError {
             | GQLError::Permission(_)
             | GQLError::Auth(_)
             | GQLError::InvalidFilter(_)
-            | GQLError::AccessFilterMisconfigured => false,
+            | GQLError::AccessFilterMisconfigured
+            | GQLError::VersionBehind { .. }
+            | GQLError::VersionConflict { .. }
+            | GQLError::VersionUnsupported { .. }
+            | GQLError::WriteElsewhere { .. }
+            | GQLError::WriteUnsupported { .. } => false,
             #[cfg(feature = "rdf")]
             GQLError::Sparql(_) => false,
         }
@@ -148,6 +176,25 @@ impl From<GQLError> for async_graphql::Error {
             GQLError::Permission(error) => error.into_gql_error(),
             GQLError::Auth(error @ (AuthError::RequireRead | AuthError::RequireWrite)) => {
                 gql_error_with_code(error.to_string(), CODE_ACCESS_DENIED)
+            }
+            GQLError::GraphError(GraphError::GraphFolder(
+                error @ (GraphFolderError::VersionNotFound(_)
+                | GraphFolderError::VersionInProgress(_)),
+            )) => gql_error_with_code(error.to_string(), CODE_VERSION_NOT_FOUND),
+            error @ GQLError::VersionBehind { .. } => {
+                gql_error_with_code(error.to_string(), CODE_VERSION_BEHIND)
+            }
+            error @ GQLError::VersionConflict { .. } => {
+                gql_error_with_code(error.to_string(), CODE_VERSION_CONFLICT)
+            }
+            error @ GQLError::VersionUnsupported { .. } => {
+                gql_error_with_code(error.to_string(), CODE_VERSION_UNSUPPORTED)
+            }
+            error @ GQLError::WriteElsewhere { .. } => {
+                gql_error_with_code(error.to_string(), CODE_WRITE_ELSEWHERE)
+            }
+            error @ GQLError::WriteUnsupported { .. } => {
+                gql_error_with_code(error.to_string(), CODE_WRITE_UNSUPPORTED)
             }
             #[cfg(feature = "rdf")]
             GQLError::Sparql(error) => match error.code() {

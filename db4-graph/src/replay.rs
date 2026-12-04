@@ -1,8 +1,7 @@
-//! Implements WAL replay for a `WriteLockedGraph`.
-//! Allows for fast replay by making use of one-time lock acquisition for
-//! all the segments in the graph.
+//! Replays one logged write under the locks of the segments it touches.
+//! The caller must be the only writer of the graph while it replays.
 
-use crate::WriteLockedGraph;
+use crate::TemporalGraph;
 use raphtory_api::core::{
     entities::{
         edges::edge_ref::Dir,
@@ -16,8 +15,12 @@ use raphtory_api::core::{
 };
 use std::iter;
 use storage::{
-    api::{edges::EdgeSegmentOps, graph_props::GraphPropSegmentOps, nodes::NodeSegmentOps},
+    api::{
+        edges::EdgeSegmentOps, graph_props::GraphPropSegmentOps, node_type_index::NodeTypeIndexOps,
+        nodes::NodeSegmentOps,
+    },
     error::StorageError,
+    pages::node_type_index::writer::NodeTypeIndexWriter,
     persist::strategy::PersistenceStrategy,
     resolver::GIDResolverOps,
     segments::graph_prop::segment::MemGraphPropSegment,
@@ -25,7 +28,7 @@ use storage::{
     ES, GS, NS,
 };
 
-impl<EXT> GraphReplay for WriteLockedGraph<'_, EXT>
+impl<EXT> GraphReplay for &TemporalGraph<EXT>
 where
     EXT: PersistenceStrategy<NS = NS<EXT>, ES = ES<EXT>, GS = GS<EXT>>,
     NS<EXT>: NodeSegmentOps<Extension = EXT>,
@@ -46,49 +49,75 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        // Later writes must not reuse an event id that came from the log.
+        self.storage().set_max_event_id(t.1.saturating_add(1));
+
         // Insert node ids into resolver.
         if let Some(src_name) = src_name.as_ref() {
-            self.graph().gid_resolver.set(src_name.as_ref(), src_id)?;
+            self.gid_resolver.set(src_name.as_ref(), src_id)?;
         }
 
         if let Some(dst_name) = dst_name.as_ref() {
-            self.graph().gid_resolver.set(dst_name.as_ref(), dst_id)?;
+            self.gid_resolver.set(dst_name.as_ref(), dst_id)?;
         }
 
         // Insert layer id into the layer meta of both edge and node.
-        self.graph()
-            .edge_meta()
+        self.edge_meta()
             .layer_meta()
             .set_id(layer_name.as_deref().unwrap_or("_default"), layer_id.0);
-        self.graph()
-            .node_meta()
+        self.node_meta()
             .layer_meta()
             .set_id(layer_name.as_deref().unwrap_or("_default"), layer_id.0);
 
         // One writer per node segment: a flush between the endpoint writes would mark the
         // segment as holding this entry and skip the second write.
-        let (src_segment_id, src_pos) = self.graph().storage().nodes().resolve_pos(src_id);
-        let (dst_segment_id, dst_pos) = self.graph().storage().nodes().resolve_pos(dst_id);
-        self.resize_segments_to_vid(src_id); // Create enough segments.
-        self.resize_segments_to_vid(dst_id);
+        let nodes = self.storage().nodes();
+        let (src_segment_id, src_pos) = nodes.resolve_pos(src_id);
+        let (dst_segment_id, dst_pos) = nodes.resolve_pos(dst_id);
+        drop(nodes.grow_locked(src_segment_id.max(dst_segment_id) + 1)); // Create enough segments.
 
-        let dst_segment = (dst_segment_id != src_segment_id).then_some(dst_segment_id);
+        let edges = self.storage().edges();
+        let (edge_segment_id, edge_pos) = edges.resolve_pos(eid);
+        drop(edges.grow(edge_segment_id + 1));
 
-        for segment_id in iter::once(src_segment_id).chain(dst_segment) {
-            let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
+        // Replay the edge only if it doesn't exist in immut.
+        let replay_edge = edges.wait_for_segment(edge_segment_id).immut_lsn() < lsn;
+        if replay_edge {
+            let edge_meta = self.edge_meta();
 
+            // Insert prop ids into edge meta.
+            unify_types(edge_meta, &props, true)?;
+            // Presence is marked before the segment locks are taken, so a wait for a reader holds no segment.
+            edge_meta
+                .temporal_prop_mapper()
+                .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
+        }
+
+        // Node segments in ascending id, then the edge segment, as a live write takes them.
+        let low = src_segment_id.min(dst_segment_id);
+        let high = (dst_segment_id != src_segment_id).then_some(src_segment_id.max(dst_segment_id));
+        let segment_ids: Vec<_> = iter::once(low)
+            .chain(high)
             // Replay this entry only if it doesn't exist in immut.
-            if segment.immut_lsn() >= lsn {
-                continue;
+            .filter(|&segment_id| nodes.wait_for_segment(segment_id).immut_lsn() < lsn)
+            .collect();
+        // Never wait for a node segment while holding another: a reader may hold it and want ours.
+        let mut node_writers = loop {
+            let mut ids = segment_ids.iter().copied();
+            let mut writers: Vec<_> = ids
+                .next()
+                .map(|id| (id, nodes.writer(id)))
+                .into_iter()
+                .collect();
+            writers.extend(ids.map_while(|id| Some((id, nodes.try_writer(id)?))));
+            if writers.len() == segment_ids.len() {
+                break writers;
             }
+        };
+        let mut edge_writer = replay_edge.then(|| edges.get_writer(eid));
 
-            let writer = self.nodes.get_mut(segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Node segment {segment_id} not found during replay_add_edge"
-                ))
-            })?;
-
-            let mut writer = writer.writer();
+        for (segment_id, writer) in &mut node_writers {
+            let segment_id = *segment_id;
 
             if segment_id == src_segment_id {
                 // Increment the node counter for this segment if this is a new node.
@@ -167,36 +196,8 @@ where
             writer.set_lsn(lsn);
         }
 
-        // Grab edge writer and add temporal props.
-        let (edge_segment_id, edge_pos) = self.graph().storage().edges().resolve_pos(eid);
-        self.resize_segments_to_eid(eid);
-
-        let segment = self
-            .graph()
-            .storage()
-            .edges()
-            .wait_for_segment(edge_segment_id);
-
-        let immut_lsn = segment.immut_lsn();
-
-        // Replay this entry only if it doesn't exist in immut.
-        if immut_lsn < lsn {
-            let edge_meta = self.graph().edge_meta();
-
-            // Insert prop ids into edge meta.
-            unify_types(edge_meta, &props, true)?;
-            edge_meta
-                .temporal_prop_mapper()
-                .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
-
-            let edge_writer = self.edges.get_mut(edge_segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Edge segment {edge_segment_id} not found during replay_add_edge"
-                ))
-            })?;
-
-            let mut edge_writer = edge_writer.writer();
-
+        // Add temporal props to the edge.
+        if let Some(edge_writer) = edge_writer.as_mut() {
             let is_new_edge_in_static = edge_writer
                 .get_edge(STATIC_GRAPH_LAYER_ID, edge_pos)
                 .is_none();
@@ -222,6 +223,8 @@ where
             edge_writer.set_lsn(lsn);
         }
 
+        // The edge goes last, so a reader that finds the edge in a node also finds its row.
+        drop(node_writers);
         Ok(())
     }
 
@@ -233,34 +236,22 @@ where
         layer_id: LayerId,
         props: Vec<(String, usize, Prop)>,
     ) -> Result<(), StorageError> {
-        let (edge_segment_id, edge_pos) = self.graph().storage().edges().resolve_pos(eid);
-        self.resize_segments_to_eid(eid);
+        let edges = self.storage().edges();
+        let (edge_segment_id, edge_pos) = edges.resolve_pos(eid);
+        drop(edges.grow(edge_segment_id + 1));
 
-        let segment = self
-            .graph()
-            .storage()
-            .edges()
-            .wait_for_segment(edge_segment_id);
-
-        let immut_lsn = segment.immut_lsn();
+        let immut_lsn = edges.wait_for_segment(edge_segment_id).immut_lsn();
 
         if immut_lsn < lsn {
-            let edge_meta = self.graph().edge_meta();
+            let edge_meta = self.edge_meta();
 
             unify_types(edge_meta, &props, false)?;
-            // Replay marks presence while holding segment locks. This is only safe because it runs
-            // before any locked graph exists.
+            // Presence is marked before the segment locks are taken, so a wait for a reader holds no segment.
             edge_meta
                 .metadata_mapper()
                 .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
 
-            let edge_writer = self.edges.get_mut(edge_segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Edge segment {edge_segment_id} not found during replay_add_edge_metadata"
-                ))
-            })?;
-
-            let mut edge_writer = edge_writer.writer();
+            let mut edge_writer = edges.get_writer(eid);
 
             let (src, dst) = edge_writer.get_edge(layer_id, edge_pos).ok_or_else(|| {
                 StorageError::GenericFailure(format!(
@@ -291,47 +282,63 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        // Later writes must not reuse an event id that came from the log.
+        self.storage().set_max_event_id(t.1.saturating_add(1));
+
         // Insert node ids into resolver.
         if let Some(src_name) = src_name.as_ref() {
-            self.graph().gid_resolver.set(src_name.as_ref(), src_id)?;
+            self.gid_resolver.set(src_name.as_ref(), src_id)?;
         }
 
         if let Some(dst_name) = dst_name.as_ref() {
-            self.graph().gid_resolver.set(dst_name.as_ref(), dst_id)?;
+            self.gid_resolver.set(dst_name.as_ref(), dst_id)?;
         }
 
         // Insert layer id into the layer meta of both edge and node.
-        self.graph()
-            .edge_meta()
+        self.edge_meta()
             .layer_meta()
             .set_id(layer_name.as_deref().unwrap_or("_default"), layer_id.0);
-        self.graph()
-            .node_meta()
+        self.node_meta()
             .layer_meta()
             .set_id(layer_name.as_deref().unwrap_or("_default"), layer_id.0);
 
-        let (src_segment_id, src_pos) = self.graph().storage().nodes().resolve_pos(src_id);
-        let (dst_segment_id, dst_pos) = self.graph().storage().nodes().resolve_pos(dst_id);
-        self.resize_segments_to_vid(src_id); // Create enough segments.
-        self.resize_segments_to_vid(dst_id);
+        let nodes = self.storage().nodes();
+        let (src_segment_id, src_pos) = nodes.resolve_pos(src_id);
+        let (dst_segment_id, dst_pos) = nodes.resolve_pos(dst_id);
+        drop(nodes.grow_locked(src_segment_id.max(dst_segment_id) + 1)); // Create enough segments.
 
-        let dst_segment = (dst_segment_id != src_segment_id).then_some(dst_segment_id);
+        let edges = self.storage().edges();
+        let (edge_segment_id, edge_pos) = edges.resolve_pos(eid);
+        drop(edges.grow(edge_segment_id + 1));
 
-        for segment_id in iter::once(src_segment_id).chain(dst_segment) {
-            let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
+        // Replay the edge only if it doesn't exist in immut.
+        let replay_edge = edges.wait_for_segment(edge_segment_id).immut_lsn() < lsn;
 
+        // Node segments in ascending id, then the edge segment, as a live write takes them.
+        let low = src_segment_id.min(dst_segment_id);
+        let high = (dst_segment_id != src_segment_id).then_some(src_segment_id.max(dst_segment_id));
+        let segment_ids: Vec<_> = iter::once(low)
+            .chain(high)
             // Replay this entry only if it doesn't exist in immut.
-            if segment.immut_lsn() >= lsn {
-                continue;
+            .filter(|&segment_id| nodes.wait_for_segment(segment_id).immut_lsn() < lsn)
+            .collect();
+        // Never wait for a node segment while holding another: a reader may hold it and want ours.
+        let mut node_writers = loop {
+            let mut ids = segment_ids.iter().copied();
+            let mut writers: Vec<_> = ids
+                .next()
+                .map(|id| (id, nodes.writer(id)))
+                .into_iter()
+                .collect();
+            writers.extend(ids.map_while(|id| Some((id, nodes.try_writer(id)?))));
+            if writers.len() == segment_ids.len() {
+                break writers;
             }
+        };
+        let mut edge_writer = replay_edge.then(|| edges.get_writer(eid));
 
-            let writer = self.nodes.get_mut(segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Node segment {segment_id} not found during replay_delete_edge"
-                ))
-            })?;
-
-            let mut writer = writer.writer();
+        for (segment_id, writer) in &mut node_writers {
+            let segment_id = *segment_id;
 
             if segment_id == src_segment_id {
                 let elid = eid.into_layer_deletion(layer_id, Dir::Out);
@@ -364,8 +371,7 @@ where
             }
 
             // If the src and dst are in the same segment, apply the write immediately
-            // using the same writer and set the LSN. The `dst_segment` iteration will
-            // be skipped on the LSN check.
+            // using the same writer and set the LSN.
             if segment_id == dst_segment_id {
                 let elid = eid.into_layer_deletion(layer_id, Dir::Into);
                 // Increment the node counter for this segment if this is a new node.
@@ -399,27 +405,8 @@ where
             writer.set_lsn(lsn);
         }
 
-        // Grab edge writer and delete the edge at (t, layer_id).
-        let (edge_segment_id, edge_pos) = self.graph().storage().edges().resolve_pos(eid);
-        self.resize_segments_to_eid(eid);
-
-        let segment = self
-            .graph()
-            .storage()
-            .edges()
-            .wait_for_segment(edge_segment_id);
-
-        let immut_lsn = segment.immut_lsn();
-
-        if immut_lsn < lsn {
-            let edge_writer = self.edges.get_mut(edge_segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Edge segment {edge_segment_id} not found during replay_delete_edge"
-                ))
-            })?;
-
-            let mut edge_writer = edge_writer.writer();
-
+        // Delete the edge at (t, layer_id).
+        if let Some(edge_writer) = edge_writer.as_mut() {
             let is_new_edge_in_static = edge_writer
                 .get_edge(STATIC_GRAPH_LAYER_ID, edge_pos)
                 .is_none();
@@ -436,6 +423,8 @@ where
             edge_writer.set_lsn(lsn);
         }
 
+        // The edge goes last, so a reader that finds the edge in a node also finds its row.
+        drop(node_writers);
         Ok(())
     }
 
@@ -451,36 +440,34 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        // Later writes must not reuse an event id that came from the log.
+        self.storage().set_max_event_id(t.1.saturating_add(1));
+
         // Insert node id into resolver.
         if let Some(ref name) = node_name {
-            self.graph().gid_resolver.set(name.as_ref(), node_id)?;
+            self.gid_resolver.set(name.as_ref(), node_id)?;
         }
 
         // Make layer name -> id mapping available to both edge and node meta.
         if let Some(name) = layer_name.as_deref() {
-            self.graph()
-                .edge_meta()
-                .layer_meta()
-                .set_id(name, layer_id.0);
+            self.edge_meta().layer_meta().set_id(name, layer_id.0);
 
-            self.graph()
-                .node_meta()
-                .layer_meta()
-                .set_id(name, layer_id.0);
+            self.node_meta().layer_meta().set_id(name, layer_id.0);
         }
 
         // Resolve segment and check LSN.
-        let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(node_id);
-        self.resize_segments_to_vid(node_id);
+        let nodes = self.storage().nodes();
+        let (segment_id, pos) = nodes.resolve_pos(node_id);
+        drop(nodes.grow_locked(segment_id + 1));
 
-        let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
-        let node_immut_lsn = segment.immut_lsn();
-        let type_index_immut_lsn = self.node_type_index.immut_lsn();
+        let node_immut_lsn = nodes.wait_for_segment(segment_id).immut_lsn();
+        let type_index = self.storage().node_type_index();
 
-        if type_index_immut_lsn < lsn {
+        // The type index goes before the node segment, as a live write takes them.
+        if type_index.immut_lsn() < lsn {
             if let Some((_, node_type_id)) = node_type_and_id {
                 if node_type_id != DEFAULT_NODE_TYPE_ID {
-                    let mut index_writer = self.node_type_index.writer()?;
+                    let mut index_writer = NodeTypeIndexWriter::new_shared(type_index.as_ref())?;
                     index_writer.insert(node_type_id, node_id);
                     index_writer.set_lsn(lsn);
                 }
@@ -489,12 +476,11 @@ where
 
         // Replay this entry only if it doesn't exist in immut.
         if node_immut_lsn < lsn {
-            let node_meta = self.graph().node_meta();
+            let node_meta = self.node_meta();
 
             unify_types(node_meta, &props, true)?;
 
-            // Replay marks presence while holding segment locks. This is safe because
-            // it runs before any read-locked graph exists.
+            // Presence is marked before the segment locks are taken, so a wait for a reader holds no segment.
             node_meta
                 .temporal_prop_mapper()
                 .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
@@ -506,13 +492,7 @@ where
                     .set_id(node_type.as_str(), node_type_id);
             }
 
-            let node_segment = self.nodes.get_mut(segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Node segment {segment_id} not found during replay_add_node"
-                ))
-            })?;
-
-            let mut node_writer = node_segment.writer();
+            let mut node_writer = nodes.writer(segment_id);
 
             if !node_writer.has_node(pos, STATIC_GRAPH_LAYER_ID) {
                 node_writer.increment_seg_num_nodes();
@@ -549,30 +529,23 @@ where
         vid: VID,
         props: Vec<(String, usize, Prop)>,
     ) -> Result<(), StorageError> {
-        let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(vid);
-        self.resize_segments_to_vid(vid);
+        let nodes = self.storage().nodes();
+        let (segment_id, pos) = nodes.resolve_pos(vid);
+        drop(nodes.grow_locked(segment_id + 1));
 
-        let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
-        let immut_lsn = segment.immut_lsn();
+        let immut_lsn = nodes.wait_for_segment(segment_id).immut_lsn();
 
         if immut_lsn < lsn {
-            let node_meta = self.graph().node_meta();
+            let node_meta = self.node_meta();
 
             unify_types(node_meta, &props, false)?;
 
-            // Replay marks presence while holding segment locks. This is safe because
-            // it runs before any read-locked graph exists.
+            // Presence is marked before the segment locks are taken, so a wait for a reader holds no segment.
             node_meta
                 .metadata_mapper()
                 .mark_props_in_layer(STATIC_GRAPH_LAYER_ID, props.iter().map(|(_, id, _)| *id));
 
-            let node_writer = self.nodes.get_mut(segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Node segment {segment_id} not found during replay_add_node_metadata"
-                ))
-            })?;
-
-            let mut node_writer = node_writer.writer();
+            let mut node_writer = nodes.writer(segment_id);
             let props = props.into_iter().map(|(_, id, p)| (id, p));
 
             // No need to check metadata since the operation was logged after validation.
@@ -591,33 +564,28 @@ where
         node_type: String,
         node_type_id: usize,
     ) -> Result<(), StorageError> {
-        let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(vid);
-        self.resize_segments_to_vid(vid);
+        let nodes = self.storage().nodes();
+        let (segment_id, pos) = nodes.resolve_pos(vid);
+        drop(nodes.grow_locked(segment_id + 1));
 
-        let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
-        let node_immut_lsn = segment.immut_lsn();
-        let type_index_immut_lsn = self.node_type_index.immut_lsn();
+        let node_immut_lsn = nodes.wait_for_segment(segment_id).immut_lsn();
+        let type_index = self.storage().node_type_index();
 
-        if type_index_immut_lsn < lsn && node_type_id != DEFAULT_NODE_TYPE_ID {
-            let mut index_writer = self.node_type_index.writer()?;
+        // The type index goes before the node segment, as a live write takes them.
+        if type_index.immut_lsn() < lsn && node_type_id != DEFAULT_NODE_TYPE_ID {
+            let mut index_writer = NodeTypeIndexWriter::new_shared(type_index.as_ref())?;
             index_writer.insert(node_type_id, vid);
             index_writer.set_lsn(lsn);
         }
 
         if node_immut_lsn < lsn {
-            let node_meta = self.graph().node_meta();
+            let node_meta = self.node_meta();
 
             node_meta
                 .node_type_meta()
                 .set_id(node_type.as_str(), node_type_id);
 
-            let node_writer = self.nodes.get_mut(segment_id).ok_or_else(|| {
-                StorageError::GenericFailure(format!(
-                    "Node segment {segment_id} not found during replay_set_node_type"
-                ))
-            })?;
-
-            let mut node_writer = node_writer.writer();
+            let mut node_writer = nodes.writer(segment_id);
             node_writer.store_node_type(pos, node_type_id);
             node_writer.set_lsn(lsn);
         }
@@ -632,21 +600,24 @@ where
         t: EventTime,
         props: Vec<(String, usize, Prop)>,
     ) -> Result<(), StorageError> {
-        let segment = self.graph().storage().graph_props().segment();
+        // Later writes must not reuse an event id that came from the log.
+        self.storage().set_max_event_id(t.1.saturating_add(1));
+
+        let segment = self.storage().graph_props().segment();
         let immut_lsn = segment.immut_lsn();
 
         if immut_lsn < lsn {
-            let graph_props_meta = self.graph().graph_props_meta();
+            let graph_props_meta = self.graph_props_meta();
 
             unify_types(graph_props_meta, &props, true)?;
-            // Safe under segment locks: locked graphs never hold the graph-props presence bitset.
+            // Presence is marked before the segment lock is taken, so a wait for a reader holds no segment.
             graph_props_meta.temporal_prop_mapper().mark_props_in_layer(
                 MemGraphPropSegment::DEFAULT_LAYER,
                 props.iter().map(|(_, id, _)| *id),
             );
 
             let props = props.into_iter().map(|(_, id, prop)| (id, prop));
-            let graph_props = &mut self.graph_props;
+            let mut graph_props = self.storage().graph_props().write_locked();
 
             graph_props.add_properties(t, props);
             graph_props.set_lsn(lsn);
@@ -661,21 +632,21 @@ where
         _transaction_id: TransactionID,
         props: Vec<(String, usize, Prop)>,
     ) -> Result<(), StorageError> {
-        let segment = self.graph().storage().graph_props().segment();
+        let segment = self.storage().graph_props().segment();
         let immut_lsn = segment.immut_lsn();
 
         if immut_lsn < lsn {
-            let graph_props_meta = self.graph().graph_props_meta();
+            let graph_props_meta = self.graph_props_meta();
 
             unify_types(graph_props_meta, &props, false)?;
-            // Safe under segment locks: locked graphs never hold the graph-props presence bitset.
+            // Presence is marked before the segment lock is taken, so a wait for a reader holds no segment.
             graph_props_meta.metadata_mapper().mark_props_in_layer(
                 MemGraphPropSegment::DEFAULT_LAYER,
                 props.iter().map(|(_, id, _)| *id),
             );
 
             let props = props.into_iter().map(|(_, id, prop)| (id, prop));
-            let graph_props = &mut self.graph_props;
+            let mut graph_props = self.storage().graph_props().write_locked();
 
             graph_props.update_metadata(props);
             graph_props.set_lsn(lsn);

@@ -1,5 +1,6 @@
 use crate::{
     auth_policy::MutationNotifier,
+    data::{Data, GraphWrite},
     graph::{GraphWithVectors, UpdateEmbeddings},
     model::graph::{
         edge::GqlEdge, graph::GqlGraph, node::GqlNode, node_id::GqlNodeId, property::Value,
@@ -9,6 +10,7 @@ use crate::{
     rayon::{blocking_flush, blocking_write},
     GQLError,
 };
+use async_graphql::Context;
 use dynamic_graphql::{InputObject, ResolvedObject, ResolvedObjectFields};
 use itertools::Itertools;
 use raphtory::{
@@ -559,7 +561,9 @@ impl GqlMutableGraph {
 
     /// Persist any in-memory state for this graph to disk so other
     /// processes attaching a read-only handle observe up-to-date data.
-    pub async fn flush(&self) -> Result<bool, GQLError> {
+    pub async fn flush(&self, ctx: &Context<'_>) -> Result<bool, GQLError> {
+        let data = ctx.data_unchecked::<Data>();
+        data.check_write(self.graph.folder().local_path(), GraphWrite::Other)?;
         let self_clone = self.clone();
         Ok(blocking_flush(move || {
             let res = self_clone.graph.persist();
