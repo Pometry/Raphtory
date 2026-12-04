@@ -321,17 +321,6 @@ impl<
         self.event_id.fetch_max(value, atomic::Ordering::Relaxed)
     }
 
-    pub fn node_writer(
-        &self,
-        node_segment: usize,
-    ) -> NodeWriter<'_, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
-        self.nodes().writer(node_segment)
-    }
-
-    pub fn edge_writer(&self, eid: EID) -> EdgeWriter<'_, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
-        self.edges().writer(eid)
-    }
-
     /// Read guard held by regular updates and vacuum, excluding them from bulk loads.
     /// Recursive, so a regular update nested in another does not wait behind a queued bulk load.
     pub fn bulk_load_shared(&self) -> RwLockReadGuard<'_, ()> {

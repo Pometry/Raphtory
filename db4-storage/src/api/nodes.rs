@@ -231,8 +231,6 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
 
     fn head_mut(&self) -> RwLockWriteGuard<'_, MemNodeSegment>;
 
-    fn try_head_mut(&self) -> Option<RwLockWriteGuard<'_, MemNodeSegment>>;
-
     fn try_head_mut_for(&self, timeout: Duration) -> Option<RwLockWriteGuard<'_, MemNodeSegment>>;
 
     fn notify_write(

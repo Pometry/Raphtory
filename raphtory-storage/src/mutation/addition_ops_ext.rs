@@ -1,6 +1,6 @@
 use crate::{
     durability_ops::DurabilityOps,
-    graph::{graph::Immutable, nodes::node_storage_ops::NodeStorageOps},
+    graph::graph::Immutable,
     mutation::{
         addition_ops::{
             GraphMutationOps, InternalAdditionOps, MetadataMutationOps, PropertyMutationOps,
@@ -19,26 +19,20 @@ use raphtory_api::{
                 meta::{Meta, DEFAULT_NODE_TYPE_ID, NODE_TYPE_PROP_ID, STATIC_GRAPH_LAYER_ID},
                 prop::{AsPropEntry, Prop, PropType, PropUnwrap},
             },
-            GidType, LayerId, LayerIds,
+            GidType, LayerId,
         },
         storage::dict_mapper::MaybeNew,
     },
     ArcRwLockWriteGuard,
 };
 use raphtory_core::{
-    entities::{
-        nodes::node_ref::{AsNodeRef, NodeRef},
-        GidRef, EID, GID, VID,
-    },
+    entities::{nodes::node_ref::NodeRef, GidRef, EID, GID, VID},
     storage::timeindex::EventTime,
 };
 use storage::{
-    api::nodes::{NodeEntryOps, NodeSegmentOps},
+    api::nodes::NodeSegmentOps,
     error::StorageError,
-    pages::{
-        node_page::writer::{NodeWriter, NodeWriters},
-        resolve_pos,
-    },
+    pages::{node_page::writer::NodeWriters, resolve_pos},
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
     properties::props_meta_writer::PropsMetaWriter,
     resolver::{GIDResolverOps, Initialiser, MaybeInit},
@@ -824,7 +818,7 @@ impl GraphMutationOps for TemporalGraph {
     }
 
     fn atomic_update_edge(&self, edge: EdgeRef) -> AtomicUpdateEdge<'_> {
-        let writer = self.storage().edge_writer(edge.pid());
+        let writer = self.storage().edges().writer(edge.pid());
         let pos = writer
             .resolve_pos(edge.pid())
             .expect("resolve should not fail for writer matching eid");
@@ -878,7 +872,7 @@ impl GraphMutationOps for TemporalGraph {
         };
 
         let (segment_id, _) = self.storage().nodes().resolve_pos(node_vid);
-        let node_writer = self.storage().node_writer(segment_id);
+        let node_writer = self.storage().nodes().writer(segment_id);
 
         let mut atomic =
             AtomicAddNode::new(MaybeNew::Existing(node_vid), type_index_writer, node_writer);

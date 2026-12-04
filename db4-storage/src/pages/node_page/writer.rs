@@ -224,7 +224,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         }
     }
 
-    pub fn update_timestamp<T: AsTime>(&mut self, t: T, pos: LocalPOS, e_id: ELID) {
+    pub fn update_timestamp(&mut self, t: EventTime, pos: LocalPOS, e_id: ELID) {
         self.graph_stats.update_time(t.t());
         let add = self.head.update_timestamp(t, pos, e_id);
         self.head.increment_est_size(add);
