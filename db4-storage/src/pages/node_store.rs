@@ -8,14 +8,12 @@ use crate::{
     error::StorageError,
     pages::{
         SegmentCounts,
-        edge_page::writer::EdgeWriter,
         layer_counter::GraphStats,
         locked::nodes::{WriteLockedNodeSegment, WriteLockedNodeSegments},
         row_group_par_iter,
     },
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
     segments::{
-        edge::segment::MemEdgeSegment,
         free_segment_slots::{FreeSegmentSlots, N},
         node::segment::MemNodeSegment,
     },
@@ -23,10 +21,7 @@ use crate::{
 use parking_lot::RwLock;
 use raphtory_api::{
     ArcRwLockWriteGuard,
-    core::{
-        entities::{GidType, LayerId, properties::meta::Meta},
-        storage::dict_mapper::MaybeNew,
-    },
+    core::entities::{GidType, LayerId, properties::meta::Meta},
 };
 use raphtory_core::{
     entities::{EID, VID},
