@@ -698,18 +698,20 @@ pub fn run_graph_ops_benches(
 
     // A fresh window per iteration: a window view keeps its masks once answered, so the
     // groups below measure the answer once and then the masks. This is the cost of answering
-    // a window, by window size. Compare runs with and without
-    // `RAPHTORY_TIME_INDEX_READS=true` (criterion baselines) to see from which size the time
-    // index beats the scan.
+    // a window, by window size. Compare criterion baselines
+    // across storages and settings (benches/scripts/fresh_window_matrix.py in the root repo).
     let mut fresh = c.benchmark_group(format!("{graph_name}_fresh_window"));
-    for (label, divisor) in [
-        ("100", 1),
-        ("10", 10),
+    for (label, basis_points) in [
+        ("100", 10_000),
+        ("50", 5_000),
+        ("30", 3_000),
+        ("10", 1_000),
         ("1", 100),
-        ("0_1", 1_000),
-        ("0_01", 10_000),
+        ("0_1", 10),
+        ("0_01", 1),
     ] {
-        let start = latest - (latest - earliest) / divisor;
+        // the last `basis_points` ten-thousandths of the time range
+        let start = latest - (latest - earliest) * basis_points / 10_000;
         let window = || graph.window(start, latest + 1);
         fresh.bench_function(BenchmarkId::new("count_edges", label), |b| {
             b.iter(|| black_box(window().count_edges()))
