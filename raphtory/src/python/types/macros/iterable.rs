@@ -3,7 +3,8 @@ macro_rules! _py_numeric_methods {
     ($name:ident, $item:ty, $pyitem:ty, $pytype:literal) => {
         #[pymethods]
         impl $name {
-            /// Sum of all values in the iterable.
+            /// Sum of all values in the iterable. An integer total that overflows wraps
+            /// around, as in numpy.
             ///
             /// Returns:
             #[doc = concat!("    ", $pytype, ": The sum, or 0 if the iterable is empty.")]
@@ -15,7 +16,7 @@ macro_rules! _py_numeric_methods {
             /// Mean of all values in the iterable.
             ///
             /// Returns:
-            ///     float: The mean, or 0.0 if the iterable is empty.
+            ///     float: The mean, or NaN if the iterable is empty.
             pub fn mean(&self) -> f64 {
                 use $crate::python::types::wrappers::iterables::MeanExt;
                 self.iter().mean()
@@ -27,22 +28,35 @@ macro_rules! _py_numeric_methods {
 // Internal macro defining max and min on ordered iterables
 macro_rules! _py_ord_max_min_methods {
     ($name:ident, $pyitem:ty, $pytype:literal) => {
+        _py_ord_max_min_methods!($name, $pyitem, $pytype, Some, "");
+    };
+    // `present` turns an item into its value, or `None` when the value is missing
+    ($name:ident, $pyitem:ty, $pytype:literal, missing $present:expr) => {
+        _py_ord_max_min_methods!(
+            $name,
+            $pyitem,
+            $pytype,
+            $present,
+            " Missing values are left out."
+        );
+    };
+    ($name:ident, $pyitem:ty, $pytype:literal, $present:expr, $missing_doc:literal) => {
         #[pymethods]
         impl $name {
-            /// Maximum value in the iterable, or `None` if empty.
+            #[doc = concat!("Maximum value in the iterable, or `None` if empty.", $missing_doc)]
             ///
             /// Returns:
             #[doc = concat!("    Optional[", $pytype, "]: The maximum value.")]
             pub fn max(&self) -> Option<$pyitem> {
-                self.iter().max().map(|v| v.into())
+                self.iter().filter_map($present).max().map(|v| v.into())
             }
 
-            /// Minimum value in the iterable, or `None` if empty.
+            #[doc = concat!("Minimum value in the iterable, or `None` if empty.", $missing_doc)]
             ///
             /// Returns:
             #[doc = concat!("    Optional[", $pytype, "]: The minimum value.")]
             pub fn min(&self) -> Option<$pyitem> {
-                self.iter().min().map(|v| v.into())
+                self.iter().filter_map($present).min().map(|v| v.into())
             }
         }
     };

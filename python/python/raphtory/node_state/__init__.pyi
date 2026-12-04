@@ -70,7 +70,12 @@ __all__ = [
 ]
 
 class NodeGroups(object):
-    """Nodes grouped by their value in a node state. Each group is a (value, nodes) tuple."""
+    """
+    Nodes grouped by their value in a node state. Each group is a (value, nodes) tuple.
+
+    Groups are ordered by their first node, and the nodes of a group are in
+    node order, so a group index names the same group on every call.
+    """
 
     def __bool__(self):
         """True if self else False"""
@@ -295,7 +300,8 @@ class DegreeView(object):
 
     def sum(self) -> int:
         """
-        Sum of values over all nodes
+        Sum of values over all nodes. An integer total that overflows wraps around,
+        as in numpy.
 
         Returns:
              int: the sum, or 0 if empty
@@ -488,7 +494,8 @@ class NodeStateUsize(object):
 
     def sum(self) -> int:
         """
-        Sum of values over all nodes
+        Sum of values over all nodes. An integer total that overflows wraps around,
+        as in numpy.
 
         Returns:
              int: the sum, or 0 if empty
@@ -559,7 +566,7 @@ class NodeStateOptionUsize(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionUsize:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -600,7 +607,7 @@ class NodeStateOptionUsize(object):
 
     def max(self) -> Optional[Optional[int]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The maximum value or `None` if empty
@@ -608,7 +615,7 @@ class NodeStateOptionUsize(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
@@ -616,7 +623,7 @@ class NodeStateOptionUsize(object):
 
     def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The median value or `None` if empty
@@ -624,7 +631,7 @@ class NodeStateOptionUsize(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The median value or `None` if empty
@@ -632,7 +639,7 @@ class NodeStateOptionUsize(object):
 
     def min(self) -> Optional[Optional[int]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The minimum value or `None` if empty
@@ -640,7 +647,7 @@ class NodeStateOptionUsize(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and minimum value or `None` if empty
@@ -656,7 +663,7 @@ class NodeStateOptionUsize(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionUsize:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -686,7 +693,7 @@ class NodeStateOptionUsize(object):
 
     def top_k(self, k: int) -> NodeStateOptionUsize:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -738,7 +745,7 @@ class NodeStateOptionI64(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionI64:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -779,7 +786,7 @@ class NodeStateOptionI64(object):
 
     def max(self) -> Optional[Optional[int]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The maximum value or `None` if empty
@@ -787,7 +794,7 @@ class NodeStateOptionI64(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
@@ -795,7 +802,7 @@ class NodeStateOptionI64(object):
 
     def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The median value or `None` if empty
@@ -803,7 +810,7 @@ class NodeStateOptionI64(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The median value or `None` if empty
@@ -811,7 +818,7 @@ class NodeStateOptionI64(object):
 
     def min(self) -> Optional[Optional[int]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The minimum value or `None` if empty
@@ -819,7 +826,7 @@ class NodeStateOptionI64(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and minimum value or `None` if empty
@@ -835,7 +842,7 @@ class NodeStateOptionI64(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionI64:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -865,7 +872,7 @@ class NodeStateOptionI64(object):
 
     def top_k(self, k: int) -> NodeStateOptionI64:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -917,7 +924,7 @@ class NodeStateOptionEventTime(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionEventTime:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -958,7 +965,7 @@ class NodeStateOptionEventTime(object):
 
     def max(self) -> Optional[Optional[EventTime]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The maximum value or `None` if empty
@@ -966,7 +973,7 @@ class NodeStateOptionEventTime(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The Node and maximum value or `None` if empty
@@ -974,7 +981,7 @@ class NodeStateOptionEventTime(object):
 
     def median(self) -> Optional[Optional[EventTime]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The median value or `None` if empty
@@ -982,7 +989,7 @@ class NodeStateOptionEventTime(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The median value or `None` if empty
@@ -990,7 +997,7 @@ class NodeStateOptionEventTime(object):
 
     def min(self) -> Optional[Optional[EventTime]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The minimum value or `None` if empty
@@ -998,7 +1005,7 @@ class NodeStateOptionEventTime(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The Node and minimum value or `None` if empty
@@ -1014,7 +1021,7 @@ class NodeStateOptionEventTime(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionEventTime:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -1044,7 +1051,7 @@ class NodeStateOptionEventTime(object):
 
     def top_k(self, k: int) -> NodeStateOptionEventTime:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -1096,7 +1103,7 @@ class NodeStateOptionDateTime(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionDateTime:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -1137,7 +1144,7 @@ class NodeStateOptionDateTime(object):
 
     def max(self) -> Optional[Optional[datetime]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[datetime]]: The maximum value or `None` if empty
@@ -1145,7 +1152,7 @@ class NodeStateOptionDateTime(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[datetime]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[datetime]]]: The Node and maximum value or `None` if empty
@@ -1153,7 +1160,7 @@ class NodeStateOptionDateTime(object):
 
     def median(self) -> Optional[Optional[datetime]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[datetime]]: The median value or `None` if empty
@@ -1161,7 +1168,7 @@ class NodeStateOptionDateTime(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[datetime]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[datetime]]]: The median value or `None` if empty
@@ -1169,7 +1176,7 @@ class NodeStateOptionDateTime(object):
 
     def min(self) -> Optional[Optional[datetime]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[datetime]]: The minimum value or `None` if empty
@@ -1177,7 +1184,7 @@ class NodeStateOptionDateTime(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[datetime]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[datetime]]]: The Node and minimum value or `None` if empty
@@ -1193,7 +1200,7 @@ class NodeStateOptionDateTime(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionDateTime:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -1223,7 +1230,7 @@ class NodeStateOptionDateTime(object):
 
     def top_k(self, k: int) -> NodeStateOptionDateTime:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -1645,7 +1652,7 @@ class EarliestTimeView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionEventTime:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -1720,7 +1727,7 @@ class EarliestTimeView(object):
 
     def max(self) -> Optional[Optional[EventTime]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The maximum value or `None` if empty
@@ -1728,7 +1735,7 @@ class EarliestTimeView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The Node and maximum value or `None` if empty
@@ -1736,7 +1743,7 @@ class EarliestTimeView(object):
 
     def median(self) -> Optional[Optional[EventTime]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The median value or `None` if empty
@@ -1744,7 +1751,7 @@ class EarliestTimeView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The median value or `None` if empty
@@ -1752,7 +1759,7 @@ class EarliestTimeView(object):
 
     def min(self) -> Optional[Optional[EventTime]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The minimum value or `None` if empty
@@ -1760,7 +1767,7 @@ class EarliestTimeView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The Node and minimum value or `None` if empty
@@ -1776,7 +1783,7 @@ class EarliestTimeView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionEventTime:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -1815,7 +1822,7 @@ class EarliestTimeView(object):
 
     def top_k(self, k: int) -> NodeStateOptionEventTime:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -1875,7 +1882,7 @@ class EarliestTimestampView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionI64:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -1932,7 +1939,7 @@ class EarliestTimestampView(object):
 
     def max(self) -> Optional[Optional[int]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The maximum value or `None` if empty
@@ -1940,7 +1947,7 @@ class EarliestTimestampView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
@@ -1948,7 +1955,7 @@ class EarliestTimestampView(object):
 
     def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The median value or `None` if empty
@@ -1956,7 +1963,7 @@ class EarliestTimestampView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The median value or `None` if empty
@@ -1964,7 +1971,7 @@ class EarliestTimestampView(object):
 
     def min(self) -> Optional[Optional[int]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The minimum value or `None` if empty
@@ -1972,7 +1979,7 @@ class EarliestTimestampView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and minimum value or `None` if empty
@@ -1988,7 +1995,7 @@ class EarliestTimestampView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionI64:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -2018,7 +2025,7 @@ class EarliestTimestampView(object):
 
     def top_k(self, k: int) -> NodeStateOptionI64:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -2078,7 +2085,7 @@ class EarliestEventIdView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionUsize:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -2135,7 +2142,7 @@ class EarliestEventIdView(object):
 
     def max(self) -> Optional[Optional[int]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The maximum value or `None` if empty
@@ -2143,7 +2150,7 @@ class EarliestEventIdView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
@@ -2151,7 +2158,7 @@ class EarliestEventIdView(object):
 
     def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The median value or `None` if empty
@@ -2159,7 +2166,7 @@ class EarliestEventIdView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The median value or `None` if empty
@@ -2167,7 +2174,7 @@ class EarliestEventIdView(object):
 
     def min(self) -> Optional[Optional[int]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The minimum value or `None` if empty
@@ -2175,7 +2182,7 @@ class EarliestEventIdView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and minimum value or `None` if empty
@@ -2191,7 +2198,7 @@ class EarliestEventIdView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionUsize:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -2221,7 +2228,7 @@ class EarliestEventIdView(object):
 
     def top_k(self, k: int) -> NodeStateOptionUsize:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -2530,7 +2537,7 @@ class LatestTimeView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionEventTime:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -2605,7 +2612,7 @@ class LatestTimeView(object):
 
     def max(self) -> Optional[Optional[EventTime]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The maximum value or `None` if empty
@@ -2613,7 +2620,7 @@ class LatestTimeView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The Node and maximum value or `None` if empty
@@ -2621,7 +2628,7 @@ class LatestTimeView(object):
 
     def median(self) -> Optional[Optional[EventTime]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The median value or `None` if empty
@@ -2629,7 +2636,7 @@ class LatestTimeView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The median value or `None` if empty
@@ -2637,7 +2644,7 @@ class LatestTimeView(object):
 
     def min(self) -> Optional[Optional[EventTime]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[EventTime]]: The minimum value or `None` if empty
@@ -2645,7 +2652,7 @@ class LatestTimeView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[EventTime]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[EventTime]]]: The Node and minimum value or `None` if empty
@@ -2661,7 +2668,7 @@ class LatestTimeView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionEventTime:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -2700,7 +2707,7 @@ class LatestTimeView(object):
 
     def top_k(self, k: int) -> NodeStateOptionEventTime:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -2760,7 +2767,7 @@ class LatestTimestampView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionI64:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -2817,7 +2824,7 @@ class LatestTimestampView(object):
 
     def max(self) -> Optional[Optional[int]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The maximum value or `None` if empty
@@ -2825,7 +2832,7 @@ class LatestTimestampView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
@@ -2833,7 +2840,7 @@ class LatestTimestampView(object):
 
     def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The median value or `None` if empty
@@ -2841,7 +2848,7 @@ class LatestTimestampView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The median value or `None` if empty
@@ -2849,7 +2856,7 @@ class LatestTimestampView(object):
 
     def min(self) -> Optional[Optional[int]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The minimum value or `None` if empty
@@ -2857,7 +2864,7 @@ class LatestTimestampView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and minimum value or `None` if empty
@@ -2873,7 +2880,7 @@ class LatestTimestampView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionI64:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -2903,7 +2910,7 @@ class LatestTimestampView(object):
 
     def top_k(self, k: int) -> NodeStateOptionI64:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -2963,7 +2970,7 @@ class LatestEventIdView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionUsize:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -3020,7 +3027,7 @@ class LatestEventIdView(object):
 
     def max(self) -> Optional[Optional[int]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The maximum value or `None` if empty
@@ -3028,7 +3035,7 @@ class LatestEventIdView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
@@ -3036,7 +3043,7 @@ class LatestEventIdView(object):
 
     def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The median value or `None` if empty
@@ -3044,7 +3051,7 @@ class LatestEventIdView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The median value or `None` if empty
@@ -3052,7 +3059,7 @@ class LatestEventIdView(object):
 
     def min(self) -> Optional[Optional[int]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The minimum value or `None` if empty
@@ -3060,7 +3067,7 @@ class LatestEventIdView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and minimum value or `None` if empty
@@ -3076,7 +3083,7 @@ class LatestEventIdView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionUsize:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -3106,7 +3113,7 @@ class LatestEventIdView(object):
 
     def top_k(self, k: int) -> NodeStateOptionUsize:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -4454,7 +4461,7 @@ class IntervalsFloatView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionF64:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -4503,7 +4510,7 @@ class IntervalsFloatView(object):
 
     def max(self) -> Optional[Optional[float]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[float]]: The maximum value or `None` if empty
@@ -4511,7 +4518,7 @@ class IntervalsFloatView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[float]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[float]]]: The Node and maximum value or `None` if empty
@@ -4519,7 +4526,7 @@ class IntervalsFloatView(object):
 
     def median(self) -> Optional[Optional[float]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[float]]: The median value or `None` if empty
@@ -4527,7 +4534,7 @@ class IntervalsFloatView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[float]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[float]]]: The median value or `None` if empty
@@ -4535,7 +4542,7 @@ class IntervalsFloatView(object):
 
     def min(self) -> Optional[Optional[float]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[float]]: The minimum value or `None` if empty
@@ -4543,7 +4550,7 @@ class IntervalsFloatView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[float]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[float]]]: The Node and minimum value or `None` if empty
@@ -4559,7 +4566,7 @@ class IntervalsFloatView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionF64:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -4589,7 +4596,7 @@ class IntervalsFloatView(object):
 
     def top_k(self, k: int) -> NodeStateOptionF64:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -4649,7 +4656,7 @@ class IntervalsIntegerView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionI64:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -4698,7 +4705,7 @@ class IntervalsIntegerView(object):
 
     def max(self) -> Optional[Optional[int]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The maximum value or `None` if empty
@@ -4706,7 +4713,7 @@ class IntervalsIntegerView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and maximum value or `None` if empty
@@ -4714,7 +4721,7 @@ class IntervalsIntegerView(object):
 
     def median(self) -> Optional[Optional[int]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The median value or `None` if empty
@@ -4722,7 +4729,7 @@ class IntervalsIntegerView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The median value or `None` if empty
@@ -4730,7 +4737,7 @@ class IntervalsIntegerView(object):
 
     def min(self) -> Optional[Optional[int]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[int]]: The minimum value or `None` if empty
@@ -4738,7 +4745,7 @@ class IntervalsIntegerView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[int]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[int]]]: The Node and minimum value or `None` if empty
@@ -4754,7 +4761,7 @@ class IntervalsIntegerView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionI64:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -4784,7 +4791,7 @@ class IntervalsIntegerView(object):
 
     def top_k(self, k: int) -> NodeStateOptionI64:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -4974,7 +4981,8 @@ class EdgeHistoryCountView(object):
 
     def sum(self) -> int:
         """
-        Sum of values over all nodes
+        Sum of values over all nodes. An integer total that overflows wraps around,
+        as in numpy.
 
         Returns:
              int: the sum, or 0 if empty
@@ -5061,7 +5069,7 @@ class UsizeIterable(object):
         Mean of all values in the iterable.
 
         Returns:
-            float: The mean, or 0.0 if the iterable is empty.
+            float: The mean, or NaN if the iterable is empty.
         """
 
     def min(self) -> Optional[int]:
@@ -5074,7 +5082,8 @@ class UsizeIterable(object):
 
     def sum(self) -> int:
         """
-        Sum of all values in the iterable.
+        Sum of all values in the iterable. An integer total that overflows wraps
+        around, as in numpy.
 
         Returns:
             int: The sum, or 0 if the iterable is empty.
@@ -5123,7 +5132,7 @@ class NodeTypeView(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionStr:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -5180,7 +5189,7 @@ class NodeTypeView(object):
 
     def max(self) -> Optional[Optional[str]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[str]]: The maximum value or `None` if empty
@@ -5188,7 +5197,7 @@ class NodeTypeView(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[str]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[str]]]: The Node and maximum value or `None` if empty
@@ -5196,7 +5205,7 @@ class NodeTypeView(object):
 
     def median(self) -> Optional[Optional[str]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[str]]: The median value or `None` if empty
@@ -5204,7 +5213,7 @@ class NodeTypeView(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[str]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[str]]]: The median value or `None` if empty
@@ -5212,7 +5221,7 @@ class NodeTypeView(object):
 
     def min(self) -> Optional[Optional[str]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[str]]: The minimum value or `None` if empty
@@ -5220,7 +5229,7 @@ class NodeTypeView(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[str]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[str]]]: The Node and minimum value or `None` if empty
@@ -5236,7 +5245,7 @@ class NodeTypeView(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionStr:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -5266,7 +5275,7 @@ class NodeTypeView(object):
 
     def top_k(self, k: int) -> NodeStateOptionStr:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -5318,7 +5327,7 @@ class NodeStateOptionStr(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionStr:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -5359,7 +5368,7 @@ class NodeStateOptionStr(object):
 
     def max(self) -> Optional[Optional[str]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[str]]: The maximum value or `None` if empty
@@ -5367,7 +5376,7 @@ class NodeStateOptionStr(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[str]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[str]]]: The Node and maximum value or `None` if empty
@@ -5375,7 +5384,7 @@ class NodeStateOptionStr(object):
 
     def median(self) -> Optional[Optional[str]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[str]]: The median value or `None` if empty
@@ -5383,7 +5392,7 @@ class NodeStateOptionStr(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[str]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[str]]]: The median value or `None` if empty
@@ -5391,7 +5400,7 @@ class NodeStateOptionStr(object):
 
     def min(self) -> Optional[Optional[str]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[str]]: The minimum value or `None` if empty
@@ -5399,7 +5408,7 @@ class NodeStateOptionStr(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[str]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[str]]]: The Node and minimum value or `None` if empty
@@ -5415,7 +5424,7 @@ class NodeStateOptionStr(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionStr:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -5445,7 +5454,7 @@ class NodeStateOptionStr(object):
 
     def top_k(self, k: int) -> NodeStateOptionStr:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -5497,7 +5506,7 @@ class NodeStateOptionF64(object):
 
     def bottom_k(self, k: int) -> NodeStateOptionF64:
         """
-        Compute the k smallest values
+        Compute the k smallest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
@@ -5530,7 +5539,7 @@ class NodeStateOptionF64(object):
 
     def max(self) -> Optional[Optional[float]]:
         """
-        Return the maximum value
+        Return the maximum value (missing values are left out)
 
         Returns:
              Optional[Optional[float]]: The maximum value or `None` if empty
@@ -5538,7 +5547,7 @@ class NodeStateOptionF64(object):
 
     def max_item(self) -> Optional[Tuple[Node, Optional[float]]]:
         """
-        Return largest value and corresponding node
+        Return largest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[float]]]: The Node and maximum value or `None` if empty
@@ -5546,7 +5555,7 @@ class NodeStateOptionF64(object):
 
     def median(self) -> Optional[Optional[float]]:
         """
-        Return the median value (the upper of the two middle values for an even count)
+        Return the median value (the upper of the two middle values for an even count) (missing values are left out)
 
         Returns:
              Optional[Optional[float]]: The median value or `None` if empty
@@ -5554,7 +5563,7 @@ class NodeStateOptionF64(object):
 
     def median_item(self) -> Optional[Tuple[Node, Optional[float]]]:
         """
-        Return median value and corresponding node
+        Return median value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[float]]]: The median value or `None` if empty
@@ -5562,7 +5571,7 @@ class NodeStateOptionF64(object):
 
     def min(self) -> Optional[Optional[float]]:
         """
-        Return the minimum value
+        Return the minimum value (missing values are left out)
 
         Returns:
              Optional[Optional[float]]: The minimum value or `None` if empty
@@ -5570,7 +5579,7 @@ class NodeStateOptionF64(object):
 
     def min_item(self) -> Optional[Tuple[Node, Optional[float]]]:
         """
-        Return smallest value and corresponding node
+        Return smallest value and corresponding node (missing values are left out)
 
         Returns:
              Optional[Tuple[Node, Optional[float]]]: The Node and minimum value or `None` if empty
@@ -5586,7 +5595,7 @@ class NodeStateOptionF64(object):
 
     def sorted(self, reverse: bool = False) -> NodeStateOptionF64:
         """
-        Sort by value
+        Sort by value (missing values come last, in either order)
 
         Arguments:
             reverse (bool): If `True`, sort in descending order, otherwise ascending. Defaults to False.
@@ -5616,7 +5625,7 @@ class NodeStateOptionF64(object):
 
     def top_k(self, k: int) -> NodeStateOptionF64:
         """
-        Compute the k largest values
+        Compute the k largest values (missing values are left out)
 
         Arguments:
             k (int): The number of values to return
