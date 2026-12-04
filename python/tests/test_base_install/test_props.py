@@ -42,6 +42,15 @@ def test_list_from_bools():
     assert repr(xs) == "[true, false, true]"
 
 
+def test_numpy_bool_is_stored_as_bool():
+    g = Graph()
+    g.add_node(1, "a", properties={"yes": np.bool_(True), "no": np.bool_(False)})
+    props = g.node("a").properties
+    assert props.get("yes") is True
+    assert props.get("no") is False
+    assert props.get_dtype_of("yes") == PropType.bool()
+
+
 def test_list_from_decimals():
     xs = Prop.list([Decimal("1.25"), Decimal("2.50")])
     assert xs.dtype() == PropType.list(PropType.decimal(2))

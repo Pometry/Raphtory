@@ -17,7 +17,7 @@ use pyo3::{
     prelude::*,
     pybacked::PyBackedStr,
     sync::PyOnceLock,
-    types::{PyBool, PyDict, PyType},
+    types::{PyDict, PyType},
     Bound, FromPyObject, IntoPyObject, IntoPyObjectExt, Py, PyAny, PyErr, PyResult, Python,
 };
 use pyo3_arrow::{PyArray, PyDataType};
@@ -444,8 +444,9 @@ impl<'py> FromPyObject<'_, 'py> for Prop {
             return Ok(pyref.0.clone());
         }
 
-        if ob.is_instance_of::<PyBool>() {
-            return Ok(Prop::Bool(ob.extract()?));
+        // pyo3's bool extraction also takes `numpy.bool_`, which `__index__` would read as an int
+        if let Ok(b) = ob.extract::<bool>() {
+            return Ok(Prop::Bool(b));
         }
 
         if let Ok(v) = ob.extract() {
