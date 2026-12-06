@@ -376,6 +376,7 @@ class RaphtoryClient(object):
     ) -> dict[str, Any]:
         """
         Make a GraphQL query against the server.
+        The client remembers the version of each graph it is served and asks later reads for at least that version (minVersion).
 
         Arguments:
             query (str): the query to make.

@@ -143,16 +143,19 @@ impl QueryRoot {
         )]
         graph_type: Option<GqlGraphType>,
         #[graphql(
-            desc = "Read exactly this version. Every version on disk can be read; for a writable \
-                    graph only its active version. `extensions.versions` reports the newest \
-                    version read per path."
+            desc = "Read exactly this folder version. Every version on disk can be read; for a \
+                    writable graph only its active version. `extensions.versions` reports the \
+                    newest version read per path, which may be a higher live version that \
+                    cannot be pinned."
         )]
         version: Option<u32>,
-        #[graphql(desc = "Fail with VERSION_BEHIND if the graph's active version is below this.")]
-        min_version: Option<u32>,
+        #[graphql(
+            desc = "Read at least this version; VERSION_BEHIND if this server holds an older one."
+        )]
+        min_version: Option<u64>,
     ) -> Result<Option<GqlGraph>, GQLError> {
         if let (Some(version), Some(min)) = (version, min_version) {
-            if version < min {
+            if u64::from(version) < min {
                 return Err(GQLError::VersionConflict { version, min });
             }
         }
@@ -170,6 +173,9 @@ impl QueryRoot {
                 None => folder.version(),
                 Some(_) => data.served_active(&folder).await?,
             };
+            let active = data
+                .live_version(path)
+                .map_or(active.into(), |live| live.max(active.into()));
             if active < min {
                 return Err(GQLError::VersionBehind {
                     graph: path.into(),

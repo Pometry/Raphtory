@@ -100,11 +100,11 @@ pub enum GQLError {
     #[error("graph {graph} is at version {active}, below minVersion {min}")]
     VersionBehind {
         graph: String,
-        active: u32,
-        min: u32,
+        active: u64,
+        min: u64,
     },
     #[error("version {version} is below minVersion {min}")]
-    VersionConflict { version: u32, min: u32 },
+    VersionConflict { version: u32, min: u64 },
     #[error("graph {graph} is writable: only its active version {active} can be read, not {version}; old versions of writable graphs are not supported yet")]
     VersionUnsupported {
         graph: String,

@@ -1,5 +1,6 @@
 //! The version of each graph a request was served, returned as `extensions.versions`.
 
+use crate::data::Data;
 use async_graphql::{
     async_trait,
     extensions::{Extension, ExtensionContext, ExtensionFactory, NextExecute, NextPrepareRequest},
@@ -9,7 +10,7 @@ use parking_lot::Mutex;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Default)]
-struct Served(Arc<Mutex<BTreeMap<String, u32>>>);
+struct Served(Arc<Mutex<BTreeMap<String, u64>>>);
 
 /// Adds `extensions.versions: {path: version}` to every response that read a graph.
 pub struct VersionsExtension;
@@ -44,9 +45,14 @@ impl Extension for Recorder {
         if served.is_empty() {
             return response;
         }
+        // Read at the end, so a write's answer covers its own records.
+        let live = |path: &str| ctx.data_opt::<Data>()?.live_version(path);
         let versions = served
             .into_iter()
-            .map(|(path, version)| (Name::new(path), Value::from(version)))
+            .map(|(path, version)| {
+                let version = live(&path).map_or(version, |live| live.max(version));
+                (Name::new(path), Value::from(version))
+            })
             .collect();
         response.extension("versions", Value::Object(versions))
     }
@@ -57,8 +63,8 @@ impl Extension for Recorder {
 pub(crate) fn record(ctx: &Context<'_>, path: &str, version: u32) {
     if let Some(served) = ctx.data_opt::<Served>() {
         let mut served = served.0.lock();
-        let entry = served.entry(path.to_owned()).or_insert(version);
-        *entry = (*entry).max(version);
+        let entry = served.entry(path.to_owned()).or_insert(version.into());
+        *entry = (*entry).max(version.into());
     }
 }
 
@@ -161,6 +167,45 @@ mod tests {
         )
         .await;
         assert_eq!(code(&newer), "VERSION_BEHIND");
+    }
+
+    #[tokio::test]
+    async fn a_live_version_answers_min_version_and_is_reported() {
+        let (_tmp, data) = read_only_graphs(8);
+        data.work_dir()
+            .set_live_version(|path| (path == "g").then_some(5));
+        let schema = schema(&data);
+
+        let ok = query(
+            &schema,
+            r#"{ graph(path: "g", minVersion: 5) { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(ok["data"]["graph"]["countNodes"], 12, "{ok}");
+        assert_eq!(ok["extensions"]["versions"], json!({"g": 5}));
+
+        let behind = query(
+            &schema,
+            r#"{ graph(path: "g", minVersion: 6) { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(code(&behind), "VERSION_BEHIND");
+        let message = behind["errors"][0]["message"].as_str().unwrap();
+        assert!(message.contains("version 5") && message.contains("minVersion 6"));
+
+        let other = query(&schema, r#"{ graph(path: "h") { countNodes } }"#).await;
+        assert_eq!(other["extensions"]["versions"], json!({"h": 0}));
+    }
+
+    #[tokio::test]
+    async fn a_min_version_beyond_u32_is_behind() {
+        let (_tmp, data) = read_only_graphs(8);
+        let behind = query(
+            &schema(&data),
+            r#"{ graph(path: "g", minVersion: 4294967296) { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(code(&behind), "VERSION_BEHIND", "{behind}");
     }
 
     #[tokio::test]

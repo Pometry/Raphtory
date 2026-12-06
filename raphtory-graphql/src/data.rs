@@ -209,6 +209,8 @@ type ReadHoldFn = Box<dyn Fn(&str, u32) -> Option<ReadHold> + Send + Sync>;
 
 type OverwriteKeepFn = Box<dyn Fn(&str) -> io::Result<Option<u32>> + Send + Sync>;
 
+type LiveVersionFn = Box<dyn Fn(&str) -> Option<u64> + Send + Sync>;
+
 /// The server working directory.
 pub struct WorkDir {
     /// Path to the working directory.
@@ -219,10 +221,11 @@ pub struct WorkDir {
     write_gate: OnceLock<WriteGate>,
     read_hold: OnceLock<ReadHoldFn>,
     overwrite_keep: OnceLock<OverwriteKeepFn>,
+    live_version: OnceLock<LiveVersionFn>,
 }
 
 /// "g/", "g/." and "ns//h" open the same folders as "g" and "ns/h": hooks see one name.
-fn graph_name(path: &str) -> String {
+pub(crate) fn graph_name(path: &str) -> String {
     let names = Path::new(path).components().filter_map(|c| match c {
         Component::Normal(name) => name.to_str(),
         _ => None,
@@ -245,6 +248,7 @@ impl WorkDir {
             write_gate: OnceLock::new(),
             read_hold: OnceLock::new(),
             overwrite_keep: OnceLock::new(),
+            live_version: OnceLock::new(),
         })
     }
 
@@ -290,6 +294,18 @@ impl WorkDir {
         keep: impl Fn(&str) -> io::Result<Option<u32>> + Send + Sync + 'static,
     ) {
         let _ = self.overwrite_keep.set(Box::new(keep));
+    }
+
+    /// Gives the version of a graph that takes live writes, reported in `extensions.versions` and
+    /// compared with `minVersion` in place of its folder's number when higher. Set once.
+    pub fn set_live_version(&self, f: impl Fn(&str) -> Option<u64> + Send + Sync + 'static) {
+        let _ = self.live_version.set(Box::new(f));
+    }
+
+    /// The live version of the graph at `path`, if its hook gives one.
+    pub(crate) fn live_version(&self, path: &str) -> Option<u64> {
+        let live = self.live_version.get()?;
+        live(&graph_name(path))
     }
 
     /// The version an overwrite of the graph at `path` keeps, if any.
@@ -712,6 +728,11 @@ impl Data {
         let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, folder.local_path())?;
         Ok(folder.served()?.version())
+    }
+
+    /// The live version of the graph at `path`: [`WorkDir::set_live_version`].
+    pub(crate) fn live_version(&self, path: &str) -> Option<u64> {
+        self.inner.work_dir.live_version(path)
     }
 
     /// The plugin data of the served graph at `path` and `version` (`None`: the active version).
