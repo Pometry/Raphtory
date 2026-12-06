@@ -207,6 +207,8 @@ pub enum ReadHold {
 
 type ReadHoldFn = Box<dyn Fn(&str, u32) -> Option<ReadHold> + Send + Sync>;
 
+type OverwriteKeepFn = Box<dyn Fn(&str) -> io::Result<Option<u32>> + Send + Sync>;
+
 /// The server working directory.
 pub struct WorkDir {
     /// Path to the working directory.
@@ -216,6 +218,7 @@ pub struct WorkDir {
     version_picker: OnceLock<VersionPicker>,
     write_gate: OnceLock<WriteGate>,
     read_hold: OnceLock<ReadHoldFn>,
+    overwrite_keep: OnceLock<OverwriteKeepFn>,
 }
 
 /// "g/", "g/." and "ns//h" open the same folders as "g" and "ns/h": hooks see one name.
@@ -241,6 +244,7 @@ impl WorkDir {
             version_picker: OnceLock::new(),
             write_gate: OnceLock::new(),
             read_hold: OnceLock::new(),
+            overwrite_keep: OnceLock::new(),
         })
     }
 
@@ -275,6 +279,25 @@ impl WorkDir {
     pub(crate) fn hold(&self, path: &str, active: u32) -> Option<ReadHold> {
         let hold = self.read_hold.get()?;
         hold(&graph_name(path), active)
+    }
+
+    /// Asked when an overwrite of a graph starts, where an error refuses it, and again as it
+    /// finishes: the version `keep` names then stays on disk, listed in replaced.json, until
+    /// [`Data::resolve_replaced`]. Runs under the work dir write guard, so it must not take that
+    /// lock. Set once.
+    pub fn set_overwrite_keep(
+        &self,
+        keep: impl Fn(&str) -> io::Result<Option<u32>> + Send + Sync + 'static,
+    ) {
+        let _ = self.overwrite_keep.set(Box::new(keep));
+    }
+
+    /// The version an overwrite of the graph at `path` keeps, if any.
+    pub(crate) fn overwrite_keeps(&self, path: &str) -> Result<Option<u32>, GraphFolderError> {
+        match self.overwrite_keep.get() {
+            Some(keep) => Ok(keep(&graph_name(path))?),
+            None => Ok(None),
+        }
     }
 
     /// Numbers the next swap of the graph at `root` when a picker is set.
@@ -764,19 +787,28 @@ impl Data {
             drop(stage.clone().lock_owned().await);
             // Before the graph is taken out: a refused graph may have a user that never lets go.
             ask()?;
-            self.inner.cache.invalidate_with(path, flush_graph).await;
-            let mut guard = self.inner.work_dir.write().await;
             // A stage that started meanwhile needs the work dir to finish, so wait for it unguarded.
-            if let Ok(claim) = stage.clone().try_lock_owned() {
-                // Under the write guard: no open of an old version is in flight.
-                self.inner.cache.forget_versions(path);
-                // Let go with the guard: a stage starting before then is refused, never waited for.
-                guard._stage = Some(Arc::new(claim));
+            if let Some(guard) = self.replacing_unless_staged(path, true).await {
                 // The answer cannot change while the claim is held.
                 ask()?;
                 return Ok(guard);
             }
         }
+    }
+
+    /// The work dir write lock with the stage claim of `path`, or None while a stage holds it.
+    /// With `evict` the active graph is taken out of the cache first.
+    async fn replacing_unless_staged(&self, path: &str, evict: bool) -> Option<WorkDirWriteGuard> {
+        if evict {
+            self.inner.cache.invalidate_with(path, flush_graph).await;
+        }
+        let mut guard = self.inner.work_dir.write().await;
+        let claim = self.stage_lock(path).try_lock_owned().ok()?;
+        // Under the write guard: no open of an old version is in flight.
+        self.inner.cache.forget_versions(path);
+        // Let go with the guard: a stage starting before then is refused, never waited for.
+        guard._stage = Some(Arc::new(claim));
+        Some(guard)
     }
 
     pub async fn get_cached_graph(&self, path: &str) -> Option<GraphWithVectors> {
@@ -1139,7 +1171,11 @@ impl Data {
     /// A read-only graph's swap only moves the pointer and never waits for readers.
     pub async fn set_active_version(&self, path: &str, version: u32) -> Result<(), GQLError> {
         let work_dir = self.inner.work_dir.read().await.into();
-        let folder = ExistingGraphFolder::try_from(work_dir, path)?.with_version(version)?;
+        let folder = ExistingGraphFolder::try_from(work_dir, path)?;
+        // Before the cache is touched.
+        let not_replaced = folder.graph_folder().check_not_replaced(version);
+        not_replaced.map_err(GraphError::from)?;
+        let folder = folder.with_version(version)?;
         let path_owned = path.to_string();
         let data = self.clone();
 
@@ -1185,6 +1221,60 @@ impl Data {
             .await?;
 
         Ok(())
+    }
+
+    /// Resolves an overwrite of the graph at `path` that kept `kept` (see
+    /// [`WorkDir::set_overwrite_keep`]): serves `active`, or leaves the pointer where it is when
+    /// None, and removes the versions `remove` picks from those it is given, then the marker.
+    /// Returns false if no marker names `kept`. Fails, rather than waits, while a stage of the
+    /// graph runs.
+    pub async fn resolve_replaced(
+        &self,
+        path: &str,
+        kept: u32,
+        active: Option<u32>,
+        remove: impl Fn(&[u32]) -> Vec<u32> + Send + Sync + 'static,
+    ) -> Result<bool, GQLError> {
+        let work_dir = self.inner.work_dir.read().await.into();
+        let folder = ExistingGraphFolder::try_from(work_dir, path)?;
+        let replaced = folder.graph_folder().replaced().map_err(GraphError::from)?;
+        if replaced.map(|replaced| replaced.kept) != Some(kept) {
+            return Ok(false);
+        }
+        let mut evict = active.is_some_and(|active| folder.version() != active);
+        let unmoved = active.unwrap_or(folder.version());
+        let root = folder.graph_folder().root().to_owned();
+        drop(folder);
+        let remove = Arc::new(remove);
+        // Readers of a doomed version are waited for unlocked, as a delete waits.
+        let (listing, listed_root) = (remove.clone(), root.clone());
+        let doomed = blocking_io(move || listed_root.all_versions().map(|listed| listing(&listed)));
+        for version in doomed.await.map_err(GraphError::from)? {
+            if version != unmoved {
+                self.inner
+                    .cache
+                    .invalidate_version_with(path, version, flush_graph)
+                    .await;
+            }
+        }
+        // With the stage claim too: the crash cleanup removes any write in progress.
+        let (_work_dir, active) = loop {
+            let claimed = self.replacing_unless_staged(path, evict).await;
+            let work_dir = claimed.ok_or_else(|| GraphError::from(StageError::InProgress))?;
+            let pointer = root.active_version().map_err(GraphError::from)?;
+            match active {
+                None => break (work_dir, pointer),
+                Some(active) if evict || pointer == active => break (work_dir, active),
+                // The pointer moved before the lock was taken.
+                Some(_) => evict = true,
+            }
+        };
+        let resolved = blocking_io(move || {
+            GraphFolder::from(root).resolve_replaced(kept, active, |listed| remove(listed))
+        });
+        let resolved = resolved.await.map_err(GraphError::from)?;
+        self.notify_graph_mutated(path);
+        Ok(resolved)
     }
 
     /// Opens the version active now: a swap may have moved the pointer since `folder` was pinned.
@@ -1550,9 +1640,10 @@ pub(crate) mod data_tests {
         },
         errors::GraphError,
         prelude::*,
+        serialise::metadata::replace_graph_in_folder,
     };
     use raphtory_api::core::storage::graph_folder::{
-        GraphFolderError, GraphPaths, DIRTY_PATH, ROOT_RAPH_PATH,
+        GraphFolder, GraphFolderError, GraphPaths, DIRTY_PATH, REPLACED_PATH, ROOT_RAPH_PATH,
     };
     #[cfg(feature = "vectors")]
     use raphtory_vectors::{
@@ -1562,6 +1653,7 @@ pub(crate) mod data_tests {
     use std::{
         collections::HashMap,
         fs, io,
+        io::Cursor,
         path::Path,
         sync::{
             atomic::{AtomicBool, AtomicU32, Ordering},
@@ -2626,6 +2718,7 @@ pub(crate) mod data_tests {
 
         let root = tmp.path().join("g");
         assert_eq!(root.all_versions().unwrap(), vec![1]);
+        assert!(!root.join(REPLACED_PATH).exists());
         assert!(data.get_graph_version("g", Some(0)).await.is_err());
         let graph = data.get_graph_version("g", None).await.unwrap();
         assert_eq!(graph.graph().count_nodes(), 20);
@@ -2662,6 +2755,188 @@ pub(crate) mod data_tests {
         assert_eq!(root.all_versions().unwrap(), vec![8]);
         assert!(!root.join(DIRTY_PATH).exists());
         assert!(!tmp.path().join("new").exists());
+    }
+
+    /// Overwrites the graph at `path` with one of `nodes` nodes, sent as a graph or as bytes.
+    async fn overwrite(data: &Data, path: &str, nodes: u64, as_bytes: bool) {
+        let work_dir = data.work_dir().write().await;
+        let folder = work_dir.validate_path_for_insert(path, true).unwrap();
+        if !as_bytes {
+            let graph = graph_with_nodes(nodes).into();
+            return data.insert_graph(folder, graph).await.unwrap();
+        }
+        let encoded = tempfile::tempdir().unwrap();
+        graph_with_nodes(nodes).encode(encoded.path()).unwrap();
+        let mut bytes = Cursor::new(Vec::new());
+        let zipped = GraphFolder::from(encoded.path()).zip_from_folder(&mut bytes);
+        zipped.unwrap();
+        bytes.set_position(0);
+        data.insert_graph_as_bytes(folder, bytes).await.unwrap();
+    }
+
+    /// A read-only graph "g" at versions 0 to 2, 1 active and held for readers, that overwrites
+    /// keep. Returns the hold, to change.
+    fn kept_on_overwrite(work_dir: &Path) -> (Data, Arc<parking_lot::Mutex<Option<ReadHold>>>) {
+        write_versions(&work_dir.join("g"), 2, 1);
+        let data = read_only_data(work_dir, 8);
+        data.work_dir().set_overwrite_keep(|path| {
+            assert_eq!(path, "g");
+            Ok(Some(1))
+        });
+        let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
+        let answer = hold.clone();
+        data.work_dir().set_read_hold(move |_, _| *answer.lock());
+        (data, hold)
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_keeps_the_version_the_hook_names_until_it_is_resolved() {
+        for as_bytes in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("g");
+            let (data, hold) = kept_on_overwrite(tmp.path());
+
+            overwrite(&data, "g", 20, as_bytes).await;
+            assert_eq!(root.all_versions().unwrap(), [1, 3]);
+            assert_eq!(root.active_version().unwrap(), 3);
+            let held = data.get_graph_version("g", None).await.unwrap();
+            assert_eq!(held.folder().version(), 1);
+            assert_eq!(held.graph().count_nodes(), 11);
+            drop(held);
+
+            drop(data.get_graph_unchecked("g").await.unwrap());
+            assert!(matches!(
+                data.set_active_version("g", 1).await,
+                Err(GQLError::GraphError(GraphError::GraphFolder(
+                    GraphFolderError::VersionReplaced(1)
+                )))
+            ));
+            let cached = data.get_cached_graph("g").await;
+            assert_eq!(cached.expect("still cached").folder().version(), 3);
+            assert_eq!(root.active_version().unwrap(), 3);
+
+            *hold.lock() = None;
+            let resolved = data.resolve_replaced("g", 1, Some(3), |listed| {
+                assert_eq!(listed, [1, 3]);
+                vec![1]
+            });
+            assert!(resolved.await.unwrap());
+            assert_eq!(root.all_versions().unwrap(), [3]);
+            assert!(!root.join(REPLACED_PATH).exists());
+            let again = data.resolve_replaced("g", 1, Some(3), |_| unreachable!());
+            assert!(!again.await.unwrap());
+            let read = data.get_graph_version("g", None).await.unwrap();
+            assert_eq!(read.graph().count_nodes(), 20);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_keep_hook_error_refuses_an_overwrite_and_is_not_asked_for_a_new_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        write_versions(&root, 0, 0);
+        let data = read_only_data(tmp.path(), 8);
+        data.work_dir().set_overwrite_keep(|path| {
+            assert_eq!(path, "g");
+            Err(io::Error::other("an earlier overwrite is pending"))
+        });
+        let work_dir = data.work_dir().write().await;
+        let error = work_dir.validate_path_for_insert("g", true).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("an earlier overwrite is pending"), "{error}");
+        assert_eq!(root.all_versions().unwrap(), [0]);
+        assert!(!root.join(DIRTY_PATH).exists());
+
+        let work_dir = data.work_dir().write().await;
+        let folder = work_dir.validate_path_for_insert("new", true).unwrap();
+        let inserted = data.insert_graph(folder, graph_with_nodes(10).into());
+        inserted.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_keeps_what_the_hook_names_as_it_finishes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        write_versions(&root, 2, 1);
+        let data = read_only_data(tmp.path(), 8);
+        let asked = Arc::new(AtomicU32::new(0));
+        let counted = asked.clone();
+        data.work_dir().set_overwrite_keep(move |_| {
+            // the version served moves from 1 to 2 during the build
+            Ok(Some(counted.fetch_add(1, Ordering::AcqRel) + 1))
+        });
+        overwrite(&data, "g", 20, false).await;
+        assert_eq!(asked.load(Ordering::Acquire), 2);
+        assert_eq!(root.all_versions().unwrap(), [2, 3]);
+    }
+
+    #[tokio::test]
+    async fn resolving_back_to_the_kept_version_undoes_an_overwrite_and_its_stages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        let (data, _hold) = kept_on_overwrite(tmp.path());
+        overwrite(&data, "g", 20, false).await;
+        let staged = GraphFolder::from(&root).init_swap().unwrap();
+        replace_graph_in_folder(&staged.data_path().unwrap(), graph_with_nodes(30)).unwrap();
+        staged.finish_inactive().unwrap();
+        assert_eq!(root.all_versions().unwrap(), [1, 3, 4]);
+        drop(data.get_graph_unchecked("g").await.unwrap());
+
+        let resolved = data.resolve_replaced("g", 1, Some(1), |_| vec![3, 4]);
+        assert!(resolved.await.unwrap());
+        assert_eq!(root.active_version().unwrap(), 1);
+        assert_eq!(root.all_versions().unwrap(), [1]);
+        assert!(!root.join(REPLACED_PATH).exists());
+        let active = data.get_graph_unchecked("g").await.unwrap();
+        assert_eq!(active.folder().version(), 1);
+        assert_eq!(active.graph().count_nodes(), 11);
+    }
+
+    #[tokio::test]
+    async fn resolving_with_no_active_version_leaves_the_pointer_where_a_swap_moved_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        let (data, hold) = kept_on_overwrite(tmp.path());
+        overwrite(&data, "g", 20, false).await;
+        let reader = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(reader.folder().version(), 1);
+        *hold.lock() = None;
+        let resolver = data.clone();
+        let resolving =
+            tokio::spawn(async move { resolver.resolve_replaced("g", 1, None, |_| vec![1]).await });
+        // the resolve waits for the reader of 1 while a stage moves the pointer to 4
+        sleep(Duration::from_millis(200)).await;
+        let staged = GraphFolder::from(&root).init_swap().unwrap();
+        replace_graph_in_folder(&staged.data_path().unwrap(), graph_with_nodes(30)).unwrap();
+        staged.finish_inactive().unwrap();
+        data.set_active_version("g", 4).await.unwrap();
+        assert!(!resolving.is_finished());
+        drop(reader);
+
+        assert!(resolving.await.unwrap().unwrap());
+        assert_eq!(root.active_version().unwrap(), 4);
+        assert_eq!(root.all_versions().unwrap(), [3, 4]);
+        assert!(!root.join(REPLACED_PATH).exists());
+    }
+
+    #[tokio::test]
+    async fn resolving_fails_rather_than_waits_while_a_stage_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        let (data, _hold) = kept_on_overwrite(tmp.path());
+        overwrite(&data, "g", 20, false).await;
+        let claim = data.claim_stage("g").unwrap();
+        let resolving = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
+        let resolved = timeout(Duration::from_secs(10), resolving).await;
+        let error = resolved.expect("not waited for").unwrap_err().to_string();
+        assert!(error.contains("stage already in progress"), "{error}");
+        assert_eq!(root.all_versions().unwrap(), [1, 3]);
+        assert!(root.join(REPLACED_PATH).exists());
+
+        drop(claim);
+        let resolved = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
+        assert!(resolved.await.unwrap());
+        assert_eq!(root.all_versions().unwrap(), [1]);
     }
 
     #[tokio::test]

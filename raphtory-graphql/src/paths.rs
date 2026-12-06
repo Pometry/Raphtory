@@ -501,6 +501,8 @@ pub struct ValidWriteableGraphFolder {
     global_path: WriteableGraphFolder,
     local_path: String,
     dirty_marker: Option<CleanupPath>,
+    /// Replaces a graph, so the work dir may keep one of its versions.
+    overwrite: bool,
 }
 
 impl ValidGraphPaths for ValidWriteableGraphFolder {
@@ -559,6 +561,13 @@ impl ValidWriteableGraphFolder {
             });
         }
 
+        // Asked before the number is picked: it may refuse the overwrite.
+        if !is_new {
+            work_dir_write_guard
+                .dir
+                .overwrite_keeps(graph_name)
+                .with_path(graph_name)?;
+        }
         let picked = work_dir_write_guard.dir.pick_version(graph_folder.root());
         if picked.is_err() {
             // A refused new graph must not leave its empty folder behind.
@@ -574,6 +583,7 @@ impl ValidWriteableGraphFolder {
             global_path: data_path,
             dirty_marker: valid_path.cleanup,
             local_path: canonical_path(graph_name).into_owned(),
+            overwrite: !is_new,
         })
     }
 
@@ -643,13 +653,22 @@ impl ValidWriteableGraphFolder {
         })
     }
 
-    /// Swap old and new data and delete the old graph
+    /// Swap old and new data and delete the old graph, unless the work dir keeps a replaced version
     pub fn finish(self) -> Result<ValidGraphFolder, PathValidationError> {
         let cleanup_old = true;
-        let data_path = self
-            .global_path
-            .finish(cleanup_old)
-            .with_path(&self.local_path)?;
+        // Asked again: what the graph serves may have changed during the build.
+        let keep = match self.overwrite {
+            true => self
+                .work_dir_write_guard
+                .dir
+                .overwrite_keeps(&self.local_path),
+            false => Ok(None),
+        };
+        let data_path = match keep.with_path(&self.local_path)? {
+            Some(kept) => self.global_path.finish_keeping(kept),
+            None => self.global_path.finish(cleanup_old),
+        }
+        .with_path(&self.local_path)?;
 
         if let Some(cleanup) = self.dirty_marker.as_ref() {
             cleanup.persist().with_path(&self.local_path)?;

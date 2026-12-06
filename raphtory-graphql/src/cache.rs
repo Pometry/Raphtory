@@ -207,9 +207,34 @@ impl GraphCache {
     where
         F: Future<Output = E>,
     {
+        self.invalidate_key_with(active(key), with).await
+    }
+
+    /// [`Self::invalidate_with`] for the cached old `version` of the graph at `path`.
+    pub async fn invalidate_version_with<E, F>(
+        &self,
+        path: &str,
+        version: u32,
+        with: impl FnOnce(Option<GraphWithVectors>) -> F,
+    ) -> E
+    where
+        F: Future<Output = E>,
+    {
+        self.invalidate_key_with(key(path, Some(version)), with)
+            .await
+    }
+
+    async fn invalidate_key_with<E, F>(
+        &self,
+        key: GraphKey,
+        with: impl FnOnce(Option<GraphWithVectors>) -> F,
+    ) -> E
+    where
+        F: Future<Output = E>,
+    {
         let guard = self
             .cache
-            .entry_async(&active(key), |_, _| EntryAction::<()>::ReplaceWithGuard)
+            .entry_async(&key, |_, _| EntryAction::<()>::ReplaceWithGuard)
             .await;
 
         match guard {
