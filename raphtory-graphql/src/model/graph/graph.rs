@@ -777,9 +777,9 @@ impl GqlGraph {
     ////////////////////////
 
     /// Version id of the active data snapshot for this graph path.
-    pub async fn active_version(&self) -> Result<u32, GQLError> {
-        let path = self.path.clone();
-        Ok(blocking_compute(move || path.graph_folder().root().active_version()).await??)
+    pub async fn active_version(&self, ctx: &Context<'_>) -> Result<u32, GQLError> {
+        let data = ctx.data_unchecked::<Data>();
+        data.served_active(&self.path).await
     }
 
     /// All version ids for this graph, excluding versions that are being modified.

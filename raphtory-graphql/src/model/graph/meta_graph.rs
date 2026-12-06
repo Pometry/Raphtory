@@ -1,5 +1,6 @@
 use crate::{
     data::Data,
+    graph::GraphWithVectors,
     model::graph::property::GqlProperty,
     paths::{ExistingGraphFolder, ValidGraphPaths},
     GQLError,
@@ -60,11 +61,22 @@ impl MetaGraph {
         self.folder.local_path()
     }
 
+    /// This graph as readers get it; see [`ExistingGraphFolder::served`].
+    pub(crate) fn served(self) -> Result<Self, GQLError> {
+        Ok(Self::new(self.folder.served()?))
+    }
+
+    /// The cached graph, if it is the version listed.
+    async fn cached_graph(&self, data: &Data) -> Option<GraphWithVectors> {
+        let graph = data.get_cached_graph(self.folder.local_path()).await?;
+        (graph.folder().version() == self.folder.version()).then_some(graph)
+    }
+
     async fn meta(&self, data: &Data) -> Result<&GraphMetadata, GQLError> {
         Ok(self
             .meta
             .get_or_try_init(|| async {
-                match data.get_cached_graph(self.folder.local_path()).await {
+                match self.cached_graph(data).await {
                     None => self.folder.read_metadata().await,
                     Some(graph) => Ok(build_graph_metadata(graph)),
                 }
@@ -99,7 +111,7 @@ impl MetaGraph {
             return Ok(None);
         }
 
-        if let Some(graph) = data.get_cached_graph(self.folder.local_path()).await {
+        if let Some(graph) = self.cached_graph(data).await {
             return Ok(Some(
                 graph
                     .graph()

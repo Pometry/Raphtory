@@ -179,7 +179,13 @@ impl Namespace {
                 let path = entry.path();
                 if path.is_dir() {
                     let file_name = entry.file_name().to_str()?;
-                    self.try_new_child(file_name).ok()
+                    // Listed as readers get it; deletes list through `get_all_children` instead.
+                    match self.try_new_child(file_name).ok()? {
+                        NamespacedItem::MetaGraph(graph) => {
+                            graph.served().ok().map(NamespacedItem::MetaGraph)
+                        }
+                        namespace => Some(namespace),
+                    }
                 } else {
                     None
                 }

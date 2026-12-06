@@ -196,6 +196,17 @@ pub enum WriteRefused {
 
 type WriteGate = Box<dyn Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync>;
 
+/// What readers of a graph get instead of its active version, as a server extension decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadHold {
+    /// Readers that name no version get this finished version.
+    At(u32),
+    /// The graph reads as if it did not exist.
+    Hidden,
+}
+
+type ReadHoldFn = Box<dyn Fn(&str, u32) -> Option<ReadHold> + Send + Sync>;
+
 /// The server working directory.
 pub struct WorkDir {
     /// Path to the working directory.
@@ -204,6 +215,16 @@ pub struct WorkDir {
     lock: Arc<RwLock<()>>,
     version_picker: OnceLock<VersionPicker>,
     write_gate: OnceLock<WriteGate>,
+    read_hold: OnceLock<ReadHoldFn>,
+}
+
+/// "g/", "g/." and "ns//h" open the same folders as "g" and "ns/h": hooks see one name.
+fn graph_name(path: &str) -> String {
+    let names = Path::new(path).components().filter_map(|c| match c {
+        Component::Normal(name) => name.to_str(),
+        _ => None,
+    });
+    names.collect::<Vec<_>>().join("/")
 }
 
 impl Debug for WorkDir {
@@ -219,6 +240,7 @@ impl WorkDir {
             lock: Arc::new(RwLock::new(())),
             version_picker: OnceLock::new(),
             write_gate: OnceLock::new(),
+            read_hold: OnceLock::new(),
         })
     }
 
@@ -237,6 +259,22 @@ impl WorkDir {
         gate: impl Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync + 'static,
     ) {
         let _ = self.write_gate.set(Box::new(gate));
+    }
+
+    /// Lets `hold` answer, from a graph's path and active version, what its readers get. Writes,
+    /// stages, swaps and deletes still act on the active version. Set once. When its answer for a
+    /// graph changes, call [`AuthorizationPolicy::on_graph_mutated`]: filtered views are cached.
+    pub fn set_read_hold(
+        &self,
+        hold: impl Fn(&str, u32) -> Option<ReadHold> + Send + Sync + 'static,
+    ) {
+        let _ = self.read_hold.set(Box::new(hold));
+    }
+
+    /// What readers of the graph at `path`, whose active version is `active`, get instead.
+    pub(crate) fn hold(&self, path: &str, active: u32) -> Option<ReadHold> {
+        let hold = self.read_hold.get()?;
+        hold(&graph_name(path), active)
     }
 
     /// Numbers the next swap of the graph at `root` when a picker is set.
@@ -369,6 +407,14 @@ impl WorkDirGuard {
     pub fn to_path_buf(&self) -> PathBuf {
         self.path().to_path_buf()
     }
+
+    /// [`WorkDir::hold`] of the work dir this guard locks.
+    pub(crate) fn hold(&self, path: &str, active: u32) -> Option<ReadHold> {
+        match self {
+            WorkDirGuard::Read(guard) => guard.dir.hold(path, active),
+            WorkDirGuard::Write(guard) => guard.dir.hold(path, active),
+        }
+    }
 }
 
 /// Inner struct with a drop implementation that cleans up the graphs.
@@ -458,12 +504,7 @@ impl Data {
         let Some(gate) = self.inner.work_dir.write_gate.get() else {
             return Ok(());
         };
-        // "g/", "g/." and "ns//h" open the same folders as "g" and "ns/h": the gate sees one name.
-        let names = Path::new(path).components().filter_map(|c| match c {
-            Component::Normal(name) => name.to_str(),
-            _ => None,
-        });
-        gate(&names.collect::<Vec<_>>().join("/"), write).map_err(|refused| {
+        gate(&graph_name(path), write).map_err(|refused| {
             let graph = path.to_owned();
             match refused {
                 WriteRefused::Elsewhere => GQLError::WriteElsewhere { graph },
@@ -547,6 +588,7 @@ impl Data {
     /// # ⚠ Bypasses all permission checks — do not call from resolvers directly.
     /// Use `get_graph_with_read_permission`, `get_raw_graph_with_read_permission`, or
     /// `get_graph_with_write_permission` instead. Server plugins may call it for graphs they manage.
+    /// It follows the active version, never a read hold.
     pub async fn get_graph_unchecked(&self, path: &str) -> Result<GraphWithVectors, GQLError> {
         // Fast path without the work_dir guard if the graph is in the cache.
         if let Some(graph) = self.inner.cache.get(path) {
@@ -564,13 +606,30 @@ impl Data {
             .await?)
     }
 
-    /// [`Self::get_graph_unchecked`] at `version`; `None` is the active version. Old versions are
-    /// served only for read-only graphs.
+    /// [`Self::get_graph_unchecked`] at `version`; `None` is the active version, or what a read
+    /// hold gives. Old versions are served only for read-only graphs.
     async fn get_graph_version(
         &self,
         path: &str,
-        version: Option<u32>,
+        mut version: Option<u32>,
     ) -> Result<GraphWithVectors, GQLError> {
+        if self.inner.work_dir.read_hold.get().is_some() {
+            let active = match self.inner.cache.get(path) {
+                Some(graph) => graph.folder().version(),
+                None => {
+                    let work_dir = self.inner.work_dir.read().await.into();
+                    ExistingGraphFolder::try_from(work_dir, path)?.version()
+                }
+            };
+            match self.inner.work_dir.hold(path, active) {
+                Some(ReadHold::Hidden) => {
+                    return Err(PathValidationError::GraphNotExistsError(path.into()).into())
+                }
+                // Pinned even at the active version: a swap may land before the fetch.
+                Some(ReadHold::At(held)) => version = version.or(Some(held)),
+                None => {}
+            }
+        }
         let Some(version) = version else {
             return self.get_graph_unchecked(path).await;
         };
@@ -614,6 +673,22 @@ impl Data {
             .cache
             .get_or_insert_version(path, version, self.read_graph_from_disk(folder))
             .await?)
+    }
+
+    /// The version readers of `folder` get when they name none.
+    pub(crate) async fn served_active(
+        &self,
+        folder: &UnlockedGraphFolder,
+    ) -> Result<u32, GQLError> {
+        // With no hook, raph.json as before: no work dir lock.
+        if self.inner.work_dir.read_hold.get().is_none() {
+            let folder = folder.clone();
+            let active = blocking_compute(move || folder.graph_folder().root().active_version());
+            return Ok(active.await??);
+        }
+        let work_dir = self.inner.work_dir.read().await.into();
+        let folder = ExistingGraphFolder::try_from(work_dir, folder.local_path())?;
+        Ok(folder.served()?.version())
     }
 
     /// The plugin data of the served graph at `path` and `version` (`None`: the active version).
@@ -1316,7 +1391,7 @@ impl Data {
             }
             .into());
         }
-        let graph = self.get_graph_unchecked(path).await?;
+        let graph = self.get_graph_version(path, None).await?;
         versions::record(ctx, path, graph.folder().version());
         Ok(graph)
     }
@@ -1348,7 +1423,7 @@ impl Data {
         if matches!(perm, GraphPermission::Read { filter: Some(_) }) {
             return Ok(None);
         }
-        let graph = self.get_graph_unchecked(path).await?;
+        let graph = self.get_graph_version(path, None).await?;
         versions::record(ctx, path, graph.folder().version());
         Ok(graph.vectors().cloned().map(|g| g.into()))
     }
@@ -1448,13 +1523,13 @@ pub(crate) async fn apply_access_filter(
 
 #[cfg(test)]
 pub(crate) mod data_tests {
-    use super::{GraphWrite, InsertionError, WriteRefused};
+    use super::{GraphWrite, InsertionError, ReadHold, WriteRefused};
     use crate::{
         auth::Access,
         config::app_config::AppConfigBuilder,
         data::Data,
         model::App,
-        paths::{ExistingGraphFolder, ValidGraphPaths},
+        paths::{ExistingGraphFolder, PathValidationError, ValidGraphPaths},
         server::GraphServer,
         test_support::{
             graph_with_nodes, hash_files, run_query, setup_with_graphs, write_versions,
@@ -2413,6 +2488,47 @@ pub(crate) mod data_tests {
             assert_eq!(served.folder().version(), version);
             assert_eq!(root.active_version().unwrap(), version);
         }
+    }
+
+    #[tokio::test]
+    async fn a_read_hold_serves_reads_while_writes_follow_the_active_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        write_versions(&root, 2, 1);
+        let data = read_only_data(tmp.path(), 8);
+        let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
+        let answer = hold.clone();
+        data.work_dir().set_read_hold(move |path, _| {
+            assert_eq!(path, "g");
+            *answer.lock()
+        });
+
+        data.set_active_version("g", 2).await.unwrap();
+        let read = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(read.folder().version(), 1);
+        let active = data.get_graph_unchecked("g").await.unwrap();
+        assert_eq!(active.folder().version(), 2);
+        assert_eq!(root.active_version().unwrap(), 2);
+        drop((read, active));
+
+        *hold.lock() = None;
+        let read = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(read.folder().version(), 2);
+        drop(read);
+
+        *hold.lock() = Some(ReadHold::Hidden);
+        for version in [None, Some(0)] {
+            assert!(matches!(
+                data.get_graph_version("g", version).await,
+                Err(GQLError::Validation(
+                    PathValidationError::GraphNotExistsError(_)
+                ))
+            ));
+        }
+        data.set_active_version("g", 0).await.unwrap();
+        assert_eq!(root.active_version().unwrap(), 0);
+        data.delete_graph("g").await.unwrap();
+        assert!(!root.exists());
     }
 
     #[tokio::test]

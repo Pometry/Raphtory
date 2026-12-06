@@ -2,8 +2,9 @@
 #![allow(clippy::result_large_err)]
 
 use crate::{
-    data::{WorkDirGuard, WorkDirWriteGuard},
+    data::{ReadHold, WorkDirGuard, WorkDirWriteGuard},
     rayon::{blocking_compute, blocking_io},
+    GQLError,
 };
 use futures_util::io;
 use raphtory::{
@@ -231,6 +232,23 @@ impl ExistingGraphFolder {
         self.graph_folder().check_version(version)?;
         self.folder.global_path = self.folder.global_path.at_version(version);
         Ok(self)
+    }
+
+    /// This folder as readers get it: at the version a read hold gives, or missing if it hides it.
+    pub(crate) fn served(self) -> Result<Self, GQLError> {
+        match self
+            .folder
+            .work_dir_guard
+            .hold(self.local_path(), self.version())
+        {
+            Some(ReadHold::At(version)) if version != self.version() => {
+                Ok(self.with_version(version)?)
+            }
+            Some(ReadHold::Hidden) => {
+                Err(PathValidationError::GraphNotExistsError(self.local_path().into()).into())
+            }
+            _ => Ok(self),
+        }
     }
 }
 

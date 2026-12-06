@@ -43,7 +43,7 @@ use raphtory::{
     prelude::*,
     version,
 };
-use raphtory_api::core::{entities::properties::prop::PropType, storage::graph_folder::GraphPaths};
+use raphtory_api::core::entities::properties::prop::PropType;
 use std::{collections::HashMap, sync::Arc};
 use tracing::{error, warn};
 
@@ -165,14 +165,10 @@ impl QueryRoot {
             return Ok(None);
         };
         if let Some(min) = min_version {
-            // Unversioned, the active version is what was served; versioned, read raph.json.
+            // Unversioned, the active version is what was served; versioned, look it up.
             let active = match version {
                 None => folder.version(),
-                Some(_) => {
-                    let folder = folder.clone();
-                    blocking_compute(move || folder.graph_folder().root().active_version())
-                        .await??
-                }
+                Some(_) => data.served_active(&folder).await?,
             };
             if active < min {
                 return Err(GQLError::VersionBehind {
@@ -221,7 +217,7 @@ impl QueryRoot {
         }
 
         let work_dir = data.work_dir().read().await.into();
-        let folder = ExistingGraphFolder::try_from(work_dir, &path)?;
+        let folder = ExistingGraphFolder::try_from(work_dir, &path)?.served()?;
         Ok(Some(MetaGraph::new(folder)))
     }
 

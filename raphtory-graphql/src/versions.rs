@@ -71,13 +71,14 @@ mod tests {
             MaybeCachedFilteredRead, NamespacePermission,
         },
         config::app_config::AppConfigBuilder,
-        data::Data,
+        data::{Data, ReadHold},
         model::{graph::GqlGraphType, App},
         test_support::{run_query, run_query_as_user, write_versions},
     };
     use async_graphql::{dynamic::Schema, BatchRequest, Executor, Request};
     use futures_util::future::BoxFuture;
     use parking_lot::Mutex;
+    use raphtory_api::core::storage::graph_folder::GraphPaths;
     use serde_json::{json, Value};
     use std::sync::Arc;
     use tempfile::TempDir;
@@ -244,6 +245,129 @@ mod tests {
         .await;
         assert_eq!(response["data"]["graph"]["activeVersion"], 2);
         assert_eq!(response["data"]["graph"]["versions"], json!([0, 1, 2, 3]));
+    }
+
+    #[tokio::test]
+    async fn a_read_hold_serves_the_held_version_and_writes_follow_the_active_one() {
+        let (tmp, data) = read_only_graphs(8);
+        let held = Arc::new(Mutex::new(true));
+        let holding = held.clone();
+        data.work_dir().set_read_hold(move |path, _| {
+            (path == "g" && *holding.lock()).then_some(ReadHold::At(1))
+        });
+        let schema = schema(&data);
+
+        let read = query(
+            &schema,
+            r#"{ graph(path: "g") { countNodes activeVersion } }"#,
+        )
+        .await;
+        assert_eq!(
+            read["data"]["graph"],
+            json!({"countNodes": 11, "activeVersion": 1})
+        );
+        assert_eq!(read["extensions"]["versions"], json!({"g": 1}));
+        for behind in [
+            r#"{ graph(path: "g", minVersion: 2) { countNodes } }"#,
+            r#"{ graph(path: "g", version: 3, minVersion: 2) { countNodes } }"#,
+        ] {
+            assert_eq!(
+                code(&query(&schema, behind).await),
+                "VERSION_BEHIND",
+                "{behind}"
+            );
+        }
+        // Exact reads are not held; reading the active version also caches it.
+        for (version, nodes) in [(3, 13), (2, 12)] {
+            let exact = query(
+                &schema,
+                &format!(r#"{{ graph(path: "g", version: {version}) {{ countNodes }} }}"#),
+            )
+            .await;
+            assert_eq!(exact["data"]["graph"]["countNodes"], nodes);
+        }
+
+        let listed = query(
+            &schema,
+            r#"{ root { graphs { list { path nodeCount } } } graphMetadata(path: "g") { nodeCount } }"#,
+        )
+        .await;
+        assert_eq!(
+            listed["data"]["root"]["graphs"]["list"],
+            json!([{"path": "g", "nodeCount": 11}, {"path": "h", "nodeCount": 10}])
+        );
+        assert_eq!(listed["data"]["graphMetadata"]["nodeCount"], 11);
+
+        let copied = query(
+            &schema,
+            r#"mutation { copyGraph(path: "g", newPath: "c") }"#,
+        )
+        .await;
+        assert_eq!(
+            copied["extensions"]["versions"],
+            json!({"g": 1}),
+            "{copied}"
+        );
+        let copy = query(&schema, r#"{ graph(path: "c") { countNodes } }"#).await;
+        assert_eq!(copy["data"]["graph"]["countNodes"], 11);
+
+        query(
+            &schema,
+            r#"mutation { setActiveVersion(graphPath: "g", version: 3) }"#,
+        )
+        .await;
+        assert_eq!(tmp.path().join("g").active_version().unwrap(), 3);
+        let read = query(&schema, r#"{ graph(path: "g") { countNodes } }"#).await;
+        assert_eq!(read["data"]["graph"]["countNodes"], 11);
+
+        *held.lock() = false;
+        let read = query(&schema, r#"{ graph(path: "g") { countNodes } }"#).await;
+        assert_eq!(read["data"]["graph"]["countNodes"], 13);
+        assert_eq!(read["extensions"]["versions"], json!({"g": 3}));
+    }
+
+    #[tokio::test]
+    async fn a_hidden_graph_reads_as_missing_and_can_still_be_deleted() {
+        let (tmp, data) = read_only_graphs(8);
+        write_versions(&tmp.path().join("ns/k"), 0, 0);
+        data.work_dir()
+            .set_read_hold(|path, _| (path != "g").then_some(ReadHold::Hidden));
+        let schema = schema(&data);
+
+        let missing = query(&schema, r#"{ graph(path: "nope") { countNodes } }"#).await;
+        for read in [
+            r#"{ graph(path: "h") { countNodes } }"#,
+            r#"{ graph(path: "h", version: 0) { countNodes } }"#,
+            r#"{ graphMetadata(path: "h") { nodeCount } }"#,
+            r#"{ graph(path: "ns/k") { countNodes } }"#,
+            r#"mutation { copyGraph(path: "h", newPath: "c") }"#,
+        ] {
+            let response = query(&schema, read).await;
+            assert_eq!(code(&response), code(&missing), "{read}");
+            let message = response["errors"][0]["message"].as_str().unwrap();
+            assert!(message.ends_with("' does not exist"), "{read}: {message}");
+            assert_eq!(response["extensions"]["versions"], Value::Null);
+        }
+        assert!(!tmp.path().join("c").exists());
+        let listed = query(
+            &schema,
+            r#"{ root { graphs { list { path } } } namespace(path: "ns") { graphs { list { path } } } }"#,
+        )
+        .await;
+        assert_eq!(
+            listed["data"]["root"]["graphs"]["list"],
+            json!([{"path": "g"}])
+        );
+        assert_eq!(listed["data"]["namespace"]["graphs"]["list"], json!([]));
+
+        for (mutation, folder) in [
+            (r#"mutation { deleteGraph(path: "h") }"#, "h"),
+            (r#"mutation { deleteNamespace(path: "ns") }"#, "ns"),
+        ] {
+            let deleted = query(&schema, mutation).await;
+            assert_eq!(deleted["errors"], Value::Null, "{mutation}: {deleted}");
+            assert!(!tmp.path().join(folder).exists(), "{mutation}");
+        }
     }
 
     /// Grants read on everything and records what the server tells it.
