@@ -120,7 +120,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
 
     #[inline(always)]
     pub fn update_timestamp(&mut self, t: EventTime, pos: LocalPOS, e_id: ELID) {
-        self.node_writer.update_timestamp(t, pos, e_id, WriteMode::Bulk);
+        self.node_writer.update_timestamp_inner(t, pos, e_id, WriteMode::Bulk);
     }
 
     #[inline(always)]
