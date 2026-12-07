@@ -409,15 +409,23 @@ def test_uniform_list_property_still_loads(value):
     assert _as_list(g.node("n").properties.get("lst")) == value
 
 
-_test_input = [(np.uint8, (1<<8)-1, PropType.u8()), (np.uint16,((1<<16)-1), PropType.u16()), (np.uint32, ((1<<32)-1), PropType.u32()), (np.uint64, ((1<<64)-1), PropType.u64()), (np.int32, ((1<<31)-1), PropType.i32()), (np.int64, ((1<<63)-1), PropType.i64()), (np.float32, 0.0, PropType.f32()), (np.float64, 0.0, PropType.f64())]
+_test_input = [
+    (np.uint8, (1 << 8) - 1, PropType.u8()),
+    (np.uint16, ((1 << 16) - 1), PropType.u16()),
+    (np.uint32, ((1 << 32) - 1), PropType.u32()),
+    (np.uint64, ((1 << 64) - 1), PropType.u64()),
+    (np.int32, ((1 << 31) - 1), PropType.i32()),
+    (np.int64, ((1 << 63) - 1), PropType.i64()),
+    (np.float32, 0.0, PropType.f32()),
+    (np.float64, 0.0, PropType.f64()),
+]
 _ids = [np_type.__name__ for (np_type, _, _) in _test_input]
-@pytest.mark.parametrize(
-    "constructor, value, expected_type", _test_input, ids=_ids
-)
+
+
+@pytest.mark.parametrize("constructor, value, expected_type", _test_input, ids=_ids)
 def test_numpy_typed_conversions(constructor, value, expected_type):
     g = Graph()
     g.add_node(1, 1, properties={"test": constructor(value)})
 
     assert g.node(1).properties.get("test") == value
     assert g.node(1).properties.get_dtype_of("test") == expected_type
-
