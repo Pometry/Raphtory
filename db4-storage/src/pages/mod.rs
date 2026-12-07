@@ -9,21 +9,15 @@ use crate::{
         control_file::{ControlFileOps, DBState},
         strategy::PersistenceStrategy,
     },
-    segments::{edge::segment::MemEdgeSegment, node::segment::MemNodeSegment},
     state::StateIndex,
     wal::{GraphWalOps, WalOps},
 };
 use drop_logging::drop_error;
-use edge_page::writer::EdgeWriter;
 use edge_store::EdgeStorageInner;
 use graph_prop_store::GraphPropStorageInner;
-use node_page::writer::NodeWriter;
 use node_store::NodeStorageInner;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-use raphtory_api::{
-    ArcRwLockWriteGuard,
-    core::{entities::properties::meta::Meta, storage::graph_folder::DataFolder},
-};
+use raphtory_api::core::{entities::properties::meta::Meta, storage::graph_folder::DataFolder};
 use rayon::prelude::*;
 use std::{
     path::{Path, PathBuf},
@@ -319,21 +313,6 @@ impl<
 
     pub fn set_max_event_id(&self, value: usize) -> usize {
         self.event_id.fetch_max(value, atomic::Ordering::Relaxed)
-    }
-
-    pub fn node_writer(
-        &self,
-        node_segment: usize,
-    ) -> NodeWriter<'_, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
-        self.nodes().writer(node_segment)
-    }
-
-    pub fn edge_writer(&self, eid: EID) -> EdgeWriter<'_, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
-        self.edges().get_writer(eid)
-    }
-
-    pub fn get_free_writer(&self) -> EdgeWriter<'_, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
-        self.edges().get_free_writer()
     }
 
     /// Read guard held by regular updates and vacuum, excluding them from bulk loads.

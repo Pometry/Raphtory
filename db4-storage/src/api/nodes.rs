@@ -217,6 +217,12 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
 
     fn segment_id(&self) -> usize;
 
+    fn max_segment_len(&self) -> u32;
+
+    fn reserve_pos(&self) -> Option<LocalPOS> {
+        increment_and_clamp(self.nodes_counter(), 1, self.max_segment_len()).map(LocalPOS)
+    }
+
     fn head_arc(&self) -> ArcRwLockReadGuard<MemNodeSegment>;
 
     fn head_mut_arc(&self) -> ArcRwLockWriteGuard<MemNodeSegment>;
@@ -226,8 +232,6 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
     fn head(&self) -> RwLockReadGuard<'_, MemNodeSegment>;
 
     fn head_mut(&self) -> RwLockWriteGuard<'_, MemNodeSegment>;
-
-    fn try_head_mut(&self) -> Option<RwLockWriteGuard<'_, MemNodeSegment>>;
 
     fn try_head_mut_for(&self, timeout: Duration) -> Option<RwLockWriteGuard<'_, MemNodeSegment>>;
 
