@@ -170,25 +170,28 @@ impl GqlMutableGraph {
     /// semantics); defaults to the stored graph's native type.
     pub async fn graph(
         &self,
+        ctx: &Context<'_>,
         #[graphql(
             desc = "Optional override for graph semantics — `EVENT` treats every update \
                     as a point-in-time event, `PERSISTENT` carries values forward until \
                     overwritten or deleted. Defaults to the stored graph's native type."
         )]
         graph_type: Option<GqlGraphType>,
-    ) -> GqlGraph {
-        let folder = self.graph.folder().clone();
-        match graph_type {
-            Some(GqlGraphType::Event) => match self.graph.graph().clone() {
+    ) -> Result<GqlGraph, GQLError> {
+        let held = ctx.data_unchecked::<Data>().read_view(&self.graph).await?;
+        let graph = held.as_ref().unwrap_or(&self.graph);
+        let folder = graph.folder().clone();
+        Ok(match graph_type {
+            Some(GqlGraphType::Event) => match graph.graph().clone() {
                 MaterializedGraph::EventGraph(g) => GqlGraph::new(folder, g),
                 MaterializedGraph::PersistentGraph(g) => GqlGraph::new(folder, g.event_graph()),
             },
-            Some(GqlGraphType::Persistent) => match self.graph.graph().clone() {
+            Some(GqlGraphType::Persistent) => match graph.graph().clone() {
                 MaterializedGraph::EventGraph(g) => GqlGraph::new(folder, g.persistent_graph()),
                 MaterializedGraph::PersistentGraph(g) => GqlGraph::new(folder, g),
             },
-            None => GqlGraph::new(folder, self.graph.graph().clone()),
-        }
+            None => GqlGraph::new(folder, graph.graph().clone()),
+        })
     }
 
     /// Look up an existing node for mutation. Returns null if the node doesn't
@@ -600,8 +603,13 @@ impl GqlMutableGraph {
 
     /// The node property names that index builds consider, or null when every
     /// supported property is indexed.
-    pub async fn indexed_properties(&self) -> Option<Vec<String>> {
-        self.graph.graph().core_graph().indexed_node_props()
+    pub async fn indexed_properties(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Option<Vec<String>>, GQLError> {
+        let held = ctx.data_unchecked::<Data>().read_view(&self.graph).await?;
+        let graph = held.as_ref().unwrap_or(&self.graph);
+        Ok(graph.graph().core_graph().indexed_node_props())
     }
 }
 
@@ -659,8 +667,16 @@ impl GqlMutableNode {
     }
 
     /// Get the non-mutable Node.
-    pub async fn node(&self) -> GqlNode {
-        self.node.clone().into()
+    pub async fn node(&self, ctx: &Context<'_>) -> Result<GqlNode, GQLError> {
+        let data = ctx.data_unchecked::<Data>();
+        let Some(graph) = data.read_view(&self.node.graph).await? else {
+            return Ok(self.node.clone().into());
+        };
+        let id = self.node.id();
+        Ok(graph
+            .node(&id)
+            .ok_or(GraphError::NodeMissingError(id))?
+            .into())
     }
 
     /// Add metadata to this node. Errors if any key already holds a different
@@ -788,8 +804,19 @@ impl GqlMutableEdge {
     }
 
     /// Get the non-mutable edge for querying.
-    pub async fn edge(&self) -> GqlEdge {
-        self.edge.clone().into()
+    pub async fn edge(&self, ctx: &Context<'_>) -> Result<GqlEdge, GQLError> {
+        let data = ctx.data_unchecked::<Data>();
+        let Some(graph) = data.read_view(&self.edge.graph).await? else {
+            return Ok(self.edge.clone().into());
+        };
+        let (src, dst) = (self.edge.src().id(), self.edge.dst().id());
+        let edge = graph
+            .edge(&src, &dst)
+            .ok_or(GraphError::EdgeMissingError { src, dst })?;
+        Ok(match self.edge.layer_name() {
+            Ok(layer) => edge.valid_layers(layer).into(),
+            Err(_) => edge.into(),
+        })
     }
 
     /// Get the mutable source node of the edge.

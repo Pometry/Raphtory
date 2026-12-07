@@ -714,6 +714,21 @@ impl Data {
             .await?)
     }
 
+    /// What reads through the write handle `graph` see instead of it: what a read hold gives,
+    /// when that is another version.
+    pub(crate) async fn read_view(
+        &self,
+        graph: &GraphWithVectors,
+    ) -> Result<Option<GraphWithVectors>, GQLError> {
+        if self.inner.work_dir.read_hold.get().is_none() {
+            return Ok(None);
+        }
+        let held = self
+            .get_graph_version(graph.folder().local_path(), None)
+            .await?;
+        Ok((held.folder().version() != graph.folder().version()).then_some(held))
+    }
+
     /// The version readers of `folder` get when they name none.
     pub(crate) async fn served_active(
         &self,
@@ -2642,6 +2657,35 @@ pub(crate) mod data_tests {
         assert_eq!(root.active_version().unwrap(), 0);
         data.delete_graph("g").await.unwrap();
         assert!(!root.exists());
+    }
+
+    #[tokio::test]
+    async fn update_graph_reads_what_a_read_hold_gives() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 2, 2);
+        let data = read_only_data(tmp.path(), 8);
+        let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
+        let answer = hold.clone();
+        data.work_dir().set_read_hold(move |_, _| *answer.lock());
+        let schema = App::create_schema().data(data).finish().unwrap();
+        let query = r#"{ updateGraph(path: "g") { graph { countNodes } } }"#;
+
+        let read = run_query(&schema, query).await;
+        assert!(read.errors.is_empty(), "{read:?}");
+        let count = &read.data.into_json().unwrap()["updateGraph"]["graph"]["countNodes"];
+        assert_eq!(count, 11);
+        // node 11 is only in the active version 2
+        let node = |id| {
+            format!(r#"{{ updateGraph(path: "g") {{ node(name: {id}) {{ node {{ name }} }} }} }}"#)
+        };
+        let read = run_query(&schema, &node(10)).await;
+        assert!(read.errors.is_empty(), "{read:?}");
+        let read = run_query(&schema, &node(11)).await;
+        assert!(!read.errors.is_empty(), "{read:?}");
+
+        *hold.lock() = Some(ReadHold::Hidden);
+        let read = run_query(&schema, query).await;
+        assert!(!read.errors.is_empty(), "{read:?}");
     }
 
     #[tokio::test]

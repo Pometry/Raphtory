@@ -15,6 +15,7 @@ use async_graphql::{
     },
     Pos, Value,
 };
+use parking_lot::Mutex;
 use raphtory::{db::api::view::MaterializedGraph, prelude::Args};
 use raphtory_api::core::storage::graph_folder::GraphFolder;
 use reqwest::{multipart, multipart::Part, Client, StatusCode};
@@ -26,7 +27,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use url::Url;
 
 /// The header naming the producer of a write.
@@ -48,7 +49,7 @@ struct Producer {
     id: OnceCell<Option<String>>,
     /// The number of the last write. Held while a write is sent: the server keeps the highest
     /// number applied, so a producer's writes go one at a time, in order.
-    last: Mutex<u64>,
+    last: AsyncMutex<u64>,
 }
 
 /// What a failed request tells its sender.
@@ -81,8 +82,18 @@ pub struct RemoteClient {
     pub(crate) token: String,
     client: Client,
     producer: Arc<Producer>,
-    /// The highest version of each graph this client was served, by path.
-    versions: Arc<parking_lot::Mutex<HashMap<String, u64>>>,
+    versions: Arc<Mutex<Versions>>,
+}
+
+/// The versions of each graph a client was served, by path.
+#[derive(Debug, Default)]
+struct Versions {
+    /// The highest version served.
+    seen: HashMap<String, u64>,
+    /// A version dropped after a rollback, which a server still on it may name: it and lower
+    /// ones are not remembered until a higher one is (a roll forward to at most it is then not
+    /// asked for: a weaker `minVersion`, never a wrong read).
+    ceilings: HashMap<String, u64>,
 }
 
 impl RemoteClient {
@@ -256,7 +267,7 @@ impl RemoteClient {
         annotate: bool,
     ) -> Result<Answer, Failed> {
         let annotated = match annotate {
-            true => with_min_versions(query, variables, &self.versions.lock()),
+            true => with_min_versions(query, variables, &self.versions.lock().seen),
             false => Annotated::default(),
         };
         let pinned = &annotated.pinned;
@@ -266,10 +277,17 @@ impl RemoteClient {
                 .await
             {
                 Err((_, Failure::Behind)) => {
-                    let mut versions = self.versions.lock();
-                    for path in &annotated.hinted {
-                        versions.remove(path);
-                    }
+                    let dropped: Vec<_> = {
+                        let seen = &mut self.versions.lock().seen;
+                        let hinted = annotated.hinted.iter();
+                        hinted
+                            .filter_map(|path| Some((path.clone(), seen.remove(path)?)))
+                            .collect()
+                    };
+                    let answer = self.post(query, variables, sequenced, pinned).await;
+                    // After the answer, which names the version now served.
+                    self.versions.lock().ceilings.extend(dropped);
+                    return answer;
                 }
                 answer => return answer,
             }
@@ -278,19 +296,28 @@ impl RemoteClient {
     }
 
     /// Keeps the highest version of each graph an answer's `extensions.versions` names, all but
-    /// those of `pinned` paths: an older version may be active.
+    /// those of `pinned` paths, where an older version may be active, and those at or below the
+    /// path's ceiling.
     fn remember(&self, extensions: Option<&JsonValue>, pinned: &HashSet<String>) {
         let served = extensions.and_then(|extensions| extensions.get("versions"));
         let Some(served) = served.and_then(JsonValue::as_object) else {
             return;
         };
-        let mut versions = self.versions.lock();
+        let Versions { seen, ceilings } = &mut *self.versions.lock();
         for (path, version) in served {
             let path = graph_name(path);
-            if let Some(version) = version.as_u64().filter(|_| !pinned.contains(&path)) {
-                let entry = versions.entry(path).or_default();
-                *entry = (*entry).max(version);
+            let Some(version) = version.as_u64().filter(|_| !pinned.contains(&path)) else {
+                continue;
+            };
+            if ceilings
+                .get(&path)
+                .is_some_and(|&ceiling| version <= ceiling)
+            {
+                continue;
             }
+            ceilings.remove(&path);
+            let entry = seen.entry(path).or_default();
+            *entry = (*entry).max(version);
         }
     }
 
@@ -367,17 +394,21 @@ impl RemoteClient {
 
     /// Returns once every version an answer's `extensions.pending` names (by path) is committed,
     /// asking the server where each stands. A version the server will not commit is
-    /// [`ClientError::VersionLost`]. An answer without pending versions returns at once.
+    /// [`ClientError::VersionLost`]. An answer without pending versions returns at once. Gives
+    /// up once the server has not answered for 30 seconds; a pending version is polled for as
+    /// long as it takes.
     async fn settle(&self, extensions: &JsonValue) -> Result<(), ClientError> {
         let Some(pending) = extensions.get("pending").and_then(JsonValue::as_object) else {
             return Ok(());
         };
+        let mut answered = Instant::now();
         for (path, version) in pending {
             let variables = json!({ "path": path, "version": version });
             let mut pause = RESEND_PAUSE;
             loop {
                 match self.send(VERSION_STATUS, &variables, None, false).await {
                     Ok((mut data, _)) => {
+                        answered = Instant::now();
                         let status = data.remove("versionStatus").unwrap_or_default();
                         match status["status"].as_str() {
                             Some("COMMITTED") => break,
@@ -396,7 +427,7 @@ impl RemoteClient {
                             }
                         }
                     }
-                    Err((_, Failure::Again)) => {}
+                    Err((_, Failure::Again)) if answered.elapsed() < RESEND_FOR => {}
                     Err((error, _)) => return Err(error),
                 }
                 tokio::time::sleep(pause).await;
@@ -754,8 +785,13 @@ mod tests {
     };
     use raphtory::prelude::Args;
     use serde_json::{json, Value as JsonValue};
-    use std::collections::{HashMap, HashSet};
+    use std::{
+        collections::{HashMap, HashSet},
+        net::TcpListener,
+        time::Duration,
+    };
     use tempfile::tempdir;
+    use tokio::time::timeout;
     use url::Url;
 
     fn annotate(query: &str, variables: JsonValue) -> Annotated {
@@ -874,7 +910,7 @@ mod tests {
             RemoteClient::new(url, None),
         );
         let read = r#"{ graph(path: "g") { countNodes } }"#;
-        let seen = |client: &RemoteClient| client.versions.lock().get("g").copied();
+        let seen = |client: &RemoteClient| client.versions.lock().seen.get("g").copied();
 
         let data = reader.query(read, json!({})).await.unwrap();
         assert_eq!(data["graph"]["countNodes"], 12);
@@ -892,7 +928,26 @@ mod tests {
         let data = reader.query(read, json!({})).await.unwrap();
         assert_eq!(data["graph"]["countNodes"], 11);
         assert_eq!(seen(&reader), Some(1));
+        // A server still on the old version does not put it back; a newer one is kept.
+        reader.remember(Some(&json!({"versions": {"g": 3}})), &HashSet::new());
+        assert_eq!(seen(&reader), Some(1));
+        reader.remember(Some(&json!({"versions": {"g": 4}})), &HashSet::new());
+        assert_eq!(seen(&reader), Some(4));
         running.stop().await;
+    }
+
+    #[tokio::test]
+    async fn settle_gives_up_on_a_server_that_stays_down() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        let client = RemoteClient::new(url, None);
+        let pending = json!({"pending": {"g": 1}});
+        let settled = timeout(Duration::from_secs(60), client.settle(&pending)).await;
+        assert!(matches!(settled, Ok(Err(_))), "{settled:?}");
     }
 
     #[tokio::test]
@@ -904,7 +959,7 @@ mod tests {
         let running = server.unwrap().start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
-        let seen = || client.versions.lock().get("g").copied();
+        let seen = || client.versions.lock().seen.get("g").copied();
 
         let pinned = r#"{ graph(path: "g", version: 3) { countNodes } }"#;
         let data = client.query(pinned, json!({})).await.unwrap();
