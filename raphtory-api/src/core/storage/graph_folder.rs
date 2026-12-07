@@ -46,15 +46,47 @@ pub const REPLACED_PATH: &str = "replaced.json";
 /// Makes a rename or removal inside `dir` durable. Does nothing where a directory cannot be synced.
 pub fn sync_dir(dir: &Path) -> io::Result<()> {
     if cfg!(unix) {
-        File::open(dir)?.sync_all()?;
+        match File::open(dir)?.sync_all() {
+            Err(error) if cannot_sync(&error) => {}
+            synced => synced?,
+        }
     }
     Ok(())
+}
+
+/// What syncing a directory fails with on a file system that cannot sync one.
+fn cannot_sync(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::InvalidInput | ErrorKind::Unsupported
+    )
 }
 
 fn remove_dir_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_dir_all(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         _ => Ok(()),
+    }
+}
+
+/// Suffix of a data folder being removed: no longer a version.
+const REMOVING: &str = ".removing";
+
+/// Removes `data{version}` from `root`, renamed first so that a removal cut short leaves no
+/// partial version. What an earlier removal left goes first.
+fn remove_version(root: &Path, version: u32) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().ends_with(REMOVING) {
+            remove_dir_if_present(&entry.path())?;
+        }
+    }
+    let data = Raph::from_version(version).path;
+    let removing = root.join(format!("{data}{REMOVING}"));
+    match fs::rename(root.join(data), &removing) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(()) => fs::remove_dir_all(removing),
     }
 }
 
@@ -773,7 +805,7 @@ impl GraphFolder {
         let listed = self.root.all_versions()?;
         for version in remove(&listed) {
             if version != active {
-                remove_dir_if_present(&self.root.join(Raph::from_version(version).path))?;
+                remove_version(&self.root, version)?;
             }
         }
         fs::remove_file(self.root.join(REPLACED_PATH))?;
@@ -899,7 +931,7 @@ impl WriteableGraphFolder {
             let new = root.active_version()?;
             for version in root.all_versions()? {
                 if version != new {
-                    fs::remove_dir_all(root.join(format!("{DATA_PATH}{version}")))?;
+                    remove_version(root, version)?;
                 }
             }
         }
@@ -943,7 +975,7 @@ impl WriteableGraphFolder {
         let root = self.root();
         for version in root.all_versions()? {
             if version != new && version != kept {
-                fs::remove_dir_all(root.join(Raph::from_version(version).path))?;
+                remove_version(root, version)?;
             }
         }
 
@@ -1327,5 +1359,36 @@ mod tests {
             Err(GraphFolderError::VersionNotFound(9))
         ));
         assert_eq!(state(&folder), (3, vec![1, 3, 4], marker(1, 3)));
+    }
+
+    #[test]
+    fn a_directory_that_cannot_be_synced_is_not_an_error() {
+        assert!(cannot_sync(&io::Error::from_raw_os_error(22)));
+        assert!(!cannot_sync(&io::Error::from_raw_os_error(5)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_removal_cut_short_leaves_no_partial_version() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, folder) = folder_with(&[0, 1]);
+        // A folder whose files cannot be removed stops the removal of data0 part way.
+        let stuck = folder.root().join("data0").join("stuck");
+        fs::create_dir(&stuck).unwrap();
+        File::create(stuck.join("file")).unwrap();
+        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(swap(&folder, 2).finish(true).is_err());
+        assert_eq!(state(&folder), (2, vec![1, 2], None));
+        assert!(matches!(
+            folder.root().check_version(0),
+            Err(GraphFolderError::VersionNotFound(0))
+        ));
+
+        // The next removal takes what is left.
+        let left = folder.root().join("data0.removing");
+        fs::set_permissions(left.join("stuck"), fs::Permissions::from_mode(0o700)).unwrap();
+        swap(&folder, 3).finish(true).unwrap();
+        assert_eq!(state(&folder), (3, vec![3], None));
+        assert!(!left.exists());
     }
 }

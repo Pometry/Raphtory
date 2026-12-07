@@ -542,7 +542,7 @@ impl Data {
     }
 
     /// Runs the write gate, if one is set.
-    pub(crate) fn check_write(&self, path: &str, write: GraphWrite) -> Result<(), GQLError> {
+    pub fn check_write(&self, path: &str, write: GraphWrite) -> Result<(), GQLError> {
         let Some(gate) = self.inner.work_dir.write_gate.get() else {
             return Ok(());
         };
