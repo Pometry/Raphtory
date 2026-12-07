@@ -3942,3 +3942,13 @@ fn count_temporal_edges_counts_distinct_updates_not_replays() {
     assert_eq!(h.count_temporal_edges(), 2);
     assert_eq!(exploded(&h), 2);
 }
+
+#[test]
+fn auto_event_id_follows_explicit_event_id() {
+    let g = Graph::new();
+    g.add_node(EventTime::new(1, 5), "a", NO_PROPS, None, None)
+        .unwrap();
+    g.add_node(1, "a", NO_PROPS, None, None).unwrap();
+    let event_ids: Vec<_> = g.node("a").unwrap().history().event_id().collect();
+    assert_eq!(event_ids, [5, 6]);
+}
