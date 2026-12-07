@@ -5,8 +5,9 @@
 use crate::WriteLockedGraph;
 use raphtory_api::core::{
     entities::{
+        edges::edge_ref::Dir,
         properties::{
-            meta::{Meta, STATIC_GRAPH_LAYER_ID},
+            meta::{Meta, DEFAULT_NODE_TYPE_ID, STATIC_GRAPH_LAYER_ID},
             prop::Prop,
         },
         LayerId, EID, GID, VID,
@@ -111,9 +112,18 @@ where
 
                 // Add the edge to the layer if it doesn't already exist, else just record the timestamp.
                 if is_new_edge_in_layer {
-                    writer.add_outbound_edge(Some(t), src_pos, dst_id, eid.with_layer(layer_id));
+                    writer.add_outbound_edge(
+                        Some(t),
+                        src_pos,
+                        dst_id,
+                        eid.into_layer_addition(layer_id, Dir::Out),
+                    );
                 } else {
-                    writer.update_timestamp(t, src_pos, eid.with_layer(layer_id));
+                    writer.update_timestamp(
+                        t,
+                        src_pos,
+                        eid.into_layer_addition(layer_id, Dir::Out),
+                    );
                 }
             }
 
@@ -139,9 +149,18 @@ where
 
                 // Add the edge to the layer if it doesn't already exist, else just record the timestamp.
                 if is_new_edge_in_layer {
-                    writer.add_inbound_edge(Some(t), dst_pos, src_id, eid.with_layer(layer_id));
+                    writer.add_inbound_edge(
+                        Some(t),
+                        dst_pos,
+                        src_id,
+                        eid.into_layer_addition(layer_id, Dir::Into),
+                    );
                 } else {
-                    writer.update_timestamp(t, dst_pos, eid.with_layer(layer_id));
+                    writer.update_timestamp(
+                        t,
+                        dst_pos,
+                        eid.into_layer_addition(layer_id, Dir::Into),
+                    );
                 }
             }
 
@@ -291,15 +310,12 @@ where
             .layer_meta()
             .set_id(layer_name.as_deref().unwrap_or("_default"), layer_id.0);
 
-        // One writer per node segment: a flush between the endpoint writes would mark the
-        // segment as holding this entry and skip the second write.
         let (src_segment_id, src_pos) = self.graph().storage().nodes().resolve_pos(src_id);
         let (dst_segment_id, dst_pos) = self.graph().storage().nodes().resolve_pos(dst_id);
         self.resize_segments_to_vid(src_id); // Create enough segments.
         self.resize_segments_to_vid(dst_id);
 
         let dst_segment = (dst_segment_id != src_segment_id).then_some(dst_segment_id);
-        let elid = eid.with_layer_deletion(layer_id);
 
         for segment_id in iter::once(src_segment_id).chain(dst_segment) {
             let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
@@ -318,6 +334,7 @@ where
             let mut writer = writer.writer();
 
             if segment_id == src_segment_id {
+                let elid = eid.into_layer_deletion(layer_id, Dir::Out);
                 // Increment the node counter for this segment if this is a new node.
                 if !writer.has_node(src_pos, STATIC_GRAPH_LAYER_ID) {
                     writer.increment_seg_num_nodes();
@@ -346,7 +363,11 @@ where
                 writer.update_deletion_time(t, src_pos, elid);
             }
 
+            // If the src and dst are in the same segment, apply the write immediately
+            // using the same writer and set the LSN. The `dst_segment` iteration will
+            // be skipped on the LSN check.
             if segment_id == dst_segment_id {
+                let elid = eid.into_layer_deletion(layer_id, Dir::Into);
                 // Increment the node counter for this segment if this is a new node.
                 if !writer.has_node(dst_pos, STATIC_GRAPH_LAYER_ID) {
                     writer.increment_seg_num_nodes();
@@ -453,16 +474,27 @@ where
         self.resize_segments_to_vid(node_id);
 
         let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
+        let node_immut_lsn = segment.immut_lsn();
+        let type_index_immut_lsn = self.node_type_index.immut_lsn();
 
-        let immut_lsn = segment.immut_lsn();
+        if type_index_immut_lsn < lsn {
+            if let Some((_, node_type_id)) = node_type_and_id {
+                if node_type_id != DEFAULT_NODE_TYPE_ID {
+                    let mut index_writer = self.node_type_index.writer()?;
+                    index_writer.insert(node_type_id, node_id);
+                    index_writer.set_lsn(lsn);
+                }
+            }
+        }
 
         // Replay this entry only if it doesn't exist in immut.
-        if immut_lsn < lsn {
+        if node_immut_lsn < lsn {
             let node_meta = self.graph().node_meta();
 
             unify_types(node_meta, &props, true)?;
-            // Replay marks presence while holding segment locks. This is only safe because it runs
-            // before any locked graph exists.
+
+            // Replay marks presence while holding segment locks. This is safe because
+            // it runs before any read-locked graph exists.
             node_meta
                 .temporal_prop_mapper()
                 .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
@@ -521,15 +553,15 @@ where
         self.resize_segments_to_vid(vid);
 
         let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
-
         let immut_lsn = segment.immut_lsn();
 
         if immut_lsn < lsn {
             let node_meta = self.graph().node_meta();
 
             unify_types(node_meta, &props, false)?;
-            // Replay marks presence while holding segment locks. This is only safe because it runs
-            // before any locked graph exists.
+
+            // Replay marks presence while holding segment locks. This is safe because
+            // it runs before any read-locked graph exists.
             node_meta
                 .metadata_mapper()
                 .mark_props_in_layer(STATIC_GRAPH_LAYER_ID, props.iter().map(|(_, id, _)| *id));
@@ -563,10 +595,16 @@ where
         self.resize_segments_to_vid(vid);
 
         let segment = self.graph().storage().nodes().wait_for_segment(segment_id);
+        let node_immut_lsn = segment.immut_lsn();
+        let type_index_immut_lsn = self.node_type_index.immut_lsn();
 
-        let immut_lsn = segment.immut_lsn();
+        if type_index_immut_lsn < lsn && node_type_id != DEFAULT_NODE_TYPE_ID {
+            let mut index_writer = self.node_type_index.writer()?;
+            index_writer.insert(node_type_id, vid);
+            index_writer.set_lsn(lsn);
+        }
 
-        if immut_lsn < lsn {
+        if node_immut_lsn < lsn {
             let node_meta = self.graph().node_meta();
 
             node_meta
@@ -578,8 +616,8 @@ where
                     "Node segment {segment_id} not found during replay_set_node_type"
                 ))
             })?;
-            let mut node_writer = node_writer.writer();
 
+            let mut node_writer = node_writer.writer();
             node_writer.store_node_type(pos, node_type_id);
             node_writer.set_lsn(lsn);
         }

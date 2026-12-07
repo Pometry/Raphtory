@@ -13,7 +13,7 @@
 use crate::{
     db::graph::views::filter::model::{
         const_mismatch_error,
-        expr::Agg,
+        expr::{Agg, Truthy},
         filter_operator::{BinaryOp, Comparable, StringComparable, StringOp, UnaryOp},
         node_expr::ops::{agg_out_pt, broadcast_binary, broadcast_unary},
         not_a_string_error, require_aggregable, types_mismatch_error, validate_binary_op,
@@ -262,10 +262,6 @@ pub(crate) fn require_bool(pt: &PropType, what: &str) -> Result<(), GraphError> 
     }
 }
 
-pub(crate) fn truthy(v: &Option<Prop>) -> bool {
-    matches!(v, Some(Prop::Bool(true)))
-}
-
 // ── kernels ──────────────────────────────────────────────────────────────────
 //
 // Plain functions, one per shape, chosen once when the op is built: the op
@@ -371,5 +367,5 @@ pub(crate) fn presence_kernel(op: UnaryOp) -> UnaryKernel<UnaryOp> {
 
 /// The opposite of a boolean value.
 pub(crate) fn not_kernel(_: &(), v: Option<Prop>) -> Option<Prop> {
-    Some(Prop::Bool(!truthy(&v)))
+    Some(Prop::Bool(!v.truthy()))
 }

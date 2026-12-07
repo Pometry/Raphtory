@@ -8,10 +8,9 @@ pub use temporal_props::*;
 
 use crate::{
     db::{
-        api::{state::ops::DynNodeFilter, view::internal::DynamicGraph},
+        api::view::internal::DynamicGraph,
         graph::{
             edges::{DynEdgeItem, Edges},
-            nodes::Nodes,
             path::PathFromNode,
         },
     },
@@ -20,12 +19,13 @@ use crate::{
         edge_metadata, edge_updates, node_metadata, node_updates, path_node_metadata,
         path_node_updates, ArrowExportTable,
     },
+    python::graph::node::DynNodes,
 };
 
 /// A collection of nodes or edges whose properties and metadata we access.
 #[derive(Clone)]
 pub(crate) enum CollectionOf {
-    Nodes(Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>),
+    Nodes(DynNodes),
     Path(PathFromNode<'static, DynamicGraph>),
     Edges(Edges<'static, DynamicGraph, DynEdgeItem>),
 }

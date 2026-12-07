@@ -203,7 +203,9 @@ impl<
 impl<O, G: IntoDynamic, GH: IntoDynamic, F: IntoDynNodeOp + NodeFilterOp + 'static>
     LazyNodeState<'static, O, G, GH, F>
 {
-    pub fn into_dyn(self) -> LazyNodeState<'static, O, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    pub fn into_dyn(
+        self,
+    ) -> LazyNodeState<'static, O, DynamicGraph, DynamicGraph, DynNodeFilter<'static>> {
         LazyNodeState {
             nodes: self.nodes.into_dyn(),
             op: self.op,
