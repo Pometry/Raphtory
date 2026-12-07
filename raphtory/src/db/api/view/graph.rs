@@ -1,3 +1,4 @@
+#[cfg(feature = "io")]
 use crate::serialise::metadata::build_graph_metadata;
 use crate::{
     arrow_loader::{
@@ -41,7 +42,6 @@ use crate::{
 use arrow::array::RecordBatch;
 use db4_graph::TemporalGraph;
 use either::Either;
-#[cfg(feature = "io")]
 use raphtory_api::core::entities::edges::edge_ref::Dir;
 #[cfg(feature = "io")]
 use raphtory_api::core::storage::graph_folder::GraphPaths;
