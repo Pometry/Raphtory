@@ -1,5 +1,5 @@
 use crate::{
-    data::{Data, ParquetPathError},
+    data::{Data, ParquetPathError, WriteBlock},
     graph::GraphWithVectors,
     model::parse_json_schema,
     paths::ValidGraphPaths,
@@ -35,6 +35,8 @@ pub enum GqlStageError {
     SkippedAfterPriorFailure,
     #[error("Stage discarded because a load failed")]
     DiscardedAfterLoadFailure,
+    #[error("Graph {0} is being staged and will be replaced; retry once the stage finishes")]
+    GraphBeingStaged(String),
     #[error(transparent)]
     ParquetPath(#[from] ParquetPathError),
     #[error(transparent)]
@@ -276,21 +278,10 @@ impl GqlStagedGraph {
         let source = data
             .get_graph_with_write_permission(ctx, &graph_path)
             .await?;
-
-        if source.graph().disk_storage_path().is_none() {
-            return Err(GqlStageError::NotDiskBacked)?;
-        }
-
-        let graph = blocking_write(move || -> Result<_, GqlStageError> {
-            let stage = source.graph().stage()?;
-            let staged_graph = StagedGraph { source, stage };
-
-            Ok(Arc::new(Mutex::new(Some(staged_graph))))
-        })
-        .await??;
+        let staged_graph = StagedGraph::new(data, source, set_active_on_finish).await?;
 
         Ok(Self {
-            graph,
+            graph: Arc::new(Mutex::new(Some(staged_graph))),
             load_failed: Arc::new(AtomicBool::new(false)),
             set_active_on_finish,
         })
@@ -301,9 +292,41 @@ pub(crate) struct StagedGraph {
     /// Cache pin for the graph being staged.
     source: GraphWithVectors,
     stage: Stage<MaterializedGraph>,
+    write_block: Option<WriteBlock>,
 }
 
 impl StagedGraph {
+    pub(crate) async fn new(
+        data: &Data,
+        source: GraphWithVectors,
+        set_active: bool,
+    ) -> Result<Self, GQLError> {
+        if source.graph().disk_storage_path().is_none() {
+            return Err(GqlStageError::NotDiskBacked)?;
+        }
+
+        // Writes would wait on the stage's read locks, then land on the version it replaces.
+        let write_block = if set_active {
+            Some(data.block_writes(&source).await?)
+        } else {
+            None
+        };
+
+        Ok(blocking_write(move || -> Result<_, GqlStageError> {
+            let stage = source.graph().stage()?;
+            Ok(StagedGraph {
+                source,
+                stage,
+                write_block,
+            })
+        })
+        .await??)
+    }
+
+    pub(crate) fn take_write_block(&mut self) -> Option<WriteBlock> {
+        self.write_block.take()
+    }
+
     pub(crate) fn graph_path(&self) -> &str {
         self.source.folder().local_path()
     }
@@ -338,5 +361,197 @@ impl StagedGraph {
 
     fn materialized_graph(&self) -> MaterializedGraph {
         self.stage.graph().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StagedGraph;
+    use crate::{
+        config::app_config::AppConfig,
+        data::Data,
+        graph::GraphWithVectors,
+        model::App,
+        test_support::{run_query, setup_with_graphs},
+    };
+    use async_graphql::dynamic::Schema;
+    use raphtory::{
+        db::api::storage::storage::{Args, Extension, PersistenceStrategy},
+        prelude::*,
+    };
+    use serde_json::{json, Value};
+    use std::{path::Path, sync::mpsc, time::Duration};
+    use tempfile::tempdir;
+    use tokio::{sync::oneshot, time::timeout};
+
+    fn add_node(path: &str, name: &str) -> String {
+        format!(
+            r#"{{ updateGraph(path: "{path}") {{ addNode(time: 1, name: "{name}") {{ success }} }} }}"#
+        )
+    }
+
+    /// Server data holding an empty disk graph at each path.
+    async fn data_with_graphs(work_dir: &Path, paths: &[&str]) -> Data {
+        let data = Data::new(work_dir, &AppConfig::default(), Args::default());
+        for path in paths {
+            let folder = data
+                .work_dir()
+                .write()
+                .await
+                .validate_path_for_insert(path, false)
+                .unwrap();
+            let graph =
+                Graph::new_at_path_with_config(&folder.graph_path().unwrap(), Args::default())
+                    .unwrap();
+            data.insert_graph(folder, graph.into()).await.unwrap();
+        }
+        data
+    }
+
+    async fn count_nodes(schema: &Schema, path: &str) -> Value {
+        let res = run_query(
+            schema,
+            &format!(r#"{{ graph(path: "{path}") {{ countNodes }} }}"#),
+        )
+        .await;
+        assert_eq!(res.errors, []);
+        res.data.into_json().unwrap()["graph"]["countNodes"].clone()
+    }
+
+    #[tokio::test]
+    async fn writes_during_an_activating_stage_are_refused_not_lost() {
+        if !Extension::disk_storage_enabled() {
+            return; // staging needs disk storage
+        }
+        let tmp_dir = tempdir().unwrap();
+        let data = data_with_graphs(tmp_dir.path(), &["g", "other"]).await;
+        let schema = App::create_schema().data(data.clone()).finish().unwrap();
+
+        let source = data.get_graph_for_test("g").await.unwrap();
+        let staged = StagedGraph::new(&data, source, true).await.unwrap();
+
+        // Without the refusal this write waits on the stage and lands on the old version.
+        let write = tokio::spawn({
+            let schema = schema.clone();
+            async move { run_query(&schema, &add_node("g", "during")).await }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        // Reads of the staged graph and writes to other graphs carry on.
+        assert_eq!(count_nodes(&schema, "g").await, json!(0));
+        assert_eq!(run_query(&schema, &add_node("other", "n")).await.errors, []);
+
+        data.stage_finish(staged, true).await.unwrap();
+        let res = write.await.unwrap();
+        assert_eq!(res.errors.len(), 1, "write during the stage was accepted");
+        assert!(res.errors[0]
+            .message
+            .contains("retry once the stage finishes"));
+
+        // Once the new version is active, writes land on it.
+        assert_eq!(run_query(&schema, &add_node("g", "after")).await.errors, []);
+        assert_eq!(count_nodes(&schema, "g").await, json!(1));
+    }
+
+    /// Server data and a handle to an empty graph `g`; needs no disk storage.
+    async fn data_and_handle(work_dir: &Path) -> (Data, GraphWithVectors) {
+        let data = setup_with_graphs(&[("g", Graph::new().into())], work_dir)
+            .await
+            .data;
+        let handle = data.get_graph_for_test("g").await.unwrap();
+        (data, handle)
+    }
+
+    #[tokio::test]
+    async fn blocked_writes_are_refused_on_handles_already_out() {
+        let tmp_dir = tempdir().unwrap();
+        let (data, handle) = data_and_handle(tmp_dir.path()).await;
+        let schema = App::create_schema().data(data.clone()).finish().unwrap();
+
+        let block = data.block_writes(&handle).await.unwrap();
+        assert!(handle.write(|| ()).await.is_err());
+        assert_eq!(
+            run_query(&schema, &add_node("g", "n")).await.errors.len(),
+            1
+        );
+        assert!(data.block_writes(&handle).await.is_err());
+
+        drop(block);
+        assert!(handle.write(|| ()).await.is_ok());
+        assert_eq!(run_query(&schema, &add_node("g", "n")).await.errors, []);
+    }
+
+    #[tokio::test]
+    async fn blocking_writes_waits_for_a_running_write() {
+        let tmp_dir = tempdir().unwrap();
+        let (data, handle) = data_and_handle(tmp_dir.path()).await;
+
+        let (started, has_started) = oneshot::channel();
+        let (finish, may_finish) = mpsc::channel::<()>();
+        let write = tokio::spawn({
+            let handle = handle.clone();
+            async move {
+                let job = move || {
+                    started.send(()).unwrap();
+                    may_finish.recv().unwrap();
+                };
+                handle.write(job).await
+            }
+        });
+        has_started.await.unwrap();
+
+        let mut block = tokio::spawn({
+            let (data, handle) = (data.clone(), handle.clone());
+            async move { data.block_writes(&handle).await }
+        });
+        let waited = timeout(Duration::from_millis(500), &mut block).await;
+        assert!(waited.is_err(), "writes blocked while one was running");
+        // New writes are refused while the block waits.
+        assert!(handle.write(|| ()).await.is_err());
+
+        finish.send(()).unwrap();
+        assert!(write.await.unwrap().is_ok());
+        assert!(block.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn only_an_activating_stage_refuses_writes() {
+        if !Extension::disk_storage_enabled() {
+            return; // staging needs disk storage
+        }
+        let tmp_dir = tempdir().unwrap();
+        let data = data_with_graphs(tmp_dir.path(), &["g"]).await;
+        let handle = data.get_graph_for_test("g").await.unwrap();
+
+        let staged = StagedGraph::new(&data, handle.clone(), false)
+            .await
+            .unwrap();
+        assert!(handle.write(|| ()).await.is_ok());
+        staged.discard().await.unwrap().unwrap();
+
+        let staged = StagedGraph::new(&data, handle.clone(), true).await.unwrap();
+        assert!(handle.write(|| ()).await.is_err());
+        staged.discard().await.unwrap().unwrap();
+        assert!(handle.write(|| ()).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn dropping_an_unfinished_stage_allows_writes_again() {
+        if !Extension::disk_storage_enabled() {
+            return; // staging needs disk storage
+        }
+        let tmp_dir = tempdir().unwrap();
+        let data = data_with_graphs(tmp_dir.path(), &["g"]).await;
+        let schema = App::create_schema().data(data.clone()).finish().unwrap();
+
+        let source = data.get_graph_for_test("g").await.unwrap();
+        let staged = StagedGraph::new(&data, source, true).await.unwrap();
+        assert_eq!(
+            run_query(&schema, &add_node("g", "n")).await.errors.len(),
+            1
+        );
+
+        drop(staged);
+        assert_eq!(run_query(&schema, &add_node("g", "n")).await.errors, []);
     }
 }
