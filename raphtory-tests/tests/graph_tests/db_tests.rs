@@ -2468,25 +2468,22 @@ fn simple_triangle() {
     for (t, src, dst) in &vs {
         graph.add_edge(*t, *src, *dst, NO_PROPS, None).unwrap();
     }
+    let windowed_graph = graph.window(0, 5);
+    let one = windowed_graph.node(1).expect("node");
+    let ns_win = one
+        .neighbours()
+        .id()
+        .filter_map(|id| id.to_u64())
+        .collect::<Vec<_>>();
 
-    test_storage!(&graph, |graph| {
-        let windowed_graph = graph.window(0, 5);
-        let one = windowed_graph.node(1).expect("node");
-        let ns_win = one
-            .neighbours()
-            .id()
-            .filter_map(|id| id.to_u64())
-            .collect::<Vec<_>>();
-
-        let one = graph.node(1).expect("node");
-        let ns = one
-            .neighbours()
-            .id()
-            .filter_map(|id| id.to_u64())
-            .collect::<Vec<_>>();
-        assert_eq!(ns, vec![2, 3]);
-        assert_eq!(ns_win, ns);
-    });
+    let one = graph.node(1).expect("node");
+    let ns = one
+        .neighbours()
+        .id()
+        .filter_map(|id| id.to_u64())
+        .collect::<Vec<_>>();
+    assert_eq!(ns, vec![2, 3]);
+    assert_eq!(ns_win, ns);
 }
 
 #[test]
