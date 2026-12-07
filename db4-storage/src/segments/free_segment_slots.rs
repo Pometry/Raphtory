@@ -4,7 +4,12 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-pub static N: LazyLock<usize> = LazyLock::new(rayon::current_num_threads); // TODO: make this configurable via ENV variable
+pub static N: LazyLock<usize> = LazyLock::new(|| {
+    std::env::var("RAPHTORY_FREE_SEGMENT_N_SLOTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| rayon::current_num_threads())
+});
 
 #[derive(Debug)]
 pub struct FreeSegmentSlots {
