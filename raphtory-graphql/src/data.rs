@@ -2816,6 +2816,7 @@ pub(crate) mod data_tests {
             let error = work_dir.validate_path_for_insert(path, true);
             let error = error.unwrap_err().to_string();
             assert!(error.contains("no number for this graph"), "{error}");
+            assert!(!error.contains("corrupted"), "{error}");
         }
         assert_eq!(root.all_versions().unwrap(), vec![8]);
         assert!(!root.join(DIRTY_PATH).exists());

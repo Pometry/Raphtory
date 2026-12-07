@@ -561,12 +561,16 @@ impl ValidWriteableGraphFolder {
             });
         }
 
+        let refused = |error| PathValidationError::VersionRefused {
+            graph: graph_name.to_string(),
+            error,
+        };
         // Asked before the number is picked: it may refuse the overwrite.
         if !is_new {
             work_dir_write_guard
                 .dir
                 .overwrite_keeps(graph_name)
-                .with_path(graph_name)?;
+                .map_err(refused)?;
         }
         let picked = work_dir_write_guard.dir.pick_version(graph_folder.root());
         if picked.is_err() {
@@ -575,7 +579,7 @@ impl ValidWriteableGraphFolder {
                 created.cleanup().with_path(graph_name)?;
             }
         }
-        picked.with_path(graph_name)?;
+        picked.map_err(refused)?;
         let data_path = graph_folder.init_swap().with_path(graph_name)?;
 
         Ok(Self {
@@ -751,6 +755,11 @@ pub enum PathValidationError {
     },
     #[error("Unexpected IO error for graph '{graph}': {error}")]
     IOError { graph: String, error: io::Error },
+    #[error("Graph '{graph}' could not be given a version: {error}")]
+    VersionRefused {
+        graph: String,
+        error: GraphFolderError,
+    },
 }
 
 pub trait WithPath {
