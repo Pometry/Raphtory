@@ -7,6 +7,7 @@ use crate::core::{
 use array_ext::*;
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDateTime, Utc};
+use num_bigint::BigInt;
 use numpy::{
     datetime::{units::Milliseconds as NumpyMs, Datetime as NumpyDateTime},
     PyArray as NumpyArray,
@@ -396,21 +397,14 @@ impl PyProp {
             let s = value.str()?.to_cow()?.into_owned();
             BigDecimal::from_str(&s)
                 .map_err(|_| PyTypeError::new_err(format!("Could not convert {s} to Decimal")))?
-        } else if let Ok(i) = value.extract::<i64>() {
+        } else if let Ok(i) = value.extract::<BigInt>() {
             BigDecimal::from(i)
-        } else if let Ok(u) = value.extract::<u64>() {
-            BigDecimal::from(u)
-        } else if value.is_instance_of::<PyInt>() {
-            // an int beyond u64 is read exactly, not through `f64`
-            let s = value.str()?.to_cow()?.into_owned();
-            BigDecimal::from_str(&s)
-                .map_err(|_| PyTypeError::new_err(format!("Could not convert {s} to Decimal")))?
         } else if let Ok(f) = value.extract::<f64>() {
             // the shortest digits that read back as `f`, not its exact binary expansion
             BigDecimal::from_str(&f.to_string())
                 .map_err(|_| PyTypeError::new_err(format!("Could not convert {f} to Decimal")))?
-        } else if let Ok(s) = value.extract::<String>() {
-            BigDecimal::from_str(&s)
+        } else if let Ok(s) = value.extract::<&str>() {
+            BigDecimal::from_str(s)
                 .map_err(|_| PyTypeError::new_err(format!("Could not convert {s} to Decimal")))?
         } else {
             return Err(PyTypeError::new_err(format!(
@@ -468,10 +462,6 @@ impl<'py> FromPyObject<'_, 'py> for Prop {
 
         if let Ok(v) = ob.extract() {
             return Ok(Prop::I64(v));
-        }
-
-        if let Ok(v) = ob.extract() {
-            return Ok(Prop::U64(v));
         }
 
         if ob.is_instance(get_decimal_cls(ob.py())?)? {
