@@ -1230,9 +1230,7 @@ pub(crate) mod data_tests {
         let work_dir = tempfile::tempdir().unwrap();
         // Two nodes a segment, so flushing "g" takes more jobs than there are compute threads.
         let args = Args::default().with_max_node_page_len(2);
-        let server = GraphServer::new(work_dir.path().to_path_buf(), None, args.clone())
-            .await
-            .unwrap();
+        let server = GraphServer::new(work_dir.path().to_path_buf(), None, args.clone()).unwrap();
         let data = server.data().clone();
         let threads = std::thread::available_parallelism().map_or(8, |n| n.get());
         for (name, nodes) in [("g", 4 * threads as u64), ("other", 1)] {
