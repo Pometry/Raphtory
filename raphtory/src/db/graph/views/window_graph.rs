@@ -65,10 +65,10 @@ use crate::{
     prelude::GraphViewOps,
 };
 use either::Either;
-use raphtory_api::core::entities::edges::edge_ref::Dir;
 use raphtory_api::{
     core::{
         entities::{
+            edges::edge_ref::Dir,
             properties::prop::{Prop, PropType},
             LayerId, EID, ELID, VID,
         },

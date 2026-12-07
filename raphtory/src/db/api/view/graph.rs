@@ -42,13 +42,12 @@ use crate::{
 use arrow::array::RecordBatch;
 use db4_graph::TemporalGraph;
 use either::Either;
-use raphtory_api::core::entities::edges::edge_ref::Dir;
 #[cfg(feature = "io")]
 use raphtory_api::core::storage::graph_folder::GraphPaths;
 #[cfg(feature = "io")]
 use raphtory_api::core::storage::graph_folder::Metadata as GraphFolderMetadata;
 use raphtory_api::core::{
-    entities::properties::meta::Meta,
+    entities::{edges::edge_ref::Dir, properties::meta::Meta},
     storage::{arc_str::ArcStr, timeindex::EventTime},
     Direction,
 };
