@@ -67,6 +67,7 @@ use {
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
     },
+    std::sync::atomic::{self, AtomicBool},
 };
 
 #[derive(thiserror::Error, Debug)]
@@ -527,6 +528,8 @@ impl Data {
         let path = canonical_path(path);
         let mut paths = self.inner.writable.write();
         if writable {
+            // Old versions are served only while read-only.
+            self.inner.cache.forget_versions(&path);
             paths.insert(path.into_owned());
         } else {
             paths.remove(&*path);
@@ -1105,24 +1108,28 @@ impl Data {
         let work_dir = self.inner.work_dir.read().await;
         let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?.with_version(version)?;
 
+        // A swap, delete or eviction happened while indexing: never attach these vectors to
+        // another version.
+        let replaced =
+            || InsertionError::from_inner(path, MutationErrorInner::CacheReplacementError);
+        let swapped = &AtomicBool::new(false);
         self.inner
             .cache
             .insert_or_replace_with(path, |old_graph| async move {
-                let Some(current) = old_graph.filter(|g| g.folder().version() == version) else {
-                    // A swap, delete or eviction happened while indexing: never attach these
-                    // vectors to another version.
-                    return Err(InsertionError::from_inner(
-                        path,
-                        MutationErrorInner::CacheReplacementError,
-                    )
-                    .into());
-                };
+                let current = old_graph.ok_or_else(replaced)?;
+                if current.folder().version() != version {
+                    // Put back as it was: an error would drop the entry unflushed.
+                    swapped.store(true, atomic::Ordering::Relaxed);
+                    return Ok(current);
+                }
                 let updated = GraphWithVectors::new(current.graph().clone(), Some(vectors), folder);
                 updated.set_dirty(current.is_dirty());
                 Ok::<_, GQLError>(updated)
             })
             .await?;
-
+        if swapped.load(atomic::Ordering::Relaxed) {
+            return Err(replaced().into());
+        }
         Ok(())
     }
 
@@ -3249,9 +3256,29 @@ pub(crate) mod data_tests {
             "{error}"
         );
 
+        let kept = data
+            .inner
+            .cache
+            .get("g")
+            .expect("the swapped-in entry is kept");
+        assert_eq!(kept.folder().version(), 1);
+
         let active = data.get_graph_for_test("g").await.unwrap();
         assert_eq!(active.folder().version(), 1);
         assert!(active.vectors().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_graph_made_writable_serves_no_old_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 1, 1);
+        let data = read_only_data(tmp.path(), 8);
+        data.get_graph_version("g", Some(0)).await.unwrap();
+        data.set_writable("g", true);
+        assert!(matches!(
+            data.get_graph_version("g", Some(0)).await,
+            Err(GQLError::VersionUnsupported { version: 0, .. })
+        ));
     }
 
     #[tokio::test]
