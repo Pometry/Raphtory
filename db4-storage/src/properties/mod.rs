@@ -573,7 +573,7 @@ impl<'a> PropEntry<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use raphtory_api::core::entities::{EID, LayerId};
+    use raphtory_api::core::entities::{EID, ELID, LayerId, edges::edge_ref::Dir};
 
     fn events(props: &Properties) -> Vec<(LocalPOS, i64)> {
         props
@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn bulk_events_are_ordered_once_the_bulk_load_finishes() {
-        let eid = EID(0).with_layer(LayerId(1));
+        let eid = ELID::new_addition(EID(0), LayerId(1), Dir::Out);
         let writes = [(3, 1), (1, 0), (3, 0), (2, 1), (1, 0)];
 
         let mut online = Properties::default();

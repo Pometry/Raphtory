@@ -1,4 +1,3 @@
-#[cfg(feature = "io")]
 use crate::serialise::metadata::build_graph_metadata;
 use crate::{
     arrow_loader::{
@@ -42,6 +41,8 @@ use crate::{
 use arrow::array::RecordBatch;
 use db4_graph::TemporalGraph;
 use either::Either;
+#[cfg(feature = "io")]
+use raphtory_api::core::entities::edges::edge_ref::Dir;
 #[cfg(feature = "io")]
 use raphtory_api::core::storage::graph_folder::GraphPaths;
 #[cfg(feature = "io")]
@@ -209,8 +210,8 @@ fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'gra
                 elems
                     .iter()
                     .filter_map(move |eid| {
-                        let edge = edges.edge(eid);
-                        graph.filter_edge(edge.as_ref()).then(|| edge.out_ref())
+                        let edge = edges.edge(eid, Dir::Out);
+                        graph.filter_edge(edge.as_ref()).then(|| edge.edge_ref())
                     })
                     .into_dyn_boxed()
             })
@@ -909,7 +910,7 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
             if let EdgeList::List { elems } = self.edge_list() {
                 return elems
                     .into_par_iter()
-                    .filter(|eid| self.filter_edge(edges.edge(*eid).as_ref()))
+                    .filter(|eid| self.filter_edge(edges.edge(*eid, Dir::Out).as_ref()))
                     .count();
             }
             edges
@@ -931,7 +932,7 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
             if let EdgeList::List { elems } = self.edge_list() {
                 return elems
                     .into_par_iter()
-                    .map(|eid| edges.edge(eid))
+                    .map(|eid| edges.edge(eid, Dir::Out))
                     .filter(|edge| self.filter_edge(edge.as_ref()))
                     .map(|edge| edge_time_semantics.edge_exploded_count(edge.as_ref(), self))
                     .sum();

@@ -65,6 +65,7 @@ use crate::{
     prelude::GraphViewOps,
 };
 use either::Either;
+use raphtory_api::core::entities::edges::edge_ref::Dir;
 use raphtory_api::{
     core::{
         entities::{
@@ -1109,7 +1110,8 @@ fn verified_window<G: GraphView>(
         Ids::Nodes => {
             candidates.verified(|vid| scan.filter_node(scan.core_node(VID(vid)).as_ref()))
         }
-        Ids::Edges => candidates
-            .verified(|eid| scan.filter_edge(scan.core_edge(Either::Left(EID(eid))).as_ref())),
+        Ids::Edges => candidates.verified(|eid| {
+            scan.filter_edge(scan.core_edge(Either::Left(EID(eid)), Dir::Out).as_ref())
+        }),
     }
 }

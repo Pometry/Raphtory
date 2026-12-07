@@ -340,7 +340,14 @@ impl MemNodeSegment {
         (new_entry, added_size)
     }
 
-    fn update_timestamp_inner(&mut self, ts: EventTime, row: usize, pos:LocalPOS, e_id: ELID, mode: WriteMode) {
+    fn update_timestamp_inner(
+        &mut self,
+        ts: EventTime,
+        row: usize,
+        pos: LocalPOS,
+        e_id: ELID,
+        mode: WriteMode,
+    ) {
         let mut prop_mut_entry = self.layers[e_id.layer().0]
             .properties_mut()
             .get_mut_entry(row, pos);
@@ -348,7 +355,13 @@ impl MemNodeSegment {
         prop_mut_entry.addition_timestamp(ts, e_id, mode);
     }
 
-    pub fn update_timestamp(&mut self, t: EventTime, node_pos: LocalPOS, e_id: ELID,mode: WriteMode) -> usize {
+    pub fn update_timestamp(
+        &mut self,
+        t: EventTime,
+        node_pos: LocalPOS,
+        e_id: ELID,
+        mode: WriteMode,
+    ) -> usize {
         let layer_id = e_id.layer();
         let (est_size, row) = {
             let segment_container = self.get_or_create_layer(layer_id); //&mut self.layers[e_id.layer()];
@@ -726,11 +739,23 @@ mod test {
         let meta = Arc::new(Meta::default());
         let mut segment = MemNodeSegment::new(0, 10, meta, Default::default());
         let none = std::iter::empty::<(usize, Prop)>;
-        segment.add_props(1, LocalPOS(5), LayerId(0), none());
-        segment.add_props(2, LocalPOS(2), LayerId(0), none());
-        let edge = |id| EID(id).with_layer(LayerId(1));
-        segment.add_outbound_edge(Some(3), LocalPOS(7), VID(1), edge(0), WriteMode::Online);
-        segment.add_inbound_edge(Some(4), LocalPOS(3), VID(1), edge(1), WriteMode::Online);
+        segment.add_props(EventTime::start(1), LocalPOS(5), LayerId(0), none());
+        segment.add_props(EventTime::start(2), LocalPOS(2), LayerId(0), none());
+        let edge = |id, dir| ELID::new_addition(EID(id), LayerId(1), dir);
+        segment.add_outbound_edge(
+            Some(EventTime::start(3)),
+            LocalPOS(7),
+            VID(1),
+            edge(0, Dir::Out),
+            WriteMode::Online,
+        );
+        segment.add_inbound_edge(
+            Some(EventTime::start(4)),
+            LocalPOS(3),
+            VID(1),
+            edge(1, Dir::Into),
+            WriteMode::Online,
+        );
         let props: Vec<_> = segment
             .get_layer(LayerId(0))
             .unwrap()
@@ -767,13 +792,25 @@ mod test {
         let meta = Arc::new(Meta::default());
         let mut segment = MemNodeSegment::new(0, 10, meta, Default::default());
         let none = std::iter::empty::<(usize, Prop)>;
-        segment.add_props(1, LocalPOS(5), LayerId(0), none());
-        segment.add_props(2, LocalPOS(4), LayerId(0), none());
-        segment.add_props(3, LocalPOS(2), LayerId(0), none());
-        segment.add_props(6, LocalPOS(6), LayerId(0), none());
-        let edge = |id| EID(id).with_layer(LayerId(1));
-        segment.add_outbound_edge(Some(5), LocalPOS(7), VID(1), edge(0), WriteMode::Online);
-        segment.add_inbound_edge(Some(7), LocalPOS(3), VID(1), edge(1), WriteMode::Online);
+        segment.add_props(EventTime::start(1), LocalPOS(5), LayerId(0), none());
+        segment.add_props(EventTime::start(2), LocalPOS(4), LayerId(0), none());
+        segment.add_props(EventTime::start(3), LocalPOS(2), LayerId(0), none());
+        segment.add_props(EventTime::start(6), LocalPOS(6), LayerId(0), none());
+        let edge = |id, dir| ELID::new_addition(EID(id), LayerId(1), dir);
+        segment.add_outbound_edge(
+            Some(EventTime::start(5)),
+            LocalPOS(7),
+            VID(1),
+            edge(0, Dir::Out),
+            WriteMode::Online,
+        );
+        segment.add_inbound_edge(
+            Some(EventTime::start(7)),
+            LocalPOS(3),
+            VID(1),
+            edge(1, Dir::Into),
+            WriteMode::Online,
+        );
         let locked =
             ArcLockedSegmentView::new(Arc::new(parking_lot::RwLock::new(segment)).read_arc(), 8);
         let rows = |persistent, layers: &[usize]| {
