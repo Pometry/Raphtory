@@ -6,7 +6,7 @@ use super::EdgeOp;
 use crate::db::{
     api::{
         state::ops::{Const, NodeOp},
-        view::internal::{EdgeTimeSemanticsOps, FilterOps, GraphView},
+        view::internal::{FilterOps, GraphView},
     },
     graph::{
         edge_reads::{self, EdgeAt},
@@ -22,13 +22,13 @@ use crate::db::{
 use raphtory_api::core::{
     entities::{
         properties::prop::{Prop, PropType},
-        LayerId, LayerIds, ELID,
+        LayerId, ELID,
     },
     storage::timeindex::EventTime,
 };
 use raphtory_storage::graph::{edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage};
 use std::sync::Arc;
-use storage::{api::edges::EdgeRefOps, EdgeEntryRef};
+use storage::EdgeEntryRef;
 // ─────────────────────────────────────────────────────────────────────────────
 // Arc<dyn EdgeOp> — blanket impl so Arc-boxed ops satisfy EdgeOp
 // ─────────────────────────────────────────────────────────────────────────────
