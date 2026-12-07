@@ -5,6 +5,7 @@ use std::sync::{
 };
 
 pub static N: LazyLock<usize> = LazyLock::new(|| {
+    // The only reason this is useful is for LANL style graphs with extremely high degree nodes.
     std::env::var("RAPHTORY_FREE_SEGMENT_N_SLOTS")
         .ok()
         .and_then(|v| v.parse().ok())
