@@ -166,13 +166,13 @@ impl NodeTimeSemanticsOps for BaseTimeSemantics {
     }
 
     #[inline]
-    fn node_tprop_last_with_layer<'graph, G: GraphView + 'graph>(
+    fn node_tprop_last<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
     ) -> Option<(EventTime, LayerId, Prop)> {
-        for_all!(self, semantics => semantics.node_tprop_last_with_layer(node, view, prop_id))
+        for_all!(self, semantics => semantics.node_tprop_last(node, view, prop_id))
     }
 }
 
@@ -307,14 +307,14 @@ impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
     }
 
     #[inline]
-    fn node_tprop_last_with_layer_window<'graph, G: GraphView + 'graph>(
+    fn node_tprop_last_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<(EventTime, LayerId, Prop)> {
-        for_all!(self, semantics => semantics.node_tprop_last_with_layer_window(node, view, prop_id, w))
+        for_all!(self, semantics => semantics.node_tprop_last_window(node, view, prop_id, w))
     }
 }
 
@@ -542,13 +542,13 @@ impl EdgeTimeSemanticsOps for BaseTimeSemantics {
     }
 
     #[inline]
-    fn temporal_edge_prop_last_with_layer<'graph, G: GraphView + 'graph>(
+    fn temporal_edge_prop_last<'graph, G: GraphView + 'graph>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
     ) -> Option<(EventTime, LayerId, Prop)> {
-        for_all!(self, semantics => semantics.temporal_edge_prop_last_with_layer(e, view, prop_id))
+        for_all!(self, semantics => semantics.temporal_edge_prop_last(e, view, prop_id))
     }
 
     #[inline]
@@ -832,14 +832,14 @@ impl EdgeTimeSemanticsWindowOps for BaseTimeSemantics {
     }
 
     #[inline]
-    fn temporal_edge_prop_last_with_layer_window<'graph, G: GraphView + 'graph>(
+    fn temporal_edge_prop_last_window<'graph, G: GraphView + 'graph>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<(EventTime, LayerId, Prop)> {
-        for_all!(self, semantics => semantics.temporal_edge_prop_last_with_layer_window(e, view, prop_id, w))
+        for_all!(self, semantics => semantics.temporal_edge_prop_last_window(e, view, prop_id, w))
     }
 
     #[inline]

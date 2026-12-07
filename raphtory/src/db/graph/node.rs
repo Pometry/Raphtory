@@ -259,7 +259,7 @@ impl<'graph, G: GraphViewOps<'graph>> InternalTemporalPropertyViewOps for NodeVi
         let node = self.graph.core_node(self.node);
         semantics
             .node_tprop_last(node.as_ref(), &self.graph, id)
-            .map(|(_, v)| v)
+            .map(|(_, _, v)| v)
     }
 
     fn temporal_iter(&self, id: usize) -> BoxedLIter<'_, (EventTime, Prop)> {
@@ -334,7 +334,7 @@ impl<'graph, G: GraphView + 'graph> NodeView<'graph, G> {
             .iter()
             .filter_map(|&prop_id| {
                 let (t, layer_id, prop) =
-                    semantics.node_tprop_last_with_layer(node.as_ref(), &self.graph, prop_id)?;
+                    semantics.node_tprop_last(node.as_ref(), &self.graph, prop_id)?;
                 Some(((t, layer_id), (prop_id, prop)))
             })
             .collect_vec();

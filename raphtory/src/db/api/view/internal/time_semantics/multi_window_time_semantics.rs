@@ -196,7 +196,7 @@ impl NodeTimeSemanticsOps for MultiWindowTimeSemantics {
             .flat_map(move |w| semantics.node_tprop_iter_window_rev(node, view.clone(), prop_id, w))
     }
 
-    fn node_tprop_last_with_layer<'graph, G: GraphView + 'graph>(
+    fn node_tprop_last<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -204,7 +204,7 @@ impl NodeTimeSemanticsOps for MultiWindowTimeSemantics {
     ) -> Option<(EventTime, LayerId, Prop)> {
         self.windows.iter().rev().find_map(|w| {
             self.semantics
-                .node_tprop_last_with_layer_window(node, view.clone(), prop_id, w.clone())
+                .node_tprop_last_window(node, view.clone(), prop_id, w.clone())
         })
     }
 
@@ -505,19 +505,15 @@ impl EdgeTimeSemanticsOps for MultiWindowTimeSemantics {
         })
     }
 
-    fn temporal_edge_prop_last_with_layer<'graph, G: GraphView + 'graph>(
+    fn temporal_edge_prop_last<'graph, G: GraphView + 'graph>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
     ) -> Option<(EventTime, LayerId, Prop)> {
         self.windows.iter().rev().find_map(|w| {
-            self.semantics.temporal_edge_prop_last_with_layer_window(
-                e,
-                view.clone(),
-                prop_id,
-                w.clone(),
-            )
+            self.semantics
+                .temporal_edge_prop_last_window(e, view.clone(), prop_id, w.clone())
         })
     }
 

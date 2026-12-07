@@ -319,18 +319,8 @@ pub trait FilteredNodeStorageOps<'a>: NodeStorageOps<'a> {
             .dedup()
     }
 
-    /// `node`'s values for `prop_id` in each layer of `view` that holds it.
+    /// `node`'s values for `prop_id` in each layer of `view` that holds it, with the id of the layer.
     fn filtered_tprops<G: GraphView + 'a>(
-        self,
-        view: G,
-        prop_id: usize,
-    ) -> impl Iterator<Item = storage::NodeTProps<'a>> + Send + Sync + 'a {
-        self.filtered_tprops_with_layer(view, prop_id)
-            .map(|(_, prop)| prop)
-    }
-
-    /// [`filtered_tprops`](Self::filtered_tprops), with the id of each layer.
-    fn filtered_tprops_with_layer<G: GraphView + 'a>(
         self,
         view: G,
         prop_id: usize,

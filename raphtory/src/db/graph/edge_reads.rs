@@ -89,8 +89,8 @@ pub(crate) fn temporal_last<G: GraphView>(
     }
     let time_semantics = graph.edge_time_semantics();
     match at {
-        EdgeAt::Whole => time_semantics.temporal_edge_prop_last_with_layer(edge, graph, id),
-        EdgeAt::Layer(layer) => time_semantics.temporal_edge_prop_last_with_layer(
+        EdgeAt::Whole => time_semantics.temporal_edge_prop_last(edge, graph, id),
+        EdgeAt::Layer(layer) => time_semantics.temporal_edge_prop_last(
             edge,
             LayeredGraph::new(graph, LayerIds::One(layer)),
             id,

@@ -82,19 +82,8 @@ pub trait NodeTimeSemanticsOps {
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph;
 
+    /// The latest value of `prop_id`, with the time and the layer of the update that set it.
     fn node_tprop_last<'graph, G: GraphView + 'graph>(
-        &self,
-        node: NodeStorageRef<'graph>,
-        view: G,
-        prop_id: usize,
-    ) -> Option<(EventTime, Prop)> {
-        self.node_tprop_last_with_layer(node, view, prop_id)
-            .map(|(t, _, prop)| (t, prop))
-    }
-
-    /// [`node_tprop_last`](Self::node_tprop_last), with the layer of the update that set the
-    /// value.
-    fn node_tprop_last_with_layer<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -204,7 +193,9 @@ pub trait NodeTimeSemanticsWindowOps {
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph;
 
-    fn node_tprop_last_with_layer_window<'graph, G: GraphView + 'graph>(
+    /// The latest value of `prop_id` in `w`, with the time it is seen at in `w` and the layer of
+    /// the update that set it.
+    fn node_tprop_last_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
         view: G,
@@ -410,20 +401,8 @@ pub trait EdgeTimeSemanticsOps {
         t: EventTime,
     ) -> Option<Prop>;
 
-    // /// Return the last value of a temporal edge property at or before a given point in time
+    /// The latest value of `prop_id`, with the time and the layer of the update that set it.
     fn temporal_edge_prop_last<'graph, G: GraphView + 'graph>(
-        &self,
-        e: EdgeEntryRef<'graph>,
-        view: G,
-        prop_id: usize,
-    ) -> Option<Prop> {
-        self.temporal_edge_prop_last_with_layer(e, view, prop_id)
-            .map(|(_, _, prop)| prop)
-    }
-
-    /// [`temporal_edge_prop_last`](Self::temporal_edge_prop_last), with the time and the layer of
-    /// the update that set the value.
-    fn temporal_edge_prop_last_with_layer<'graph, G: GraphView + 'graph>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
@@ -691,7 +670,9 @@ pub trait EdgeTimeSemanticsWindowOps {
         w: Range<EventTime>,
     ) -> Option<Prop>;
 
-    fn temporal_edge_prop_last_with_layer_window<'graph, G: GraphView + 'graph>(
+    /// The latest value of `prop_id` in `w`, with the time it is seen at in `w` and the layer of
+    /// the update that set it.
+    fn temporal_edge_prop_last_window<'graph, G: GraphView + 'graph>(
         &self,
         e: EdgeEntryRef<'graph>,
         view: G,
