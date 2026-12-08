@@ -5058,7 +5058,7 @@ class UsizeIterable(object):
 
     def max(self) -> Optional[int]:
         """
-        Maximum value in the iterable, or `None` if empty.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The maximum value.
@@ -5074,7 +5074,7 @@ class UsizeIterable(object):
 
     def min(self) -> Optional[int]:
         """
-        Minimum value in the iterable, or `None` if empty.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The minimum value.

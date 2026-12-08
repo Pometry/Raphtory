@@ -90,22 +90,13 @@ macro_rules! _py_nested_numeric_methods {
 // Internal macro implementing max and min for a nested iterable of ordered values
 macro_rules! _py_nested_ord_max_min_methods {
     ($name:ident, $item:ty, $option_value_iterable:ty) => {
-        _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable, Some, "");
+        _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable, Some);
     };
     // `present` turns an item into its value, or `None` when the value is missing
     ($name:ident, $item:ty, $option_value_iterable:ty, $present:expr) => {
-        _py_nested_ord_max_min_methods!(
-            $name,
-            $item,
-            $option_value_iterable,
-            $present,
-            " Missing values are left out."
-        );
-    };
-    ($name:ident, $item:ty, $option_value_iterable:ty, $present:expr, $missing_doc:literal) => {
         #[pymethods]
         impl $name {
-            #[doc = concat!("Per-row maximum value (or None for empty rows).", $missing_doc)]
+            /// Per-row maximum value (or None for rows with no value).
             ///
             /// Returns:
             #[doc = concat!("    ", stringify!($option_value_iterable), ": The maximum of each row.")]
@@ -119,7 +110,7 @@ macro_rules! _py_nested_ord_max_min_methods {
                 .into()
             }
 
-            #[doc = concat!("Per-row minimum value (or None for empty rows).", $missing_doc)]
+            /// Per-row minimum value (or None for rows with no value).
             ///
             /// Returns:
             #[doc = concat!("    ", stringify!($option_value_iterable), ": The minimum of each row.")]

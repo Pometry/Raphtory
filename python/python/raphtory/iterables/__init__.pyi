@@ -130,7 +130,7 @@ class NestedGIDIterable(object):
 
     def max(self) -> OptionGIDIterable:
         """
-        Per-row maximum value (or None for empty rows).
+        Per-row maximum value (or None for rows with no value).
 
         Returns:
             OptionGIDIterable: The maximum of each row.
@@ -138,7 +138,7 @@ class NestedGIDIterable(object):
 
     def min(self) -> OptionGIDIterable:
         """
-        Per-row minimum value (or None for empty rows).
+        Per-row minimum value (or None for rows with no value).
 
         Returns:
             OptionGIDIterable: The minimum of each row.
@@ -184,7 +184,7 @@ class GIDIterable(object):
 
     def max(self) -> Optional[GID]:
         """
-        Maximum value in the iterable, or `None` if empty.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[GID]: The maximum value.
@@ -192,7 +192,7 @@ class GIDIterable(object):
 
     def min(self) -> Optional[GID]:
         """
-        Minimum value in the iterable, or `None` if empty.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[GID]: The minimum value.
@@ -314,7 +314,7 @@ class UsizeIterable(object):
 
     def max(self) -> Optional[int]:
         """
-        Maximum value in the iterable, or `None` if empty.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The maximum value.
@@ -330,7 +330,7 @@ class UsizeIterable(object):
 
     def min(self) -> Optional[int]:
         """
-        Minimum value in the iterable, or `None` if empty.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The minimum value.
@@ -385,7 +385,7 @@ class OptionI64Iterable(object):
 
     def max(self) -> Optional[int]:
         """
-        Maximum value in the iterable, or `None` if empty. Missing values are left out.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The maximum value.
@@ -393,7 +393,7 @@ class OptionI64Iterable(object):
 
     def min(self) -> Optional[int]:
         """
-        Minimum value in the iterable, or `None` if empty. Missing values are left out.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The minimum value.
@@ -515,7 +515,7 @@ class NestedOptionI64Iterable(object):
 
     def max(self) -> OptionOptionI64Iterable:
         """
-        Per-row maximum value (or None for empty rows). Missing values are left out.
+        Per-row maximum value (or None for rows with no value).
 
         Returns:
             OptionOptionI64Iterable: The maximum of each row.
@@ -523,7 +523,7 @@ class NestedOptionI64Iterable(object):
 
     def min(self) -> OptionOptionI64Iterable:
         """
-        Per-row minimum value (or None for empty rows). Missing values are left out.
+        Per-row minimum value (or None for rows with no value).
 
         Returns:
             OptionOptionI64Iterable: The minimum of each row.
@@ -569,7 +569,7 @@ class NestedUsizeIterable(object):
 
     def max(self) -> OptionUsizeIterable:
         """
-        Per-row maximum value (or None for empty rows).
+        Per-row maximum value (or None for rows with no value).
 
         Returns:
             OptionUsizeIterable: The maximum of each row.
@@ -585,7 +585,7 @@ class NestedUsizeIterable(object):
 
     def min(self) -> OptionUsizeIterable:
         """
-        Per-row minimum value (or None for empty rows).
+        Per-row minimum value (or None for rows with no value).
 
         Returns:
             OptionUsizeIterable: The minimum of each row.
@@ -698,7 +698,7 @@ class GIDGIDIterable(object):
 
     def max(self) -> Optional[Tuple[GID, GID]]:
         """
-        Maximum value in the iterable, or `None` if empty.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[Tuple[GID, GID]]: The maximum value.
@@ -706,7 +706,7 @@ class GIDGIDIterable(object):
 
     def min(self) -> Optional[Tuple[GID, GID]]:
         """
-        Minimum value in the iterable, or `None` if empty.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[Tuple[GID, GID]]: The minimum value.
@@ -752,7 +752,7 @@ class NestedGIDGIDIterable(object):
 
     def max(self) -> OptionGIDGIDIterable:
         """
-        Per-row maximum value (or None for empty rows).
+        Per-row maximum value (or None for rows with no value).
 
         Returns:
             OptionGIDGIDIterable: The maximum of each row.
@@ -760,7 +760,7 @@ class NestedGIDGIDIterable(object):
 
     def min(self) -> OptionGIDGIDIterable:
         """
-        Per-row minimum value (or None for empty rows).
+        Per-row minimum value (or None for rows with no value).
 
         Returns:
             OptionGIDGIDIterable: The minimum of each row.
@@ -939,7 +939,7 @@ class NestedEventTimeIterable(object):
 
     def max(self) -> OptionEventTimeIterable:
         """
-        Per-row maximum value (or None for empty rows).
+        Per-row maximum value (or None for rows with no value).
 
         Returns:
             OptionEventTimeIterable: The maximum of each row.
@@ -947,7 +947,7 @@ class NestedEventTimeIterable(object):
 
     def min(self) -> OptionEventTimeIterable:
         """
-        Per-row minimum value (or None for empty rows).
+        Per-row minimum value (or None for rows with no value).
 
         Returns:
             OptionEventTimeIterable: The minimum of each row.
@@ -1041,7 +1041,7 @@ class NestedOptionEventTimeIterable(object):
 
     def max(self) -> OptionOptionEventTimeIterable:
         """
-        Per-row maximum value (or None for empty rows). Missing values are left out.
+        Per-row maximum value (or None for rows with no value).
 
         Returns:
             OptionOptionEventTimeIterable: The maximum of each row.
@@ -1049,7 +1049,7 @@ class NestedOptionEventTimeIterable(object):
 
     def min(self) -> OptionOptionEventTimeIterable:
         """
-        Per-row minimum value (or None for empty rows). Missing values are left out.
+        Per-row minimum value (or None for rows with no value).
 
         Returns:
             OptionOptionEventTimeIterable: The minimum of each row.
@@ -1187,7 +1187,7 @@ class EventTimeIterable(object):
 
     def max(self) -> Optional[EventTime]:
         """
-        Maximum value in the iterable, or `None` if empty.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[EventTime]: The maximum value.
@@ -1195,7 +1195,7 @@ class EventTimeIterable(object):
 
     def min(self) -> Optional[EventTime]:
         """
-        Minimum value in the iterable, or `None` if empty.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[EventTime]: The minimum value.
@@ -1269,7 +1269,7 @@ class OptionEventTimeIterable(object):
 
     def max(self) -> Optional[EventTime]:
         """
-        Maximum value in the iterable, or `None` if empty. Missing values are left out.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[EventTime]: The maximum value.
@@ -1277,7 +1277,7 @@ class OptionEventTimeIterable(object):
 
     def min(self) -> Optional[EventTime]:
         """
-        Minimum value in the iterable, or `None` if empty. Missing values are left out.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[EventTime]: The minimum value.
@@ -1479,7 +1479,7 @@ class OptionUsizeIterable(object):
 
     def max(self) -> Optional[int]:
         """
-        Maximum value in the iterable, or `None` if empty. Missing values are left out.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The maximum value.
@@ -1487,7 +1487,7 @@ class OptionUsizeIterable(object):
 
     def min(self) -> Optional[int]:
         """
-        Minimum value in the iterable, or `None` if empty. Missing values are left out.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The minimum value.
@@ -1554,7 +1554,7 @@ class I64Iterable(object):
 
     def max(self) -> Optional[int]:
         """
-        Maximum value in the iterable, or `None` if empty.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The maximum value.
@@ -1570,7 +1570,7 @@ class I64Iterable(object):
 
     def min(self) -> Optional[int]:
         """
-        Minimum value in the iterable, or `None` if empty.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The minimum value.
@@ -1788,7 +1788,7 @@ class NestedOptionUsizeIterable(object):
 
     def max(self) -> OptionOptionUsizeIterable:
         """
-        Per-row maximum value (or None for empty rows). Missing values are left out.
+        Per-row maximum value (or None for rows with no value).
 
         Returns:
             OptionOptionUsizeIterable: The maximum of each row.
@@ -1796,7 +1796,7 @@ class NestedOptionUsizeIterable(object):
 
     def min(self) -> OptionOptionUsizeIterable:
         """
-        Per-row minimum value (or None for empty rows). Missing values are left out.
+        Per-row minimum value (or None for rows with no value).
 
         Returns:
             OptionOptionUsizeIterable: The minimum of each row.
@@ -1863,7 +1863,7 @@ class NestedI64Iterable(object):
 
     def max(self) -> OptionI64Iterable:
         """
-        Per-row maximum value (or None for empty rows).
+        Per-row maximum value (or None for rows with no value).
 
         Returns:
             OptionI64Iterable: The maximum of each row.
@@ -1879,7 +1879,7 @@ class NestedI64Iterable(object):
 
     def min(self) -> OptionI64Iterable:
         """
-        Per-row minimum value (or None for empty rows).
+        Per-row minimum value (or None for rows with no value).
 
         Returns:
             OptionI64Iterable: The minimum of each row.
@@ -3065,7 +3065,7 @@ class OptionOptionI64Iterable(object):
 
     def max(self) -> Optional[int]:
         """
-        Maximum value in the iterable, or `None` if empty. Missing values are left out.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The maximum value.
@@ -3073,7 +3073,7 @@ class OptionOptionI64Iterable(object):
 
     def min(self) -> Optional[int]:
         """
-        Minimum value in the iterable, or `None` if empty. Missing values are left out.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The minimum value.
@@ -3119,7 +3119,7 @@ class OptionOptionUsizeIterable(object):
 
     def max(self) -> Optional[int]:
         """
-        Maximum value in the iterable, or `None` if empty. Missing values are left out.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The maximum value.
@@ -3127,7 +3127,7 @@ class OptionOptionUsizeIterable(object):
 
     def min(self) -> Optional[int]:
         """
-        Minimum value in the iterable, or `None` if empty. Missing values are left out.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[int]: The minimum value.
@@ -3173,7 +3173,7 @@ class OptionOptionEventTimeIterable(object):
 
     def max(self) -> Optional[EventTime]:
         """
-        Maximum value in the iterable, or `None` if empty. Missing values are left out.
+        Maximum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[EventTime]: The maximum value.
@@ -3181,7 +3181,7 @@ class OptionOptionEventTimeIterable(object):
 
     def min(self) -> Optional[EventTime]:
         """
-        Minimum value in the iterable, or `None` if empty. Missing values are left out.
+        Minimum value in the iterable, or `None` if it holds no value.
 
         Returns:
             Optional[EventTime]: The minimum value.
