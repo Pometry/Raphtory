@@ -13,7 +13,7 @@ use crate::{
                 NodeList, Static,
             },
         },
-        graph::views::window_graph::{ViewMasks, WindowMask},
+        graph::views::window_graph::{MaskRef, ViewMasks, WindowMask},
     },
 };
 use raphtory_api::{
@@ -176,7 +176,7 @@ impl<G: GraphView> LayeredGraph<G> {
     }
 
     // a layer subset answers from masks alone only when they are exact
-    fn node_mask(&self) -> Option<&WindowMask> {
+    fn node_mask(&self) -> Option<MaskRef<'_>> {
         self.masks.nodes(|| {
             let mask = self
                 .masked()
@@ -185,7 +185,7 @@ impl<G: GraphView> LayeredGraph<G> {
         })
     }
 
-    fn edge_mask(&self) -> Option<&WindowMask> {
+    fn edge_mask(&self) -> Option<MaskRef<'_>> {
         self.masks.edges(|| {
             let mask = self
                 .masked()

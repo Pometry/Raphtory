@@ -186,15 +186,15 @@ impl ViewMasks {
     pub(crate) fn nodes(
         &self,
         resolve: impl FnOnce() -> Option<WindowMask>,
-    ) -> Option<&WindowMask> {
-        get_or_compute(&self.0.nodes, resolve).as_ref()
+    ) -> Option<MaskRef<'_>> {
+        mask_of(&self.0.nodes, resolve)
     }
 
     pub(crate) fn edges(
         &self,
         resolve: impl FnOnce() -> Option<WindowMask>,
-    ) -> Option<&WindowMask> {
-        get_or_compute(&self.0.edges, resolve).as_ref()
+    ) -> Option<MaskRef<'_>> {
+        mask_of(&self.0.edges, resolve)
     }
 
     #[inline]
@@ -205,6 +205,44 @@ impl ViewMasks {
     #[inline]
     pub(crate) fn resolved_edges(&self) -> Option<&WindowMask> {
         self.0.edges.get().and_then(|mask| mask.as_ref())
+    }
+}
+
+/// Whether views keep the masks a listing or count resolves (`RAPHTORY_VIEW_MASKS=0`: they
+/// do not, so every listing or count asks the time index again and the node and edge filters
+/// always check times). A switch for measuring what the kept masks buy.
+pub(crate) static VIEW_MASKS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var("RAPHTORY_VIEW_MASKS").map_or(true, |value| value != "0")
+});
+
+/// A mask kept in a view, or one resolved for a single call when views keep none.
+pub(crate) enum MaskRef<'a> {
+    Kept(&'a WindowMask),
+    Once(WindowMask),
+}
+
+impl std::ops::Deref for MaskRef<'_> {
+    type Target = WindowMask;
+
+    fn deref(&self) -> &WindowMask {
+        match self {
+            MaskRef::Kept(mask) => mask,
+            MaskRef::Once(mask) => mask,
+        }
+    }
+}
+
+fn mask_of(
+    cell: &OnceLock<Option<WindowMask>>,
+    resolve: impl FnOnce() -> Option<WindowMask>,
+) -> Option<MaskRef<'_>> {
+    if let Some(kept) = cell.get() {
+        return kept.as_ref().map(MaskRef::Kept);
+    }
+    if *VIEW_MASKS {
+        get_or_compute(cell, resolve).as_ref().map(MaskRef::Kept)
+    } else {
+        resolve().map(MaskRef::Once)
     }
 }
 
@@ -667,12 +705,12 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
 
     fn node_count(&self) -> Option<usize> {
         let mask = self.node_mask().filter(|mask| mask.is_exact());
-        mask.map(WindowMask::count)
+        mask.map(|mask| mask.count())
     }
 
     fn edge_count(&self) -> Option<usize> {
         let mask = self.edge_mask().filter(|mask| mask.is_exact());
-        mask.map(WindowMask::count)
+        mask.map(|mask| mask.count())
     }
 
     fn window_node_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
@@ -1073,11 +1111,11 @@ impl<G: GraphView> WindowedGraph<G> {
         }
     }
 
-    fn node_mask(&self) -> Option<&WindowMask> {
+    fn node_mask(&self) -> Option<MaskRef<'_>> {
         self.masks.nodes(|| self.window_node_mask(self.layer_ids()))
     }
 
-    fn edge_mask(&self) -> Option<&WindowMask> {
+    fn edge_mask(&self) -> Option<MaskRef<'_>> {
         self.masks.edges(|| self.window_edge_mask(self.layer_ids()))
     }
 }

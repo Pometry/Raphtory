@@ -268,25 +268,34 @@ pub fn run_analysis_benchmarks<F, G>(
     G: StaticGraphViewOps,
 {
     global_info_logger();
-    let graph = make_graph();
+    // the setup reads its own view: a window or layer view keeps the masks its first count
+    // resolves (unless RAPHTORY_VIEW_MASKS=0), so the timed views below start without them
+    let setup = make_graph();
     info!(
         "Num layers {:?}, node count: {}, edge_count: {}",
-        graph.unique_layers().count(),
-        graph.count_nodes(),
-        graph.count_edges()
+        setup.unique_layers().count(),
+        setup.count_nodes(),
+        setup.count_edges()
     );
-    let edges: HashSet<(GID, GID)> = graph.edges().id().collect();
+    let edges: HashSet<(GID, GID)> = setup.edges().id().collect();
 
-    let edges_t = graph
+    let edges_t = setup
         .edges()
         .explode()
         .into_iter()
         .map(|e| (e.src().id(), e.dst().id(), e.time().expect("need time")))
         .collect::<Vec<_>>();
 
-    let nodes: HashSet<GID> = graph.nodes().id().collect();
+    let nodes: HashSet<GID> = setup.nodes().id().collect();
 
-    let graph_cached = graph.cache_view();
+    drop(setup);
+
+    let graph = make_graph();
+    let graph_cached = make_graph().cache_view();
+
+    bench(group, "cache_view_build", parameter, |b: &mut Bencher| {
+        b.iter(|| black_box(make_graph().cache_view()))
+    });
 
     bench(group, "num_edges", parameter, |b: &mut Bencher| {
         b.iter(|| graph.count_edges())
