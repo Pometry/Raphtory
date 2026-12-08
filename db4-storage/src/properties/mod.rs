@@ -383,6 +383,25 @@ impl Properties {
         })
     }
 
+    /// The first and last time of property updates (`props`) and edge events (`events`) in
+    /// `window`; `None` when there are none.
+    pub fn time_bounds_in(
+        &self,
+        props: bool,
+        events: bool,
+        window: Range<EventTime>,
+    ) -> Option<(EventTime, EventTime)> {
+        assert!(!self.unsorted, "reverse time index read during a bulk load");
+        if window.start >= window.end {
+            return None;
+        }
+        let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
+        let props = props.then(|| ends(self.prop_update_positions.range(range.clone())));
+        let events = events.then(|| ends(self.event_positions.range(range)));
+        let both = props.flatten().into_iter().chain(events.flatten());
+        both.reduce(|(first, last), (f, l)| (first.min(f), last.max(l)))
+    }
+
     /// The reverse time index of property updates, `(time, position)` in order.
     pub fn reverse_tindex_props(&self) -> impl Iterator<Item = (EventTime, LocalPOS)> + '_ {
         assert!(!self.unsorted, "reverse time index read during a bulk load");
@@ -664,4 +683,13 @@ fn in_time_order<V>(
         false => itertools::Either::Right(index.range(range).map(|(e, _)| *e)),
     });
     entries.into_iter().flatten()
+}
+
+/// The first and last time of `entries`, in time order.
+fn ends<'a, V: 'a>(
+    mut entries: impl DoubleEndedIterator<Item = (&'a reverse_tindex::Entry, &'a V)>,
+) -> Option<(EventTime, EventTime)> {
+    let first = entries.next()?.0 .0;
+    let last = entries.next_back().map_or(first, |(e, _)| e.0);
+    Some((first, last))
 }
