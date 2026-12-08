@@ -473,7 +473,8 @@ impl Mut {
         #[graphql(
             desc = "When true, promotes the staged version as the active graph after the stage \
                     is complete. When false, the staged version is saved to disk as an \
-                    inactive version."
+                    inactive version. While a stage is in progress, other writes to the graph \
+                    fail and should be retried once it finishes."
         )]
         set_active: bool,
     ) -> Result<GqlStagedGraph, GQLError> {

@@ -2922,27 +2922,95 @@ fn test_node_state_merge() {
     let degs = degree_centrality(&graph);
     let pr = page_rank(&sg, None, None, None, None, false, None);
 
-    let m1 = pr.state.merge(
-        &degs.state,
-        MergePriority::Left,
-        MergePriority::Left,
-        Some(HashMap::from([(
-            "degree_centrality".to_string(),
-            MergePriority::Right,
-        )])),
-    );
+    let m1 = pr
+        .state
+        .merge(
+            &degs.state,
+            MergePriority::Left,
+            MergePriority::Left,
+            Some(HashMap::from([(
+                "degree_centrality".to_string(),
+                MergePriority::Right,
+            )])),
+        )
+        .unwrap();
     assert_eq!(m1.values().num_rows(), sg.count_nodes());
 
-    let m2 = degs.state.merge(
-        &pr.state,
-        MergePriority::Left,
-        MergePriority::Left,
-        Some(HashMap::from([(
-            "pagerank_score".to_string(),
-            MergePriority::Right,
-        )])),
-    );
+    let m2 = degs
+        .state
+        .merge(
+            &pr.state,
+            MergePriority::Left,
+            MergePriority::Left,
+            Some(HashMap::from([(
+                "pagerank_score".to_string(),
+                MergePriority::Right,
+            )])),
+        )
+        .unwrap();
     assert_eq!(m2.values().num_rows(), graph.count_nodes());
+}
+
+#[test]
+fn test_node_state_merge_union_of_whole_graph_states() {
+    let graph = Graph::new();
+    for i in 1..4u64 {
+        graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
+    }
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph);
+
+    let union = pr
+        .state
+        .merge(
+            &degs.state,
+            MergePriority::Exclude,
+            MergePriority::Left,
+            None,
+        )
+        .unwrap();
+    assert_eq!(union.values().num_rows(), 4);
+    for name in ["pagerank_score", "degree_centrality"] {
+        assert_eq!(union.values().column_by_name(name).unwrap().null_count(), 0);
+    }
+}
+
+#[test]
+fn test_node_state_merge_keeps_the_other_sides_columns() {
+    let graph = Graph::new();
+    for i in 1..4u64 {
+        graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
+    }
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph);
+
+    for priority in [MergePriority::Left, MergePriority::Right] {
+        let merged = degs
+            .state
+            .merge(&pr.state, MergePriority::Left, priority, None)
+            .unwrap();
+        let names: Vec<_> = merged
+            .values()
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .sorted()
+            .collect();
+        assert_eq!(names, ["degree_centrality", "pagerank_score"]);
+    }
+}
+
+#[test]
+fn test_node_state_merge_excluding_every_column_is_refused() {
+    let graph = Graph::new();
+    graph.add_edge(1, 1, 2, NO_PROPS, None).unwrap();
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+
+    let merged = pr
+        .state
+        .merge(&pr.state, MergePriority::Left, MergePriority::Exclude, None);
+    assert!(matches!(merged, Err(GraphError::InvalidValue { .. })));
 }
 
 #[test]
