@@ -5547,12 +5547,12 @@ class Edges(object):
         self, latest_only: bool = False, convert_datetime: bool = False
     ) -> tuple[pyarrow.Table, pyarrow.Table]:
         """
-        Converts the edges into two pyarrow Tables: their updates, with one row per update, and
-        their metadata, with one row per layer of each edge.
+        Converts the edges into two pyarrow Tables: their temporal updates, with one row per update,
+        and their metadata, with one row per layer of each edge.
 
         The updates Table has the following columns:
         - "rap_time": the time of the update, in milliseconds since the epoch.
-        - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+        - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
         - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
         - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
         - "rap_layer": the layer of the update, "_default" for the default layer.
@@ -5576,12 +5576,12 @@ class Edges(object):
         self, latest_only: bool = False, convert_datetime: bool = False
     ) -> tuple[DataFrame, DataFrame]:
         """
-        Converts the edges into two pandas DataFrames: their updates, with one row per update, and
-        their metadata, with one row per layer of each edge.
+        Converts the edges into two pandas DataFrames: their temporal updates, with one row per
+        update, and their metadata, with one row per layer of each edge.
 
         The updates DataFrame has the following columns:
         - "rap_time": the time of the update, in milliseconds since the epoch.
-        - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+        - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
         - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
         - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
         - "rap_layer": the layer of the update, "_default" for the default layer.
@@ -8020,8 +8020,9 @@ class Prop(object):
 
         Arguments:
             value (Decimal | str | int | float): the value to wrap. Strings must
-                parse as a decimal. Note that floats only have ~15-17 digits of
-                precision — pass a string or `decimal.Decimal` for higher precision.
+                parse as a decimal. A float is read through its shortest repr, as
+                `Decimal(str(value))`, so `0.1` gives `Decimal("0.1")`; pass a string or
+                `decimal.Decimal` for more digits than a float holds.
 
         Returns:
             Prop: The typed property value.
