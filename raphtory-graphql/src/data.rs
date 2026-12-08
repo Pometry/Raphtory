@@ -827,7 +827,7 @@ impl Data {
             // Before the graph is taken out: a refused graph may have a user that never lets go.
             ask()?;
             // A stage that started meanwhile needs the work dir to finish, so wait for it unguarded.
-            if let Some(guard) = self.replacing_unless_staged(path, true).await {
+            if let Some(guard) = self.replacing_unless_staged(path).await {
                 // The answer cannot change while the claim is held.
                 ask()?;
                 return Ok(guard);
@@ -835,20 +835,22 @@ impl Data {
         }
     }
 
-    /// The work dir write lock with the stage claim of `path`, or None while a stage holds it.
-    /// With `evict` the active graph is taken out of the cache first.
-    async fn replacing_unless_staged(&self, path: &str, evict: bool) -> Option<WorkDirWriteGuard> {
-        // First: the flush waits for every user of the graph, and a stage is one until it ends.
+    /// The work dir write lock with the stage claim of `path`, taken once the active graph is out
+    /// of the cache; None while a stage holds the claim.
+    async fn replacing_unless_staged(&self, path: &str) -> Option<WorkDirWriteGuard> {
+        self.inner.cache.invalidate_with(path, flush_graph).await;
         let claim = self.stage_lock(path).try_lock_owned().ok()?;
-        if evict {
-            self.inner.cache.invalidate_with(path, flush_graph).await;
-        }
+        Some(self.replacing_claimed(path, claim).await)
+    }
+
+    /// The work dir write lock, holding `claim` until it is let go.
+    async fn replacing_claimed(&self, path: &str, claim: StageClaim) -> WorkDirWriteGuard {
         let mut guard = self.inner.work_dir.write().await;
         // Under the write guard: no open of an old version is in flight.
         self.inner.cache.forget_versions(path);
         // Let go with the guard: a stage starting before then is refused, never waited for.
         guard._stage = Some(Arc::new(claim));
-        Some(guard)
+        guard
     }
 
     pub async fn get_cached_graph(&self, path: &str) -> Option<GraphWithVectors> {
@@ -1303,8 +1305,13 @@ impl Data {
         }
         // With the stage claim too: the crash cleanup removes any write in progress.
         let (_work_dir, active) = loop {
-            let claimed = self.replacing_unless_staged(path, evict).await;
-            let work_dir = claimed.ok_or_else(|| GraphError::from(StageError::InProgress))?;
+            // Claimed before the flush, which would wait for a running stage to end.
+            let claim = self.stage_lock(path).try_lock_owned();
+            let claim = claim.map_err(|_| GraphError::from(StageError::InProgress))?;
+            if evict {
+                self.inner.cache.invalidate_with(path, flush_graph).await;
+            }
+            let work_dir = self.replacing_claimed(path, claim).await;
             let pointer = root.active_version().map_err(GraphError::from)?;
             match active {
                 None => break (work_dir, pointer),
