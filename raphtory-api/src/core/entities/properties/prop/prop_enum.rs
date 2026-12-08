@@ -896,42 +896,61 @@ impl Prop {
                 ))),
                 PropType::F32 => {
                     let converted = v.to_f32()?;
-                    let roundtrip = T::from_f32(converted)?;
-                    if roundtrip == v {
-                        Some(CastBound::Exact(Prop::F32(converted)))
-                    } else {
-                        if round_up {
-                            if roundtrip < v {
+
+                    let roundtrip_error = match T::from_f32(converted) {
+                        Some(roundtrip) => roundtrip.cmp(&v),
+                        None => {
+                            if converted < 0.0 {
+                                Ordering::Less
+                            } else {
+                                Ordering::Greater
+                            }
+                        }
+                    };
+                    match roundtrip_error {
+                        Ordering::Less => {
+                            if round_up {
                                 Some(CastBound::Rounded(Prop::F32(converted.next_up())))
                             } else {
                                 Some(CastBound::Rounded(Prop::F32(converted)))
                             }
-                        } else {
-                            if roundtrip > v {
-                                Some(CastBound::Rounded(Prop::F32(converted.next_down())))
-                            } else {
+                        }
+                        Ordering::Equal => Some(CastBound::Exact(Prop::F32(converted))),
+                        Ordering::Greater => {
+                            if round_up {
                                 Some(CastBound::Rounded(Prop::F32(converted)))
+                            } else {
+                                Some(CastBound::Rounded(Prop::F32(converted.next_down())))
                             }
                         }
                     }
                 }
                 PropType::F64 => {
                     let converted = v.to_f64()?;
-                    let roundtrip = T::from_f64(converted)?;
-                    if roundtrip == v {
-                        Some(CastBound::Exact(Prop::F64(converted)))
-                    } else {
-                        if round_up {
-                            if roundtrip < v {
+                    let roundtrip_error = match T::from_f64(converted) {
+                        Some(roundtrip) => roundtrip.cmp(&v),
+                        None => {
+                            if converted < 0.0 {
+                                Ordering::Less
+                            } else {
+                                Ordering::Greater
+                            }
+                        }
+                    };
+                    match roundtrip_error {
+                        Ordering::Less => {
+                            if round_up {
                                 Some(CastBound::Rounded(Prop::F64(converted.next_up())))
                             } else {
                                 Some(CastBound::Rounded(Prop::F64(converted)))
                             }
-                        } else {
-                            if roundtrip > v {
-                                Some(CastBound::Rounded(Prop::F64(converted.next_down())))
-                            } else {
+                        }
+                        Ordering::Equal => Some(CastBound::Exact(Prop::F64(converted))),
+                        Ordering::Greater => {
+                            if round_up {
                                 Some(CastBound::Rounded(Prop::F64(converted)))
+                            } else {
+                                Some(CastBound::Rounded(Prop::F64(converted.next_down())))
                             }
                         }
                     }
