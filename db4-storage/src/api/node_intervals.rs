@@ -16,6 +16,16 @@ use std::ops::Range;
 
 pub use crate::api::time_buckets::TimeOrder;
 
+/// How finely a segment's parts cut their buckets into intervals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grain {
+    /// One bucket an interval: for readers that stop early.
+    Bucket,
+    /// Whole groups of buckets where the window holds them, read from their rollups: for
+    /// readers that read everything.
+    Group,
+}
+
 /// An interval of a segment's node rows: rows with an update at a timestamp in
 /// `lower..=upper`, for the window and layer family it was made for.
 pub trait NodeInterval {
@@ -61,12 +71,12 @@ pub fn in_order<I: DoubleEndedIterator>(
 /// `(layer, events, props)` of the families the node rows of `layers` are read from: each
 /// selected layer's edge events and property updates, and the static layer's property updates
 /// always (node history is there), as `TimeWindow::segment_rows` reads them.
-pub fn families(
-    layers: impl Iterator<Item = LayerId> + Clone,
-) -> impl Iterator<Item = (LayerId, bool, bool)> + Clone {
-    let has_static = layers.clone().any(|id| id == STATIC_GRAPH_LAYER_ID);
-    let static_props = (!has_static).then_some((STATIC_GRAPH_LAYER_ID, false, true));
-    layers.map(|id| (id, true, true)).chain(static_props)
+pub fn families(layers: impl Iterator<Item = LayerId>) -> Vec<(LayerId, bool, bool)> {
+    let mut families: Vec<_> = layers.map(|id| (id, true, true)).collect();
+    if !families.iter().any(|(id, _, _)| *id == STATIC_GRAPH_LAYER_ID) {
+        families.push((STATIC_GRAPH_LAYER_ID, false, true));
+    }
+    families
 }
 
 /// The first and last timestamp of `head`'s updates of one family in `window`.

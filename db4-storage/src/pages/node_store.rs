@@ -66,7 +66,7 @@ where
     EXT: PersistenceStrategy<NS = NS>,
 {
     storage: Arc<NodeStorageInner<NS, EXT>>,
-    segments: Box<[NS::ArcLockedSegment]>,
+    segments: Box<[Arc<NS::ArcLockedSegment>]>,
 }
 
 impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
@@ -159,7 +159,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     }
 
     #[inline(always)]
-    pub fn segments(&self) -> &[NS::ArcLockedSegment] {
+    pub fn segments(&self) -> &[Arc<NS::ArcLockedSegment>] {
         &self.segments
     }
 
@@ -170,7 +170,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         layers: impl Fn() -> L + Sync,
     ) -> WindowBitmaps {
         let rows = self.segments.par_iter();
-        let rows = rows.map(|segment| segment.window_rows(window, layers()));
+        let rows = rows.map(|segment| segment.rows_in(window, layers()));
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
 
@@ -198,7 +198,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         layers: impl Fn() -> L,
     ) -> WindowBitmaps {
         let rows = self.segments.iter();
-        let rows = rows.map(|segment| segment.window_rows(window, layers()));
+        let rows = rows.map(|segment| segment.rows_in(window, layers()));
         WindowBitmaps::from_segments_seq(self.storage.max_segment_len(), rows)
     }
 }
@@ -242,7 +242,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         let rows = (0..self.segments.count()).into_par_iter().map(|id| {
             let segment = self.segments.get(id);
             segment.map_or_else(WindowRows::default, |segment| {
-                segment.locked().window_rows(window, layers())
+                Arc::new(segment.locked()).rows_in(window, layers())
             })
         });
         WindowBitmaps::from_segments(self.max_segment_len(), rows)
@@ -277,7 +277,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         let rows = (0..self.segments.count()).map(|id| {
             let segment = self.segments.get(id);
             segment.map_or_else(WindowRows::default, |segment| {
-                segment.locked().window_rows(window, layers())
+                Arc::new(segment.locked()).rows_in(window, layers())
             })
         });
         WindowBitmaps::from_segments_seq(self.max_segment_len(), rows)
@@ -444,7 +444,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     pub fn locked(self: &Arc<Self>) -> ReadLockedNodeStorage<NS, EXT> {
         let segments = self
             .segments_iter()
-            .map(|segment| segment.locked())
+            .map(|segment| Arc::new(segment.locked()))
             .collect::<Box<_>>();
 
         ReadLockedNodeStorage {

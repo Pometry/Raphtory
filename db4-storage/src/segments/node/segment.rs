@@ -549,10 +549,11 @@ impl LockedNSSegment for ArcLockedSegmentView {
     fn node_intervals(
         self: &Arc<Self>,
         window: Range<EventTime>,
-        layers: impl Iterator<Item = LayerId> + Clone,
+        layers: impl Iterator<Item = LayerId>,
         order: TimeOrder,
+        _grain: node_intervals::Grain,
     ) -> Option<impl Iterator<Item = HeadInterval> + Send + 'static> {
-        let families: Vec<_> = node_intervals::families(layers).collect();
+        let families = node_intervals::families(layers);
         let segment = self.clone();
         let intervals = families.into_iter().filter_map(move |(layer, events, props)| {
             let (lower, upper) =
@@ -945,7 +946,7 @@ mod test {
         use super::{ArcLockedSegmentView, MemNodeSegment};
         use crate::{
             api::{
-                node_intervals::{NodeInterval, TimeOrder},
+                node_intervals::{self, NodeInterval, TimeOrder},
                 nodes::LockedNSSegment,
                 time_index::{TimeWindow, WindowRows},
             },
@@ -987,10 +988,11 @@ mod test {
             for layers in [vec![], vec![1], vec![2], vec![1, 2], vec![0, 1, 2]] {
                 let layers = || layers.iter().copied().map(LayerId);
                 let want = locked.window_rows(&window, layers());
+                prop_assert_eq!(&locked.rows_in(&window, layers()), &want);
                 for order in [TimeOrder::NewestFirst, TimeOrder::OldestFirst] {
                     let mut got = WindowRows::default();
                     let mut last: Option<(i64, i64)> = None;
-                    for interval in locked.node_intervals(start..end, layers(), order).unwrap() {
+                    for interval in locked.node_intervals(start..end, layers(), order, node_intervals::Grain::Bucket).unwrap() {
                         let (lower, upper) = (interval.lower(), interval.upper());
                         prop_assert!(lower <= upper);
                         prop_assert!(start.t() <= lower && upper <= end.t());

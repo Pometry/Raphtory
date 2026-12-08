@@ -79,8 +79,11 @@ impl<V> ReverseTIndex<V> {
         self.len() == 0
     }
 
-    /// The `(time, position)` entries within `range` with their values, in order.
+    /// The `(time, position)` entries within `range` with their values, in order; none when
+    /// `range` is empty or inverted.
     pub fn range(&self, range: Range<Entry>) -> impl DoubleEndedIterator<Item = (&Entry, &V)> {
+        // an inverted range would panic in both the slice and `BTreeMap::range`
+        let range = range.start..range.end.max(range.start);
         match self {
             Self::Svm(svm) => {
                 let entries = svm.as_slice();
