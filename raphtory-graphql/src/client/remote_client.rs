@@ -39,6 +39,9 @@ const RESEND_FOR: Duration = Duration::from_secs(30);
 /// The pause before a write is sent again; it doubles up to [`RESEND_PAUSE_MAX`].
 const RESEND_PAUSE: Duration = Duration::from_millis(100);
 const RESEND_PAUSE_MAX: Duration = Duration::from_secs(2);
+/// How long a numbered write or a version-status poll waits for its answer before it counts
+/// as lost, so one silent connection cannot hold the client's writes forever.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The producer a client numbers its writes under, on a server that issues one: the server
 /// then applies a write once however often it is sent, so a write whose answer was lost can be
@@ -344,6 +347,10 @@ impl RemoteClient {
                 .header(PRODUCER_HEADER, producer)
                 .header(SEQUENCE_HEADER, sequence);
         }
+        // Both are safe to send again, so a request that hangs is given up on.
+        if sequenced.is_some() || query == VERSION_STATUS {
+            request = request.timeout(REQUEST_TIMEOUT);
+        }
         // Lost on the way there or back: the request may or may not have run.
         let lost = |error: reqwest::Error| (ClientError::from(error), Failure::Again);
         let response = request.send().await.map_err(lost)?;
@@ -395,8 +402,8 @@ impl RemoteClient {
     /// Returns once every version an answer's `extensions.pending` names (by path) is committed,
     /// asking the server where each stands. A version the server will not commit is
     /// [`ClientError::VersionLost`]. An answer without pending versions returns at once. Gives
-    /// up once the server has not answered for 30 seconds; a pending version is polled for as
-    /// long as it takes.
+    /// up with [`ClientError::VersionPending`] once the server has not answered for 30 seconds;
+    /// a pending version is polled for as long as it takes.
     async fn settle(&self, extensions: &JsonValue) -> Result<(), ClientError> {
         let Some(pending) = extensions.get("pending").and_then(JsonValue::as_object) else {
             return Ok(());
@@ -428,6 +435,13 @@ impl RemoteClient {
                         }
                     }
                     Err((_, Failure::Again)) if answered.elapsed() < RESEND_FOR => {}
+                    Err((error, Failure::Again)) => {
+                        return Err(ClientError::VersionPending {
+                            path: path.clone(),
+                            version: version.as_u64().unwrap_or_default(),
+                            message: error.to_string(),
+                        })
+                    }
                     Err((error, _)) => return Err(error),
                 }
                 tokio::time::sleep(pause).await;
@@ -779,7 +793,7 @@ fn offset(query: &str, pos: Pos) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{with_min_versions, Annotated, RemoteClient};
+    use super::{with_min_versions, Annotated, ClientError, RemoteClient};
     use crate::{
         config::app_config::AppConfigBuilder, server::GraphServer, test_support::write_versions,
     };
@@ -947,7 +961,31 @@ mod tests {
         let client = RemoteClient::new(url, None);
         let pending = json!({"pending": {"g": 1}});
         let settled = timeout(Duration::from_secs(60), client.settle(&pending)).await;
-        assert!(matches!(settled, Ok(Err(_))), "{settled:?}");
+        assert!(
+            matches!(&settled, Ok(Err(ClientError::VersionPending { path, version: 1, .. })) if path == "g"),
+            "{settled:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn settle_gives_up_on_a_server_that_never_answers() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let silent = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let url = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        let client = RemoteClient::new(url, None);
+        let pending = json!({"pending": {"g": 1}});
+        let settled = timeout(Duration::from_secs(150), client.settle(&pending)).await;
+        assert!(
+            matches!(settled, Ok(Err(ClientError::VersionPending { .. }))),
+            "{settled:?}"
+        );
+        silent.abort();
     }
 
     #[tokio::test]

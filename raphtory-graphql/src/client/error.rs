@@ -74,6 +74,15 @@ pub enum ClientError {
         message: String,
     },
 
+    /// The server built `version` of the graph at `path` but could not be asked, as its message
+    /// says, whether it was committed: ask again later rather than send the request again.
+    #[error("version {version} of graph {path} is still pending: {message}")]
+    VersionPending {
+        path: String,
+        version: u64,
+        message: String,
+    },
+
     #[error(transparent)]
     GraphFolder(#[from] GraphFolderError),
 }
