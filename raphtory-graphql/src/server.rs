@@ -395,9 +395,10 @@ impl GraphServer {
         let tracer_name = config.tracing.service_name.clone();
         let tp = config.tracing.tracer_provider().await?;
 
-        // Create the base registry.
+        // Create the base registry. An empty list of layers would turn every log off.
+        let layers = take(&mut self.log_layers);
         let registry = Registry::default()
-            .with(take(&mut self.log_layers))
+            .with((!layers.is_empty()).then_some(layers))
             .with(filter)
             .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
 
