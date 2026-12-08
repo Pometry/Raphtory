@@ -206,13 +206,10 @@ pub enum GraphError {
         source: ParseTimeError,
     },
 
-    #[error("Node already exists with ID {0:?}")]
-    NodeExistsError(GID),
-
     #[error("Nodes already exist with IDs: {0:?}")]
     NodesExistError(Vec<GID>),
 
-    #[error("Cannot import node {0:?}: it has no updates and does not exist in the target graph")]
+    #[error("Cannot import node '{0}': it has no updates and does not exist in the target graph")]
     ImportNodeWithoutUpdates(GID),
 
     #[error("Edge already exists for nodes {0:?} {1:?}")]

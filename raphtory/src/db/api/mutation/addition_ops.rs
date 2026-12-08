@@ -1,10 +1,7 @@
 use crate::{
     core::entities::{edges::edge_ref::EdgeRef, nodes::node_ref::AsNodeRef},
     db::{
-        api::{
-            mutation::time_from_input_session,
-            view::{graph::GraphViewOps, node::NodeViewOps, StaticGraphViewOps},
-        },
+        api::{mutation::time_from_input_session, view::StaticGraphViewOps},
         graph::{edge::EdgeView, node::NodeView},
     },
     errors::{into_graph_err, GraphError},
@@ -326,28 +323,12 @@ fn add_node_impl<
     let ti = time_from_input_session(&mutable_graph, t)?;
     let validated_properties =
         mutable_graph.validate_props(false, mutable_graph.node_meta(), props)?;
-    // create_node must not change an existing node, so it sets the type only once the node is known to be new.
+
     let mut atomic = mutable_graph
-        .atomic_add_node(node_ref, node_type.filter(|_| !fail_if_exists))
+        .atomic_add_node(node_ref, node_type, fail_if_exists)
         .map_err(into_graph_err)?;
 
-    let node_exists = !atomic.node().is_new();
     let node_id = atomic.node().inner();
-
-    if fail_if_exists && node_exists {
-        drop(atomic);
-        let node_id = graph.node(node_id).unwrap().id();
-        return Err(GraphError::NodeExistsError(node_id));
-    }
-
-    if let Some(node_type) = node_type.filter(|_| fail_if_exists) {
-        let node_type_id = mutable_graph
-            .node_meta()
-            .get_or_create_node_type_id(node_type)
-            .inner();
-        atomic.set_type(node_type_id);
-    }
-
     let node_type_id = match node_type {
         None => DEFAULT_NODE_TYPE_ID,
         Some(_) => atomic.get_type(),
