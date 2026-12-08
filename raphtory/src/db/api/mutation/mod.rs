@@ -20,13 +20,7 @@ pub fn time_from_input<G: InternalAdditionOps, T: TryIntoInputTime>(
     graph: &G,
     time: T,
 ) -> Result<EventTime, GraphError> {
-    let input_time = time.try_into_input_time()?;
-    let graph = graph.mutable()?;
-
-    Ok(match input_time {
-        InputTime::Simple(t) => EventTime::new(t, graph.next_event_id()),
-        InputTime::Indexed(t, secondary_index) => EventTime::new(t, secondary_index),
-    })
+    time_from_input_session(graph.mutable()?, time)
 }
 
 pub fn time_from_input_session<T: TryIntoInputTime>(
@@ -38,7 +32,8 @@ pub fn time_from_input_session<T: TryIntoInputTime>(
     Ok(match input_time {
         InputTime::Simple(t) => EventTime::new(t, graph.next_event_id()),
         InputTime::Indexed(t, secondary_index) => {
-            let _ = graph.set_max_event_id(secondary_index);
+            // one above, so the next automatic event id never repeats it
+            let _ = graph.set_max_event_id(secondary_index.saturating_add(1));
 
             EventTime::new(t, secondary_index)
         }
