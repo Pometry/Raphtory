@@ -35,7 +35,7 @@ use std::{cmp::Ordering, collections::HashMap};
 
 use crate::{
     db::api::{
-        state::{ops::IntoDynNodeOp, NodeStateGroupBy, OrderedNodeStateOps},
+        state::{ops::IntoDynNodeOp, NodeStateGroupBy, OptionalOrderedNodeStateOps},
         view::GraphViewOps,
     },
     python::graph::{
@@ -49,7 +49,8 @@ impl_lazy_node_state_ord!(
     /// A lazy view over the earliest time of each node.
     EarliestTimeView<EarliestTimeOp>,
     "NodeStateOptionEventTime",
-    "Optional[EventTime]"
+    "Optional[EventTime]",
+    optional
 );
 impl_node_state_group_by_ops!(EarliestTimeView, Option<EventTime>);
 
@@ -97,7 +98,8 @@ impl_lazy_node_state_ord!(
     /// A lazy view over the earliest time of each node as a timestamp in milliseconds.
     EarliestTimestampView<EarliestTimestamp>,
     "NodeStateOptionI64",
-    "Optional[int]"
+    "Optional[int]",
+    optional
 );
 impl_node_state_group_by_ops!(EarliestTimestampView, Option<i64>);
 
@@ -105,7 +107,8 @@ impl_lazy_node_state_ord!(
     /// A lazy view over the event id of the earliest time of each node.
     EarliestEventIdView<EarliestEventId>,
     "NodeStateOptionUsize",
-    "Optional[int]"
+    "Optional[int]",
+    optional
 ); // usize gets converted to int in python
 impl_node_state_group_by_ops!(EarliestEventIdView, Option<usize>);
 

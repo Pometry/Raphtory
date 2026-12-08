@@ -198,14 +198,7 @@ pub trait NodeStateOps<'a, 'graph: 'a>:
         &'a self,
         cmp: F,
     ) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
-        let mut values: Vec<_> = self.par_iter().collect();
-        let len = values.len();
-        if len == 0 {
-            return None;
-        }
-        values.par_sort_by(|(_, v1), (_, v2)| cmp(v1, v2));
-        let median_index = len / 2;
-        values.into_iter().nth(median_index)
+        node_state_ord_ops::median(self.par_iter().collect(), |(_, v1), (_, v2)| cmp(v1, v2))
     }
 
     fn group_by<V: Hash + Eq + Send + Sync + Clone + Debug, F: Fn(Self::Value) -> V + Sync>(
@@ -225,11 +218,15 @@ pub trait NodeStateOps<'a, 'graph: 'a>:
         self.par_iter_values().sum()
     }
 
+    /// Adds up in `f64`, so a large total cannot wrap; an empty state gives NaN.
     fn mean(&'a self) -> f64
     where
-        Self::OwnedValue: Sum<Self::Value> + Sum + AsPrimitive<f64>,
+        Self::OwnedValue: AsPrimitive<f64>,
     {
-        let sum: f64 = self.sum::<Self::OwnedValue>().as_();
+        let sum: f64 = self
+            .par_iter_values()
+            .map(|value| value.to_owned_value().as_())
+            .sum();
         sum / (self.len() as f64)
     }
 }
