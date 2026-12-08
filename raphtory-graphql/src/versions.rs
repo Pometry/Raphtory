@@ -1,0 +1,326 @@
+//! The version of each graph a request was served, returned as `extensions.versions`.
+
+use async_graphql::{
+    async_trait,
+    extensions::{Extension, ExtensionContext, ExtensionFactory, NextExecute, NextPrepareRequest},
+    Context, Name, Request, Response, ServerResult, Value,
+};
+use parking_lot::Mutex;
+use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Clone, Default)]
+struct Served(Arc<Mutex<BTreeMap<String, u32>>>);
+
+/// Adds `extensions.versions: {path: version}` to every response that read a graph.
+pub struct VersionsExtension;
+
+impl ExtensionFactory for VersionsExtension {
+    fn create(&self) -> Arc<dyn Extension> {
+        Arc::new(Recorder(Served::default()))
+    }
+}
+
+struct Recorder(Served);
+
+#[async_trait::async_trait]
+impl Extension for Recorder {
+    async fn prepare_request(
+        &self,
+        ctx: &ExtensionContext<'_>,
+        request: Request,
+        next: NextPrepareRequest<'_>,
+    ) -> ServerResult<Request> {
+        next.run(ctx, request.data(self.0.clone())).await
+    }
+
+    async fn execute(
+        &self,
+        ctx: &ExtensionContext<'_>,
+        operation_name: Option<&str>,
+        next: NextExecute<'_>,
+    ) -> Response {
+        let response = next.run(ctx, operation_name).await;
+        let served = std::mem::take(&mut *self.0 .0.lock());
+        if served.is_empty() {
+            return response;
+        }
+        let versions = served
+            .into_iter()
+            .map(|(path, version)| (Name::new(path), Value::from(version)))
+            .collect();
+        response.extension("versions", Value::Object(versions))
+    }
+}
+
+/// Record that `path` was served at `version`. If a request reads several versions of one path,
+/// the newest is reported.
+pub(crate) fn record(ctx: &Context<'_>, path: &str, version: u32) {
+    if let Some(served) = ctx.data_opt::<Served>() {
+        let mut served = served.0.lock();
+        let entry = served.entry(path.to_owned()).or_insert(version);
+        *entry = (*entry).max(version);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VersionsExtension;
+    use crate::{
+        auth_policy::{
+            auth_policy_tests::FakePolicy, AuthPolicyError, AuthorizationPolicy, GraphPermission,
+            MaybeCachedFilteredRead, NamespacePermission,
+        },
+        config::app_config::AppConfigBuilder,
+        data::Data,
+        model::{graph::GqlGraphType, App},
+        test_support::{run_query, run_query_as_user, write_versions},
+    };
+    use async_graphql::{dynamic::Schema, BatchRequest, Executor, Request};
+    use futures_util::future::BoxFuture;
+    use parking_lot::Mutex;
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    /// `g` with versions 0..=3 (k has 10 + k nodes) and 2 active, `h` with only version 0.
+    fn read_only_graphs(capacity: u64) -> (TempDir, Data) {
+        let tmp = TempDir::new().unwrap();
+        write_versions(&tmp.path().join("g"), 3, 2);
+        write_versions(&tmp.path().join("h"), 0, 0);
+        let config = AppConfigBuilder::new()
+            .with_cache_read_only(true)
+            .with_cache_capacity(capacity)
+            .build();
+        let data = Data::new(tmp.path(), &config, Default::default());
+        (tmp, data)
+    }
+
+    fn schema(data: &Data) -> Schema {
+        App::create_schema()
+            .extension(VersionsExtension)
+            .data(data.clone())
+            .finish()
+            .unwrap()
+    }
+
+    async fn query(schema: &Schema, query: &str) -> Value {
+        serde_json::to_value(run_query(schema, query).await).unwrap()
+    }
+
+    fn code(response: &Value) -> &Value {
+        &response["errors"][0]["extensions"]["code"]
+    }
+
+    #[tokio::test]
+    async fn min_version() {
+        let (_tmp, data) = read_only_graphs(8);
+        let schema = schema(&data);
+
+        let ok = query(
+            &schema,
+            r#"{ graph(path: "g", minVersion: 2) { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(ok["data"]["graph"]["countNodes"], 12);
+        assert_eq!(ok["extensions"]["versions"], json!({"g": 2}));
+
+        let behind = query(
+            &schema,
+            r#"{ graph(path: "g", minVersion: 3) { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(code(&behind), "VERSION_BEHIND");
+        let message = behind["errors"][0]["message"].as_str().unwrap();
+        assert!(message.contains("version 2") && message.contains("minVersion 3"));
+        assert_eq!(behind["extensions"]["versions"], json!({"g": 2}));
+
+        let pinned = query(
+            &schema,
+            r#"{ graph(path: "g", version: 1, minVersion: 1) { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(pinned["data"]["graph"]["countNodes"], 11);
+
+        for path in ["g", "nope"] {
+            let conflict = query(
+                &schema,
+                &format!(
+                    r#"{{ graph(path: "{path}", version: 1, minVersion: 2) {{ countNodes }} }}"#
+                ),
+            )
+            .await;
+            assert_eq!(code(&conflict), "VERSION_CONFLICT");
+            assert_eq!(conflict["extensions"]["versions"], Value::Null);
+        }
+
+        // An inactive version newer than the active one is readable, but the active one is behind.
+        let newer = query(
+            &schema,
+            r#"{ graph(path: "g", version: 3, minVersion: 3) { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(code(&newer), "VERSION_BEHIND");
+    }
+
+    #[tokio::test]
+    async fn version_not_found_code() {
+        let (_tmp, data) = read_only_graphs(8);
+        let response = query(
+            &schema(&data),
+            r#"{ graph(path: "g", version: 99) { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(code(&response), "VERSION_NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn versions_extension() {
+        let (_tmp, data) = read_only_graphs(8);
+        let schema = schema(&data);
+
+        let both = query(
+            &schema,
+            r#"{ a: graph(path: "g", version: 1) { countNodes } b: graph(path: "h") { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(both["extensions"]["versions"], json!({"g": 1, "h": 0}));
+
+        let newest = query(
+            &schema,
+            r#"{ a: graph(path: "g", version: 1) { countNodes } b: graph(path: "g") { countNodes } }"#,
+        )
+        .await;
+        assert_eq!(newest["extensions"]["versions"], json!({"g": 2}));
+
+        let none = query(&schema, "{ hello }").await;
+        assert_eq!(none["extensions"]["versions"], Value::Null);
+
+        let batch = schema
+            .execute_batch(BatchRequest::Batch(vec![
+                Request::new(r#"{ graph(path: "g", version: 0) { countNodes } }"#),
+                Request::new(r#"{ graph(path: "h") { countNodes } }"#),
+            ]))
+            .await;
+        let batch = serde_json::to_value(batch).unwrap();
+        assert_eq!(batch[0]["extensions"]["versions"], json!({"g": 0}));
+        assert_eq!(batch[1]["extensions"]["versions"], json!({"h": 0}));
+
+        let swapped = query(
+            &schema,
+            r#"mutation { setActiveVersion(graphPath: "g", version: 1) }"#,
+        )
+        .await;
+        assert_eq!(swapped["extensions"]["versions"], json!({"g": 1}));
+    }
+
+    #[tokio::test]
+    async fn hidden_graph_has_no_version() {
+        let (_tmp, mut data) = read_only_graphs(8);
+        data.set_auth_policy(Arc::new(
+            FakePolicy::default()
+                .with_namespace("", NamespacePermission::Read)
+                .with_graph("h", GraphPermission::Read { filter: None }),
+        ));
+        let schema = schema(&data);
+        let response = serde_json::to_value(
+            run_query_as_user(
+                &schema,
+                r#"{ graph(path: "g", version: 1) { countNodes } }"#,
+            )
+            .await,
+        )
+        .unwrap();
+        assert_eq!(response["data"]["graph"], Value::Null);
+        assert_eq!(response["extensions"]["versions"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn active_version_keeps_raph_json_meaning() {
+        let (_tmp, data) = read_only_graphs(8);
+        let response = query(
+            &schema(&data),
+            r#"{ graph(path: "g", version: 0) { activeVersion versions } }"#,
+        )
+        .await;
+        assert_eq!(response["data"]["graph"]["activeVersion"], 2);
+        assert_eq!(response["data"]["graph"]["versions"], json!([0, 1, 2, 3]));
+    }
+
+    /// Grants read on everything and records what the server tells it.
+    #[derive(Default)]
+    struct RecordingPolicy {
+        refined: Mutex<Vec<(String, Option<u32>)>>,
+        evicted: Mutex<Vec<(String, u32)>>,
+    }
+
+    impl AuthorizationPolicy for RecordingPolicy {
+        fn graph_permissions(
+            &self,
+            _ctx: &async_graphql::Context<'_>,
+            _path: &str,
+        ) -> Result<Option<GraphPermission>, AuthPolicyError> {
+            Ok(Some(GraphPermission::Read { filter: None }))
+        }
+
+        fn namespace_permissions(
+            &self,
+            _ctx: &async_graphql::Context<'_>,
+            _path: &str,
+        ) -> Result<Option<NamespacePermission>, AuthPolicyError> {
+            Ok(Some(NamespacePermission::Read))
+        }
+
+        fn refine_permission<'a>(
+            &'a self,
+            _ctx: &'a async_graphql::Context<'_>,
+            path: &'a str,
+            version: Option<u32>,
+            _graph_type: Option<GqlGraphType>,
+            _perm: GraphPermission,
+        ) -> BoxFuture<'a, Result<MaybeCachedFilteredRead, AuthPolicyError>> {
+            self.refined.lock().push((path.to_owned(), version));
+            Box::pin(std::future::ready(Ok(MaybeCachedFilteredRead::Filter(
+                None,
+            ))))
+        }
+
+        fn on_graph_evicted(&self, path: &str, version: u32) {
+            self.evicted.lock().push((path.to_owned(), version));
+        }
+    }
+
+    #[tokio::test]
+    async fn refine_and_eviction_see_the_version() {
+        let (_tmp, mut data) = read_only_graphs(1);
+        let policy = Arc::new(RecordingPolicy::default());
+        data.set_auth_policy(policy.clone());
+        let schema = schema(&data);
+
+        for (query, nodes) in [
+            (r#"{ graph(path: "g", version: 1) { countNodes } }"#, 11),
+            (r#"{ graph(path: "g") { countNodes } }"#, 12),
+            (r#"{ graph(path: "h") { countNodes } }"#, 10),
+        ] {
+            let response = serde_json::to_value(run_query_as_user(&schema, query).await).unwrap();
+            assert_eq!(response["data"]["graph"]["countNodes"], nodes, "{query}");
+        }
+
+        assert_eq!(
+            *policy.refined.lock(),
+            [
+                ("g".to_owned(), Some(1)),
+                ("g".to_owned(), None),
+                ("h".to_owned(), None)
+            ]
+        );
+        let evicted = policy.evicted.lock().clone();
+        // Only the pinned instance of version 1 can report 1: not the key, not raph.json.
+        assert!(evicted.contains(&("g".to_owned(), 1)), "{evicted:?}");
+        assert!(
+            evicted
+                .iter()
+                .all(|(path, version)| path == "g" && [1, 2].contains(version)),
+            "{evicted:?}"
+        );
+    }
+}

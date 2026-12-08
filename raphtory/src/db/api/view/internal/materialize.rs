@@ -144,6 +144,27 @@ impl MaterializedGraph {
             Err(GraphError::NotADiskGraph)
         }
     }
+
+    #[cfg(feature = "io")]
+    pub fn load_read_only_with_config(
+        path: &(impl GraphPaths + ?Sized),
+        args: Args,
+    ) -> Result<Self, GraphError> {
+        let graph_meta = path.read_graph_meta()?;
+
+        if graph_meta.meta.is_diskgraph {
+            match graph_meta.meta.graph_type {
+                GraphType::EventGraph => Ok(Self::EventGraph(Graph::load_read_only_with_config(
+                    path, args,
+                )?)),
+                GraphType::PersistentGraph => Ok(Self::PersistentGraph(
+                    PersistentGraph::load_read_only_with_config(path, args)?,
+                )),
+            }
+        } else {
+            Err(GraphError::NotADiskGraph)
+        }
+    }
 }
 
 impl InternalStorageOps for MaterializedGraph {

@@ -101,7 +101,12 @@ pub trait ValidGraphPaths {
     }
 
     async fn read_metadata(&self) -> Result<GraphMetadata, PathValidationError> {
-        let folder = self.graph_folder().root().to_path_buf();
+        // The pinned version (no IO when pinned), so one listing never mixes versions.
+        let version = self
+            .graph_folder()
+            .active_version()
+            .with_path(self.local_path())?;
+        let folder = GraphFolder::from(self.graph_folder().root()).at_version(version);
         blocking_compute(move || folder.read_graph_meta().map(|graph_meta| graph_meta.meta))
             .await
             .with_path(self.local_path())?
@@ -195,7 +200,21 @@ impl ExistingGraphFolder {
             local_path: self.folder.local_path,
         }
     }
+
+    /// The version this folder is pinned to.
+    pub fn version(&self) -> u32 {
+        self.folder.global_path.version().expect(PINNED)
+    }
+
+    /// Pin this folder to `version`, which must be a finished version on disk.
+    pub(crate) fn with_version(mut self, version: u32) -> Result<Self, GraphError> {
+        self.graph_folder().check_version(version)?;
+        self.folder.global_path = self.folder.global_path.at_version(version);
+        Ok(self)
+    }
 }
+
+const PINNED: &str = "served folders are pinned when validated";
 
 impl ValidGraphPaths for ExistingGraphFolder {
     fn local_path(&self) -> &str {
@@ -230,6 +249,12 @@ impl ExistingGraphFolder {
         relative_path: &str,
     ) -> Result<Self, PathValidationError> {
         let graph_folder: GraphFolder = full_path.into_path().into();
+        let Ok(version) = graph_folder.active_version() else {
+            return Err(PathValidationError::GraphNotExistsError(
+                relative_path.to_string(),
+            ));
+        };
+        let graph_folder = graph_folder.at_version(version);
         if graph_folder.has_graph() {
             Ok(Self {
                 folder: ValidGraphFolder {
@@ -260,6 +285,10 @@ pub struct UnlockedGraphFolder {
 }
 
 impl UnlockedGraphFolder {
+    pub fn version(&self) -> u32 {
+        self.global_path.version().expect(PINNED)
+    }
+
     /// this function doesn't currently lock the folder, it is expected that the caller already holds the necessary locks
     pub(crate) fn replace_graph_data(
         &self,
@@ -492,6 +521,14 @@ impl ValidWriteableGraphFolder {
             });
         }
 
+        let picked = work_dir_write_guard.dir.pick_version(graph_folder.root());
+        if picked.is_err() {
+            // A refused new graph must not leave its empty folder behind.
+            if let Some(created) = &valid_path.cleanup {
+                created.cleanup().with_path(graph_name)?;
+            }
+        }
+        picked.with_path(graph_name)?;
         let data_path = graph_folder.init_swap().with_path(graph_name)?;
 
         Ok(Self {
@@ -819,9 +856,17 @@ impl ValidGraphFolder {
     }
 
     pub(crate) fn as_existing(&self) -> Result<ExistingGraphFolder, PathValidationError> {
-        if self.global_path.has_graph() {
+        let global_path = self
+            .global_path
+            .active_version()
+            .ok()
+            .map(|version| self.global_path.clone().at_version(version));
+        if let Some(global_path) = global_path.filter(|folder| folder.has_graph()) {
             Ok(ExistingGraphFolder {
-                folder: self.clone(),
+                folder: ValidGraphFolder {
+                    global_path,
+                    ..self.clone()
+                },
             })
         } else {
             Err(PathValidationError::GraphNotExistsError(

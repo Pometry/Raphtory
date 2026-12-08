@@ -151,6 +151,11 @@ where
     fn load_inner(path: impl AsRef<Path>, ext: EXT, read_only: bool) -> Result<Self, StorageError> {
         let graph_dir = GraphDir::from(path.as_ref());
         let storage = Layer::load(graph_dir.clone(), ext)?;
+        let storage = if read_only {
+            storage.into_read_only()
+        } else {
+            storage
+        };
         let id_type = storage.nodes().id_type();
 
         let gid_resolver_dir = graph_dir.gid_resolver();
@@ -477,6 +482,11 @@ where
 
     pub fn graph(&self) -> &TemporalGraph<EXT> {
         self.graph
+    }
+
+    /// Release the segment write locks but keep writers out until the returned guard is dropped.
+    pub fn into_bulk_load_guard(self) -> RwLockWriteGuard<'a, ()> {
+        self._bulk_load
     }
 
     pub fn extend_nodes(&mut self, mut new_segments: Vec<ArcRwLockWriteGuard<MemNodeSegment>>) {

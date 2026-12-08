@@ -15,6 +15,13 @@ use std::{
 };
 use tracing::{debug, error, warn};
 
+/// A graph's path and version; `None` is the active version.
+type GraphKey = (String, Option<u32>);
+
+fn active(path: &str) -> GraphKey {
+    (path.to_owned(), None)
+}
+
 /// Keeps graphs that are in use or unflushed, and tells the policy when one is evicted.
 // Weak: the policy holds the `DataInner` that owns this cache, so an Arc would be a cycle.
 #[derive(Default, Clone)]
@@ -28,11 +35,11 @@ fn flush_graph(val: GraphWithVectors) {
     }
 }
 
-impl Lifecycle<String, GraphWithVectors> for ArcPinned {
+impl Lifecycle<GraphKey, GraphWithVectors> for ArcPinned {
     type RequestState = ();
 
     #[inline]
-    fn is_pinned(&self, _key: &String, val: &GraphWithVectors) -> bool {
+    fn is_pinned(&self, _key: &GraphKey, val: &GraphWithVectors) -> bool {
         if val.ref_count() > 1 {
             return true;
         }
@@ -52,7 +59,7 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
     }
 
     #[inline]
-    fn on_evict(&self, _state: &mut Self::RequestState, key: String, graph: GraphWithVectors) {
+    fn on_evict(&self, _state: &mut Self::RequestState, key: GraphKey, graph: GraphWithVectors) {
         debug_assert_eq!(
             graph.ref_count(),
             1,
@@ -65,7 +72,7 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
         );
         // Views the policy cached over this graph would otherwise keep its storage in memory.
         if let Some(policy) = self.policy.get().and_then(Weak::upgrade) {
-            policy.on_graph_evicted(&key);
+            policy.on_graph_evicted(&key.0, graph.folder().version());
         }
 
         debug!(
@@ -76,7 +83,7 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
 }
 
 pub struct GraphCache {
-    cache: Cache<String, GraphWithVectors, UnitWeighter, DefaultHashBuilder, ArcPinned>,
+    cache: Cache<GraphKey, GraphWithVectors, UnitWeighter, DefaultHashBuilder, ArcPinned>,
     evictions: ArcPinned,
 }
 
@@ -102,15 +109,26 @@ impl GraphCache {
 
     /// Get item for key if it is cached
     pub fn get(&self, key: &str) -> Option<GraphWithVectors> {
-        self.cache.get(key)
+        self.cache.get(&active(key))
+    }
+
+    /// The cached `version` of the graph at `path`, if it is cached as an old version.
+    pub fn get_version(&self, path: &str, version: u32) -> Option<GraphWithVectors> {
+        self.cache.get(&(path.to_owned(), Some(version)))
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
-        self.cache.contains_key(key)
+        self.cache.contains_key(&active(key))
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (String, GraphWithVectors)> + use<'_> {
+    pub fn iter(&self) -> impl Iterator<Item = (GraphKey, GraphWithVectors)> + use<'_> {
         self.cache.iter()
+    }
+
+    /// Drops the cached old versions of a graph being deleted or replaced. Nothing on disk is
+    /// touched; holders keep their handles.
+    pub fn forget_versions(&self, path: &str) {
+        self.cache.retain(|(p, v), _| p != path || v.is_none());
     }
 
     /// Get item for key. If the item is not found, insert it using the provided future
@@ -119,7 +137,19 @@ impl GraphCache {
         key: &str,
         with: impl Future<Output = Result<GraphWithVectors, E>>,
     ) -> Result<GraphWithVectors, E> {
-        self.cache.get_or_insert_async(key, with).await
+        self.cache.get_or_insert_async(&active(key), with).await
+    }
+
+    /// [`Self::get_or_insert`] for an old `version` of the graph at `path`.
+    pub async fn get_or_insert_version<E>(
+        &self,
+        path: &str,
+        version: u32,
+        with: impl Future<Output = Result<GraphWithVectors, E>>,
+    ) -> Result<GraphWithVectors, E> {
+        self.cache
+            .get_or_insert_async(&(path.to_owned(), Some(version)), with)
+            .await
     }
 
     /// clear all items from the cache, flushing them if needed
@@ -142,7 +172,7 @@ impl GraphCache {
     {
         let cache_guard = self
             .cache
-            .entry_async(key, |_, _| EntryAction::<()>::ReplaceWithGuard)
+            .entry_async(&active(key), |_, _| EntryAction::<()>::ReplaceWithGuard)
             .await;
         let (guard, old_graph) = match cache_guard {
             EntryResult::Replaced(guard, old_graph) => (guard, Some(old_graph)),
@@ -173,7 +203,7 @@ impl GraphCache {
     {
         let guard = self
             .cache
-            .entry_async(key, |_, _| EntryAction::<()>::ReplaceWithGuard)
+            .entry_async(&active(key), |_, _| EntryAction::<()>::ReplaceWithGuard)
             .await;
 
         match guard {
