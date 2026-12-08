@@ -344,7 +344,10 @@ impl Deref for PropertiesView {
 
 impl Repr for PropertiesView {
     fn repr(&self) -> String {
-        self.properties.repr()
+        format!(
+            "Properties({{{}}})",
+            iterator_dict_repr(self.items().into_iter())
+        )
     }
 }
 
@@ -449,10 +452,7 @@ impl PropertiesView {
     }
 
     pub fn __repr__(&self) -> String {
-        format!(
-            "Properties({{{}}})",
-            iterator_dict_repr(self.items().into_iter())
-        )
+        self.repr()
     }
 
     /// Export the updates that hold the latest value of a property as an Arrow table through the

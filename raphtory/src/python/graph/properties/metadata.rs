@@ -206,7 +206,10 @@ impl Deref for MetadataView {
 
 impl Repr for MetadataView {
     fn repr(&self) -> String {
-        self.metadata.repr()
+        format!(
+            "Metadata({{{}}})",
+            iterator_dict_repr(self.items().into_iter())
+        )
     }
 }
 
@@ -273,6 +276,10 @@ impl MetadataView {
 
     pub fn __iter__(&self) -> PyGenericIterator {
         self.keys().into_iter().into()
+    }
+
+    pub fn __repr__(&self) -> String {
+        self.repr()
     }
 
     /// Materialise the metadata as a plain dict mapping each key to the

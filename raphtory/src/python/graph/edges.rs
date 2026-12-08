@@ -286,7 +286,7 @@ impl PyEdges {
     /// - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
     /// - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
     /// - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
-    /// - "rap_layer": the layer of the update.
+    /// - "rap_layer": the layer of the update, "_default" for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property.
@@ -297,7 +297,7 @@ impl PyEdges {
     ///
     /// Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
     ///
-    /// Args:
+    /// Arguments:
     ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
     ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
@@ -319,15 +319,15 @@ impl PyEdges {
         ))
     }
 
-    /// Converts the edges into two pyarrow Tables: their updates, with one row per update, and
-    /// their metadata, with one row per layer of each edge.
+    /// Converts the edges into two pyarrow Tables: their temporal updates, with one row per update,
+    /// and their metadata, with one row per layer of each edge.
     ///
     /// The updates Table has the following columns:
     /// - "rap_time": the time of the update, in milliseconds since the epoch.
-    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
     /// - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
     /// - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
-    /// - "rap_layer": the layer of the update.
+    /// - "rap_layer": the layer of the update, "_default" for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property.
@@ -336,7 +336,7 @@ impl PyEdges {
     /// by one column per metadata key. A cell is empty when the edge has no value for that key in that
     /// layer.
     ///
-    /// Args:
+    /// Arguments:
     ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
     ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///

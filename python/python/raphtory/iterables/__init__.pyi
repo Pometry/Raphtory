@@ -2224,6 +2224,9 @@ class PyTemporalPropsList(object):
     def __ne__(self, value):
         """Return self!=value."""
 
+    def __repr__(self):
+        """Return repr(self)."""
+
     def get(self, key: str) -> Optional[PyTemporalPropList]:
         """
         Look up a temporal property by key.

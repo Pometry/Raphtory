@@ -3336,7 +3336,7 @@ class Nodes(object):
 
         The updates Table has the following columns:
         - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
-        - "rap_node_type": the type of the node.
+        - "rap_node_type": the type of the node, empty if it has none.
         - "rap_time": the time of the update, in milliseconds since the epoch.
         - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
         - "rap_layer": the node layer of the update, empty for the default layer.
@@ -3347,7 +3347,7 @@ class Nodes(object):
         The metadata Table has the columns "rap_node_gid" and "rap_node_type", followed by one
         column per metadata key. A cell is empty when the node has no value for that key.
 
-        Args:
+        Arguments:
             latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
             convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
@@ -3363,11 +3363,11 @@ class Nodes(object):
         their metadata, with one row per node.
 
         The updates DataFrame has the following columns:
-        - "rap_node_gid": The id of the node, an integer or a string depending on the graph.
-        - "rap_node_type": The node type, or an empty string if it has none.
-        - "rap_time": The time of the update, in milliseconds since the epoch.
-        - "rap_secondary_index": The event id of the update, which orders updates made at the same time.
-        - "rap_layer": The node layer of the update, empty for the default layer.
+        - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
+        - "rap_node_type": the type of the node, empty if it has none.
+        - "rap_time": the time of the update, in milliseconds since the epoch.
+        - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+        - "rap_layer": the node layer of the update, empty for the default layer.
 
         These are followed by one column per temporal property. A cell is empty when the update did
         not set that property.
@@ -3377,7 +3377,7 @@ class Nodes(object):
 
         Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
 
-        Args:
+        Arguments:
             latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
             convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
@@ -5555,7 +5555,7 @@ class Edges(object):
         - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
         - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
         - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
-        - "rap_layer": the layer of the update.
+        - "rap_layer": the layer of the update, "_default" for the default layer.
 
         These are followed by one column per temporal property. A cell is empty when the update did
         not set that property.
@@ -5564,7 +5564,7 @@ class Edges(object):
         by one column per metadata key. A cell is empty when the edge has no value for that key in that
         layer.
 
-        Args:
+        Arguments:
             latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
             convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
@@ -5576,15 +5576,15 @@ class Edges(object):
         self, latest_only: bool = False, convert_datetime: bool = False
     ) -> tuple[DataFrame, DataFrame]:
         """
-        Converts the edges into two pandas DataFrames: their temporal updates, with one row per
-        update, and their metadata, with one row per layer of each edge.
+        Converts the edges into two pandas DataFrames: their updates, with one row per update, and
+        their metadata, with one row per layer of each edge.
 
         The updates DataFrame has the following columns:
         - "rap_time": the time of the update, in milliseconds since the epoch.
-        - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
+        - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
         - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
         - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
-        - "rap_layer": the layer of the update.
+        - "rap_layer": the layer of the update, "_default" for the default layer.
 
         These are followed by one column per temporal property. A cell is empty when the update did
         not set that property.
@@ -5595,7 +5595,7 @@ class Edges(object):
 
         Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
 
-        Args:
+        Arguments:
             latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
             convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
@@ -6927,6 +6927,9 @@ class MetadataView(object):
 
     def __ne__(self, value):
         """Return self!=value."""
+
+    def __repr__(self):
+        """Return repr(self)."""
 
     def as_dict(self) -> dict[str, list]:
         """

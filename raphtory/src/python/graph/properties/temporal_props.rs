@@ -509,7 +509,10 @@ impl Deref for PyTemporalPropsList {
 
 impl Repr for PyTemporalPropsList {
     fn repr(&self) -> String {
-        self.properties.repr()
+        format!(
+            "TemporalProperties({{{}}})",
+            iterator_dict_repr(self.items().into_iter())
+        )
     }
 }
 
@@ -638,6 +641,10 @@ impl PyTemporalPropsList {
 
     fn __iter__(&self) -> PyGenericIterator {
         self.keys().into_iter().into()
+    }
+
+    fn __repr__(&self) -> String {
+        self.repr()
     }
 
     /// Look up a temporal property by key.

@@ -705,11 +705,11 @@ impl PyNodes {
     /// their metadata, with one row per node.
     ///
     /// The updates DataFrame has the following columns:
-    /// - "rap_node_gid": The id of the node, an integer or a string depending on the graph.
-    /// - "rap_node_type": The node type, or an empty string if it has none.
-    /// - "rap_time": The time of the update, in milliseconds since the epoch.
-    /// - "rap_secondary_index": The event id of the update, which orders updates made at the same time.
-    /// - "rap_layer": The node layer of the update, empty for the default layer.
+    /// - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
+    /// - "rap_node_type": the type of the node, empty if it has none.
+    /// - "rap_time": the time of the update, in milliseconds since the epoch.
+    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+    /// - "rap_layer": the node layer of the update, empty for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property.
@@ -719,7 +719,7 @@ impl PyNodes {
     ///
     /// Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
     ///
-    /// Args:
+    /// Arguments:
     ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
     ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
@@ -746,7 +746,7 @@ impl PyNodes {
     ///
     /// The updates Table has the following columns:
     /// - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
-    /// - "rap_node_type": the type of the node.
+    /// - "rap_node_type": the type of the node, empty if it has none.
     /// - "rap_time": the time of the update, in milliseconds since the epoch.
     /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
     /// - "rap_layer": the node layer of the update, empty for the default layer.
@@ -757,7 +757,7 @@ impl PyNodes {
     /// The metadata Table has the columns "rap_node_gid" and "rap_node_type", followed by one
     /// column per metadata key. A cell is empty when the node has no value for that key.
     ///
-    /// Args:
+    /// Arguments:
     ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
     ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///

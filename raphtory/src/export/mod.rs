@@ -63,10 +63,9 @@ fn datatype_without_string_views(data_type: &DataType) -> DataType {
 }
 
 /// The schema the export encodes `schema`'s rows with. Every string view in it becomes a string,
-/// because string views don't interact well with pandas in Python since the column dtypes are backed
-/// by arrow.
-/// When `convert_datetime` is set, the time column holds UTC datetimes, which the encoder
-/// builds straight from the epoch milliseconds.
+/// because string views don't interact well with pandas in Python since the column dtypes are
+/// backed by arrow. When `convert_datetime` is set, the time column holds UTC datetimes, which the
+/// encoder builds straight from the epoch milliseconds.
 fn schema_for_export(schema: SchemaRef, convert_datetime: bool) -> Result<SchemaRef, GraphError> {
     let mut fields: Vec<Field> = schema
         .fields()
@@ -89,8 +88,8 @@ fn schema_for_export(schema: SchemaRef, convert_datetime: bool) -> Result<Schema
 }
 
 /// The columns of the encoder schema `encoded_schema` to export: its first `num_fixed` columns
-/// without the `internal_excluded` ones, followed by all its property columns; `encoded_schema`
-/// should only contain property columns to export
+/// without the `internal_excluded` ones, followed by all of its property columns, so
+/// `encoded_schema` should hold only the property columns to export.
 fn exported_columns_idx(
     encoded_schema: &Schema,
     num_fixed: usize,
@@ -122,7 +121,8 @@ fn select_columns(
 }
 
 /// Splits `items` into chunks of up to [`ROW_GROUP_SIZE`] for parallel encoding. At most one chunk
-/// per thread is in memory. Chunks are numbered in the order of `items`, so rows come out in that same order.
+/// per thread is in memory. Chunks are numbered in the order of `items`, so rows come out in that
+/// same order.
 fn lazy_chunks<T: Send>(
     mut items: impl Iterator<Item = T> + Send,
 ) -> impl ParallelIterator<Item = (usize, vec::IntoIter<T>)> {
