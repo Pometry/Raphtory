@@ -1,4 +1,5 @@
 use crate::{
+    api::node_intervals::NodeInterval,
     api::time_buckets::{BoxedBuckets, TimeOrder, TimeSpan},
     LocalPOS,
     api::time_index::{TimeWindow, WindowRows},
@@ -338,6 +339,19 @@ pub trait LockedNSSegment: Debug + Send + Sync {
         layers: impl Iterator<Item = LayerId>,
         order: TimeOrder,
     ) -> Option<Vec<BoxedBuckets<'a>>>;
+
+    /// An interval of this snapshot's node rows ([`crate::api::node_intervals`]).
+    type Interval: NodeInterval + Clone + Send + Sync + 'static;
+
+    /// This snapshot's node rows over `layers` in event `window`, as intervals in `order`;
+    /// each holds the snapshot, so the iterator borrows nothing. `None` when a part with
+    /// times has no time index, so its rows can only be found by a scan.
+    fn node_intervals(
+        self: &Arc<Self>,
+        window: Range<EventTime>,
+        layers: impl Iterator<Item = LayerId> + Clone,
+        order: TimeOrder,
+    ) -> Option<impl Iterator<Item = Self::Interval> + Send + 'static>;
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a>;
 
