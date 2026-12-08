@@ -49,8 +49,8 @@ use crate::{
             views::filter::model::{
                 edge_expr::EdgeOp,
                 expr::{
-                    typing::{truthy, BinaryKernel, UnaryKernel},
-                    Agg,
+                    typing::{BinaryKernel, UnaryKernel},
+                    Agg, Truthy,
                 },
                 property_filter::evaluate::{
                     aggregate_list_values, scan_f64_sum_count, scan_i64_sum, scan_u64_sum,
@@ -681,11 +681,11 @@ impl<'g, P: Send + Sync> NodeOp for UnaryValueNodeOp<'g, P> {
 }
 
 /// `and` over boolean values, stopping at the first that does not hold.
-pub struct AllOfNodeOp<'g> {
-    pub(crate) items: Vec<Arc<dyn NodeOp<Output = Option<Prop>> + 'g>>,
+pub struct AllOfNodeOp<'g, V> {
+    pub(crate) items: Vec<Arc<dyn NodeOp<Output = V> + 'g>>,
 }
 
-impl<'g> NodeOp for AllOfNodeOp<'g> {
+impl<'g, V: Truthy> NodeOp for AllOfNodeOp<'g, V> {
     type Output = Option<Prop>;
 
     /// The nodes every item visits: the intersection of the items' domains.
@@ -703,18 +703,22 @@ impl<'g> NodeOp for AllOfNodeOp<'g> {
         let hit = self
             .items
             .iter()
-            .all(|item| truthy(&item.apply(storage, node)));
+            .all(|item| item.apply(storage, node).truthy());
         Some(Prop::Bool(hit))
     }
 }
 
 /// `or` over boolean values, stopping at the first that holds.
-pub struct AnyOfNodeOp<'g> {
-    pub(crate) items: Vec<Arc<dyn NodeOp<Output = Option<Prop>> + 'g>>,
+pub struct AnyOfNodeOp<'g, V> {
+    pub(crate) items: Vec<Arc<dyn NodeOp<Output = V> + 'g>>,
 }
 
-impl<'g> NodeOp for AnyOfNodeOp<'g> {
+impl<'g, V: Truthy> NodeOp for AnyOfNodeOp<'g, V> {
     type Output = Option<Prop>;
+
+    fn prop_type(&self) -> PropType {
+        PropType::Bool
+    }
 
     /// The nodes some item visits: the union of the items' domains.
     fn domain(&self, storage: &GraphStorage) -> NodeList {
@@ -723,15 +727,11 @@ impl<'g> NodeOp for AnyOfNodeOp<'g> {
         })
     }
 
-    fn prop_type(&self) -> PropType {
-        PropType::Bool
-    }
-
     fn apply(&self, storage: &GraphStorage, node: VID) -> Option<Prop> {
         let hit = self
             .items
             .iter()
-            .any(|item| truthy(&item.apply(storage, node)));
+            .any(|item| item.apply(storage, node).truthy());
         Some(Prop::Bool(hit))
     }
 }

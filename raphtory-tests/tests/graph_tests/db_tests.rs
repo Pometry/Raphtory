@@ -2469,25 +2469,22 @@ fn simple_triangle() {
     for (t, src, dst) in &vs {
         graph.add_edge(*t, *src, *dst, NO_PROPS, None).unwrap();
     }
+    let windowed_graph = graph.window(0, 5);
+    let one = windowed_graph.node(1).expect("node");
+    let ns_win = one
+        .neighbours()
+        .id()
+        .filter_map(|id| id.to_u64())
+        .collect::<Vec<_>>();
 
-    test_storage!(&graph, |graph| {
-        let windowed_graph = graph.window(0, 5);
-        let one = windowed_graph.node(1).expect("node");
-        let ns_win = one
-            .neighbours()
-            .id()
-            .filter_map(|id| id.to_u64())
-            .collect::<Vec<_>>();
-
-        let one = graph.node(1).expect("node");
-        let ns = one
-            .neighbours()
-            .id()
-            .filter_map(|id| id.to_u64())
-            .collect::<Vec<_>>();
-        assert_eq!(ns, vec![2, 3]);
-        assert_eq!(ns_win, ns);
-    });
+    let one = graph.node(1).expect("node");
+    let ns = one
+        .neighbours()
+        .id()
+        .filter_map(|id| id.to_u64())
+        .collect::<Vec<_>>();
+    assert_eq!(ns, vec![2, 3]);
+    assert_eq!(ns_win, ns);
 }
 
 #[test]
@@ -2926,27 +2923,95 @@ fn test_node_state_merge() {
     let degs = degree_centrality(&graph);
     let pr = page_rank(&sg, None, None, None, None, false, None);
 
-    let m1 = pr.state.merge(
-        &degs.state,
-        MergePriority::Left,
-        MergePriority::Left,
-        Some(HashMap::from([(
-            "degree_centrality".to_string(),
-            MergePriority::Right,
-        )])),
-    );
+    let m1 = pr
+        .state
+        .merge(
+            &degs.state,
+            MergePriority::Left,
+            MergePriority::Left,
+            Some(HashMap::from([(
+                "degree_centrality".to_string(),
+                MergePriority::Right,
+            )])),
+        )
+        .unwrap();
     assert_eq!(m1.values().num_rows(), sg.count_nodes());
 
-    let m2 = degs.state.merge(
-        &pr.state,
-        MergePriority::Left,
-        MergePriority::Left,
-        Some(HashMap::from([(
-            "pagerank_score".to_string(),
-            MergePriority::Right,
-        )])),
-    );
+    let m2 = degs
+        .state
+        .merge(
+            &pr.state,
+            MergePriority::Left,
+            MergePriority::Left,
+            Some(HashMap::from([(
+                "pagerank_score".to_string(),
+                MergePriority::Right,
+            )])),
+        )
+        .unwrap();
     assert_eq!(m2.values().num_rows(), graph.count_nodes());
+}
+
+#[test]
+fn test_node_state_merge_union_of_whole_graph_states() {
+    let graph = Graph::new();
+    for i in 1..4u64 {
+        graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
+    }
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph);
+
+    let union = pr
+        .state
+        .merge(
+            &degs.state,
+            MergePriority::Exclude,
+            MergePriority::Left,
+            None,
+        )
+        .unwrap();
+    assert_eq!(union.values().num_rows(), 4);
+    for name in ["pagerank_score", "degree_centrality"] {
+        assert_eq!(union.values().column_by_name(name).unwrap().null_count(), 0);
+    }
+}
+
+#[test]
+fn test_node_state_merge_keeps_the_other_sides_columns() {
+    let graph = Graph::new();
+    for i in 1..4u64 {
+        graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
+    }
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph);
+
+    for priority in [MergePriority::Left, MergePriority::Right] {
+        let merged = degs
+            .state
+            .merge(&pr.state, MergePriority::Left, priority, None)
+            .unwrap();
+        let names: Vec<_> = merged
+            .values()
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .sorted()
+            .collect();
+        assert_eq!(names, ["degree_centrality", "pagerank_score"]);
+    }
+}
+
+#[test]
+fn test_node_state_merge_excluding_every_column_is_refused() {
+    let graph = Graph::new();
+    graph.add_edge(1, 1, 2, NO_PROPS, None).unwrap();
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+
+    let merged = pr
+        .state
+        .merge(&pr.state, MergePriority::Left, MergePriority::Exclude, None);
+    assert!(matches!(merged, Err(GraphError::InvalidValue { .. })));
 }
 
 #[test]
@@ -3945,4 +4010,14 @@ fn count_temporal_edges_counts_distinct_updates_not_replays() {
         .unwrap();
     assert_eq!(h.count_temporal_edges(), 2);
     assert_eq!(exploded(&h), 2);
+}
+
+#[test]
+fn auto_event_id_follows_explicit_event_id() {
+    let g = Graph::new();
+    g.add_node(EventTime::new(1, 5), "a", NO_PROPS, None, None)
+        .unwrap();
+    g.add_node(1, "a", NO_PROPS, None, None).unwrap();
+    let event_ids: Vec<_> = g.node("a").unwrap().history().event_id().collect();
+    assert_eq!(event_ids, [5, 6]);
 }

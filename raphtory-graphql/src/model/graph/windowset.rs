@@ -103,9 +103,9 @@ impl<T: WindowItem> GqlWindowSet<T> {
     }
 
     /// Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-    /// The page_index sets the number of pages to skip (defaults to 0).
+    /// `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page(
         &self,
@@ -152,7 +152,7 @@ impl<T: WindowItem> GqlWindowSet<T> {
 pub type GqlGraphWindowSet = GqlWindowSet<DynamicGraph>;
 pub type GqlNodeWindowSet = GqlWindowSet<NodeView<'static, DynamicGraph>>;
 pub type GqlNodesWindowSet =
-    GqlWindowSet<Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>>;
+    GqlWindowSet<Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>>;
 pub type GqlPathFromNodeWindowSet = GqlWindowSet<PathFromNode<'static, DynamicGraph>>;
 pub type GqlEdgeWindowSet = GqlWindowSet<EdgeView<DynamicGraph>>;
 pub type GqlEdgesWindowSet = GqlWindowSet<Edges<'static, DynamicGraph, DynEdgeItem>>;
@@ -188,7 +188,7 @@ impl WindowItem for NodeView<'static, DynamicGraph> {
     }
 }
 
-impl WindowItem for Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+impl WindowItem for Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>> {
     type Gql = GqlNodes;
     type Ctx = ();
     type Description = WindowSetDescription<Self>;

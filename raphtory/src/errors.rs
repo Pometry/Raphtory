@@ -48,6 +48,8 @@ pub enum InvalidPathReason {
     BackslashError,
     #[error("Double forward slashes are not allowed in path")]
     DoubleForwardSlash,
+    #[error("Trailing forward slash is not allowed in path")]
+    TrailingSlash,
     #[error("Only relative paths are allowed to be used within the working_dir")]
     RootNotAllowed,
     #[error("References to the current dir are not allowed within the path")]
@@ -337,6 +339,9 @@ pub enum GraphError {
 
     #[error("Expression is not an edge filter")]
     NotEdgeFilter,
+
+    #[error("Cannot filter neighbours by exploded edges")]
+    NotPathFilter,
 
     #[error("Operator {0} requires a property value, but none was provided.")]
     InvalidFilterExpectSingleGotNone(FilterOperator),

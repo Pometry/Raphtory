@@ -10,7 +10,7 @@ use crate::{
 use dynamic_graphql::{InputObject, ResolvedObject, ResolvedObjectFields};
 use futures_util::{future::BoxFuture, FutureExt};
 use parking_lot::Mutex;
-use raphtory::{db::api::view::MaterializedGraph, errors::GraphResult};
+use raphtory::db::api::view::MaterializedGraph;
 use raphtory_vectors::{
     vector_selection::{QueryPair, VectorSelection},
     Embedding, VectorsQuery,
@@ -56,6 +56,7 @@ impl ComputeExecutor {
     }
 }
 
+/// An edge given by its endpoints.
 #[derive(InputObject)]
 pub struct InputEdge {
     /// Source node id (string or non-negative integer).
@@ -223,7 +224,7 @@ impl GqlVectorSelection {
         self.0.clone()
     }
 
-    async fn embed_text(&self, text: String) -> GraphResult<Embedding> {
+    async fn embed_text(&self, text: String) -> Result<Embedding, GQLError> {
         Ok(self.0.get_vectorised_graph().embed_text(text).await?)
     }
 }

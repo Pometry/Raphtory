@@ -4,16 +4,22 @@ use crate::{
         graph::{GraphStorage, Immutable},
         locked::ReadLockedGraph,
     },
+    mutation::MutationError,
+    recovery_ops::RecoveryOps,
 };
-use db4_graph::TemporalGraph;
+use db4_graph::{TemporalGraph, WriteLockedGraph};
 use parking_lot::{lock_api::ArcMutexGuard, RawMutex};
-use raphtory_api::core::storage::graph_folder::{
-    version, GraphFolder, GraphFolderError, GraphMetadata, GraphPaths, Metadata,
-    WriteableGraphFolder,
+use raphtory_api::{
+    core::storage::graph_folder::{
+        version, GraphFolder, GraphFolderError, GraphMetadata, GraphPaths, Metadata,
+        WriteableGraphFolder,
+    },
+    ArcRwLockWriteGuard,
 };
 use raphtory_core::entities::LayerIds;
 use storage::{
     error::StorageError,
+    pages::GraphState,
     persist::{config::ConfigOps, control_file::ControlFileOps, strategy::PersistenceStrategy},
     wal::{GraphWalOps, WalOps},
     Config, Extension,
@@ -32,6 +38,7 @@ pub struct Stage<G> {
     /// Read locks need to be held to prevent concurrent writes while staging.
     _src_graph: ReadLockedGraph,
 
+    /// The directory of the graph this stage is based on.
     src_folder: GraphFolder,
 
     /// Version of the graph this stage is based on.
@@ -40,19 +47,28 @@ pub struct Stage<G> {
     /// Event id of the graph this stage is based on.
     src_event_id: u64,
 
-    /// Allows only one thread to stage `_src_graph` at a time.
-    _guard: ArcMutexGuard<RawMutex, ()>,
+    /// Allows only one thread to stage the source graph at a time.
+    _src_stage_guard: ArcMutexGuard<RawMutex, ()>,
+
+    /// The bulk load write guard on the source graph.
+    /// This prevents writes from reaching the source graph during a stage.
+    src_bulk_load_guard: ArcRwLockWriteGuard<GraphState>,
 }
 
-impl<G: CoreGraphOps + From<GraphStorage>> Stage<G> {
+/// Graphs that can be turned into a [`Stage`].
+pub trait Stageable: CoreGraphOps + Sized {
+    fn from_storage(src: &Self, storage: GraphStorage) -> Self;
+}
+
+impl<G: Stageable> Stage<G> {
     pub fn new(src: &G) -> Result<Self, StageError> {
-        src.core_graph().stage()
+        src.core_graph().stage(src)
     }
 
     /// Get a reference to the staged graph.
     ///
     /// WARNING: Cloning this reference is not advised as the clone points to
-    /// volatile storage which may get discarded at any time.
+    /// a graph directory which may get discarded at any time.
     pub fn graph(&self) -> &G {
         &self.graph
     }
@@ -67,7 +83,8 @@ impl<G: CoreGraphOps + From<GraphStorage>> Stage<G> {
             src_version,
             src_event_id,
             _src_graph,
-            _guard,
+            _src_stage_guard,
+            mut src_bulk_load_guard,
         } = self;
 
         let storage = graph.core_graph();
@@ -92,6 +109,9 @@ impl<G: CoreGraphOps + From<GraphStorage>> Stage<G> {
         if set_active {
             let cleanup_old = false; // Keep the previous data folders around as archives.
             folder.finish(cleanup_old).map_err(StageError::Finish)?;
+
+            // Mark the source graph as outdated, subsequent writes to it will fail.
+            src_bulk_load_guard.outdated = true;
         } else {
             folder.finish_inactive().map_err(StageError::Finish)?;
         }
@@ -108,13 +128,19 @@ impl<G: CoreGraphOps + From<GraphStorage>> Stage<G> {
 }
 
 impl GraphStorage {
-    pub(crate) fn stage<G: From<GraphStorage>>(&self) -> Result<Stage<G>, StageError> {
-        let (src_graph, guard) = match self {
+    pub(crate) fn stage<G: Stageable>(self: &Self, src: &G) -> Result<Stage<G>, StageError> {
+        let (src_graph, guard, bulk_load) = match self {
             GraphStorage::Unlocked(graph) => {
                 let guard = graph.try_stage_guard().ok_or(StageError::InProgress)?;
 
+                // Holding the bulk load guard blocks out writes during the stage.
+                let bulk_load = graph.storage().bulk_load_exclusive_arc();
+                if bulk_load.outdated {
+                    return Err(StageError::Outdated);
+                }
+
                 // Unlocked graphs may have pending writes that need to be flushed to disk.
-                let mut write_locked_graph = graph.write_locked_graph();
+                let mut write_locked_graph = WriteLockedGraph::new(graph, bulk_load);
                 write_locked_graph.flush()?;
 
                 // Since the graph is fully flushed to disk, we can safely log a checkpoint.
@@ -128,49 +154,63 @@ impl GraphStorage {
                 control_file.set_checkpoint(checkpoint_lsn);
                 control_file.save()?;
 
-                // TODO: Between dropping the write locks and acquiring the read locks,
-                // another write could mutate the graph. Implement and use atomic lock
-                // downgrading to prevent this.
-                drop(write_locked_graph);
+                let bulk_load = write_locked_graph.into_bulk_load_guard();
 
-                (ReadLockedGraph::new(graph.clone()), guard)
+                (ReadLockedGraph::new(graph.clone()), guard, bulk_load)
             }
             GraphStorage::Locked(locked_graph) => {
                 let guard = locked_graph
-                    .graph
+                    .graph()
                     .try_stage_guard()
                     .ok_or(StageError::InProgress)?;
 
+                // TODO: A write thread that is stalled by the read locks will prevent
+                // the graph from being staged until the read locks are released.
+                // Consider holding an exclusive bulk load guard on a ReadLockedGraph.
+                let bulk_load = locked_graph
+                    .graph()
+                    .storage()
+                    .try_bulk_load_exclusive_arc()
+                    .ok_or(StageError::WritesInProgress)?;
+
+                if bulk_load.outdated {
+                    return Err(StageError::Outdated);
+                }
+
                 // Callers need to call flush themselves before staging a locked graph.
-                if locked_graph.graph.is_dirty() {
+                if locked_graph.graph().is_dirty() {
                     return Err(StageError::DirtyGraph);
                 }
 
-                (locked_graph.clone(), guard)
+                (locked_graph.clone(), guard, bulk_load)
             }
         };
 
         let src_path = src_graph
-            .graph
+            .graph()
             .graph_dir()
             .ok_or(StageError::MissingGraphDir)?;
 
         let src_folder = GraphFolder::from_graph_path(src_path)?;
         let src_version = version(src_path)?;
-        let src_event_id = src_graph.graph.read_event_id() as u64;
+        let src_event_id = src_graph.graph().read_event_id() as u64;
 
         let staged_folder = src_folder.clone().init_swap().map_err(StageError::Init)?;
         let staged_graph_path = staged_folder.graph_path().map_err(StageError::Init)?;
 
         // Copy existing flushed data to the staged graph to create a fork.
-        src_graph.graph.copy_to(&staged_graph_path)?;
+        src_graph.graph().copy_to(&staged_graph_path)?;
 
         // Load a fresh extension so that the staged graph has its own WAL, control file, etc.
         let config = Config::load_from_dir(&staged_graph_path)?;
         let extension = Extension::load(&staged_graph_path, config)?;
 
         let temporal_graph = TemporalGraph::load(staged_graph_path, extension)?;
-        let graph = G::from(GraphStorage::from(temporal_graph));
+
+        // There is nothing to recover because of the checkpoint, but the new WAL needs to point
+        // to the end of the WAL stream for future writes.
+        temporal_graph.run_recovery()?;
+        let graph = G::from_storage(src, GraphStorage::from(temporal_graph));
 
         Ok(Stage {
             graph,
@@ -179,7 +219,8 @@ impl GraphStorage {
             src_folder,
             src_version,
             src_event_id,
-            _guard: guard,
+            _src_stage_guard: guard,
+            src_bulk_load_guard: bulk_load,
         })
     }
 }
@@ -195,6 +236,9 @@ pub enum StageError {
     #[error(transparent)]
     Immutable(#[from] Immutable),
 
+    #[error(transparent)]
+    Mutation(#[from] MutationError),
+
     #[error("graph directory is missing")]
     MissingGraphDir,
 
@@ -203,6 +247,12 @@ pub enum StageError {
 
     #[error("stage already in progress")]
     InProgress,
+
+    #[error("graph has regular writes in progress")]
+    WritesInProgress,
+
+    #[error("graph has been replaced by a newer version")]
+    Outdated,
 
     #[error("failed to initialise stage")]
     Init(#[source] GraphFolderError),

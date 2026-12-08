@@ -87,10 +87,6 @@ impl Properties {
         self.t_properties.get(prop_id)
     }
 
-    pub fn t_column_mut(&mut self, prop_id: usize) -> Option<&mut PropColumn> {
-        self.t_properties.get_mut(prop_id)
-    }
-
     pub fn c_column(&self, prop_id: usize) -> Option<&PropColumn> {
         self.c_properties.get(prop_id)
     }

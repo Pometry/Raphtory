@@ -38,10 +38,15 @@ use crate::{
         state::{ops::IntoDynNodeOp, NodeStateGroupBy, OrderedNodeStateOps},
         view::GraphViewOps,
     },
-    python::graph::node_state::node_state::ops::NodeFilterOp,
+    python::graph::{
+        node::DynNodes,
+        node_state::{node_state::ops::NodeFilterOp, DynLazyNodeState},
+    },
 };
+
 type EarliestTimeOp = ops::history::EarliestTime<DynamicGraph>;
 impl_lazy_node_state_ord!(
+    /// A lazy view over the earliest time of each node.
     EarliestTimeView<EarliestTimeOp>,
     "NodeStateOptionEventTime",
     "Optional[EventTime]"
@@ -56,9 +61,7 @@ impl EarliestTimeView {
     /// Returns:
     ///     EarliestTimestampView: A lazy view over the earliest times for each node as timestamps.
     #[getter]
-    fn t(
-        &self,
-    ) -> LazyNodeState<'static, EarliestTimestamp, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn t(&self) -> DynLazyNodeState<EarliestTimestamp> {
         self.inner.t()
     }
 
@@ -67,9 +70,7 @@ impl EarliestTimeView {
     /// Returns:
     ///     EarliestDateTimeView: A lazy view over the earliest times for each node as datetimes.
     #[getter]
-    fn dt(
-        &self,
-    ) -> LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn dt(&self) -> DynLazyNodeState<EarliestDateTime> {
         self.inner.dt()
     }
 
@@ -78,9 +79,7 @@ impl EarliestTimeView {
     /// Returns:
     ///     EarliestEventIdView: A lazy view over the event ids of the earliest times for each node.
     #[getter]
-    fn event_id(
-        &self,
-    ) -> LazyNodeState<'static, EarliestEventId, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn event_id(&self) -> DynLazyNodeState<EarliestEventId> {
         self.inner.event_id()
     }
 }
@@ -95,6 +94,7 @@ type EarliestDateTime =
 type EarliestDateTimeOutput = <EarliestDateTime as NodeOp>::Output;
 
 impl_lazy_node_state_ord!(
+    /// A lazy view over the earliest time of each node as a timestamp in milliseconds.
     EarliestTimestampView<EarliestTimestamp>,
     "NodeStateOptionI64",
     "Optional[int]"
@@ -102,22 +102,21 @@ impl_lazy_node_state_ord!(
 impl_node_state_group_by_ops!(EarliestTimestampView, Option<i64>);
 
 impl_lazy_node_state_ord!(
+    /// A lazy view over the event id of the earliest time of each node.
     EarliestEventIdView<EarliestEventId>,
     "NodeStateOptionUsize",
     "Optional[int]"
 ); // usize gets converted to int in python
 impl_node_state_group_by_ops!(EarliestEventIdView, Option<usize>);
 
-/// A lazy view over EarliestDateTime values for each node.
+/// A lazy view over the earliest time of each node as a UTC datetime.
 #[pyclass(module = "raphtory.node_state", frozen)]
 pub struct EarliestDateTimeView {
-    inner: LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>,
+    inner: DynLazyNodeState<EarliestDateTime>,
 }
 
 impl EarliestDateTimeView {
-    pub fn inner(
-        &self,
-    ) -> &LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    pub fn inner(&self) -> &DynLazyNodeState<EarliestDateTime> {
         &self.inner
     }
 
@@ -128,20 +127,23 @@ impl EarliestDateTimeView {
 
 #[pymethods]
 impl EarliestDateTimeView {
-    /// Compute all DateTime values and return the result as a NodeState. Fails if any DateTime error is encountered.
+    /// Compute all datetimes and return the result as a node state.
     ///
     /// Returns:
-    ///     NodeStateOptionDateTime: the computed `NodeState`
+    ///     NodeStateOptionDateTime: the computed values
+    ///
+    /// Raises:
+    ///     RuntimeError: If a time is outside the range `datetime` supports.
     fn compute(
         &self,
     ) -> Result<NodeState<'static, Option<DateTime<Utc>>, DynamicGraph>, TimeError> {
         self.inner.compute_result_type()
     }
 
-    /// Compute all values and only return the valid results as a NodeState. DateTime errors are ignored.
+    /// Compute all datetimes and return the result as a node state, skipping nodes whose time is outside the range `datetime` supports.
     ///
     /// Returns:
-    ///     NodeStateOptionDateTime: the computed `NodeState`
+    ///     NodeStateOptionDateTime: the computed values
     fn compute_valid(&self) -> NodeState<'static, Option<DateTime<Utc>>, DynamicGraph> {
         self.inner.compute_valid_results()
     }
@@ -177,7 +179,7 @@ impl EarliestDateTimeView {
     ///
     /// Returns:
     ///     Nodes: The nodes
-    fn nodes(&self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn nodes(&self) -> DynNodes {
         self.inner.nodes().into_dyn()
     }
 
@@ -229,7 +231,7 @@ impl EarliestDateTimeView {
     fn __iter__(&self) -> PyBorrowingIterator {
         py_borrowing_iter_result!(
             self.inner.clone(),
-            LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>,
+            DynLazyNodeState<EarliestDateTime>,
             |inner| inner.iter_values()
         )
     }
@@ -241,7 +243,7 @@ impl EarliestDateTimeView {
     fn iter_valid(&self) -> PyBorrowingIterator {
         py_borrowing_iter!(
             self.inner.clone(),
-            LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>,
+            DynLazyNodeState<EarliestDateTime>,
             |inner| inner.iter_values().filter_map(|r| r.ok().flatten())
         )
     }
@@ -295,7 +297,7 @@ impl EarliestDateTimeView {
     fn items(&self) -> PyBorrowingIterator {
         py_borrowing_iter_tuple_result!(
             self.inner.clone(),
-            LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>,
+            DynLazyNodeState<EarliestDateTime>,
             |inner| inner.iter().map(|(n, v)| (n.cloned(), v))
         )
     }
@@ -307,7 +309,7 @@ impl EarliestDateTimeView {
     fn items_valid(&self) -> PyBorrowingIterator {
         py_borrowing_iter!(
             self.inner.clone(),
-            LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>,
+            DynLazyNodeState<EarliestDateTime>,
             |inner| inner
                 .iter()
                 .filter(|(_, v)| v.as_ref().is_ok_and(|opt| opt.is_some()))
@@ -331,17 +333,20 @@ impl EarliestDateTimeView {
         self.iter_valid()
     }
 
-    /// Sort results by node id. Fails if any DateTime error is encountered.
+    /// Sort results by node id.
     ///
     /// Returns:
     ///     NodeStateOptionDateTime: The sorted node state
+    ///
+    /// Raises:
+    ///     RuntimeError: If a time is outside the range `datetime` supports.
     fn sorted_by_id(
         &self,
     ) -> Result<NodeState<'static, Option<DateTime<Utc>>, DynamicGraph>, TimeError> {
         self.compute().map(|ns| ns.sort_by_id())
     }
 
-    /// Sort only non-error DateTimes  by node id. DateTime errors are ignored.
+    /// Sort results by node id, skipping nodes whose time is outside the range `datetime` supports.
     ///
     /// Returns:
     ///     NodeStateOptionDateTime: The sorted node state
@@ -551,19 +556,13 @@ impl EarliestDateTimeView {
     }
 }
 
-impl From<LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>>
-    for EarliestDateTimeView
-{
-    fn from(
-        inner: LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>,
-    ) -> Self {
+impl From<DynLazyNodeState<EarliestDateTime>> for EarliestDateTimeView {
+    fn from(inner: DynLazyNodeState<EarliestDateTime>) -> Self {
         EarliestDateTimeView { inner }
     }
 }
 
-impl<'py> pyo3::IntoPyObject<'py>
-    for LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>
-{
+impl<'py> pyo3::IntoPyObject<'py> for DynLazyNodeState<EarliestDateTime> {
     type Target = EarliestDateTimeView;
     type Output = Bound<'py, Self::Target>;
     type Error = <Self::Target as pyo3::IntoPyObject<'py>>::Error;
@@ -573,9 +572,7 @@ impl<'py> pyo3::IntoPyObject<'py>
     }
 }
 
-impl<'py> FromPyObject<'_, 'py>
-    for LazyNodeState<'static, EarliestDateTime, DynamicGraph, DynamicGraph, DynNodeFilter>
-{
+impl<'py> FromPyObject<'_, 'py> for DynLazyNodeState<EarliestDateTime> {
     type Error = PyErr;
     fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
         Ok(ob.cast::<EarliestDateTimeView>()?.get().inner().clone())

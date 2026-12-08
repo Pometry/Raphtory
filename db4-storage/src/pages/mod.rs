@@ -9,21 +9,15 @@ use crate::{
         control_file::{ControlFileOps, DBState},
         strategy::PersistenceStrategy,
     },
-    segments::{edge::segment::MemEdgeSegment, node::segment::MemNodeSegment},
     state::StateIndex,
     wal::{GraphWalOps, WalOps},
 };
 use drop_logging::drop_error;
-use edge_page::writer::EdgeWriter;
 use edge_store::EdgeStorageInner;
 use graph_prop_store::GraphPropStorageInner;
-use node_page::writer::NodeWriter;
 use node_store::NodeStorageInner;
-use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-use raphtory_api::{
-    ArcRwLockWriteGuard,
-    core::{entities::properties::meta::Meta, storage::graph_folder::DataFolder},
-};
+use parking_lot::{RawRwLock, RwLock, RwLockReadGuard, lock_api::ArcRwLockWriteGuard};
+use raphtory_api::core::{entities::properties::meta::Meta, storage::graph_folder::DataFolder};
 use rayon::prelude::*;
 use std::{
     path::{Path, PathBuf},
@@ -42,7 +36,7 @@ pub mod layer_counter;
 pub mod locked;
 pub mod node_page;
 pub mod node_store;
-pub mod session;
+pub mod node_type_index;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils;
@@ -61,8 +55,15 @@ pub struct GraphStore<
     graph_dir: Option<PathBuf>,
     event_id: AtomicUsize,
     ext: EXT,
-    /// Write-held for the whole of a bulk load; regular updates and vacuum hold a read guard.
-    bulk_load_lock: RwLock<()>,
+    /// Write-held during a bulk load or stage; regular updates and vacuum hold a read guard.
+    bulk_load_lock: Arc<RwLock<GraphState>>,
+}
+
+/// Graph state guarded by the bulk load lock.
+#[derive(Debug, Default)]
+pub struct GraphState {
+    /// Set once a stage has replaced this graph with a newer version.
+    pub outdated: bool,
 }
 
 impl<
@@ -187,6 +188,8 @@ impl<
             ext.clone(),
         )?);
 
+        let bulk_load_lock = Arc::new(RwLock::new(GraphState::default()));
+
         Ok(Self {
             nodes: node_storage,
             edges: edge_storage,
@@ -194,7 +197,7 @@ impl<
             event_id: AtomicUsize::new(0),
             graph_dir: graph_dir.map(|dir| dir.path().to_path_buf()),
             ext,
-            bulk_load_lock: RwLock::new(()),
+            bulk_load_lock,
         })
     }
 
@@ -228,6 +231,8 @@ impl<
             + node_storage.t_len()
             + graph_prop_storage.segment().num_updates();
 
+        let bulk_load_lock = Arc::new(RwLock::new(GraphState::default()));
+
         Ok(Self {
             nodes: node_storage,
             edges: edge_storage,
@@ -235,7 +240,7 @@ impl<
             event_id: AtomicUsize::new(t_len),
             graph_dir: Some(graph_dir.path().to_path_buf()),
             ext,
-            bulk_load_lock: RwLock::new(()),
+            bulk_load_lock,
         })
     }
 
@@ -321,34 +326,32 @@ impl<
         self.event_id.fetch_max(value, atomic::Ordering::Relaxed)
     }
 
-    pub fn node_writer(
+    /// Read guard held by regular updates.
+    /// Returns None if a bulk load or stage is in progress.
+    pub fn try_bulk_load_shared(&self) -> Result<RwLockReadGuard<'_, GraphState>, StorageError> {
+        self.bulk_load_lock
+            .try_read()
+            .ok_or(StorageError::BulkLoadInProgress)
+    }
+
+    /// Owned write guard, held during a bulk load or stage.
+    pub fn bulk_load_exclusive_arc(&self) -> ArcRwLockWriteGuard<RawRwLock, GraphState> {
+        self.bulk_load_lock.write_arc()
+    }
+
+    pub fn try_bulk_load_exclusive_arc(
         &self,
-        node_segment: usize,
-    ) -> NodeWriter<'_, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
-        self.nodes().writer(node_segment)
-    }
-
-    pub fn edge_writer(&self, eid: EID) -> EdgeWriter<'_, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
-        self.edges().get_writer(eid)
-    }
-
-    pub fn get_free_writer(&self) -> EdgeWriter<'_, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
-        self.edges().get_free_writer()
-    }
-
-    /// Read guard held by regular updates and vacuum, excluding them from bulk loads.
-    /// Recursive, so a regular update nested in another does not wait behind a queued bulk load.
-    pub fn bulk_load_shared(&self) -> RwLockReadGuard<'_, ()> {
-        self.bulk_load_lock.read_recursive()
-    }
-
-    /// Write guard held for the whole of a bulk load or WAL replay.
-    pub fn bulk_load_exclusive(&self) -> RwLockWriteGuard<'_, ()> {
-        self.bulk_load_lock.write()
+    ) -> Option<ArcRwLockWriteGuard<RawRwLock, GraphState>> {
+        self.bulk_load_lock.try_write_arc()
     }
 
     pub fn vacuum(self: &Arc<Self>) -> Result<(), StorageError> {
-        let _bulk_load = self.bulk_load_shared();
+        let bulk_load = self.try_bulk_load_shared()?;
+
+        if bulk_load.outdated {
+            return Err(StorageError::Outdated);
+        }
+
         let mut locked_nodes = self.nodes.write_locked();
         let mut locked_edges = self.edges.write_locked();
 

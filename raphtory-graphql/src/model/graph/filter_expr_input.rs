@@ -647,6 +647,8 @@ pub enum EdgeRead {
     Src(EndpointRead),
     /// A node expression evaluated on the edge's destination node.
     Dst(EndpointRead),
+    /// A node expression evaluated at the neighbour node of the edge (Same as `dst` for an out-edge and `src` for an in-edge
+    Nbr(EndpointRead),
 }
 
 impl Term for EdgeRead {
@@ -660,6 +662,7 @@ impl Term for EdgeRead {
             EdgeRead::Field(r) => r.name.leaf(view_ops(r.views)),
             EdgeRead::Src(r) => EdgeLeaf::Src(Box::new(r.expr.into_inner().into_tree()?)),
             EdgeRead::Dst(r) => EdgeLeaf::Dst(Box::new(r.expr.into_inner().into_tree()?)),
+            EdgeRead::Nbr(r) => EdgeLeaf::Nbr(Box::new(r.expr.into_inner().into_tree()?)),
         })
     }
 
@@ -709,6 +712,9 @@ impl Term for EdgeRead {
                 expr: Wrapped::from(NodeExpr::from_tree(inner)?),
             }),
             EdgeLeaf::Dst(inner) => EdgeRead::Dst(EndpointRead {
+                expr: Wrapped::from(NodeExpr::from_tree(inner)?),
+            }),
+            EdgeLeaf::Nbr(inner) => EdgeRead::Nbr(EndpointRead {
                 expr: Wrapped::from(NodeExpr::from_tree(inner)?),
             }),
         })
@@ -1493,12 +1499,14 @@ pub enum GqlFilter {
     View(Vec<GqlViewOp>),
     /// Every expression holds, each read on the same graph.
     And(Vec<GqlFilter>),
-    /// Any expression holds. Node expressions combine on nodes and edge
-    /// expressions on edges; an expression of the other kind leaves that side
-    /// unconstrained. No view expressions.
+    /// Any expression holds: the union of the graphs each expression keeps. A
+    /// node expression keeps the matching nodes and the edges between them; an
+    /// edge expression keeps every node and the matching edges. A view combines
+    /// only with other views here.
     Or(Vec<GqlFilter>),
     /// The filter that keeps what the inner one drops: a negated node filter
-    /// keeps the nodes that fail it and the edges between them. No views.
+    /// keeps the nodes that fail it and the edges between them. A view here
+    /// combines only with other views.
     Not(Wrapped<GqlFilter>),
 }
 
@@ -1593,6 +1601,12 @@ impl CreateFilter for GqlFilter {
     where
         Self: 'graph,
         G: GraphView + 'graph;
+    type PathFilter<'graph, G, S>
+        = DynGraphArc<'graph>
+    where
+        Self: 'graph,
+        G: GraphView + 'graph,
+        S: GraphView + 'graph;
 
     fn create_graph_filter<'graph, G: GraphView + 'graph>(
         self,
@@ -1613,5 +1627,13 @@ impl CreateFilter for GqlFilter {
         graph: G,
     ) -> Result<Self::EdgeFilter<'graph, G>, GraphError> {
         expr::FilterExpr::try_from(self)?.create_edge_filter(graph)
+    }
+
+    fn create_path_filter<'graph, G: GraphView + 'graph, S: GraphView + 'graph>(
+        self,
+        graph: G,
+        select: S,
+    ) -> Result<Self::PathFilter<'graph, G, S>, GraphError> {
+        expr::FilterExpr::try_from(self)?.create_path_filter(graph, select)
     }
 }

@@ -37,7 +37,7 @@ use rayon::iter::ParallelIterator;
 #[derive(ResolvedObject, Clone)]
 #[graphql(name = "Nodes")]
 pub struct GqlNodes {
-    pub(crate) nn: Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>,
+    pub(crate) nn: Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>,
 }
 
 impl GqlNodes {
@@ -107,10 +107,10 @@ impl GqlNodes {
     ///
     /// A rolling window is a window that moves forward by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step (or window if no step is passed).
     /// e.g. "1 month and 1 day" will align at the start of the day.
-    /// Note that passing a step larger than window while alignment_unit is not "Unaligned" may lead to some entries appearing before
+    /// Note that passing a step larger than window while `alignmentUnit` is not `UNALIGNED` may lead to some entries appearing before
     /// the start of the first window and/or after the end of the last window (i.e. not included in any window).
     pub async fn rolling(
         &self,
@@ -123,7 +123,7 @@ impl GqlNodes {
         )]
         step: Option<WindowDuration>,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step` (or `window` if no step is set)."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlNodesWindowSet, GQLError> {
@@ -141,7 +141,7 @@ impl GqlNodes {
     ///
     /// An expanding window is a window that grows by step size at each iteration.
     ///
-    /// alignment_unit optionally aligns the windows to the specified unit. "Unaligned" can be passed for no alignment.
+    /// `alignmentUnit` optionally aligns the windows to the specified unit. `UNALIGNED` can be passed for no alignment.
     /// If unspecified (i.e. by default), alignment is done on the smallest unit of time in the step.
     /// e.g. "1 month and 1 day" will align at the start of the day.
     pub async fn expanding(
@@ -151,7 +151,7 @@ impl GqlNodes {
         )]
         step: WindowDuration,
         #[graphql(
-            desc = "Optional anchor for window boundaries — pass `Unaligned` to disable, or one of the unit values (e.g. `Day`, `Hour`, `Minute`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
+            desc = "Optional anchor for window boundaries — pass `UNALIGNED` to disable, or one of the unit values (e.g. `DAY`, `HOUR`, `MINUTE`) to align edges to that calendar unit. Defaults to the smallest unit present in `step`."
         )]
         alignment_unit: Option<GqlAlignmentUnit>,
     ) -> Result<GqlNodesWindowSet, GQLError> {
@@ -277,24 +277,27 @@ impl GqlNodes {
     //// TIME QUERIES //////
     ////////////////////////
 
-    /// Returns the start time of the window. Errors if there is no window.
+    /// Returns the start time of the window. The timestamp is null if there is no window.
     pub async fn start(&self) -> GqlEventTime {
         self.nn.start().into()
     }
 
-    /// Returns the end time of the window. Errors if there is no window.
+    /// Returns the end time of the window. The timestamp is null if there is no window.
     pub async fn end(&self) -> GqlEventTime {
         self.nn.end().into()
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
     pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.has_layer(name)).await?)
     }
@@ -418,7 +421,6 @@ impl GqlNodes {
     //// List ///////
     /////////////////
 
-    /// Number of nodes in the current view.
     /// The property keys this collection reports: the first member's registry
     /// view — the graph's registered property keys for the entity kind — or an
     /// empty list when there are no members. Mirrors the local collection
@@ -454,15 +456,16 @@ impl GqlNodes {
         .await?)
     }
 
+    /// Number of nodes in the current view.
     pub async fn count(&self) -> Result<usize, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.nn.len()).await?)
     }
 
     /// Fetch one page with a number of items up to a specified limit, optionally offset by a specified amount.
-    /// The page_index sets the number of pages to skip (defaults to 0).
+    /// `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 items, offset by 11 items (2 pages of 5 + 1),
     /// will be returned.
     pub async fn page(
         &self,

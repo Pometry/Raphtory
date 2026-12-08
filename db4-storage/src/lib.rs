@@ -26,7 +26,7 @@ use crate::{
         node_type_index::MemNodeTypeEntry,
     },
 };
-use parking_lot::{RwLock, RwLockWriteGuard};
+use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use raphtory_api::{
     ArcRwLockWriteGuard,
     core::entities::{EID, VID},
@@ -72,8 +72,8 @@ pub type ReadLockedLayer<P> = ReadLockedGraphStore<NS<P>, ES<P>, GS<P>, P>;
 pub type ReadLockedNodes<P> = ReadLockedNodeStorage<NS<P>, P>;
 pub type ReadLockedEdges<P> = ReadLockedEdgeStorage<ES<P>, P>;
 
-pub type NodeEntry<'a> = MemNodeEntry<'a, parking_lot::RwLockReadGuard<'a, MemNodeSegment>>;
-pub type EdgeEntry<'a> = MemEdgeEntry<'a, parking_lot::RwLockReadGuard<'a, MemEdgeSegment>>;
+pub type NodeEntry<'a> = MemNodeEntry<'a, RwLockReadGuard<'a, MemNodeSegment>>;
+pub type EdgeEntry<'a> = MemEdgeEntry<'a, RwLockReadGuard<'a, MemEdgeSegment>>;
 pub type GraphPropEntry<'a> = MemGraphPropEntry<'a>;
 pub type NodeEntryRef<'a> = MemNodeRef<'a>;
 pub type EdgeEntryRef<'a> = MemEdgeRef<'a>;
@@ -152,29 +152,11 @@ pub mod error {
         #[error("Graph requires WAL recovery; load with WAL enabled")]
         RecoveryRequired,
 
-        #[error(
-            "Bulk load timed out locking new {kind} segment {segment_id}: a reader or an \
-             unguarded writer is holding it. The batch in progress may be partially applied."
-        )]
-        SegmentLockTimeout {
-            kind: SegmentKind,
-            segment_id: usize,
-        },
-    }
+        #[error("Graph is locked by a bulk load or stage; retry once it finishes")]
+        BulkLoadInProgress,
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum SegmentKind {
-        Node,
-        Edge,
-    }
-
-    impl std::fmt::Display for SegmentKind {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match self {
-                SegmentKind::Node => f.write_str("node"),
-                SegmentKind::Edge => f.write_str("edge"),
-            }
-        }
+        #[error("Graph has been replaced by a newer version; retry on the current graph")]
+        Outdated,
     }
 
     impl StorageError {

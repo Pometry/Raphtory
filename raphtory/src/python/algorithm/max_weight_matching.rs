@@ -94,7 +94,7 @@ impl PyMatching {
     /// Get the matched edge for a destination node
     ///
     /// Arguments:
-    ///     dst (NodeInput): The source node
+    ///     dst (NodeInput): The destination node
     ///
     /// Returns:
     ///     Optional[Edge]: The matched edge if it exists

@@ -104,13 +104,13 @@ impl<
 }
 
 pub trait IntoDynNodes {
-    fn into_dyn(self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>;
+    fn into_dyn(self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>;
 }
 
 impl<G: IntoDynamic, GH: IntoDynamic, F: NodeFilterOp + IntoDynNodeOp + 'static> IntoDynNodes
     for Nodes<'static, G, GH, F>
 {
-    fn into_dyn(self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn into_dyn(self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>> {
         Nodes {
             base_graph: self.base_graph.into_dynamic(),
             graph: self.graph.into_dynamic(),

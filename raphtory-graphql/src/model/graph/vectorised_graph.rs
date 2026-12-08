@@ -12,7 +12,7 @@ use async_graphql::Context;
 use dynamic_graphql::{
     ExpandObject, ExpandObjectFields, InputObject, OneOfInput, ResolvedObject, ResolvedObjectFields,
 };
-use raphtory::{db::api::view::MaterializedGraph, errors::GraphResult};
+use raphtory::db::api::view::MaterializedGraph;
 use raphtory_api::core::{storage::timeindex::AsTime, utils::time::IntoTime};
 use raphtory_vectors::{
     cache::CachedEmbeddingModel,
@@ -21,15 +21,22 @@ use raphtory_vectors::{
     vectorised_graph::VectorisedGraph,
 };
 
+/// Settings for an OpenAI-compatible embeddings API.
 #[derive(InputObject, Debug, Clone, Default)]
 pub struct OpenAIConfig {
+    /// Name of the embedding model.
     model: String,
+    /// Base URL of the API; defaults to OpenAI's.
     api_base: Option<String>,
+    /// Name of the server environment variable holding the API key; defaults to `OPENAI_API_KEY`.
     api_key_env: Option<String>,
+    /// OpenAI organisation id.
     org_id: Option<String>,
+    /// OpenAI project id.
     project_id: Option<String>,
 }
 
+/// The model used to embed documents. Set exactly one variant.
 #[derive(OneOfInput, Clone, Debug)]
 pub enum EmbeddingModel {
     /// OpenAI embedding models or compatible providers
@@ -37,7 +44,7 @@ pub enum EmbeddingModel {
 }
 
 impl EmbeddingModel {
-    async fn cache<'a>(self, ctx: &Context<'a>) -> GraphResult<CachedEmbeddingModel> {
+    async fn cache<'a>(self, ctx: &Context<'a>) -> Result<CachedEmbeddingModel, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         match self {
             Self::OpenAI(OpenAIConfig {
@@ -67,9 +74,9 @@ pub struct VectorQuery<'a>(&'a QueryRoot); // expand Query object type
 
 #[ExpandObjectFields]
 impl<'b> VectorQuery<'b> {
-    /// Update graph query, has side effects to update graph state
-    ///
-    /// Returns:: GqlMutableGraph
+    /// Builds (or rebuilds) the vector index of the graph at `path`, embedding a
+    /// document for each node and edge. Returns true on success; fails with an
+    /// error otherwise.
     async fn vectorise_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
@@ -131,9 +138,8 @@ impl<'b> VectorQuery<'b> {
         Ok(true)
     }
 
-    /// Create vectorised graph in the format used for queries
-    ///
-    /// Returns:: GqlVectorisedGraph
+    /// Returns the vectorised graph at `path` for similarity search. Null if the
+    /// graph has no vector index, or the caller's read access is filtered.
     async fn vectorised_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace.")] path: &str,
@@ -143,6 +149,7 @@ impl<'b> VectorQuery<'b> {
     }
 }
 
+/// A time window that limits a vector search.
 #[derive(InputObject)]
 pub struct VectorisedGraphWindow {
     /// Inclusive lower bound of the search window.

@@ -173,24 +173,27 @@ impl GqlNestedEdges {
     //// TIME QUERIES //////
     ////////////////////////
 
-    /// Returns the earliest time that this NestedEdges is valid or None if valid for all times.
+    /// Returns the earliest time that this NestedEdges is valid or null if valid for all times.
     pub async fn start(&self) -> GqlEventTime {
         self.edges.start().into()
     }
 
-    /// Returns the latest time that this NestedEdges is valid or None if valid for all times.
+    /// Returns the latest time that this NestedEdges is valid or null if valid for all times.
     pub async fn end(&self) -> GqlEventTime {
         self.edges.end().into()
     }
 
-    /// Returns the size of the window covered by this view (`end - start`), or None if the view is unbounded.
+    /// Returns the size of the window covered by this view (`end - start`), or null if the view is unbounded.
     pub async fn window_size(&self) -> Result<Option<i64>, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.edges.window_size().map(|s| s as i64)).await?)
     }
 
     /// Check if a layer with the given name is present in this view.
-    pub async fn has_layer(&self, name: String) -> Result<bool, GQLError> {
+    pub async fn has_layer(
+        &self,
+        #[graphql(desc = "Layer name to look for.")] name: String,
+    ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
         Ok(blocking_compute(move || self_clone.edges.has_layer(name)).await?)
     }
@@ -236,7 +239,6 @@ impl GqlNestedEdges {
     //// List ///////
     /////////////////
 
-    /// Number of source edge collections in this collection (one per source node).
     /// The property keys this collection reports: the first non-empty source's first member's registry
     /// view — the graph's registered property keys for the entity kind — or an
     /// empty list when there are no members. Mirrors the local collection
@@ -279,9 +281,9 @@ impl GqlNestedEdges {
     }
 
     /// Fetch one page of source edge collections up to a specified limit, optionally offset by a specified amount.
-    /// The page_index sets the number of pages to skip (defaults to 0).
+    /// `pageIndex` sets the number of pages to skip (defaults to 0).
     ///
-    /// For example, if page(5, 2, 1) is called, a page with 5 source collections, offset by 11 (2 pages of 5 + 1),
+    /// For example, if `page(limit: 5, pageIndex: 2, offset: 1)` is called, a page with 5 source collections, offset by 11 (2 pages of 5 + 1),
     /// will be returned. Each entry is the per-source list of incident edges.
     pub async fn page(
         &self,

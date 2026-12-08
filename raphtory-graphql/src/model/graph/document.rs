@@ -8,11 +8,11 @@ use super::{edge::GqlEdge, node::GqlNode};
 
 #[derive(Union)]
 #[graphql(name = "DocumentEntity")]
-/// Entity associated with document.
+/// The node or edge a vector-index document was made from.
 pub(crate) enum GqlDocumentEntity {
-    /// Node
+    /// The document was made from this node.
     Node(GqlNode),
-    /// Edge
+    /// The document was made from this edge.
     Edge(GqlEdge),
 }
 
@@ -29,11 +29,13 @@ impl<G: StaticGraphViewOps + IntoDynamic> From<DocumentEntity<G>> for GqlDocumen
 #[derive(SimpleObject)]
 #[graphql(name = "Document")]
 pub struct GqlDocument {
-    /// Entity associated with document.
+    /// The node or edge this document was made from.
     pub(crate) entity: GqlDocumentEntity,
     /// Content of the document.
     pub(crate) content: String,
-    /// Similarity score with a specified query
+    /// The document's embedding vector.
     pub(crate) embedding: Vec<f32>,
+    /// Distance from the query (lower is closer); 0 for documents added without
+    /// a query.
     pub(crate) score: f32,
 }

@@ -48,6 +48,22 @@ use typing::{
     static_qualified_type, static_set_type, static_string_type, string_shape,
 };
 
+pub(crate) trait Truthy: Send + Sync + Clone {
+    fn truthy(self) -> bool;
+}
+
+impl Truthy for bool {
+    fn truthy(self) -> bool {
+        self
+    }
+}
+
+impl Truthy for Option<Prop> {
+    fn truthy(self) -> bool {
+        matches!(self, Some(Prop::Bool(true)))
+    }
+}
+
 /// One view restriction, in the order it was applied. Each one is the graph
 /// view method of the same name applied to the view built so far.
 #[derive(Clone, Debug, PartialEq)]
@@ -303,6 +319,8 @@ pub enum EdgeLeaf {
     Src(Box<NodeExpr>),
     /// A node expression evaluated on the edge's destination node.
     Dst(Box<NodeExpr>),
+    /// A node expression evaluated on either src or dst based on the edge's direction
+    Nbr(Box<NodeExpr>),
 }
 
 /// What an exploded edge offers: the surface of `ExplodedEdgeFilter`.
@@ -501,16 +519,17 @@ impl FilterExpr {
         })
     }
 
-    /// Refuses a view in this expression of an `or` or `not` that also tests
-    /// nodes or edges: the union of a view with a predicate, or the complement
-    /// of their conjunction, keeps different times for different entities, which
-    /// no one view can. An `or` or `not` of views alone never reaches this check.
+    /// Refuses a view in this expression of an `or` that also tests nodes or
+    /// edges: the union of a view with a predicate keeps different times for
+    /// different entities, which no one view can. A `not` distributes first, so
+    /// the complement of their conjunction reaches this check as that union. An
+    /// `or` of views alone never reaches it.
     pub(crate) fn no_view_below_top_level(&self) -> Result<(), GraphError> {
         if self.has_view() {
             return Err(GraphError::invalid_filter(
-                "a view under `or` or `not` combines only with other views: use it alone, beside \
-                 views only, or as an expression of the top-level `and`; to test that an entity \
-                 does not exist in a view, negate `.exists()`",
+                "a view under `or`, or under `not` of an `and`, combines only with other views: \
+                 use it alone, beside views only, or as an expression of the top-level `and`; to \
+                 test that an entity does not exist in a view, negate `.exists()`",
             ));
         }
         Ok(())

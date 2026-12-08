@@ -100,7 +100,7 @@ impl PyTemporalProperties {
     /// List the available property keys.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     fn keys(&self) -> Vec<ArcStr> {
         self.props.iter_filtered().map(|(key, _)| key).collect()
     }
@@ -127,7 +127,7 @@ impl PyTemporalProperties {
     /// List the property keys together with the corresponding values
     ///
     /// Returns:
-    ///     List[Tuple[str, TemporalProperty]]:
+    ///     List[Tuple[str, TemporalProperty]]: The `(key, value)` pairs.
     fn items(&self) -> Vec<(ArcStr, DynTemporalProperty)> {
         self.props.iter_filtered().collect()
     }
@@ -247,7 +247,7 @@ impl PyTemporalProp {
     /// Returns a history object which contains time entries for when the property was updated.
     ///
     /// Returns:
-    ///     History:
+    ///     History: The update history.
     #[getter]
     pub fn history(&self) -> PyHistory {
         self.prop.history().into()
@@ -264,7 +264,7 @@ impl PyTemporalProp {
     /// List update times and corresponding property values.
     ///
     /// Returns:
-    ///     List[Tuple[EventTime, PropValue]]:
+    ///     List[Tuple[EventTime, PropValue]]: The `(time, value)` pairs.
     pub fn items(&self) -> Vec<(EventTime, Prop)> {
         self.prop.iter().collect()
     }
@@ -272,18 +272,20 @@ impl PyTemporalProp {
     /// List of unique property values.
     ///
     /// Returns:
-    ///     List[PropValue]:
+    ///     List[PropValue]: The distinct values.
     pub fn unique(&self) -> Vec<Prop> {
         self.prop.unique()
     }
 
     /// List of ordered deduplicated property values.
     ///
+    /// Each run of equal consecutive values is collapsed into one entry.
+    ///
     /// Arguments:
-    ///     latest_time (bool): Enable to check the latest time only.
+    ///     latest_time (bool): If True, each run is reported at its last time, otherwise at its first time.
     ///
     /// Returns:
-    ///     List[Tuple[EventTime, PropValue]]:
+    ///     List[Tuple[EventTime, PropValue]]: The `(time, value)` pairs that remain.
     pub fn ordered_dedupe(&self, latest_time: bool) -> Vec<(EventTime, Prop)> {
         self.prop.ordered_dedupe(latest_time)
     }
@@ -301,14 +303,14 @@ impl PyTemporalProp {
     ///     t (TimeInput): time
     ///
     /// Returns:
-    ///     Optional[PropValue]:
+    ///     Optional[PropValue]: The value at that time, or `None` if there is none.
     pub fn at(&self, t: EventTime) -> Option<Prop> {
         self.prop.at(t)
     }
     /// Get the latest value of the property.
     ///
     /// Returns:
-    ///     Optional[PropValue]:
+    ///     Optional[PropValue]: The latest value, or `None` if there is none.
     pub fn value(&self) -> Option<Prop> {
         self.prop.latest()
     }
@@ -353,7 +355,7 @@ impl PyTemporalProp {
         self.prop.average()
     }
 
-    /// Compute the mean of all property values. Alias for mean().
+    /// Compute the mean of all property values.
     ///
     /// Returns:
     ///     PropValue: The mean of each property values, or None if count is zero.
@@ -459,6 +461,7 @@ impl<'py, P: InternalPropertiesOps + Send + Sync + Clone + 'static> IntoPyObject
 }
 
 py_iterable_base!(
+    /// A lazy list of temporal property views, one per entity.
     PyTemporalPropsList,
     DynTemporalProperties,
     PyTemporalProperties
@@ -505,7 +508,7 @@ impl PyTemporalPropsList {
     /// Property keys present across the underlying entities.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     fn keys(&self) -> Vec<ArcStr> {
         self.iter()
             .next()
@@ -516,7 +519,7 @@ impl PyTemporalPropsList {
     /// Per-key list of temporal property views.
     ///
     /// Returns:
-    ///     list[PyTemporalPropList]:
+    ///     list[PyTemporalPropList]: The values, in key order.
     fn values(&self) -> Vec<PyTemporalPropList> {
         self.keys()
             .into_iter()
@@ -527,7 +530,7 @@ impl PyTemporalPropsList {
     /// Pairs of `(key, temporal property list)` for every property key.
     ///
     /// Returns:
-    ///     list[tuple[str, PyTemporalPropList]]:
+    ///     list[tuple[str, PyTemporalPropList]]: The `(key, value)` pairs.
     fn items(&self) -> Vec<(ArcStr, PyTemporalPropList)> {
         self.keys().into_iter().zip(self.values()).collect()
     }
@@ -535,7 +538,7 @@ impl PyTemporalPropsList {
     /// Latest value of each property across the underlying entities.
     ///
     /// Returns:
-    ///     dict[str, PyPropValueList]:
+    ///     dict[str, PyPropValueList]: The latest values, keyed by property name.
     fn latest(&self) -> HashMap<ArcStr, PyPropValueList> {
         let builder = self.builder.clone();
         self.keys()
@@ -558,7 +561,7 @@ impl PyTemporalPropsList {
     /// Full update history of each property across the underlying entities.
     ///
     /// Returns:
-    ///     dict[str, PyPropHistItemsList]:
+    ///     dict[str, PyPropHistItemsList]: The update histories, keyed by property name.
     fn histories(&self) -> HashMap<ArcStr, PyPropHistItemsList> {
         self.keys()
             .into_iter()
@@ -597,7 +600,7 @@ impl PyTemporalPropsList {
     ///     key (str): property key.
     ///
     /// Returns:
-    ///     Optional[PyTemporalPropList]:
+    ///     Optional[PyTemporalPropList]: The value for the key, or `None` if the key is missing.
     fn get(&self, key: ArcStr) -> Option<PyTemporalPropList> {
         self.__contains__(&key).then(|| {
             let builder = self.builder.clone();
@@ -645,9 +648,10 @@ impl From<Option<DynTemporalProperty>> for OptionPyTemporalProp {
 }
 
 py_iterable!(
+    /// A lazy list of one temporal property, one entry per entity (None where the entity does not have it).
     PyTemporalPropList,
     Option<DynTemporalProperty>,
-    OptionPyTemporalProp
+    OptionPyTemporalProp => "Optional[TemporalProperty]"
 );
 
 py_iterable_comp!(
@@ -661,7 +665,7 @@ impl PyTemporalPropList {
     /// Update history (one history per underlying entity).
     ///
     /// Returns:
-    ///     HistoryIterable:
+    ///     HistoryIterable: The update history of each entity.
     #[getter]
     pub fn history(&self) -> HistoryIterable {
         let builder = self.builder.clone();
@@ -677,7 +681,7 @@ impl PyTemporalPropList {
     /// Per-entity list of property values across each entity's history.
     ///
     /// Returns:
-    ///     PyPropHistValueList:
+    ///     PyPropHistValueList: The values of each entity.
     pub fn values(&self) -> PyPropHistValueList {
         let builder = self.builder.clone();
         (move || builder().map(|p| p.map(|v| v.values().collect_vec()).unwrap_or_default())).into()
@@ -686,7 +690,7 @@ impl PyTemporalPropList {
     /// Per-entity list of `(time, value)` pairs across each entity's history.
     ///
     /// Returns:
-    ///     PyPropHistItemsList:
+    ///     PyPropHistItemsList: The `(time, value)` pairs.
     pub fn items(&self) -> PyPropHistItemsList {
         let builder = self.builder.clone();
         (move || builder().map(|p| p.map(|v| v.iter().collect_vec()).unwrap_or_default())).into()
@@ -698,7 +702,7 @@ impl PyTemporalPropList {
     ///     t (TimeInput): the time at which to evaluate the property.
     ///
     /// Returns:
-    ///     PyPropValueList:
+    ///     PyPropValueList: The value at that time for each entity.
     pub fn at(&self, t: EventTime) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || builder().map(move |p| p.and_then(|v| v.at(t)))).into()
@@ -707,7 +711,7 @@ impl PyTemporalPropList {
     /// Latest value of each entity's property.
     ///
     /// Returns:
-    ///     PyPropValueList:
+    ///     PyPropValueList: The latest value for each entity.
     pub fn value(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || builder().map(|p| p.and_then(|v| v.latest()))).into()
@@ -715,6 +719,7 @@ impl PyTemporalPropList {
 }
 
 py_nested_iterable_base!(
+    /// A lazy nested list of temporal property views, one inner list per outer element.
     PyTemporalPropsListList,
     DynTemporalProperties,
     PyTemporalProperties
@@ -761,7 +766,7 @@ impl PyTemporalPropsListList {
     /// Property keys present across the underlying entities.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     fn keys(&self) -> Vec<ArcStr> {
         self.iter()
             .flat_map(|it| it.map(|p| p.keys().collect_vec()))
@@ -772,7 +777,7 @@ impl PyTemporalPropsListList {
     /// Per-key list of nested temporal property views.
     ///
     /// Returns:
-    ///     list[PyTemporalPropListList]:
+    ///     list[PyTemporalPropListList]: The values, in key order.
     fn values(&self) -> Vec<PyTemporalPropListList> {
         self.keys()
             .into_iter()
@@ -783,7 +788,7 @@ impl PyTemporalPropsListList {
     /// Pairs of `(key, nested temporal property list)` for every property key.
     ///
     /// Returns:
-    ///     list[tuple[str, PyTemporalPropListList]]:
+    ///     list[tuple[str, PyTemporalPropListList]]: The `(key, value)` pairs.
     fn items(&self) -> Vec<(ArcStr, PyTemporalPropListList)> {
         self.keys().into_iter().zip(self.values()).collect()
     }
@@ -791,7 +796,7 @@ impl PyTemporalPropsListList {
     /// Latest value of each property across the nested entities.
     ///
     /// Returns:
-    ///     dict[str, PyPropValueListList]:
+    ///     dict[str, PyPropValueListList]: The latest values, keyed by property name.
     fn latest(&self) -> HashMap<ArcStr, PyPropValueListList> {
         let builder = self.builder.clone();
         self.keys()
@@ -817,7 +822,7 @@ impl PyTemporalPropsListList {
     /// Full update history of each property across the nested entities.
     ///
     /// Returns:
-    ///     dict[str, PyPropHistItemsListList]:
+    ///     dict[str, PyPropHistItemsListList]: The update histories, keyed by property name.
     fn histories(&self) -> HashMap<ArcStr, PyPropHistItemsListList> {
         let builder = self.builder.clone();
         self.keys()
@@ -863,7 +868,7 @@ impl PyTemporalPropsListList {
     ///     key (str): property key.
     ///
     /// Returns:
-    ///     Optional[PyTemporalPropListList]:
+    ///     Optional[PyTemporalPropListList]: The value for the key, or `None` if the key is missing.
     fn get(&self, key: ArcStr) -> Option<PyTemporalPropListList> {
         self.__contains__(&key).then(|| {
             let builder = self.builder.clone();
@@ -881,9 +886,10 @@ impl PyTemporalPropsListList {
 }
 
 py_nested_iterable!(
+    /// A lazy nested list of one temporal property, one inner list per outer element (None where the entity does not have it).
     PyTemporalPropListList,
     Option<DynTemporalProperty>,
-    OptionPyTemporalProp
+    OptionPyTemporalProp => "Optional[TemporalProperty]"
 );
 
 py_iterable_comp!(
@@ -897,7 +903,7 @@ impl PyTemporalPropListList {
     /// Update history (per outer entity, per inner entity).
     ///
     /// Returns:
-    ///     NestedHistoryIterable:
+    ///     NestedHistoryIterable: The update history of each entity.
     #[getter]
     pub fn history(&self) -> NestedHistoryIterable {
         let builder = self.builder.clone();
@@ -915,7 +921,7 @@ impl PyTemporalPropListList {
     /// Nested list of property values across each inner entity's history.
     ///
     /// Returns:
-    ///     PyPropHistValueListList:
+    ///     PyPropHistValueListList: The values of each entity.
     pub fn values(&self) -> PyPropHistValueListList {
         let builder = self.builder.clone();
         (move || {
@@ -927,7 +933,7 @@ impl PyTemporalPropListList {
     /// Nested list of `(time, value)` pairs across each inner entity's history.
     ///
     /// Returns:
-    ///     PyPropHistItemsListList:
+    ///     PyPropHistItemsListList: The `(time, value)` pairs.
     pub fn items(&self) -> PyPropHistItemsListList {
         let builder = self.builder.clone();
         (move || {
@@ -942,7 +948,7 @@ impl PyTemporalPropListList {
     ///     t (TimeInput): the time at which to evaluate the property.
     ///
     /// Returns:
-    ///     PyPropValueListList:
+    ///     PyPropValueListList: The value at that time for each entity.
     pub fn at(&self, t: EventTime) -> PyPropValueListList {
         let builder = self.builder.clone();
         (move || builder().map(move |it| it.map(move |p| p.and_then(|v| v.at(t))))).into()
@@ -951,7 +957,7 @@ impl PyTemporalPropListList {
     /// Latest value of each inner entity's property.
     ///
     /// Returns:
-    ///     PyPropValueListList:
+    ///     PyPropValueListList: The latest value for each entity.
     pub fn value(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         (move || builder().map(|it| it.map(|p| p.and_then(|v| v.latest())))).into()
@@ -960,7 +966,7 @@ impl PyTemporalPropListList {
     /// Flatten the nested temporal property list to a single list of temporal properties.
     ///
     /// Returns:
-    ///     PyTemporalPropList:
+    ///     PyTemporalPropList: The flattened values.
     pub fn flatten(&self) -> PyTemporalPropList {
         let builder = self.builder.clone();
         (move || builder().flatten()).into()
@@ -972,34 +978,34 @@ impl PyPropHistValueListList {
     /// Flatten the nested history-values list to a single history-values list.
     ///
     /// Returns:
-    ///     PyPropHistValueList:
+    ///     PyPropHistValueList: The flattened values.
     pub fn flatten(&self) -> PyPropHistValueList {
         let builder = self.builder.clone();
         (move || builder().flatten()).into()
     }
 
-    /// Number of properties (or rows of properties).
+    /// Number of property values in each row.
     ///
     /// Returns:
-    ///     NestedUsizeIterable:
+    ///     NestedUsizeIterable: The number of values per row.
     pub fn count(&self) -> NestedUsizeIterable {
         let builder = self.builder.clone();
         (move || builder().map(|it| it.map(|itit| itit.len()))).into()
     }
 
-    /// Median
+    /// Median of the property values in each row.
     ///
-    ///  Returns:
-    ///     list[list[PropValue]]:
+    /// Returns:
+    ///     PyPropValueListList: The median per row, or None where a row is empty or has a non-numeric value.
     pub fn median(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         (move || builder().map(|it| it.map(compute_median))).into()
     }
 
-    /// Find the maximum property value and its associated time.
+    /// Maximum property value in each row.
     ///
     /// Returns:
-    ///     list[list[PropValue]]:
+    ///     PyPropValueListList: The maximum per row, or None where a row is empty or its values cannot be compared.
     pub fn max(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         (move || {
@@ -1010,10 +1016,10 @@ impl PyPropHistValueListList {
         .into()
     }
 
-    /// Min property value.
+    /// Minimum property value in each row.
     ///
     /// Returns:
-    ///     list[list[PropValue]]:
+    ///     PyPropValueListList: The minimum per row, or None where a row is empty or its values cannot be compared.
     pub fn min(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         (move || {
@@ -1024,10 +1030,10 @@ impl PyPropHistValueListList {
         .into()
     }
 
-    /// Sum of property values.
+    /// Sum of the property values in each row.
     ///
     /// Returns:
-    ///     list[list[PropValue]]:
+    ///     PyPropValueListList: The sum per row, or None where a row is empty or its values cannot be added.
     pub fn sum(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         (move || {
@@ -1038,10 +1044,10 @@ impl PyPropHistValueListList {
         .into()
     }
 
-    /// Mean property value across each row.
+    /// Mean of the property values in each row.
     ///
     /// Returns:
-    ///     PyPropValueListList:
+    ///     PyPropValueListList: The mean per row, or None where a row is empty or has a non-numeric value.
     pub fn mean(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         (move || builder().map(|it| it.map(compute_mean))).into()
@@ -1050,58 +1056,58 @@ impl PyPropHistValueListList {
 
 #[pymethods]
 impl PropIterable {
-    /// Sum of property values.
+    /// Sum of the property values.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[PropValue]: The sum, or None if empty or the values cannot be added.
     pub fn sum(&self) -> PropValue {
         generalised_reduce(self.iter(), |a, b| a + b, |d| d.dtype().has_add())
     }
 
-    /// Median property values.
+    /// Median of the property values.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[float]: The median, or None if empty or any value is not numeric.
     pub fn median(&self) -> PropValue {
         compute_median(self.iter().collect())
     }
 
-    /// Number of properties (or rows of properties).
+    /// Number of property values.
     ///
     /// Returns:
-    ///     int:
+    ///     int: The number of values.
     pub fn count(&self) -> usize {
         self.iter().count()
     }
 
-    /// Min property value.
+    /// Minimum property value.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[PropValue]: The minimum, or None if empty or the values cannot be compared.
     pub fn min(&self) -> PropValue {
         generalised_reduce(self.iter(), |a, b| a.min(b), |d| d.dtype().has_cmp())
     }
 
-    /// Find the maximum property value and its associated time.
+    /// Maximum property value.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[PropValue]: The maximum, or None if empty or the values cannot be compared.
     pub fn max(&self) -> PropValue {
         generalised_reduce(self.iter(), |a, b| a.max(b), |d| d.dtype().has_cmp())
     }
 
-    /// Compute the average of all property values. Alias for mean().
+    /// Mean of the property values. Alias for mean().
     ///
     /// Returns:
-    ///     PropValue: The average of each property values, or None if count is zero.
+    ///     Optional[float]: The mean, or None if empty or any value is not numeric.
     pub fn average(&self) -> PropValue {
         self.mean()
     }
 
-    /// Compute the mean of all property values.
+    /// Mean of the property values.
     ///
     /// Returns:
-    ///     PropValue: The mean of each property values, or None if count is zero.
+    ///     Optional[float]: The mean, or None if empty or any value is not numeric.
     pub fn mean(&self) -> PropValue {
         compute_mean(self.iter())
     }
@@ -1109,10 +1115,10 @@ impl PropIterable {
 
 #[pymethods]
 impl PyPropHistValueList {
-    /// Sum of property values.
+    /// Sum of the property values in each row.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The sum per row, or None where a row is empty or its values cannot be added.
     pub fn sum(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || {
@@ -1121,10 +1127,10 @@ impl PyPropHistValueList {
         .into()
     }
 
-    /// Min property value.
+    /// Minimum property value in each row.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The minimum per row, or None where a row is empty or its values cannot be compared.
     pub fn min(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || {
@@ -1133,10 +1139,10 @@ impl PyPropHistValueList {
         .into()
     }
 
-    /// Find the maximum property value and its associated time.
+    /// Maximum property value in each row.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The maximum per row, or None where a row is empty or its values cannot be compared.
     pub fn max(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || {
@@ -1145,36 +1151,36 @@ impl PyPropHistValueList {
         .into()
     }
 
-    /// Median property value of each row.
+    /// Median of the property values in each row.
     ///
     /// Returns:
-    ///     PyPropValueList:
+    ///     PyPropValueList: The median per row, or None where a row is empty or has a non-numeric value.
     pub fn median(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || builder().map(compute_median)).into()
     }
 
-    /// Compute the average of all property values. Alias for mean().
+    /// Mean of the property values in each row. Alias for mean().
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The mean per row, or None where a row is empty or has a non-numeric value.
     pub fn average(&self) -> PyPropValueList {
         self.mean()
     }
 
-    /// Compute the mean of all property values.
+    /// Mean of the property values in each row.
     ///
     /// Returns:
-    ///     list[PropValue]: The mean of each property values, or None if count is zero.
+    ///     PyPropValueList: The mean per row, or None where a row is empty or has a non-numeric value.
     pub fn mean(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || builder().map(compute_mean)).into()
     }
 
-    /// Number of properties (or rows of properties).
+    /// Number of property values in each row.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The number of values per row.
     pub fn count(&self) -> UsizeIterable {
         let builder = self.builder.clone();
         (move || builder().map(|it| it.len())).into()
@@ -1183,7 +1189,7 @@ impl PyPropHistValueList {
     /// Flatten the per-row history values into a single iterable of values.
     ///
     /// Returns:
-    ///     PropIterable:
+    ///     PropIterable: The flattened values.
     pub fn flatten(&self) -> PropIterable {
         let builder = self.builder.clone();
         (move || builder().flatten()).into()
@@ -1192,26 +1198,26 @@ impl PyPropHistValueList {
 
 #[pymethods]
 impl PyPropValueList {
-    /// Sum of property values.
+    /// Sum of the property values, ignoring None.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[PropValue]: The sum, or None if there are no values or they cannot be added.
     pub fn sum(&self) -> Option<Prop> {
         generalised_reduce(self.iter().flatten(), |a, b| a + b, |d| d.dtype().has_add())
     }
 
-    /// Number of properties (or rows of properties).
+    /// Number of entries in the list, including None.
     ///
     /// Returns:
-    ///     int:
+    ///     int: The number of entries.
     pub fn count(&self) -> usize {
         self.iter().count()
     }
 
-    /// Min property value.
+    /// Minimum property value, ignoring None.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[PropValue]: The minimum, or None if there are no values or they cannot be compared.
     pub fn min(&self) -> PropValue {
         generalised_reduce(
             self.iter().flatten(),
@@ -1220,10 +1226,10 @@ impl PyPropValueList {
         )
     }
 
-    /// Find the maximum property value and its associated time.
+    /// Maximum property value, ignoring None.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[PropValue]: The maximum, or None if there are no values or they cannot be compared.
     pub fn max(&self) -> PropValue {
         generalised_reduce(
             self.iter().flatten(),
@@ -1232,35 +1238,35 @@ impl PyPropValueList {
         )
     }
 
-    /// Drop none.
+    /// Drop the None entries.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The entries that are not None.
     pub fn drop_none(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || builder().flatten()).into()
     }
 
-    /// Compute the median of all property values.
+    /// Median of the property values, ignoring None.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[float]: The median, or None if there are no values or any value is not numeric.
     pub fn median(&self) -> PropValue {
         compute_median(self.iter().flatten().collect())
     }
 
-    /// Compute the mean of all property values.
+    /// Mean of the property values, ignoring None.
     ///
     /// Returns:
-    ///     PropValue: The mean of each property values, or None if count is zero.
+    ///     Optional[float]: The mean, or None if there are no values or any value is not numeric.
     pub fn mean(&self) -> PropValue {
         compute_mean(self.iter().flatten())
     }
 
-    /// Compute the average of all property values. Alias for mean().
+    /// Mean of the property values, ignoring None. Alias for mean().
     ///
     /// Returns:
-    ///     PropValue: The average of each property values, or None if count is zero.
+    ///     Optional[float]: The mean, or None if there are no values or any value is not numeric.
     pub fn average(&self) -> PropValue {
         self.mean()
     }
@@ -1293,10 +1299,10 @@ impl PyPropValueList {
 
 #[pymethods]
 impl PyPropValueListList {
-    /// Sum of property values.
+    /// Sum of the property values in each row, ignoring None.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The sum per row, or None where a row has no values or they cannot be added.
     pub fn sum(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || {
@@ -1306,10 +1312,10 @@ impl PyPropValueListList {
         .into()
     }
 
-    /// Min property value.
+    /// Minimum property value in each row, ignoring None.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The minimum per row, or None where a row has no values or they cannot be compared.
     pub fn min(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || {
@@ -1320,10 +1326,10 @@ impl PyPropValueListList {
         .into()
     }
 
-    /// Find the maximum property value and its associated time.
+    /// Maximum property value in each row, ignoring None.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The maximum per row, or None where a row has no values or they cannot be compared.
     pub fn max(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || {
@@ -1334,27 +1340,27 @@ impl PyPropValueListList {
         .into()
     }
 
-    /// Compute the average of all property values. Alias for mean().
+    /// Mean of the property values in each row, ignoring None. Alias for mean().
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     PyPropValueList: The mean per row, or None where a row has no values or has a non-numeric value.
     pub fn average(&self) -> PyPropValueList {
         self.mean()
     }
 
-    /// Mean property value across each row.
+    /// Mean of the property values in each row, ignoring None.
     ///
     /// Returns:
-    ///     PyPropValueList:
+    ///     PyPropValueList: The mean per row, or None where a row has no values or has a non-numeric value.
     pub fn mean(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || builder().map(|it| compute_mean(it.flatten()))).into()
     }
 
-    /// Median property value across each row.
+    /// Median of the property values in each row, ignoring None.
     ///
     /// Returns:
-    ///     PyPropValueList:
+    ///     PyPropValueList: The median per row, or None where a row has no values or has a non-numeric value.
     pub fn median(&self) -> PyPropValueList {
         let builder = self.builder.clone();
 
@@ -1364,16 +1370,16 @@ impl PyPropValueListList {
     /// Flatten the nested iterable into a single list of values.
     ///
     /// Returns:
-    ///     PyPropValueList:
+    ///     PyPropValueList: The flattened values.
     pub fn flatten(&self) -> PyPropValueList {
         let builder = self.builder.clone();
         (move || builder().flatten()).into()
     }
 
-    /// Number of properties (or rows of properties).
+    /// Number of entries in each row, including None.
     ///
     /// Returns:
-    ///     UsizeIterable:
+    ///     UsizeIterable: The number of entries per row.
     pub fn count(&self) -> UsizeIterable {
         let builder = self.builder.clone();
         (move || builder().map(|it| it.count())).into()
@@ -1382,25 +1388,37 @@ impl PyPropValueListList {
     /// Drop missing entries from each row.
     ///
     /// Returns:
-    ///     PyPropValueListList:
+    ///     PyPropValueListList: The rows without their `None` entries.
     pub fn drop_none(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         (move || builder().map(|it| it.filter(|x| x.is_some()))).into()
     }
 }
 
-py_iterable!(PyPropHistValueList, Vec<Prop>);
+py_iterable!(
+    /// A lazy list of property histories, one list of values per entity.
+    PyPropHistValueList, Vec<Prop> => "list[PropValue]"
+);
 py_iterable_comp!(PyPropHistValueList, Vec<Prop>, PyPropHistValueListCmp);
-py_nested_iterable!(PyPropHistValueListList, Vec<Prop>);
+py_nested_iterable!(
+    /// A lazy nested list of property histories, one inner list per outer element.
+    PyPropHistValueListList, Vec<Prop> => "list[PropValue]"
+);
 py_iterable_comp!(
     PyPropHistValueListList,
     PyPropHistValueListCmp,
     PropHistValueListListCmp
 );
 
-py_iterable!(PyPropHistItemsList, PropHistItems);
+py_iterable!(
+    /// A lazy list of property histories, one list of (time, value) pairs per entity.
+    PyPropHistItemsList, PropHistItems => "list[Tuple[EventTime, PropValue]]"
+);
 py_iterable_comp!(PyPropHistItemsList, PropHistItems, PyPropHistItemsListCmp);
-py_nested_iterable!(PyPropHistItemsListList, PropHistItems);
+py_nested_iterable!(
+    /// A lazy nested list of property histories as (time, value) pairs, one inner list per outer element.
+    PyPropHistItemsListList, PropHistItems => "list[Tuple[EventTime, PropValue]]"
+);
 py_iterable_comp!(
     PyPropHistItemsListList,
     PyPropHistItemsListCmp,

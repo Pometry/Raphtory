@@ -88,16 +88,15 @@ py_eq!(PyProperties, PyPropsComp);
 
 #[pymethods]
 impl PyProperties {
-    /// Get property value.
+    /// Get the latest value of a property.
     ///
-    /// First searches temporal properties and returns latest value if it exists.
-    /// If not, it falls back to static properties.
+    /// Metadata is not searched; use `metadata` for it.
     ///
     /// Arguments:
     ///     key (str): the name of the property.
     ///
     /// Returns:
-    ///     PropValue:
+    ///     Optional[PropValue]: the latest value, or None if the property has no value.
     pub fn get(&self, key: &str) -> Option<Prop> {
         self.props.get(key)
     }
@@ -108,7 +107,7 @@ impl PyProperties {
     ///     key (str): the name of the property.
     ///
     /// Returns:
-    ///     PropType:
+    ///     PropType: The type of the property's latest value.
     pub fn get_dtype_of(&self, key: &str) -> Option<PropType> {
         self.props.get(key).map(|p| p.dtype())
     }
@@ -150,7 +149,7 @@ impl PyProperties {
     /// Get the names for all properties
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     pub fn keys(&self) -> Vec<ArcStr> {
         self.props.iter_filtered().map(|(key, _)| key).collect()
     }
@@ -162,7 +161,7 @@ impl PyProperties {
     ///         the given order. Defaults to every key, in `keys()` order.
     ///
     /// Returns:
-    ///     list[PropValue]:
+    ///     list[PropValue]: The values, in key order.
     #[pyo3(signature = (keys = None))]
     pub fn values(&self, keys: Option<Vec<String>>) -> Vec<Prop> {
         match keys {
@@ -177,7 +176,7 @@ impl PyProperties {
     /// Get a list of key-value pairs
     ///
     /// Returns:
-    ///     list[Tuple[str, PropValue]]:
+    ///     list[Tuple[str, PropValue]]: The `(key, value)` pairs.
     pub fn items(&self) -> Vec<(ArcStr, Prop)> {
         self.props.as_vec()
     }
@@ -185,7 +184,7 @@ impl PyProperties {
     /// Get a view of the temporal properties only.
     ///
     /// Returns:
-    ///    TemporalProperties:
+    ///    TemporalProperties: The temporal properties.
     #[getter]
     pub fn temporal(&self) -> DynTemporalProperties {
         self.props.temporal()
@@ -194,7 +193,7 @@ impl PyProperties {
     /// Convert properties view to a dict.
     ///
     /// Returns:
-    ///     dict[str, PropValue]:
+    ///     dict[str, PropValue]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Prop> {
         self.props.as_map()
     }
@@ -301,7 +300,12 @@ impl From<&PropertiesView> for PyPropsListCmp {
     }
 }
 
-py_iterable_base!(PropertiesView, DynProperties, PyProperties);
+py_iterable_base!(
+    /// The properties of a collection of nodes or edges, such as `nodes.properties`.
+    PropertiesView,
+    DynProperties,
+    PyProperties
+);
 py_eq!(PropertiesView, PyPropsListCmp);
 
 #[pymethods]
@@ -312,7 +316,7 @@ impl PropertiesView {
     ///     key (str): the name of the property.
     ///
     /// Returns:
-    ///     PyPropValueList:
+    ///     PyPropValueList: The values for the key.
     pub fn get(&self, key: &str) -> Option<PyPropValueList> {
         self.__contains__(key).then(|| {
             let builder = self.builder.clone();
@@ -341,7 +345,7 @@ impl PropertiesView {
     /// Get the names for all properties.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     pub fn keys(&self) -> Vec<ArcStr> {
         self.iter()
             .next()
@@ -352,7 +356,7 @@ impl PropertiesView {
     /// Get the values of the properties.
     ///
     /// Returns:
-    ///     list[list[PropValue]]:
+    ///     PyPropValueListList: The values, in key order.
     pub fn values(&self) -> PyPropValueListList {
         let builder = self.builder.clone();
         let keys = Arc::new(self.keys());
@@ -374,7 +378,7 @@ impl PropertiesView {
     /// Get a list of key-value pairs.
     ///
     /// Returns:
-    ///     list[Tuple[str, List[PropValue]]]:
+    ///     list[Tuple[str, List[PropValue]]]: The `(key, value)` pairs.
     pub fn items(&self) -> Vec<(ArcStr, PyPropValueList)> {
         self.keys()
             .into_iter()
@@ -385,7 +389,7 @@ impl PropertiesView {
     /// Get a view of the temporal properties only.
     ///
     /// Returns:
-    ///     list[TemporalProperty]:
+    ///     PyTemporalPropsList: The temporal properties.
     #[getter]
     pub fn temporal(&self) -> PyTemporalPropsList {
         let builder = self.builder.clone();
@@ -395,7 +399,7 @@ impl PropertiesView {
     /// Convert properties view to a dict.
     ///
     /// Returns:
-    ///     dict[str, List[PropValue]]:
+    ///     dict[str, List[PropValue]]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Vec<Option<Prop>>> {
         self.items()
             .into_iter()
@@ -411,7 +415,12 @@ impl PropertiesView {
     }
 }
 
-py_nested_iterable_base!(PyNestedPropsIterable, DynProperties, PyProperties);
+py_nested_iterable_base!(
+    /// The properties of a nested collection of nodes or edges, one inner list per outer element.
+    PyNestedPropsIterable,
+    DynProperties,
+    PyProperties
+);
 py_eq!(PyNestedPropsIterable, PyMetadataListListCmp);
 
 #[derive(PartialEq, Clone)]
@@ -464,7 +473,7 @@ impl PyNestedPropsIterable {
     ///     key (str): the name of the property.
     ///
     /// Returns:
-    ///     Optional[PyPropValueListList]:
+    ///     Optional[PyPropValueListList]: The value for the key, or `None` if the key is missing.
     pub fn get(&self, key: &str) -> Option<PyPropValueListList> {
         self.__contains__(key).then(|| {
             let builder = self.builder.clone();
@@ -495,7 +504,7 @@ impl PyNestedPropsIterable {
     /// Get the names for all properties.
     ///
     /// Returns:
-    ///     list[str]:
+    ///     list[str]: The keys.
     pub fn keys(&self) -> Vec<ArcStr> {
         self.iter()
             .filter_map(|mut it| it.next())
@@ -510,9 +519,8 @@ impl PyNestedPropsIterable {
 
     /// Get the values of the properties.
     ///
-    ///
     /// Returns:
-    ///     list[list[list[PropValue]]]:
+    ///     list[PyPropValueListList]: one nested list of values per property key.
     pub fn values(&self) -> Vec<PyPropValueListList> {
         self.keys()
             .into_iter()
@@ -523,7 +531,7 @@ impl PyNestedPropsIterable {
     /// Get a list of key-value pairs.
     ///
     /// Returns:
-    ///     list[Tuple[str, List[PropValue]]]:
+    ///     list[Tuple[str, PyPropValueListList]]: The `(key, value)` pairs.
     pub fn items(&self) -> Vec<(ArcStr, PyPropValueListList)> {
         self.keys().into_iter().zip(self.values()).collect()
     }
@@ -531,7 +539,7 @@ impl PyNestedPropsIterable {
     /// Get a view of the temporal properties only.
     ///
     /// Returns:
-    ///     list[list[TemporalProperty]]:
+    ///     PyTemporalPropsListList: The temporal properties.
     #[getter]
     pub fn temporal(&self) -> PyTemporalPropsListList {
         let builder = self.builder.clone();
@@ -541,7 +549,7 @@ impl PyNestedPropsIterable {
     /// Convert properties view to a dict.
     ///
     /// Returns:
-    ///     dict[str, List[List[PropValue]]]:
+    ///     dict[str, List[List[PropValue]]]: The entries as a dict, keyed by name.
     pub fn as_dict(&self) -> HashMap<ArcStr, Vec<Vec<Option<Prop>>>> {
         self.items()
             .into_iter()
@@ -550,10 +558,20 @@ impl PyNestedPropsIterable {
     }
 }
 
-py_iterable!(PyPropValueList, PropValue, PropValue);
+py_iterable!(
+    /// A lazy list of property values, one per entity (None where the entity does not have the property).
+    PyPropValueList,
+    PropValue,
+    PropValue => "Optional[PropValue]"
+);
 py_iterable_comp!(PyPropValueList, PropValue, PyPropValueListCmp);
 
-py_nested_iterable!(PyPropValueListList, PropValue, PropValue);
+py_nested_iterable!(
+    /// A lazy nested list of property values, one inner list per outer element (None where the entity does not have the property).
+    PyPropValueListList,
+    PropValue,
+    PropValue => "Optional[PropValue]"
+);
 py_iterable_comp!(
     PyPropValueListList,
     PyPropValueListCmp,

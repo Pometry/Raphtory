@@ -632,8 +632,10 @@ def test_a_view_under_or_or_not_is_a_test_on_select_and_refused_on_filter():
     """On `edges[]` a view expression is an existence test, so `|` on it has its plain set
     meaning. On `filter()` there is no graph that is "layered or heavy", so the same filters
     are refused there, when applied. `~` of an expression with a view is "exists in the graph
-    `~` keeps": for a view alone, the other layers, on both; beside a predicate there is no
-    such graph, so it is refused on both. "Not in the layer" is `~` of the `.exists()` test.
+    `~` keeps": for a view alone, the other layers, on both. `~` distributes first, so
+    `~(edge_prop | layer)` is the graph `~edge_prop & ~layer` keeps, on both, where
+    `~(edge_prop & layer)` is the `|` that has no graph, so it is refused on both. "Not in the
+    layer" is `~` of the `.exists()` test.
     """
 
     def check(graph):
@@ -665,6 +667,14 @@ def test_a_view_under_or_or_not_is_a_test_on_select_and_refused_on_filter():
             graph.edges[mixed]
         with pytest.raises(Exception, match="view"):
             graph.filter(mixed)
+        complement = ~(atoms["edge_prop"] | atoms["layer"])
+        want = (every - single["edge_prop"]) & other_layers
+        assert _ids(graph.edges[complement]) == want
+        assert _ids(graph.filter(complement).edges) == want
+        # the same on nodes: a and d fail `score > 15` and exist outside "work"
+        complement = ~(atoms["node_prop"] | atoms["layer"])
+        assert sorted(graph.nodes[complement].name) == ["a", "d"]
+        assert sorted(graph.filter(complement).nodes.name) == ["a", "d"]
 
     return check
 
@@ -702,5 +712,44 @@ def test_a_view_on_a_collection_is_its_exists_test():
         window = Edge.window(3, 12).exists()
         assert _ids(graph.edges[window]) == _ids(graph.window(3, 12).edges)
         assert _ids(graph.edges[window]) != _ids(graph.edges)
+
+    return check
+
+
+def _init_windowed(graph):
+    graph.add_edge(1, "a", "b", layer="x")
+    graph.add_edge(7, "a", "b", layer="y")
+    graph.add_edge(2, "b", "c", layer="x")
+    return graph
+
+
+def _updates(exploded):
+    return sorted((e.id, e.time.t, e.layer_name) for e in exploded)
+
+
+@with_variants(_init_windowed)
+def test_a_window_on_an_edge_collection_scopes_explode_and_select():
+    """A window on a collection keeps its members and narrows how each is seen, so `explode`
+    gives each member's updates inside the window and `select` asks its question there.
+    """
+
+    def check(graph):
+        windowed = graph.edges.window(5, 10)
+        each = [e.window(5, 10) for e in graph.edges]
+        assert _ids(windowed) == _ids(graph.edges)
+        assert _updates(windowed.explode()) == _updates(
+            update for e in each for update in e.explode()
+        )
+        assert _ids(windowed[Edge.is_active()]) == {e.id for e in each if e.is_active()}
+        assert _ids(windowed[Edge.exists()]) == _ids(graph.window(5, 10).edges)
+
+        nested = graph.nodes.edges.window(5, 10)
+        assert [_updates(edges) for edges in nested.explode()] == [
+            _updates(update for e in n.edges for update in e.window(5, 10).explode())
+            for n in graph.nodes
+        ]
+        assert [_ids(edges) for edges in nested[Edge.is_active()]] == [
+            {e.id for e in n.edges if e.window(5, 10).is_active()} for n in graph.nodes
+        ]
 
     return check

@@ -805,6 +805,74 @@ def test_nodestate_merge():
     print(f"finished left merge in: {time.time() - now}")
 
 
+def _path_graph():
+    g = Graph()
+    for t, (src, dst) in enumerate([(1, 2), (2, 3), (3, 4)]):
+        g.add_edge(t, src, dst)
+    return g
+
+
+def test_nodestate_merge_union_of_whole_graph_states():
+    g = _path_graph()
+    pr = algorithms.pagerank(g)
+    dc = algorithms.degree_centrality(g)
+
+    union = pr.merge(dc, index_merge_priority="union")
+    assert len(union) == 4
+    for node in [1, 2, 3, 4]:
+        assert union.get(node) == {
+            "pagerank_score": pr.get(node)["pagerank_score"],
+            "degree_centrality": dc.get(node)["degree_centrality"],
+        }
+    repr(union)
+
+
+def test_nodestate_merge_keeps_the_other_sides_columns():
+    g = _path_graph()
+    dc = algorithms.degree_centrality(g)
+    pr = algorithms.pagerank(g)
+    pr_sub = algorithms.pagerank(g.subgraph([1, 2]))
+
+    for priority in ["left", "right"]:
+        merged = dc.merge(pr, default_column_merge_priority=priority)
+        assert sorted(merged.get(1)) == ["degree_centrality", "pagerank_score"]
+
+    # a column both sides have is taken from the prioritised side
+    assert pr.merge(pr_sub, default_column_merge_priority="right").get(1) == pr_sub.get(
+        1
+    )
+    assert pr.merge(pr_sub, default_column_merge_priority="left").get(1) == pr.get(1)
+
+
+def test_nodestate_merge_excluding_every_column_is_refused():
+    g = _path_graph()
+    pr = algorithms.pagerank(g)
+
+    with pytest.raises(Exception, match="merge keeps no columns"):
+        pr.merge(pr, default_column_merge_priority="exclude")
+    with pytest.raises(Exception, match="merge keeps no columns"):
+        pr.merge(pr, column_merge_priority_map={"pagerank_score": "exclude"})
+
+
+def test_nodestate_top_k_default_direction():
+    g = _path_graph()
+    pr = algorithms.pagerank(g)
+    by_score = sorted(pr.items(), key=lambda item: item[1]["pagerank_score"])
+    smallest = [node.id for node, _ in by_score[:2]]
+    largest = [node.id for node, _ in by_score[::-1][:2]]
+
+    assert [n.id for n in pr.top_k({"pagerank_score": None}, 2).nodes()] == largest
+    assert [n.id for n in pr.top_k({"pagerank_score": "DESC"}, 2).nodes()] == largest
+    assert [n.id for n in pr.top_k({"pagerank_score": "asc"}, 2).nodes()] == smallest
+    assert [n.id for n in pr.sort_by({"pagerank_score": None}).nodes()][:2] == smallest
+
+    for direction in ["descending", "sideways"]:
+        with pytest.raises(Exception, match="must be 'asc' or 'desc'"):
+            pr.top_k({"pagerank_score": direction}, 2)
+        with pytest.raises(Exception, match="must be 'asc' or 'desc'"):
+            pr.sort_by({"pagerank_score": direction})
+
+
 def test_max_weight_matching():
     g = Graph()
     g.add_edge(0, 1, 2, {"weight": 5})
@@ -984,24 +1052,3 @@ def test_groups_with_no_columns_raises_a_regular_exception():
     # a regular exception, never a PanicException
     with pytest.raises(Exception, match="at least one column"):
         algorithms.hits(g).groups([])
-
-
-_STABLE_COIN_HEADER = "block_number,transaction_index,from_address,to_address,time_stamp,contract_address,value\n"
-_USD = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
-
-
-@pytest.mark.parametrize(
-    "row, message",
-    [
-        (f"2,0,0xaa,0xcc,1600000001,{_USD},abc\n", "CSV"),
-        ("3,0,0xaa,0xdd,1600000002,0xdeadbeef,2.0\n", "unknown contract address"),
-    ],
-)
-def test_stable_coin_graph_raises_on_a_bad_row(row, message):
-    with tempfile.TemporaryDirectory() as data_dir:
-        with open(f"{data_dir}/token_transfers.csv", "w") as f:
-            f.write(
-                _STABLE_COIN_HEADER + f"1,0,0xaa,0xbb,1600000000,{_USD},1.5\n" + row
-            )
-        with pytest.raises(Exception, match=message):
-            graph_loader.stable_coin_graph(path=data_dir, subset=True)

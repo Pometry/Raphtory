@@ -302,28 +302,17 @@ fn louvain_refuses_a_weight_that_is_not_numeric() {
 
 #[test]
 fn lfr_test() {
-    use raphtory::io::csv_loader::CsvLoader;
     use raphtory_api::core::utils::logging::global_info_logger;
-    use serde::{Deserialize, Serialize};
     use std::path::PathBuf;
     global_info_logger();
     let mut d = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    d.push("resources/test");
-    let loader = CsvLoader::new(d.join("test.csv")).set_delimiter(",");
+    d.push("resources/test/test.csv");
     let graph = Graph::new();
-
-    #[derive(Deserialize, Serialize, Debug)]
-    struct CsvEdge {
-        src: u64,
-        dst: u64,
+    for line in std::fs::read_to_string(d).unwrap().lines() {
+        let (src, dst) = line.split_once(',').unwrap();
+        let (src, dst): (u64, u64) = (src.parse().unwrap(), dst.parse().unwrap());
+        graph.add_edge(1, src, dst, NO_PROPS, None).unwrap();
     }
-
-    loader
-        .load_into_graph(&graph, |e: CsvEdge, g| {
-            g.add_edge(1, e.src, e.dst, NO_PROPS, None)?;
-            Ok(())
-        })
-        .unwrap();
 
     test_storage!(&graph, |graph| {
         louvain::<ModularityUnDir, _>(graph, 1.0, None, None, Some(42)).unwrap();

@@ -17,10 +17,9 @@ use std::fmt;
 /// Valid string formats are RFC3339, RFC2822, %Y-%m-%d, %Y-%m-%dT%H:%M:%S%.3f, %Y-%m-%dT%H:%M:%S%,
 /// %Y-%m-%d %H:%M:%S%.3f and %Y-%m-%d %H:%M:%S%.
 ///
-/// Internally wraps `InputTime` so write paths (`addNode`, `addEdge`,
-/// `addProperties`, etc.) can preserve auto-increment of `event_id` when only
-/// a timestamp is given. Pass the object form `{timestamp, eventId}` to lock
-/// the event_id explicitly.
+/// On write paths (`addNode`, `addEdge`, `addProperties`, etc.) a bare timestamp
+/// lets the graph assign the event id; pass the object form `{timestamp, eventId}`
+/// to set the event id explicitly.
 #[derive(Scalar, Clone, Debug)]
 #[graphql(name = "TimeInput")]
 pub struct GqlTimeInput(pub InputTime);
@@ -217,14 +216,14 @@ pub fn dt_format_str_is_valid(fmt_str: &str) -> bool {
 }
 
 /// Raphtory’s EventTime.
-/// Represents a unique timepoint in the graph’s history as (timestamp, event_id).
+/// Represents a unique timepoint in the graph’s history as (timestamp, eventId).
 ///
 /// - timestamp: Number of milliseconds since the Unix epoch.
-/// - event_id: ID used for ordering between equal timestamps.
+/// - eventId: ID used for ordering between equal timestamps.
 ///
 /// Instances of EventTime may or may not contain time information.
-/// This is relevant for functions that may not return data (such as earliest_time and latest_time) because the data is unavailable.
-/// When empty, time operations (such as timestamp, datetime, and event_id) will return None.
+/// This is relevant for fields that may not return data (such as `earliestTime` and `latestTime`) because the data is unavailable.
+/// When empty, its fields (such as `timestamp`, `datetime` and `eventId`) return null.
 #[derive(ResolvedObject, Clone, Copy)]
 #[graphql(name = "EventTime")]
 pub struct GqlEventTime {

@@ -9,7 +9,7 @@ use crate::{
     pages::{
         SegmentCounts,
         layer_counter::GraphStats,
-        locked::nodes::{MemNodeSegmentGuards, WriteLockedNodeSegment, WriteLockedNodeSegments},
+        locked::nodes::{WriteLockedNodeSegment, WriteLockedNodeSegments},
         row_group_par_iter,
     },
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
@@ -374,7 +374,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     }
 
     /// Create segments until there are `new_len`, returning them locked.
-    pub fn grow_locked(&self, new_len: usize) -> MemNodeSegmentGuards {
+    pub fn grow_locked(&self, new_len: usize) -> Vec<ArcRwLockWriteGuard<MemNodeSegment>> {
         let mut new_segments = Vec::new();
 
         while self.segments.count() < new_len {
@@ -429,74 +429,55 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         }
     }
 
-    /// Find a free segment and reserve `num_rows` in that segment.
-    /// Returns the reserved position and a locked writer for that segment.
+    /// Get a free writer for inserting a new node if it can be acquired without waiting.
     ///
-    /// # Deadlock Safety: do not hold any node segment locks when calling this function other than the `existing_full_segment` guard passed in!
-    pub fn reserve_and_lock_segment(
-        &self,
-        num_rows: u32,
-        existing_full_segment: Option<&mut NodeWriter<ArcRwLockWriteGuard<MemNodeSegment>, NS>>,
-    ) -> (
-        LocalPOS,
-        NodeWriter<'_, ArcRwLockWriteGuard<MemNodeSegment>, NS>,
-    ) {
-        // Important invariants to be upheld:
-        //
-        // 1. Do not hold segment locks when acquiring the free_segments slot! (Deadlock)
-        // 2. Node segment locks should always be acquired in segment id order! (Deadlock)
-        // 3. Before reserving new rows, the segment lock has to be acquired and cannot be released until the rows are initialised!
-        //
-        // If 3. is violated, this will leak uninitialised nodes into the graph!
+    /// The segment should at least have `free_capacity` free rows. If we manage to acquire a segment
+    /// lock and it has fewer rows available, it is replaced and the new free segment is returned instead (marked as new)
+    pub fn try_free_writer<'a>(
+        &'a self,
+        free_capacity: u32,
+    ) -> Option<NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS>> {
+        assert!(
+            free_capacity <= self.max_segment_len(),
+            "Cannot reserve more rows than segment capacity!"
+        );
+        let mut slot = self.free_segments.slot().try_write()?;
+        let segment = self.wait_for_segment(*slot);
+        let guard = segment.try_head_mut_arc()?;
+        if segment.num_nodes() <= self.max_segment_len() - free_capacity {
+            Some(NodeWriter::new(guard, segment, self.stats()))
+        } else {
+            //existing segment is full and needs to be replaced
+            let new_guard = self.push_new_segment();
+            let segment = self.wait_for_segment(new_guard.segment_id());
+            *slot = new_guard.segment_id();
+            Some(NodeWriter::new(new_guard, segment, self.stats()))
+        }
+    }
 
-        let (mut slot, writer_and_row) = match existing_full_segment {
-            Some(existing_writer) => {
-                // need to unlock the existing writer before acquiring free segment slot
-                let existing_segment_id = existing_writer.segment.segment_id();
-                let (slot, mut writer_and_row) = existing_writer.unlocked(|| {
-                    let slot = self.free_segments.slot().write();
-                    let free_segment_id = *slot;
-                    if existing_segment_id <= free_segment_id {
-                        // node segment lock order: relock existing writer before acquiring segment!
-                        (slot, None)
-                    } else {
-                        // node segment lock order: get free writer before relocking existing segment!
-                        let writer = self.writer(free_segment_id);
-                        let row = self.reserve_segment_rows(writer.segment, num_rows);
-                        (slot, Some((writer, row)))
-                    }
-                });
-                let free_segment_id = *slot;
-                if existing_segment_id < free_segment_id {
-                    let writer = self.writer(free_segment_id);
-                    let row = self.reserve_segment_rows(writer.segment, num_rows);
-                    writer_and_row = Some((writer, row));
-                }
-                (slot, writer_and_row)
-            }
-            None => {
-                let slot = self.free_segments.slot().write();
-                let writer = self.writer(*slot);
-                let row = self.reserve_segment_rows(writer.segment, num_rows);
-                (slot, Some((writer, row)))
-            }
-        };
-
-        match writer_and_row {
-            None | Some((_, None)) => {
-                // The free segment is full, push a new locked free segment before releasing the slot lock
-
-                let guard = self.push_new_segment();
-                *slot = guard.segment_id();
-                let writer = self.arc_writer(guard);
-
-                let local_pos = self
-                    .reserve_segment_rows(writer.segment, num_rows)
-                    .expect("new segment should never be full");
-
-                (LocalPOS(local_pos), writer)
-            }
-            Some((writer, Some(local_pos))) => (LocalPOS(local_pos), writer),
+    /// Get a free writer for inserting a new node.
+    ///
+    /// The segment should at least have `free_capacity` free rows, if we manage to acquire a segment
+    /// lock and it has fewer rows available, it is replaced and the new free segment is returned instead
+    pub fn free_writer<'a>(
+        &'a self,
+        free_capacity: u32,
+    ) -> NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
+        assert!(
+            free_capacity <= self.max_segment_len(),
+            "Cannot reserve more rows than segment capacity!"
+        );
+        let mut slot = self.free_segments.slot().write();
+        let segment = self.wait_for_segment(*slot);
+        let guard = segment.head_mut_arc();
+        if segment.num_nodes() <= self.max_segment_len() - free_capacity {
+            NodeWriter::new(guard, segment, self.stats())
+        } else {
+            //existing segment is full and needs to be replaced
+            let new_guard = self.push_new_segment();
+            let segment = self.wait_for_segment(new_guard.segment_id());
+            *slot = new_guard.segment_id();
+            NodeWriter::new(new_guard, segment, self.stats())
         }
     }
 
@@ -512,8 +493,9 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         increment_and_clamp(segment.nodes_counter(), rows, self.max_segment_len())
     }
 
-    /// Push a new segment; the segment is write-locked before it
-    /// is published and its guard is pushed into `new_guards`.
+    /// Push a new segment.
+    ///
+    /// Write-locks the segment before it is published and returns its guard.
     fn push_new_segment(&self) -> ArcRwLockWriteGuard<MemNodeSegment> {
         let mut guard = None;
 
@@ -558,7 +540,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     ) -> NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
         let segment = self.wait_for_segment(segment_id);
         let head = segment.head_mut_arc();
-        NodeWriter::new(segment, &self.stats, head)
+        NodeWriter::new(head, segment, &self.stats)
     }
 
     #[inline(always)]
@@ -567,7 +549,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         head: ArcRwLockWriteGuard<MemNodeSegment>,
     ) -> NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS> {
         let segment = self.wait_for_segment(head.segment_id());
-        NodeWriter::new(segment, &self.stats, head)
+        NodeWriter::new(head, segment, &self.stats)
     }
 
     /// try to get a writer for an existing segment (None if the segment is read-locked currently)
@@ -577,7 +559,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     ) -> Option<NodeWriter<'a, ArcRwLockWriteGuard<MemNodeSegment>, NS>> {
         let segment = self.wait_for_segment(segment_id);
         let head = segment.try_head_mut_arc()?;
-        Some(NodeWriter::new(segment, &self.stats, head))
+        Some(NodeWriter::new(head, segment, &self.stats))
     }
 
     pub fn id_type(&self) -> Option<GidType> {
@@ -786,7 +768,8 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         self.segments_par_iter()
             .try_for_each(|segment| segment.flush())?;
 
-        self.type_index.flush()
+        let head = self.type_index.head_exclusive();
+        self.type_index.flush(head)
     }
 
     /// Copy flushed data into `dst`.
@@ -820,70 +803,4 @@ pub fn increment_and_clamp(counter: &AtomicU32, increment: u32, limit: u32) -> O
             },
         )
         .ok()
-}
-
-#[cfg(test)]
-mod test {
-    use crate::{
-        Extension, Layer,
-        api::nodes::NodeSegmentOps,
-        persist::{config::BaseConfig, strategy::PersistenceStrategy},
-    };
-    use std::{sync::mpsc, thread, time::Duration};
-
-    #[test]
-    fn reserve_with_full_segment_does_not_wait() {
-        let (sender_1_main, receiver_1_main) = mpsc::channel();
-        let (sender_2_main, receiver_2_main) = mpsc::channel();
-
-        thread::spawn(move || {
-            let ext = Extension::new(None, BaseConfig::new(2, 1)).unwrap();
-            let graph = Layer::new(None, ext).unwrap();
-
-            let nodes = graph.nodes();
-            // fill up all segments
-            for segment in nodes.segments_iter() {
-                while nodes.reserve_segment_row(segment).is_some() {}
-            }
-
-            let (sender_1_2, receiver_1_2) = mpsc::channel();
-            let (sender_2_1, receiver_2_1) = mpsc::channel();
-
-            thread::scope(move |scope| {
-                scope.spawn(move || {
-                    let guard = nodes.segments[1].head_mut_arc();
-                    let mut full = nodes.arc_writer(guard);
-                    sender_1_2.send(()).unwrap(); // signal other thread to proceed
-                    receiver_2_1
-                        .recv_timeout(Duration::from_secs(5))
-                        .expect("initial lock acquisition should not deadlock");
-                    sender_1_2.send(()).unwrap(); // other thread can proceed as well
-                    let (_, writer) = nodes.reserve_and_lock_segment(1, Some(&mut full));
-                    sender_1_main.send(writer.segment.segment_id()).unwrap();
-                });
-
-                scope.spawn(move || {
-                    let guard = nodes.segments[0].head_mut_arc();
-                    let mut full = nodes.arc_writer(guard);
-                    sender_2_1.send(()).unwrap(); // signal other thread to proceed
-                    receiver_1_2
-                        .recv_timeout(Duration::from_secs(5))
-                        .expect("initial lock acquisition should not deadlock");
-                    receiver_1_2
-                        .recv_timeout(Duration::from_secs(5))
-                        .expect("expected signal to proceed");
-                    thread::sleep(Duration::from_millis(1)); // should be enough to ensure that the other thread gets the first slot
-                    let (_, writer) = nodes.reserve_and_lock_segment(1, Some(&mut full));
-                    sender_2_main.send(writer.segment.segment_id()).unwrap();
-                });
-            });
-        });
-
-        receiver_1_main
-            .recv_timeout(Duration::from_secs(10))
-            .expect("writer 1 should not deadlock");
-        receiver_2_main
-            .recv_timeout(Duration::from_secs(10))
-            .expect("writer 2 should not deadlock");
-    }
 }

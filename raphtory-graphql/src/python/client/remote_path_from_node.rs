@@ -2,7 +2,6 @@ use super::view_ops::py_remote_view_ops;
 use crate::{
     client::{remote_path_from_node::RemotePathFromNode, ClientError},
     python::client::{
-        node_subscript,
         remote_collection_metadata::{PyRemoteMetadataView, PyRemotePropertiesView},
         remote_edges::PyRemoteEdges,
         remote_history::PyRemoteHistory,
@@ -65,10 +64,10 @@ impl PyRemotePathFromNode {
     }
 
     /// `path[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
-    /// `PathFromNode.__getitem__`). Node predicates, graph views (which
-    /// narrow membership to the nodes present in the view), and combinations
-    /// all apply. Lazy — no RPC.
+    /// expression (matches the local
+    /// `PathFromNode.__getitem__`). Node predicates, edge predicates, graph views, and combinations
+    /// all apply. Node predicates apply to the neighbour node, edge predicates and graph views filter
+    /// the edges. Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): a filter expression from `raphtory.filter`.
@@ -77,14 +76,12 @@ impl PyRemotePathFromNode {
     ///     RemotePathFromNode: a new collection narrowed to matching nodes.
     ///
     /// Raises:
-    ///     Exception: if the expression tests edges rather than nodes — the
+    ///     Exception: if the expression tests exploded edges rather than edges or nodes — the
     ///         same error the local `PathFromNode.__getitem__` raises.
     ///     ValueError: if the filter has no server-side form because it reads
     ///         in-process state (`by_state_column`).
     fn __getitem__(&self, filter: PyFilterExpr) -> PyResult<PyRemotePathFromNode> {
-        Ok(PyRemotePathFromNode::new(
-            self.path.select(node_subscript(filter)?)?,
-        ))
+        Ok(PyRemotePathFromNode::new(self.path.select(filter.0)?))
     }
 
     /// Restrict this collection to members whose node type is in the given

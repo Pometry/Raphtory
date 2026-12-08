@@ -2,7 +2,6 @@ use super::view_ops::py_remote_view_ops;
 use crate::{
     client::{remote_path_from_graph::RemotePathFromGraph, ClientError},
     python::client::{
-        node_subscript,
         remote_collection_metadata::{PyRemoteMetadataView, PyRemotePropertiesView},
         remote_history::PyRemoteHistory,
         remote_nested_edges::PyRemoteNestedEdges,
@@ -27,7 +26,7 @@ use std::sync::Arc;
 /// Distinct from `RemotePathFromNode` because it is **nested** — the server
 /// type (`GqlPathFromGraph`) groups results per source node. `.id` returns
 /// `list[list[str]]`, `collect()` returns `list[list[RemoteNode]]`, and
-/// `count()` is the number of source paths.
+/// `len()` is the number of source paths.
 #[derive(Clone)]
 #[pyclass(
     name = "RemotePathFromGraph",
@@ -67,10 +66,10 @@ impl PyRemotePathFromGraph {
     }
 
     /// `path[filter]` — narrow this collection's membership by a filter
-    /// expression, the sugar form of `.select(filter)` (matches the local
-    /// `PathFromGraph.__getitem__`). Node predicates, graph views (which
-    /// narrow membership to the nodes present in the view), and combinations
-    /// all apply. Lazy — no RPC.
+    /// expression (matches the local
+    /// `PathFromGraph.__getitem__`). Node predicates, edge predicates, graph views, and combinations
+    /// all apply. Node predicates apply to the neighbour node, edge predicates and graph views filter the edges.
+    /// Lazy — no RPC.
     ///
     /// Arguments:
     ///     filter (filter.FilterExpr): a filter expression from `raphtory.filter`.
@@ -79,14 +78,12 @@ impl PyRemotePathFromGraph {
     ///     RemotePathFromGraph: a new collection narrowed to matching nodes.
     ///
     /// Raises:
-    ///     Exception: if the expression tests edges rather than nodes — the
+    ///     Exception: if the expression tests exploded edges rather than nodes or edges — the
     ///         same error the local `PathFromGraph.__getitem__` raises.
     ///     ValueError: if the filter has no server-side form because it reads
     ///         in-process state (`by_state_column`).
     fn __getitem__(&self, filter: PyFilterExpr) -> PyResult<PyRemotePathFromGraph> {
-        Ok(PyRemotePathFromGraph::new(
-            self.path.select(node_subscript(filter)?)?,
-        ))
+        Ok(PyRemotePathFromGraph::new(self.path.select(filter.0)?))
     }
 
     /// Restrict this collection to members whose node type is in the given

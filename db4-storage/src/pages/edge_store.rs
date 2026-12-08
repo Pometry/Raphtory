@@ -16,11 +16,12 @@ use crate::{
     },
 };
 use either::Either;
-use parking_lot::{RwLock, RwLockWriteGuard};
+use parking_lot::RwLock;
 use raphtory_api::{
     ArcRwLockWriteGuard,
     core::entities::{
         EID, LayerId, VID,
+        edges::edge_ref::Dir,
         properties::meta::{Meta, STATIC_GRAPH_LAYER_ID},
     },
 };
@@ -67,11 +68,12 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     pub fn edge_ref(
         &self,
         e_id_ref: Either<EID, EdgeRef>,
+        dir: Dir,
     ) -> <<ES as EdgeSegmentOps>::ArcLockedSegment as LockedESegment>::EntryRef<'_> {
         let e_id = e_id_ref.either(|eid| eid, |eref| eref.pid());
         let (segment_id, pos) = self.storage.resolve_pos(e_id);
         let segment = &self.segments[segment_id];
-        segment.entry_ref(pos, e_id_ref.right())
+        segment.entry_ref(pos, e_id_ref.right(), dir)
     }
 
     pub fn iter<'a, 'b: 'a>(
@@ -135,7 +137,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             (
                 row_group_id,
                 iter.filter(|eid| {
-                    self.edge_ref(Either::Left(*eid))
+                    self.edge_ref(Either::Left(*eid), Dir::Out)
                         .has_layer_inner(STATIC_GRAPH_LAYER_ID)
                 }),
             )
@@ -490,12 +492,6 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         self.segments.iter().any(|(_, segment)| segment.is_dirty())
     }
 
-    /// Retrieve the segment for an edge given its EID
-    pub fn get_edge_segment(&self, eid: EID) -> Option<&Arc<ES>> {
-        let (segment_id, _) = resolve_pos(eid, self.max_page_len());
-        self.segments.get(segment_id)
-    }
-
     pub fn get_edge(&self, e_id: ELID) -> Option<(VID, VID)> {
         let layer = e_id.layer();
         let e_id = e_id.eid();
@@ -504,7 +500,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         segment.get_edge(local_edge, layer, segment.head())
     }
 
-    pub fn edge(&self, e_id_ref: Either<EID, EdgeRef>) -> ES::Entry<'_> {
+    pub fn edge(&self, e_id_ref: Either<EID, EdgeRef>, dir: Dir) -> ES::Entry<'_> {
         let e_id = e_id_ref.either(|eid| eid, |eref| eref.pid());
         let (segment_id, local_edge) = resolve_pos(e_id, self.max_page_len());
         let segment = self.segments.get(segment_id).unwrap_or_else(|| {
@@ -513,7 +509,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
                 self.segments.count()
             )
         });
-        segment.entry(local_edge, e_id_ref.right())
+        segment.entry(local_edge, e_id_ref.right(), dir)
     }
 
     pub fn num_edges(&self) -> usize {
@@ -541,42 +537,45 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             .sum()
     }
 
-    pub fn get_writer<'a>(
+    pub fn writer<'a>(
         &'a self,
         e_id: EID,
     ) -> EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
         let (chunk, _) = resolve_pos(e_id, self.max_page_len());
         let page = self.wait_for_segment(chunk); // segment for EID must already exist
-        EdgeWriter::new(&self.layer_counter, page, page.head_mut_arc())
+        EdgeWriter::new(page.head_mut_arc(), page, &self.layer_counter)
     }
 
-    pub fn try_get_writer<'a>(
+    pub fn try_writer<'a>(
         &'a self,
         e_id: EID,
-    ) -> Result<EdgeWriter<'a, RwLockWriteGuard<'a, MemEdgeSegment>, ES>, StorageError> {
-        let (segment_id, _) = resolve_pos(e_id, self.max_page_len());
-        let page = self.wait_for_segment(segment_id); // segment for EID must already exist
-        let writer = page.head_mut();
-        Ok(EdgeWriter::new(&self.layer_counter, page, writer))
+    ) -> Option<EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES>> {
+        let (chunk, _) = resolve_pos(e_id, self.max_page_len());
+        let page = self.wait_for_segment(chunk); // segment for EID must already exist
+        Some(EdgeWriter::new(
+            page.try_head_mut_arc()?,
+            page,
+            &self.layer_counter,
+        ))
     }
 
     /// Get a free writer for inserting a new edge.
     ///
     /// Deadlock safety: Do not hold any edge writer locks when calling this function!
-    pub fn get_free_writer<'a>(
+    pub fn try_free_writer<'a>(
         &'a self,
-    ) -> EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES> {
-        let mut slot = self.free_segments.slot().write();
+    ) -> Option<EdgeWriter<'a, ArcRwLockWriteGuard<MemEdgeSegment>, ES>> {
+        let mut slot = self.free_segments.slot().try_write()?;
         let segment = self.wait_for_segment(*slot);
-        let guard = segment.head_mut_arc();
+        let guard = segment.try_head_mut_arc()?;
         if segment.num_edges() < self.max_page_len() {
-            EdgeWriter::new(&self.layer_counter, segment, guard)
+            Some(EdgeWriter::new(guard, segment, &self.layer_counter))
         } else {
             //existing segment is full and needs to be replaced
             let new_guard = self.push_new_segment();
             let segment = self.wait_for_segment(new_guard.segment_id());
             *slot = new_guard.segment_id();
-            EdgeWriter::new(&self.layer_counter, segment, new_guard)
+            Some(EdgeWriter::new(new_guard, segment, &self.layer_counter))
         }
     }
 
@@ -653,7 +652,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
             (0..segment.num_edges())
                 .into_par_iter()
                 .map(LocalPOS)
-                .filter_map(move |local_edge| segment.layer_entry(local_edge, layer))
+                .filter_map(move |local_edge| segment.layer_entry(local_edge, layer, Dir::Out))
         })
     }
 
@@ -671,6 +670,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
                     .map(move |pos| SegmentLockedEdgeEntry {
                         locked: locked.clone(),
                         pos,
+                        dir: Dir::Out,
                     })
                     .filter(move |edge| {
                         let edge_ref: <<ES as EdgeSegmentOps>::ArcLockedSegment as LockedESegment>::EntryRef<'_> = edge.as_ref();
@@ -733,6 +733,7 @@ pub struct SegmentLockedEdgeEntry<
 > {
     pos: LocalPOS,
     locked: Arc<ES::ArcLockedSegment>,
+    dir: Dir,
 }
 
 impl<'a, ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>> EdgeEntryOps<'a>
@@ -748,6 +749,6 @@ impl<'a, ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     where
         'a: 'b,
     {
-        self.locked.entry_ref(self.pos, None)
+        self.locked.entry_ref(self.pos, None, self.dir)
     }
 }

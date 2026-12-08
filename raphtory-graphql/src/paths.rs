@@ -111,6 +111,23 @@ pub trait ValidGraphPaths {
 
 pub struct ValidPath(PathBuf);
 
+/// Rejects spellings that `Path::components` would normalise to another path's folder.
+fn validate_spelling(relative_path: &str) -> Result<(), InvalidPathReason> {
+    if relative_path.contains(r"//") {
+        return Err(InvalidPathReason::DoubleForwardSlash);
+    }
+    if relative_path.contains(r"\") {
+        return Err(InvalidPathReason::BackslashError);
+    }
+    if relative_path.ends_with('/') {
+        return Err(InvalidPathReason::TrailingSlash);
+    }
+    if relative_path.split('/').any(|part| part == ".") {
+        return Err(InvalidPathReason::CurDirNotAllowed);
+    }
+    Ok(())
+}
+
 fn valid_path_inner(
     base_path: PathBuf,
     relative_path: &str,
@@ -119,12 +136,7 @@ fn valid_path_inner(
     let mut full_path = base_path.clone();
     let user_facing_path: &Path = relative_path.as_ref();
 
-    if relative_path.contains(r"//") {
-        Err(InvalidPathReason::DoubleForwardSlash)?;
-    }
-    if relative_path.contains(r"\") {
-        Err(InvalidPathReason::BackslashError)?;
-    }
+    validate_spelling(relative_path)?;
 
     // fail if any component is a Prefix (C://), tries to access root,
     // tries to access a parent dir or is a symlink which could break out of the working dir
@@ -373,12 +385,7 @@ pub(crate) fn create_valid_path(
     ensure_clean_folder(&base_path)?;
     let user_facing_path = PathBuf::from(relative_path);
 
-    if relative_path.contains(r"//") {
-        return Err(InvalidPathReason::DoubleForwardSlash.into());
-    }
-    if relative_path.contains(r"\") {
-        return Err(InvalidPathReason::BackslashError.into());
-    }
+    validate_spelling(relative_path)?;
 
     let mut full_path = base_path.clone();
     let mut cleanup_marker = None;
@@ -545,16 +552,6 @@ impl ValidWriteableGraphFolder {
             };
 
             Ok(is_dirty)
-        })
-    }
-
-    pub fn read_graph(&self, args: Args) -> Result<MaterializedGraph, PathValidationError> {
-        self.with_internal_errors(|| {
-            if self.graph_folder().read_graph_meta()?.meta.is_diskgraph {
-                MaterializedGraph::load_with_config(self.graph_folder(), args)
-            } else {
-                MaterializedGraph::decode_with_config(self.graph_folder(), args)
-            }
         })
     }
 
@@ -826,11 +823,6 @@ impl ValidGraphPaths for ValidGraphFolder {
 impl ValidGraphFolder {
     pub fn graph_folder(&self) -> &GraphFolder {
         &self.global_path
-    }
-
-    /// This returns the PathBuf used to build multiple GraphError types
-    pub fn to_error_path(&self) -> PathBuf {
-        self.local_path.to_owned().into()
     }
 
     pub(crate) fn as_existing(&self) -> Result<ExistingGraphFolder, PathValidationError> {

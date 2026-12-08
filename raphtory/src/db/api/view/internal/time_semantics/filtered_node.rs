@@ -288,7 +288,7 @@ pub trait FilteredNodeStorageOps<'a>:
             FilterState::Neither => FilterVariants::Neither(iter),
             FilterState::Both => FilterVariants::Both(iter.filter(move |e| {
                 let gs = view.core_graph();
-                view.filter_edge(gs.core_edge(Either::Right(*e)).as_ref())
+                view.filter_edge(gs.core_edge(Either::Right(*e), e.dir()).as_ref())
                     && view.filter_node(gs.core_node(e.remote()).as_ref())
             })),
             FilterState::Nodes => FilterVariants::Nodes(iter.filter(move |e| {
@@ -298,7 +298,7 @@ pub trait FilteredNodeStorageOps<'a>:
             FilterState::Edges | FilterState::BothIndependent | FilterState::Window => {
                 FilterVariants::Edges(iter.filter(move |e| {
                     let gs = view.core_graph();
-                    view.filter_edge(gs.core_edge(Either::Right(*e)).as_ref())
+                    view.filter_edge(gs.core_edge(Either::Right(*e), e.dir()).as_ref())
                 }))
             }
         }
@@ -319,7 +319,7 @@ pub trait FilteredNodeStorageOps<'a>:
             | FilterState::Nodes
             | FilterState::Edges => Either::Right(iter.filter(move |e| {
                 let gs = view.core_graph();
-                view.filter_edge_inner(gs.core_edge(Either::Right(*e)).as_ref())
+                view.filter_edge_inner(gs.core_edge(Either::Right(*e), e.dir()).as_ref())
             })),
         }
     }

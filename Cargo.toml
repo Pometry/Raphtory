@@ -2,7 +2,6 @@
 members = [
     "raphtory",
     "raphtory-benchmark",
-    "examples/rust",
     "examples/netflow",
     "examples/custom-gql-apis",
     "python",
@@ -88,7 +87,7 @@ boxcar = "0.2.14"
 iter-enum = { version = "1.2.1", features = ["rayon"] }
 serde = { version = "1.0.228", features = ["derive", "rc"] }
 serde_json = { version = "1.0.149", features = ["float_roundtrip", "preserve_order"] }
-pyo3 = { version = "0.30.1", features = ["multiple-pymethods", "chrono", "indexmap"] }
+pyo3 = { version = "0.30.1", features = ["multiple-pymethods", "chrono", "indexmap", "num-bigint"] }
 pyo3-build-config = "0.30.1"
 pyo3-arrow = { version = "0.20.0" }
 numpy = "0.30.0"
@@ -116,7 +115,7 @@ flate2 = "1.1.9"
 regex = "1.12.3"
 num-traits = "0.2.19"
 num-integer = "0.1"
-num-bigint = "0.5.1"
+num-bigint = "0.4.8"
 num-rational = "0.4.2"
 rand_distr = "0.6.0"
 rustc-hash = "2.1.1"
@@ -170,9 +169,8 @@ pest = "2.8.6"
 pest_derive = "2.8.6"
 minijinja = { version = "3.0.1", features = ["serde"] }
 minijinja-contrib = { version = "3.0.1", features = ["datetime"] }
-lancedb = { version = "0.33.0", features = [] }
+lancedb = { version = "0.42.1", features = [] }
 heed = "0.23.1"
-sqlparser = "0.62.0"
 futures = "0.3"
 arrow = { version = "59.3.2" }
 parquet = { version = "59.3.2" }
@@ -193,7 +191,6 @@ datafusion-physical-plan = "55.2.0"
 datafusion-expr-common = "55.2.0"
 moka = { version = "0.12.15", features = ["future"] }
 indexmap = { version = "2.13.0", features = ["rayon"] }
-fake = { version = "5.1.0", features = ["chrono"] }
 strsim = { version = "0.11.1" }
 uuid = { version = "1.22.0", features = ["v4"] }
 bitvec = "1.0.1"

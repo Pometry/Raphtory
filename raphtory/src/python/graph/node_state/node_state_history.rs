@@ -38,34 +38,24 @@ pub(crate) use crate::{
 };
 use crate::{
     db::{api::state::OutputTypedNodeState, graph::nodes::IntoDynNodes},
-    python::graph::node_state::{
-        node_state_intervals::HistoryIntervals,
-        ops::{ArrowMap, Map},
+    python::graph::{
+        node::DynNodes,
+        node_state::{
+            node_state_intervals::HistoryIntervals,
+            ops::{ArrowMap, Map},
+            DynLazyNodeState,
+        },
     },
 };
 
 /// A lazy view over History objects for each node.
 #[pyclass(module = "raphtory.node_state", frozen)]
 pub struct HistoryView {
-    inner: LazyNodeState<
-        'static,
-        HistoryOp<'static, DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    >,
+    inner: DynLazyNodeState<HistoryOp<'static, DynamicGraph>>,
 }
 
 impl HistoryView {
-    pub fn inner(
-        &self,
-    ) -> &LazyNodeState<
-        'static,
-        HistoryOp<'static, DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    pub fn inner(&self) -> &DynLazyNodeState<HistoryOp<'static, DynamicGraph>> {
         &self.inner
     }
 
@@ -85,10 +75,7 @@ impl HistoryView {
     /// Returns:
     ///     HistoryTimestampView: A lazy view over HistoryTimestamp objects for each node.
     #[getter]
-    fn t(
-        &self,
-    ) -> LazyNodeState<'static, HistoryI64<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
-    {
+    fn t(&self) -> DynLazyNodeState<HistoryI64<DynamicGraph>> {
         let op = self.inner.op.clone().map(|hist| hist.t().into());
         LazyNodeState::new(op.into_arrow_node_op(), self.inner.nodes())
     }
@@ -98,10 +85,7 @@ impl HistoryView {
     /// Returns:
     ///     HistoryDateTimeView: A lazy view over HistoryDateTime objects for each node.
     #[getter]
-    fn dt(
-        &self,
-    ) -> LazyNodeState<'static, HistoryDT<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
-    {
+    fn dt(&self) -> DynLazyNodeState<HistoryDT<DynamicGraph>> {
         let op = self.inner.op.clone().map(|hist| hist.dt().into());
         LazyNodeState::new(op.into_arrow_node_op(), self.inner.nodes())
     }
@@ -111,10 +95,7 @@ impl HistoryView {
     /// Returns:
     ///     HistoryEventIdView: A lazy view over HistoryEventId objects for each node.
     #[getter]
-    fn event_id(
-        &self,
-    ) -> LazyNodeState<'static, HistoryU64<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
-    {
+    fn event_id(&self) -> DynLazyNodeState<HistoryU64<DynamicGraph>> {
         let op = self.inner.op.clone().map(|hist| hist.event_id().into());
         LazyNodeState::new(op.into_arrow_node_op(), self.inner.nodes())
     }
@@ -124,15 +105,7 @@ impl HistoryView {
     /// Returns:
     ///     IntervalsView: A lazy view over Intervals objects for each node.
     #[getter]
-    fn intervals(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        HistoryIntervals<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn intervals(&self) -> DynLazyNodeState<HistoryIntervals<DynamicGraph>> {
         let op = self.inner.op.clone().map(|hist| hist.intervals().into());
         LazyNodeState::new(op.into_arrow_node_op(), self.inner.nodes())
     }
@@ -141,37 +114,21 @@ impl HistoryView {
     ///
     /// Returns:
     ///     EarliestTimeView: A lazy view over the earliest time of each node as an EventTime.
-    fn earliest_time(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        ops::EarliestTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn earliest_time(&self) -> DynLazyNodeState<ops::EarliestTime<DynamicGraph>> {
         self.inner.earliest_time()
     }
 
     /// Get the latest time entry.
     /// Returns:
     ///     LatestTimeView: A lazy view over the latest time of each node as an EventTime.
-    fn latest_time(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        ops::LatestTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn latest_time(&self) -> DynLazyNodeState<ops::LatestTime<DynamicGraph>> {
         self.inner.latest_time()
     }
 
     /// Compute all values and return the result as a node view
     ///
     /// Returns:
-    ///     NodeStateHistory: the computed `NodeState`
+    ///     NodeStateHistory: the computed values
     fn compute(
         &self,
     ) -> NodeState<'static, History<'static, NodeView<'static, DynamicGraph>>, DynamicGraph> {
@@ -211,7 +168,7 @@ impl HistoryView {
     ///
     /// Returns:
     ///     Nodes: The nodes
-    fn nodes(&self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn nodes(&self) -> DynNodes {
         self.inner.nodes().into_dyn()
     }
 
@@ -270,13 +227,7 @@ impl HistoryView {
     fn __iter__(&self) -> PyBorrowingIterator {
         py_borrowing_iter!(
             self.inner.clone(),
-            LazyNodeState<
-                'static,
-                HistoryOp<'static, DynamicGraph>,
-                DynamicGraph,
-                DynamicGraph,
-                DynNodeFilter,
-            >,
+            DynLazyNodeState<HistoryOp<'static, DynamicGraph>>,
             |inner| inner.iter_values()
         )
     }
@@ -320,13 +271,7 @@ impl HistoryView {
     fn items(&self) -> PyBorrowingIterator {
         py_borrowing_iter!(
             self.inner.clone(),
-            LazyNodeState<
-                'static,
-                HistoryOp<'static, DynamicGraph>,
-                DynamicGraph,
-                DynamicGraph,
-                DynNodeFilter,
-            >,
+            DynLazyNodeState<HistoryOp<'static, DynamicGraph>>,
             |inner| NodeStateOps::iter(inner).map(|(n, v)| (n.cloned(), v))
         )
     }
@@ -369,39 +314,13 @@ impl HistoryView {
     }
 }
 
-impl
-    From<
-        LazyNodeState<
-            'static,
-            HistoryOp<'static, DynamicGraph>,
-            DynamicGraph,
-            DynamicGraph,
-            DynNodeFilter,
-        >,
-    > for HistoryView
-{
-    fn from(
-        inner: LazyNodeState<
-            'static,
-            HistoryOp<'static, DynamicGraph>,
-            DynamicGraph,
-            DynamicGraph,
-            DynNodeFilter,
-        >,
-    ) -> Self {
+impl From<DynLazyNodeState<HistoryOp<'static, DynamicGraph>>> for HistoryView {
+    fn from(inner: DynLazyNodeState<HistoryOp<'static, DynamicGraph>>) -> Self {
         HistoryView { inner }
     }
 }
 
-impl<'py> pyo3::IntoPyObject<'py>
-    for LazyNodeState<
-        'static,
-        HistoryOp<'static, DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    >
-{
+impl<'py> pyo3::IntoPyObject<'py> for DynLazyNodeState<HistoryOp<'static, DynamicGraph>> {
     type Target = HistoryView;
     type Output = Bound<'py, Self::Target>;
     type Error = <Self::Target as pyo3::IntoPyObject<'py>>::Error;
@@ -411,15 +330,7 @@ impl<'py> pyo3::IntoPyObject<'py>
     }
 }
 
-impl<'py> FromPyObject<'_, 'py>
-    for LazyNodeState<
-        'static,
-        HistoryOp<'static, DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    >
-{
+impl<'py> FromPyObject<'_, 'py> for DynLazyNodeState<HistoryOp<'static, DynamicGraph>> {
     type Error = PyErr;
     fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
         Ok(ob.cast::<HistoryView>()?.get().inner().clone())
@@ -769,6 +680,7 @@ impl From<PyIntervals> for IntervalsStruct {
 // we can use macros for the LazyNodeStates and computed NodeStates of PyHistoryTimestamp, PyHistoryEventId, and PyHistoryDateTime
 type HistoryI64<G> = ArrowMap<Map<HistoryOp<'static, G>, PyHistoryTimestamp>, TimeStampsStruct>;
 impl_lazy_node_state!(
+    /// A lazy view over the history of each node as timestamps.
     HistoryTimestampView<HistoryI64<DynamicGraph>>,
     "NodeStateHistoryTimestamp",
     "HistoryTimestamp"
@@ -781,6 +693,7 @@ impl_node_state!(
 
 type HistoryU64<G> = ArrowMap<Map<HistoryOp<'static, G>, PyHistoryEventId>, EventIdsStruct>;
 impl_lazy_node_state!(
+    /// A lazy view over the history of each node as event ids.
     HistoryEventIdView<HistoryU64<DynamicGraph>>,
     "NodeStateHistoryEventId",
     "HistoryEventId"
@@ -793,6 +706,7 @@ impl_node_state!(
 
 type HistoryDT<G> = ArrowMap<Map<HistoryOp<'static, G>, PyHistoryDateTime>, DateTimesStruct>;
 impl_lazy_node_state!(
+    /// A lazy view over the history of each node as datetimes.
     HistoryDateTimeView<HistoryDT<DynamicGraph>>,
     "NodeStateHistoryDateTime",
     "HistoryDateTime"
