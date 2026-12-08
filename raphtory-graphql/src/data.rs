@@ -838,11 +838,12 @@ impl Data {
     /// The work dir write lock with the stage claim of `path`, or None while a stage holds it.
     /// With `evict` the active graph is taken out of the cache first.
     async fn replacing_unless_staged(&self, path: &str, evict: bool) -> Option<WorkDirWriteGuard> {
+        // First: the flush waits for every user of the graph, and a stage is one until it ends.
+        let claim = self.stage_lock(path).try_lock_owned().ok()?;
         if evict {
             self.inner.cache.invalidate_with(path, flush_graph).await;
         }
         let mut guard = self.inner.work_dir.write().await;
-        let claim = self.stage_lock(path).try_lock_owned().ok()?;
         // Under the write guard: no open of an old version is in flight.
         self.inner.cache.forget_versions(path);
         // Let go with the guard: a stage starting before then is refused, never waited for.
@@ -2998,7 +2999,9 @@ pub(crate) mod data_tests {
         let root = tmp.path().join("g");
         let (data, _hold) = kept_on_overwrite(tmp.path());
         overwrite(&data, "g", 20, false).await;
+        // A stage holds the claim and the graph for as long as it runs.
         let claim = data.claim_stage("g").unwrap();
+        let staged_from = data.get_graph_unchecked("g").await.unwrap();
         let resolving = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
         let resolved = timeout(Duration::from_secs(10), resolving).await;
         let error = resolved.expect("not waited for").unwrap_err().to_string();
@@ -3006,7 +3009,7 @@ pub(crate) mod data_tests {
         assert_eq!(root.all_versions().unwrap(), [1, 3]);
         assert!(root.join(REPLACED_PATH).exists());
 
-        drop(claim);
+        drop((claim, staged_from));
         let resolved = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
         assert!(resolved.await.unwrap());
         assert_eq!(root.all_versions().unwrap(), [1]);
