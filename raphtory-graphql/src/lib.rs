@@ -19,6 +19,7 @@ use crate::{
     paths::PathValidationError,
     permissions::{gql_error_with_code, PermissionError, CODE_ACCESS_DENIED},
 };
+use itertools::Itertools;
 pub use raphtory::db::graph::views::{PropertyRedactedGraph, PropertyRedaction};
 use raphtory::{
     algorithms::dynamics::temporal::epidemics::SeedError, db::api::storage::storage::StorageError,
@@ -32,7 +33,7 @@ use raphtory_api::core::{
 use raphtory_rdf::RdfError;
 #[cfg(feature = "vectors")]
 use raphtory_vectors::errors::VectorError;
-use std::sync::Arc;
+use std::{error::Error, sync::Arc};
 use tracing::error;
 
 pub mod auth;
@@ -205,8 +206,16 @@ impl From<RdfError> for GQLError {
 #[cfg(feature = "vectors")]
 impl From<VectorError> for GQLError {
     fn from(error: VectorError) -> Self {
+        if matches!(error, VectorError::EmbeddingError { .. }) {
+            error!(error = %error_chain(&error), "embedding failed");
+        }
         GraphError::from(error).into()
     }
+}
+
+/// An error followed by each of its causes, on one line.
+pub(crate) fn error_chain(error: &(dyn Error + 'static)) -> String {
+    std::iter::successors(Some(error), |&error| error.source()).join(": ")
 }
 
 #[cfg(test)]
