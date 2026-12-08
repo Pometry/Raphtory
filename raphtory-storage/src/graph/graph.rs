@@ -201,18 +201,41 @@ impl GraphStorage {
         )
     }
 
-    /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
-    pub fn window_nodes(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
+    /// Whether the time index answers windows over `layers`; when not, the scan does.
+    fn time_index_answers(&self, layers: &LayerIds) -> bool {
         // no layers: the scan answers
-        if layers.is_none() {
+        !layers.is_none()
+            && self
+                .temporal_graph()
+                .storage()
+                .extension()
+                .time_index_reads()
+    }
+
+    /// [`Self::window_nodes`] on the calling thread, one segment after another, with no rayon
+    /// job: safe to call from inside a rayon job without the worker taking on other work while
+    /// it waits.
+    pub fn window_nodes_seq(
+        &self,
+        window: &TimeWindow,
+        layers: &LayerIds,
+    ) -> Option<WindowBitmaps> {
+        if !self.time_index_answers(layers) {
             return None;
         }
-        if !self
-            .temporal_graph()
-            .storage()
-            .extension()
-            .time_index_reads()
-        {
+        let layers = || self.layer_ids_iter(layers);
+        Some(match self {
+            GraphStorage::Locked(storage) => storage.nodes().window_rows_seq(window, layers),
+            // one segment locked at a time, as `window_nodes` does
+            GraphStorage::Unlocked(storage) => {
+                storage.storage().nodes().window_rows_seq(window, layers)
+            }
+        })
+    }
+
+    /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
+    pub fn window_nodes(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
+        if !self.time_index_answers(layers) {
             return None;
         }
         let layers = || self.layer_ids_iter(layers);

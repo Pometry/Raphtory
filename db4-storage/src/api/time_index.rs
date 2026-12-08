@@ -40,6 +40,34 @@ impl WindowBitmaps {
         }
     }
 
+    /// [`Self::from_segments`] on the calling thread: segment `i`'s answer is the `i`th of
+    /// `rows`.
+    pub fn from_segments_seq(stride: u32, rows: impl IntoIterator<Item = WindowRows>) -> Self {
+        let (sure, maybe) = rows.into_iter().map(|rows| (rows.sure, rows.maybe)).unzip();
+        let stride = stride as usize;
+        Self {
+            sure: SegmentedBitsetMut::from_segments(stride, sure),
+            maybe: SegmentedBitsetMut::from_segments(stride, maybe),
+        }
+    }
+
+    /// Every id that may be in the window, `sure` or `maybe`, in increasing order and
+    /// unchecked.
+    pub fn candidates(&self) -> impl Iterator<Item = usize> + '_ {
+        let stride = self.sure.stride();
+        self.sure
+            .segments()
+            .iter()
+            .zip(self.maybe.segments())
+            .enumerate()
+            .flat_map(move |(segment, (sure, maybe))| {
+                let start = segment * stride;
+                (sure | maybe)
+                    .into_iter()
+                    .map(move |pos| start + pos as usize)
+            })
+    }
+
     /// The ids in the window: `sure`, plus the ids of `maybe` that pass `check`, checked
     /// segment by segment in parallel.
     pub fn verified(self, check: impl Fn(usize) -> bool + Sync) -> SegmentedBitset {

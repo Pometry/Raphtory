@@ -172,6 +172,17 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         let rows = rows.map(|segment| segment.window_rows(window, layers()));
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
+
+    /// [`Self::window_rows`] on the calling thread, one segment after another.
+    pub fn window_rows_seq<L: Iterator<Item = LayerId>>(
+        &self,
+        window: &TimeWindow,
+        layers: impl Fn() -> L,
+    ) -> WindowBitmaps {
+        let rows = self.segments.iter();
+        let rows = rows.map(|segment| segment.window_rows(window, layers()));
+        WindowBitmaps::from_segments_seq(self.storage.max_segment_len(), rows)
+    }
 }
 
 impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
@@ -217,6 +228,21 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
             })
         });
         WindowBitmaps::from_segments(self.max_segment_len(), rows)
+    }
+
+    /// [`Self::window_rows`] on the calling thread, one segment snapshot after another.
+    pub fn window_rows_seq<L: Iterator<Item = LayerId>>(
+        &self,
+        window: &TimeWindow,
+        layers: impl Fn() -> L,
+    ) -> WindowBitmaps {
+        let rows = (0..self.segments.count()).map(|id| {
+            let segment = self.segments.get(id);
+            segment.map_or_else(WindowRows::default, |segment| {
+                segment.locked().window_rows(window, layers())
+            })
+        });
+        WindowBitmaps::from_segments_seq(self.max_segment_len(), rows)
     }
 
     pub fn segments_iter(&self) -> impl Iterator<Item = &NS> {

@@ -16,7 +16,7 @@ use crate::{
         api::{
             properties::{Metadata, Properties},
             state::ops::filter::NodeTypeFilterOp,
-            view::{internal::*, *},
+            view::{internal::*, time_bounds, *},
         },
         graph::{
             edge::EdgeView,
@@ -817,19 +817,25 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         if self.layer_ids().is_all() && !self.filtered() {
             self.earliest_time_global().map(EventTime::start)
         } else {
+            let parallel = time_bounds::parallel_time_bounds();
+            let nodes = time_bounds::worth_indexing(self)
+                .then(|| time_bounds::indexed_bound(self, time_bounds::Bound::Earliest, parallel))
+                .flatten()
+                .unwrap_or_else(|| {
+                    let times = self.nodes().earliest_time();
+                    if parallel {
+                        times.par_iter_values().flatten().min()
+                    } else {
+                        times.iter_values().flatten().min()
+                    }
+                });
             self.properties()
                 .temporal()
                 .values()
                 .flat_map(|prop| prop.history().earliest_time())
                 .min()
                 .into_iter()
-                .chain(
-                    self.nodes()
-                        .earliest_time()
-                        .par_iter_values()
-                        .flatten()
-                        .min(),
-                )
+                .chain(nodes)
                 .min()
         }
     }
@@ -842,13 +848,25 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
             self.latest_time_global()
                 .map(|t| EventTime::new(t, event_id))
         } else {
+            let parallel = time_bounds::parallel_time_bounds();
+            let nodes = time_bounds::worth_indexing(self)
+                .then(|| time_bounds::indexed_bound(self, time_bounds::Bound::Latest, parallel))
+                .flatten()
+                .unwrap_or_else(|| {
+                    let times = self.nodes().latest_time();
+                    if parallel {
+                        times.par_iter_values().flatten().max()
+                    } else {
+                        times.iter_values().flatten().max()
+                    }
+                });
             self.properties()
                 .temporal()
                 .values()
                 .flat_map(|prop| prop.history().latest_time())
                 .max()
                 .into_iter()
-                .chain(self.nodes().latest_time().par_iter_values().flatten().max())
+                .chain(nodes)
                 .max()
         }
     }
