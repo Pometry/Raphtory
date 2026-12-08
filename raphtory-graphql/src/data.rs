@@ -17,7 +17,7 @@ use crate::{
             namespaced_item::NamespacedItem,
             GqlGraphType,
         },
-        stage::{GqlStageError, StagedGraph},
+        stage::StagedGraph,
     },
     paths::{
         get_relative_path, mark_dirty, validate_path_for_namespace_create, ExistingGraphFolder,
@@ -28,7 +28,6 @@ use crate::{
     GQLError,
 };
 use async_graphql::Context;
-use parking_lot::Mutex;
 use raphtory::{
     db::{
         api::{
@@ -314,21 +313,6 @@ pub struct DataInner {
     pub(crate) graph_args: Args,
     pub(crate) read_only: ReadOnlyGraphs,
     pub(crate) allowed_parquet_paths: Vec<PathBuf>,
-    /// Graphs a stage will replace on finish; writes to them are refused until then.
-    pub(crate) write_blocked: Arc<Mutex<HashSet<String>>>,
-}
-
-/// Refuses writes to a graph until dropped.
-pub(crate) struct WriteBlock {
-    blocked: Arc<Mutex<HashSet<String>>>,
-    path: String,
-    _gate: Option<OwnedRwLockWriteGuard<()>>,
-}
-
-impl Drop for WriteBlock {
-    fn drop(&mut self) {
-        self.blocked.lock().remove(&self.path);
-    }
 }
 
 impl Drop for DataInner {
@@ -360,7 +344,6 @@ impl Data {
                 graph_args,
                 read_only: ReadOnlyGraphs::from_config(cache_configs),
                 allowed_parquet_paths: configs.parquet.allowed_paths.clone(),
-                write_blocked: Default::default(),
             }),
             auth_policy: None,
         }
@@ -722,7 +705,7 @@ impl Data {
             .cache
             .insert_or_replace_with(path, |old_graph| async move {
                 let current = old_graph.unwrap_or(fallback);
-                let updated = current.with_vectors(vectors, folder);
+                let updated = GraphWithVectors::new(current.graph().clone(), Some(vectors), folder);
                 updated.set_dirty(current.is_dirty());
                 Ok::<_, GQLError>(updated)
             })
@@ -746,34 +729,11 @@ impl Data {
             })
     }
 
-    /// Refuse writes to `graph` until the returned guard drops. Returns once none are running.
-    pub(crate) async fn block_writes(
-        &self,
-        graph: &GraphWithVectors,
-    ) -> Result<WriteBlock, GqlStageError> {
-        let path = graph.folder().local_path().to_string();
-        let blocked = &self.inner.write_blocked;
-        if !blocked.lock().insert(path.clone()) {
-            return Err(GqlStageError::GraphBeingStaged(path));
-        }
-        // Built before the wait, so a request dropped while waiting unblocks the path.
-        let mut block = WriteBlock {
-            blocked: blocked.clone(),
-            path,
-            _gate: None,
-        };
-        // New handles are refused from here; this stops the handles already out.
-        block._gate = Some(graph.close_write_gate().await);
-        Ok(block)
-    }
-
     pub(crate) async fn stage_finish(
         &self,
-        mut graph: StagedGraph,
+        graph: StagedGraph,
         set_active: bool,
     ) -> Result<(), GQLError> {
-        // Held until the new version is in the cache, so no write reaches the old one.
-        let _write_block = graph.take_write_block();
         let graph_path = graph.graph_path().to_string();
         let new_version = graph.version()?;
 
@@ -1009,10 +969,6 @@ impl Data {
         path: &str,
     ) -> Result<GraphWithVectors, GQLError> {
         require_graph_write(ctx, &self.auth_policy, path)?;
-        // Before the load: a finishing stage holds the cache entry until handles drop.
-        if self.inner.write_blocked.lock().contains(path) {
-            return Err(GqlStageError::GraphBeingStaged(path.to_string()).into());
-        }
         let graph = self.get_graph_unchecked(path).await?;
         Ok(graph)
     }

@@ -18,7 +18,7 @@ use crate::{
         schema::graph_schema::GraphSchema,
     },
     paths::{UnlockedGraphFolder, ValidGraphPaths},
-    rayon::blocking_compute,
+    rayon::{blocking_compute, blocking_write},
     GQLError,
 };
 use async_graphql::Context;
@@ -730,7 +730,7 @@ impl GqlGraph {
         let g = self.graph.clone();
         // A write: on the compute pool a reader of `other_g` can pick this job up while it holds
         // the segment read locks the import needs, and never release them.
-        GraphWithVectors::write(&other_g.clone(), move || {
+        blocking_write(move || {
             // dirty before the import, so what a failed import did write is persisted too
             other_g.set_dirty(true);
             other_g.graph().import_nodes(g.nodes(), true)?;

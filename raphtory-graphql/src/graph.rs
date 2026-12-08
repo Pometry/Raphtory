@@ -1,8 +1,6 @@
 use crate::{
-    model::stage::GqlStageError,
     paths::{ExistingGraphFolder, UnlockedGraphFolder, ValidGraphPaths},
-    rayon::{blocking_load, blocking_write},
-    GQLError,
+    rayon::blocking_load,
 };
 use raphtory::{
     core::entities::nodes::node_ref::AsNodeRef,
@@ -35,7 +33,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use tokio::sync::{Notify, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::Notify;
 use tracing::debug;
 
 #[cfg(feature = "vectors")]
@@ -78,8 +76,6 @@ pub struct GraphWithVectorsInner {
     pub is_dirty: AtomicBool,
     pub is_flushing: AtomicBool,
     pub plugin_data: PluginData,
-    /// Held shared by each write, and exclusively by a stage that will replace the graph.
-    write_gate: Arc<RwLock<()>>,
 }
 
 /// Values server plugins keep for one served graph, one per type, dropped when the server drops
@@ -107,15 +103,6 @@ impl GraphWithVectors {
         vectors: Option<GraphVectors>,
         folder: ExistingGraphFolder,
     ) -> Self {
-        Self::new_with_gate(graph, vectors, folder, Default::default())
-    }
-
-    fn new_with_gate(
-        graph: MaterializedGraph,
-        vectors: Option<GraphVectors>,
-        folder: ExistingGraphFolder,
-        write_gate: Arc<RwLock<()>>,
-    ) -> Self {
         let inner = Arc::new(GraphWithVectorsInner {
             graph,
             vectors,
@@ -123,44 +110,11 @@ impl GraphWithVectors {
             is_dirty: AtomicBool::new(false),
             is_flushing: AtomicBool::new(false),
             plugin_data: PluginData::default(),
-            write_gate,
         });
         Self {
             inner,
             released: Released::default(),
         }
-    }
-
-    /// The same graph with `vectors`. Shares the write gate, as both write to one graph.
-    #[cfg(feature = "vectors")]
-    pub(crate) fn with_vectors(&self, vectors: GraphVectors, folder: ExistingGraphFolder) -> Self {
-        let write_gate = self.inner.write_gate.clone();
-        Self::new_with_gate(self.graph().clone(), Some(vectors), folder, write_gate)
-    }
-
-    /// Runs `closure` on the write pool. Refused while a stage that will replace the graph is open.
-    pub(crate) async fn write<R: Send + 'static>(
-        &self,
-        closure: impl FnOnce() -> R + Send + 'static,
-    ) -> Result<R, GQLError> {
-        // Never waits: the stage's finish waits for this handle to drop.
-        let permit = self
-            .inner
-            .write_gate
-            .clone()
-            .try_read_owned()
-            .map_err(|_| GqlStageError::GraphBeingStaged(self.folder().local_path().to_string()))?;
-        // Held by the job: a cancelled request leaves its write running.
-        Ok(blocking_write(move || {
-            let _permit = permit;
-            closure()
-        })
-        .await?)
-    }
-
-    /// Waits for running writes, then refuses new ones until the guard drops.
-    pub(crate) async fn close_write_gate(&self) -> OwnedRwLockWriteGuard<()> {
-        self.inner.write_gate.clone().write_owned().await
     }
 
     pub fn plugin_data(&self) -> &PluginData {

@@ -6,7 +6,7 @@ use crate::{
         timeindex::GqlTimeInput, GqlGraphType,
     },
     paths::ValidGraphPaths,
-    rayon::blocking_flush,
+    rayon::{blocking_flush, blocking_write},
     GQLError,
 };
 use dynamic_graphql::{InputObject, ResolvedObject, ResolvedObjectFields};
@@ -217,7 +217,7 @@ impl GqlMutableGraph {
         layer: Option<String>,
     ) -> Result<GqlMutableNode, GQLError> {
         let self_clone = self.clone();
-        let node = GraphWithVectors::write(&self.graph, move || {
+        let node = blocking_write(move || {
             let prop_iter = as_properties(properties.unwrap_or(vec![]))?;
             let node = self_clone.graph.add_node(
                 time.into_input_time(),
@@ -259,7 +259,7 @@ impl GqlMutableGraph {
         layer: Option<String>,
     ) -> Result<GqlMutableNode, GQLError> {
         let self_clone = self.clone();
-        let node = GraphWithVectors::write(&self.graph, move || {
+        let node = blocking_write(move || {
             let prop_iter = as_properties(properties.unwrap_or(vec![]))?;
             let node = self_clone.graph.create_node(
                 time.into_input_time(),
@@ -297,7 +297,7 @@ impl GqlMutableGraph {
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
 
-        let written = GraphWithVectors::write(&self.graph, move || {
+        let written = blocking_write(move || {
             let nodes: Vec<_> = nodes
                 .iter()
                 .map(|node| {
@@ -374,7 +374,7 @@ impl GqlMutableGraph {
         layer: Option<String>,
     ) -> Result<GqlMutableEdge, GQLError> {
         let self_clone = self.clone();
-        let edge = GraphWithVectors::write(&self.graph, move || {
+        let edge = blocking_write(move || {
             let prop_iter = as_properties(properties.unwrap_or(vec![]))?;
             let edge = self_clone.graph.add_edge(
                 time.into_input_time(),
@@ -412,7 +412,7 @@ impl GqlMutableGraph {
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
 
-        let written = GraphWithVectors::write(&self.graph, move || {
+        let written = blocking_write(move || {
             let edge_res: Vec<_> = edges
                 .into_iter()
                 .map(|edge| {
@@ -473,7 +473,7 @@ impl GqlMutableGraph {
         layer: Option<String>,
     ) -> Result<GqlMutableEdge, GQLError> {
         let self_clone = self.clone();
-        let edge = GraphWithVectors::write(&self.graph, move || {
+        let edge = blocking_write(move || {
             let edge =
                 self_clone
                     .graph
@@ -502,7 +502,7 @@ impl GqlMutableGraph {
         #[graphql(desc = "List of `{key, value}` pairs to set.")] properties: Vec<GqlPropertyInput>,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.graph, move || {
+        blocking_write(move || {
             self_clone
                 .graph
                 .add_properties(t.into_input_time(), as_properties(properties)?)?;
@@ -524,7 +524,7 @@ impl GqlMutableGraph {
         >,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.graph, move || {
+        blocking_write(move || {
             self_clone.graph.add_metadata(as_properties(properties)?)?;
             Ok::<_, GraphError>(())
         })
@@ -544,7 +544,7 @@ impl GqlMutableGraph {
         >,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.graph, move || {
+        blocking_write(move || {
             self_clone
                 .graph
                 .update_metadata(as_properties(properties)?)?;
@@ -587,7 +587,7 @@ impl GqlMutableGraph {
     ) -> Result<bool, GQLError> {
         let graph = self.graph.graph().clone();
         let index_gid = index_gid.unwrap_or(false);
-        GraphWithVectors::write(&self.graph, move || {
+        blocking_write(move || {
             graph.core_graph().build_node_prop_index(props, index_gid)?;
             Ok(true)
         })
@@ -668,7 +668,7 @@ impl GqlMutableNode {
         >,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.node.graph, move || {
+        blocking_write(move || {
             self_clone.node.add_metadata(as_properties(properties)?)?;
             Ok::<_, GraphError>(())
         })
@@ -686,7 +686,7 @@ impl GqlMutableNode {
         #[graphql(desc = "Node-type name to assign.")] new_type: String,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.node.graph, move || {
+        blocking_write(move || {
             self_clone.node.set_node_type(&new_type)?;
             Ok::<_, GraphError>(())
         })
@@ -706,7 +706,7 @@ impl GqlMutableNode {
         >,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.node.graph, move || {
+        blocking_write(move || {
             self_clone
                 .node
                 .update_metadata(as_properties(properties)?)?;
@@ -730,7 +730,7 @@ impl GqlMutableNode {
         layer: Option<String>,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.node.graph, move || {
+        blocking_write(move || {
             self_clone.node.add_updates(
                 time.into_input_time(),
                 as_properties(properties.unwrap_or(vec![]))?,
@@ -810,7 +810,7 @@ impl GqlMutableEdge {
         layer: Option<String>,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.edge.graph, move || {
+        blocking_write(move || {
             self_clone
                 .edge
                 .delete(time.into_input_time(), layer.as_str())?;
@@ -842,7 +842,7 @@ impl GqlMutableEdge {
         >,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.edge.graph, move || {
+        blocking_write(move || {
             self_clone
                 .edge
                 .add_metadata(as_properties(properties)?, layer.as_str())?;
@@ -875,7 +875,7 @@ impl GqlMutableEdge {
         >,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.edge.graph, move || {
+        blocking_write(move || {
             self_clone
                 .edge
                 .update_metadata(as_properties(properties)?, layer.as_str())?;
@@ -908,7 +908,7 @@ impl GqlMutableEdge {
         >,
     ) -> Result<bool, GQLError> {
         let self_clone = self.clone();
-        GraphWithVectors::write(&self.edge.graph, move || {
+        blocking_write(move || {
             self_clone.edge.add_updates(
                 time.into_input_time(),
                 as_properties(properties.unwrap_or(vec![]))?,
