@@ -26,7 +26,10 @@ use raphtory_api::{
     ArcRwLockWriteGuard,
 };
 use raphtory_core::{
-    entities::{nodes::node_ref::NodeRef, GidRef, EID, GID, VID},
+    entities::{
+        nodes::node_ref::{AsNodeRef, NodeRef},
+        GidRef, EID, GID, VID,
+    },
     storage::timeindex::EventTime,
 };
 use storage::{
