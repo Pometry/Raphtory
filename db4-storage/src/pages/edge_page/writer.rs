@@ -173,7 +173,7 @@ impl<'a, MP: DerefMut<Target = MemEdgeSegment>, ES: EdgeSegmentOps> EdgeWriter<'
         self.segment.segment_id()
     }
 
-    pub fn max_page_len(&self) -> u32 {
+    pub fn max_segment_len(&self) -> u32 {
         self.head.max_page_len()
     }
 
