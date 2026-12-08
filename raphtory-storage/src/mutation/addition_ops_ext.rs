@@ -1,6 +1,6 @@
 use crate::{
     durability_ops::DurabilityOps,
-    graph::graph::Immutable,
+    graph::{graph::Immutable, nodes::node_storage_ops::NodeStorageOps},
     mutation::{
         addition_ops::{
             GraphMutationOps, InternalAdditionOps, MetadataMutationOps, PropertyMutationOps,
@@ -26,11 +26,14 @@ use raphtory_api::{
     ArcRwLockWriteGuard,
 };
 use raphtory_core::{
-    entities::{nodes::node_ref::NodeRef, GidRef, EID, GID, VID},
+    entities::{
+        nodes::node_ref::{AsNodeRef, NodeRef},
+        GidRef, EID, GID, VID,
+    },
     storage::timeindex::EventTime,
 };
 use storage::{
-    api::nodes::NodeSegmentOps,
+    api::nodes::{NodeEntryOps, NodeSegmentOps},
     error::StorageError,
     pages::{node_page::writer::NodeWriters, resolve_pos},
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
@@ -835,6 +838,7 @@ impl GraphMutationOps for TemporalGraph {
         &self,
         node: NodeRef,
         node_type: Option<&str>,
+        fail_if_exists: bool,
     ) -> Result<AtomicAddNode<'_>, MutationError> {
         // Deadlock safety: node type index must be locked before node segments.
         let type_index = self.storage().node_type_index();
@@ -870,6 +874,20 @@ impl GraphMutationOps for TemporalGraph {
                 }
             },
         };
+
+        if fail_if_exists {
+            let node_gid = match node.as_gid_ref() {
+                Some(gid) => gid.to_owned(),
+                None => self
+                    .storage()
+                    .nodes()
+                    .node(node_vid)
+                    .as_ref()
+                    .id()
+                    .to_owned(),
+            };
+            return Err(MutationError::NodeExistsError(node_gid));
+        }
 
         let (segment_id, _) = self.storage().nodes().resolve_pos(node_vid);
         let node_writer = self.storage().nodes().writer(segment_id);
