@@ -824,7 +824,6 @@ def test_each_nested_filter_is_refused_where_the_table_says(name):
     return check
 
 
-@pytest.mark.xfail(strict=True, reason="#2952")
 @with_variants(build)
 def test_exploding_filtered_edges_lists_only_the_updates_the_filter_keeps():
     def check(graph):
