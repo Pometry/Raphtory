@@ -666,7 +666,7 @@ mod io_tests {
 
         assert_eq!(
             g.read_event_id(),
-            10 // max secondary index in edges
+            11 // one above the max secondary index in edges
         );
     }
 
@@ -731,7 +731,7 @@ mod io_tests {
 
             assert_eq!(
                 g.read_event_id(),
-                max_secondary_index
+                max_secondary_index + 1
             );
         })
     }
@@ -829,7 +829,7 @@ mod io_tests {
 
         assert_eq!(
             g.read_event_id(),
-            10 // max secondary index in nodes
+            11 // one above the max secondary index in nodes
         );
 
         let mut act_node_types = g
