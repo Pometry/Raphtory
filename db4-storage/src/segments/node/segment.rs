@@ -2,6 +2,9 @@ use crate::{
     LocalPOS,
     api::{
         nodes::{LockedNSSegment, NodeSegmentOps},
+        time_buckets::{
+            BoxedBuckets, HeadBuckets, HeadRead, Stale, TimeOrder, TimeSpan, node_families,
+        },
         time_index::{TimeWindow, WindowRows},
     },
     error::StorageError,
@@ -501,9 +504,45 @@ impl LockedNSSegment for ArcLockedSegmentView {
         })
     }
 
+    fn node_buckets<'a>(
+        &'a self,
+        span: TimeSpan,
+        layers: impl Iterator<Item = LayerId>,
+        order: TimeOrder,
+    ) -> Option<Vec<BoxedBuckets<'a>>> {
+        let head: &'a MemNodeSegment = &self.inner;
+        Some(head_buckets(head, span, layers, order))
+    }
+
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a> {
         let pos = pos.into();
         MemNodeRef::new(pos, &self.inner)
+    }
+}
+
+/// One source per layer family of `head`.
+pub fn head_buckets<'a, H: HeadRead + Clone + 'a>(
+    head: H,
+    span: TimeSpan,
+    layers: impl Iterator<Item = LayerId>,
+    order: TimeOrder,
+) -> Vec<BoxedBuckets<'a>> {
+    node_families(layers)
+        .into_iter()
+        .map(|(layer, events, props)| {
+            Box::new(HeadBuckets::new(head.clone(), layer, events, props, span, order))
+                as BoxedBuckets<'a>
+        })
+        .collect()
+}
+
+/// A mutable head read under its lock for one call at a time.
+#[derive(Clone)]
+pub struct SharedHead(pub Arc<RwLock<MemNodeSegment>>);
+
+impl HeadRead for SharedHead {
+    fn read<R>(&self, f: impl FnOnce(&MemNodeSegment) -> R) -> Result<R, Stale> {
+        Ok(f(&self.0.read()))
     }
 }
 
@@ -648,6 +687,15 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
 
     fn locked(&self) -> Self::ArcLockedSegment {
         ArcLockedSegmentView::new(self.inner.read_arc(), self.num_nodes())
+    }
+
+    fn node_buckets(
+        &self,
+        span: TimeSpan,
+        layers: impl Iterator<Item = LayerId>,
+        order: TimeOrder,
+    ) -> Option<Vec<BoxedBuckets<'static>>> {
+        Some(head_buckets(SharedHead(self.inner.clone()), span, layers, order))
     }
 
     fn flush_with_head(

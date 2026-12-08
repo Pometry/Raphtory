@@ -4,6 +4,7 @@ use crate::{
     api::{
         node_type_index::NodeTypeIndexOps,
         nodes::{LockedNSSegment, NodeEntryOps, NodeSegmentOps},
+        time_buckets::{BoxedBuckets, TimeOrder, TimeSpan},
         time_index::{TimeWindow, WindowBitmaps, WindowRows},
     },
     error::StorageError,
@@ -173,6 +174,23 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
 
+    /// Every segment's node rows over `layers` in `span` as bucket sources, each with the id
+    /// of its segment's first node; `None` when a part with times has no time index.
+    pub fn node_buckets<L: Iterator<Item = LayerId>>(
+        &self,
+        span: TimeSpan,
+        layers: impl Fn() -> L,
+        order: TimeOrder,
+    ) -> Option<Vec<(usize, BoxedBuckets<'_>)>> {
+        let stride = self.storage.max_segment_len() as usize;
+        let mut sources = Vec::new();
+        for (id, segment) in self.segments.iter().enumerate() {
+            let segment_sources = segment.node_buckets(span, layers(), order)?;
+            sources.extend(segment_sources.into_iter().map(|source| (id * stride, source)));
+        }
+        Some(sources)
+    }
+
     /// [`Self::window_rows`] on the calling thread, one segment after another.
     pub fn window_rows_seq<L: Iterator<Item = LayerId>>(
         &self,
@@ -228,6 +246,26 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
             })
         });
         WindowBitmaps::from_segments(self.max_segment_len(), rows)
+    }
+
+    /// Every segment's node rows over `layers` in `span` as bucket sources, each with the id
+    /// of its segment's first node, without holding any segment locked; `None` when a part
+    /// with times has no time index.
+    pub fn node_buckets<L: Iterator<Item = LayerId>>(
+        &self,
+        span: TimeSpan,
+        layers: impl Fn() -> L,
+        order: TimeOrder,
+    ) -> Option<Vec<(usize, BoxedBuckets<'static>)>> {
+        let stride = self.max_segment_len() as usize;
+        let mut sources = Vec::new();
+        for id in 0..self.segments.count() {
+            if let Some(segment) = self.segments.get(id) {
+                let segment_sources = segment.node_buckets(span, layers(), order)?;
+                sources.extend(segment_sources.into_iter().map(|source| (id * stride, source)));
+            }
+        }
+        Some(sources)
     }
 
     /// [`Self::window_rows`] on the calling thread, one segment snapshot after another.

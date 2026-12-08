@@ -25,6 +25,7 @@ use std::{collections::HashSet, fmt::Debug, iter, sync::Arc};
 use storage::{
     api::{
         nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
+        time_buckets::{BoxedBuckets, TimeOrder, TimeSpan},
         time_index::{TimeWindow, WindowBitmaps},
     },
     error::StorageError,
@@ -231,6 +232,34 @@ impl GraphStorage {
                 storage.storage().nodes().window_rows_seq(window, layers)
             }
         })
+    }
+
+    /// The node rows over `layers` in `span`, as bucket sources in `order`, each with the id
+    /// of its segment's first node; `None` means scan (index reads off, no layers, or a part
+    /// without a time index). No segment stays locked between calls on a source.
+    pub fn node_buckets(
+        &self,
+        span: TimeSpan,
+        layers: &LayerIds,
+        order: TimeOrder,
+    ) -> Option<Vec<(usize, BoxedBuckets<'_>)>> {
+        if !self.time_index_answers(layers) {
+            return None;
+        }
+        let layers = || self.layer_ids_iter(layers);
+        match self {
+            // the snapshot this graph already holds
+            GraphStorage::Locked(storage) => storage.nodes().node_buckets(span, layers, order),
+            GraphStorage::Unlocked(storage) => {
+                let sources = storage.storage().nodes().node_buckets(span, layers, order)?;
+                Some(
+                    sources
+                        .into_iter()
+                        .map(|(offset, source)| (offset, source as BoxedBuckets<'_>))
+                        .collect(),
+                )
+            }
+        }
     }
 
     /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.

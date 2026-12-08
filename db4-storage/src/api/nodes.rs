@@ -1,4 +1,5 @@
 use crate::{
+    api::time_buckets::{BoxedBuckets, TimeOrder, TimeSpan},
     LocalPOS,
     api::time_index::{TimeWindow, WindowRows},
     error::StorageError,
@@ -264,6 +265,15 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
 
     fn locked(&self) -> Self::ArcLockedSegment;
 
+    /// [`LockedNSSegment::node_buckets`] without holding this segment locked: parts and frozen
+    /// heads from one snapshot, the mutable head copied in chunks under short read locks.
+    fn node_buckets(
+        &self,
+        span: TimeSpan,
+        layers: impl Iterator<Item = LayerId>,
+        order: TimeOrder,
+    ) -> Option<Vec<BoxedBuckets<'static>>>;
+
     fn flush(&self) -> Result<(), StorageError> {
         let mut head = self.head_mut();
         head.sort_deferred();
@@ -319,6 +329,15 @@ pub trait LockedNSSegment: Debug + Send + Sync {
     /// Positions of this snapshot's nodes in `window`.
     fn window_rows(&self, window: &TimeWindow, layers: impl Iterator<Item = LayerId>)
     -> WindowRows;
+
+    /// This snapshot's node rows over `layers` in `span`, as bucket sources each in `order`
+    /// ([`crate::api::time_buckets`]); `None` when a part with times has no time index.
+    fn node_buckets<'a>(
+        &'a self,
+        span: TimeSpan,
+        layers: impl Iterator<Item = LayerId>,
+        order: TimeOrder,
+    ) -> Option<Vec<BoxedBuckets<'a>>>;
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a>;
 

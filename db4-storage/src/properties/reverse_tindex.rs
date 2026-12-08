@@ -80,24 +80,21 @@ impl<V> ReverseTIndex<V> {
     }
 
     /// The `(time, position)` entries within `range` with their values, in order.
-    pub fn range(&self, range: Range<Entry>) -> impl Iterator<Item = (&Entry, &V)> {
-        if range.start >= range.end {
-            return Either::Left(std::iter::empty());
-        }
-        Either::Right(match self {
+    pub fn range(&self, range: Range<Entry>) -> impl DoubleEndedIterator<Item = (&Entry, &V)> {
+        match self {
             Self::Svm(svm) => {
                 let entries = svm.as_slice();
                 let start = entries.partition_point(|(e, _)| *e < range.start);
-                let end = range.end;
-                Either::Left(
-                    entries[start..]
-                        .iter()
-                        .map(|(e, v)| (e, v))
-                        .take_while(move |(e, _)| **e < end),
-                )
+                let end = entries.partition_point(|(e, _)| *e < range.end);
+                Either::Left(entries[start..end].iter().map(|(e, v)| (e, v)))
             }
-            Self::BTree(map) => Either::Right(map.range(range)),
-        })
+            Self::BTree(map) => Either::Right(map.range(range).map(|(e, v)| (e, v))),
+        }
+    }
+
+    /// The `(time, position)` entries within `range` with their values, newest first.
+    pub fn range_rev(&self, range: Range<Entry>) -> impl Iterator<Item = (&Entry, &V)> {
+        self.range(range).rev()
     }
 
     /// Every entry with its value, in order.

@@ -817,18 +817,10 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         if self.layer_ids().is_all() && !self.filtered() {
             self.earliest_time_global().map(EventTime::start)
         } else {
-            let parallel = time_bounds::parallel_time_bounds();
             let nodes = time_bounds::worth_indexing(self)
-                .then(|| time_bounds::indexed_bound(self, time_bounds::Bound::Earliest, parallel))
+                .then(|| time_bounds::indexed_bound(self, time_bounds::Bound::Earliest))
                 .flatten()
-                .unwrap_or_else(|| {
-                    let times = self.nodes().earliest_time();
-                    if parallel {
-                        times.par_iter_values().flatten().min()
-                    } else {
-                        times.iter_values().flatten().min()
-                    }
-                });
+                .unwrap_or_else(|| self.nodes().earliest_time().par_iter_values().flatten().min());
             self.properties()
                 .temporal()
                 .values()
@@ -848,18 +840,10 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
             self.latest_time_global()
                 .map(|t| EventTime::new(t, event_id))
         } else {
-            let parallel = time_bounds::parallel_time_bounds();
             let nodes = time_bounds::worth_indexing(self)
-                .then(|| time_bounds::indexed_bound(self, time_bounds::Bound::Latest, parallel))
+                .then(|| time_bounds::indexed_bound(self, time_bounds::Bound::Latest))
                 .flatten()
-                .unwrap_or_else(|| {
-                    let times = self.nodes().latest_time();
-                    if parallel {
-                        times.par_iter_values().flatten().max()
-                    } else {
-                        times.iter_values().flatten().max()
-                    }
-                });
+                .unwrap_or_else(|| self.nodes().latest_time().par_iter_values().flatten().max());
             self.properties()
                 .temporal()
                 .values()
