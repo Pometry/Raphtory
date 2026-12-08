@@ -31,7 +31,7 @@ macro_rules! _py_ord_max_min_methods {
         _py_ord_max_min_methods!($name, $pyitem, $pytype, Some, "");
     };
     // `present` turns an item into its value, or `None` when the value is missing
-    ($name:ident, $pyitem:ty, $pytype:literal, missing $present:expr) => {
+    ($name:ident, $pyitem:ty, $pytype:literal, $present:expr) => {
         _py_ord_max_min_methods!(
             $name,
             $pyitem,

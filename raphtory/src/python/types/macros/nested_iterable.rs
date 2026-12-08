@@ -93,7 +93,7 @@ macro_rules! _py_nested_ord_max_min_methods {
         _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable, Some, "");
     };
     // `present` turns an item into its value, or `None` when the value is missing
-    ($name:ident, $item:ty, $option_value_iterable:ty, missing $present:expr) => {
+    ($name:ident, $item:ty, $option_value_iterable:ty, $present:expr) => {
         _py_nested_ord_max_min_methods!(
             $name,
             $item,
@@ -205,10 +205,6 @@ macro_rules! py_nested_ordered_iterable {
     ($(#[$meta:meta])* $name:ident, $item:ty, $option_value_iterable:ty => $pytype:literal) => {
         py_nested_iterable!($(#[$meta])* $name, $item => $pytype);
         _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable);
-    };
-    ($(#[$meta:meta])* $name:ident, $item:ty, $option_value_iterable:ty => $pytype:literal, missing) => {
-        py_nested_iterable!($(#[$meta])* $name, $item => $pytype);
-        _py_nested_ord_max_min_methods!($name, $item, $option_value_iterable, missing std::convert::identity);
     };
 }
 
