@@ -1363,8 +1363,8 @@ mod tests {
 
     #[test]
     fn a_directory_that_cannot_be_synced_is_not_an_error() {
-        assert!(cannot_sync(&io::Error::from_raw_os_error(22)));
-        assert!(!cannot_sync(&io::Error::from_raw_os_error(5)));
+        assert!(cannot_sync(&io::Error::from(io::ErrorKind::InvalidInput)));
+        assert!(!cannot_sync(&io::Error::from(io::ErrorKind::PermissionDenied)));
     }
 
     #[cfg(unix)]
