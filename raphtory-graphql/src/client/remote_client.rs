@@ -43,6 +43,24 @@ const RESEND_PAUSE_MAX: Duration = Duration::from_secs(2);
 /// as lost, so one silent connection cannot hold the client's writes forever.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a client waits on a server before it gives up.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// See [`RESEND_FOR`].
+    resend_for: Duration,
+    /// See [`REQUEST_TIMEOUT`].
+    request: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            resend_for: RESEND_FOR,
+            request: REQUEST_TIMEOUT,
+        }
+    }
+}
+
 /// The producer a client numbers its writes under, on a server that issues one: the server
 /// then applies a write once however often it is sent, so a write whose answer was lost can be
 /// sent again.
@@ -86,6 +104,8 @@ pub struct RemoteClient {
     client: Client,
     producer: Arc<Producer>,
     versions: Arc<Mutex<Versions>>,
+    /// Shorter in tests, so a test of giving up is quick.
+    limits: Limits,
 }
 
 /// The versions of each graph a client was served, by path.
@@ -108,6 +128,7 @@ impl RemoteClient {
             client: Client::new(),
             producer: Arc::default(),
             versions: Arc::default(),
+            limits: Limits::default(),
         }
     }
 
@@ -141,6 +162,7 @@ impl RemoteClient {
             client,
             producer: Arc::default(),
             versions: Arc::default(),
+            limits: Limits::default(),
         })
     }
 
@@ -154,6 +176,7 @@ impl RemoteClient {
             client: self.client.clone(),
             producer: self.producer.clone(),
             versions: self.versions.clone(),
+            limits: self.limits,
         }
     }
 
@@ -222,7 +245,7 @@ impl RemoteClient {
         loop {
             let sequenced = Some((producer, *last));
             match self.send(query, &variables, sequenced, false).await {
-                Err((_, Failure::Again)) if started.elapsed() < RESEND_FOR => {}
+                Err((_, Failure::Again)) if started.elapsed() < self.limits.resend_for => {}
                 Err((error, _)) => return Err(error),
                 Ok((data, extensions)) => {
                     drop(last);
@@ -349,7 +372,7 @@ impl RemoteClient {
         }
         // Both are safe to send again, so a request that hangs is given up on.
         if sequenced.is_some() || query == VERSION_STATUS {
-            request = request.timeout(REQUEST_TIMEOUT);
+            request = request.timeout(self.limits.request);
         }
         // Lost on the way there or back: the request may or may not have run.
         let lost = |error: reqwest::Error| (ClientError::from(error), Failure::Again);
@@ -434,7 +457,7 @@ impl RemoteClient {
                             }
                         }
                     }
-                    Err((_, Failure::Again)) if answered.elapsed() < RESEND_FOR => {}
+                    Err((_, Failure::Again)) if answered.elapsed() < self.limits.resend_for => {}
                     Err((error, Failure::Again)) => {
                         return Err(ClientError::VersionPending {
                             path: path.clone(),
@@ -793,7 +816,7 @@ fn offset(query: &str, pos: Pos) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{with_min_versions, Annotated, ClientError, RemoteClient};
+    use super::{with_min_versions, Annotated, ClientError, Limits, RemoteClient};
     use crate::{
         config::app_config::AppConfigBuilder, server::GraphServer, test_support::write_versions,
     };
@@ -950,6 +973,16 @@ mod tests {
         running.stop().await;
     }
 
+    /// A client that gives up on a server after a few seconds rather than a minute.
+    fn quick_to_give_up(url: Url) -> RemoteClient {
+        let mut client = RemoteClient::new(url, None);
+        client.limits = Limits {
+            resend_for: Duration::from_secs(3),
+            request: Duration::from_secs(2),
+        };
+        client
+    }
+
     #[tokio::test]
     async fn settle_gives_up_on_a_server_that_stays_down() {
         let port = TcpListener::bind("127.0.0.1:0")
@@ -958,9 +991,9 @@ mod tests {
             .unwrap()
             .port();
         let url = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-        let client = RemoteClient::new(url, None);
+        let client = quick_to_give_up(url);
         let pending = json!({"pending": {"g": 1}});
-        let settled = timeout(Duration::from_secs(60), client.settle(&pending)).await;
+        let settled = timeout(Duration::from_secs(20), client.settle(&pending)).await;
         assert!(
             matches!(&settled, Ok(Err(ClientError::VersionPending { path, version: 1, .. })) if path == "g"),
             "{settled:?}"
@@ -978,9 +1011,9 @@ mod tests {
             }
         });
         let url = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-        let client = RemoteClient::new(url, None);
+        let client = quick_to_give_up(url);
         let pending = json!({"pending": {"g": 1}});
-        let settled = timeout(Duration::from_secs(150), client.settle(&pending)).await;
+        let settled = timeout(Duration::from_secs(20), client.settle(&pending)).await;
         assert!(
             matches!(settled, Ok(Err(ClientError::VersionPending { .. }))),
             "{settled:?}"

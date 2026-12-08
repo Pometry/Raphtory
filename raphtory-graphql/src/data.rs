@@ -59,6 +59,13 @@ use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWrite
 use tracing::error;
 use walkdir::WalkDir;
 
+#[cfg(test)]
+mod pause;
+#[cfg(test)]
+mod race_tests;
+#[cfg(test)]
+use pause::Gap;
+
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
 #[cfg(feature = "vectors")]
 use {
@@ -826,6 +833,8 @@ impl Data {
             drop(stage.clone().lock_owned().await);
             // Before the graph is taken out: a refused graph may have a user that never lets go.
             ask()?;
+            #[cfg(test)]
+            pause::at(Gap::ReplacingUnclaimed).await;
             // A stage that started meanwhile needs the work dir to finish, so wait for it unguarded.
             if let Some(guard) = self.replacing_unless_staged(path).await {
                 // The answer cannot change while the claim is held.
@@ -1173,6 +1182,8 @@ impl Data {
             return Ok(new_version);
         }
 
+        #[cfg(test)]
+        pause::at(Gap::StageFinishing).await;
         let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, &graph_path)?;
         let data = self.clone();
@@ -1310,6 +1321,8 @@ impl Data {
             let claim = claim.map_err(|_| GraphError::from(StageError::InProgress))?;
             if evict {
                 self.inner.cache.invalidate_with(path, flush_graph).await;
+                #[cfg(test)]
+                pause::at(Gap::UndoEvicted).await;
             }
             let work_dir = self.replacing_claimed(path, claim).await;
             let pointer = root.active_version().map_err(GraphError::from)?;
@@ -2839,7 +2852,7 @@ pub(crate) mod data_tests {
     }
 
     /// Overwrites the graph at `path` with one of `nodes` nodes, sent as a graph or as bytes.
-    async fn overwrite(data: &Data, path: &str, nodes: u64, as_bytes: bool) {
+    pub(crate) async fn overwrite(data: &Data, path: &str, nodes: u64, as_bytes: bool) {
         let work_dir = data.work_dir().write().await;
         let folder = work_dir.validate_path_for_insert(path, true).unwrap();
         if !as_bytes {
@@ -2857,7 +2870,9 @@ pub(crate) mod data_tests {
 
     /// A read-only graph "g" at versions 0 to 2, 1 active and held for readers, that overwrites
     /// keep. Returns the hold, to change.
-    fn kept_on_overwrite(work_dir: &Path) -> (Data, Arc<parking_lot::Mutex<Option<ReadHold>>>) {
+    pub(crate) fn kept_on_overwrite(
+        work_dir: &Path,
+    ) -> (Data, Arc<parking_lot::Mutex<Option<ReadHold>>>) {
         write_versions(&work_dir.join("g"), 2, 1);
         let data = read_only_data(work_dir, 8);
         data.work_dir().set_overwrite_keep(|path| {

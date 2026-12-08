@@ -1,0 +1,72 @@
+//! Test-only pauses that hold the gap between two steps open, so a race in that gap happens
+//! every time. A pause is set for one task, so other tests running at once are not held.
+
+use std::{
+    future::Future,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+use tokio::sync::Notify;
+
+/// A gap between two steps of a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gap {
+    /// A delete or overwrite has let go of the stage lock and not yet taken the graph out of
+    /// the cache.
+    ReplacingUnclaimed,
+    /// A stage holds its claim and the graph it started from, and is about to finish.
+    StageFinishing,
+    /// An undo has taken the active graph out of the cache and not yet moved the pointer back.
+    UndoEvicted,
+}
+
+/// Holds the task it is set for at one gap, the first time it gets there, until let go.
+pub(crate) struct Pause {
+    gap: Gap,
+    used: AtomicBool,
+    reached: Notify,
+    go: Notify,
+}
+
+tokio::task_local! {
+    static PAUSE: Arc<Pause>;
+}
+
+impl Pause {
+    pub(crate) fn at(gap: Gap) -> Arc<Self> {
+        Arc::new(Self {
+            gap,
+            used: AtomicBool::new(false),
+            reached: Notify::new(),
+            go: Notify::new(),
+        })
+    }
+
+    /// Runs `future` with this pause set.
+    pub(crate) async fn run<F: Future>(self: Arc<Self>, future: F) -> F::Output {
+        PAUSE.scope(self, future).await
+    }
+
+    /// Returns once the task is held at the gap.
+    pub(crate) async fn reached(&self) {
+        self.reached.notified().await
+    }
+
+    /// Lets the held task go on.
+    pub(crate) fn go(&self) {
+        self.go.notify_one()
+    }
+}
+
+/// Waits here if the running task has a pause set at `gap` that has not held it yet.
+pub(crate) async fn at(gap: Gap) {
+    let Ok(pause) = PAUSE.try_with(Arc::clone) else {
+        return;
+    };
+    if pause.gap == gap && !pause.used.swap(true, Ordering::AcqRel) {
+        pause.reached.notify_one();
+        pause.go.notified().await;
+    }
+}

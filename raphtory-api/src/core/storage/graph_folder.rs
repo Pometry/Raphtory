@@ -86,7 +86,13 @@ fn remove_version(root: &Path, version: u32) -> io::Result<()> {
     match fs::rename(root.join(data), &removing) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
-        Ok(()) => fs::remove_dir_all(removing),
+        Ok(()) => {
+            #[cfg(test)]
+            if tests::CUT_REMOVAL_SHORT.take() {
+                return Err(io::Error::other("removal cut short"));
+            }
+            fs::remove_dir_all(removing)
+        }
     }
 }
 
@@ -1190,7 +1196,14 @@ impl From<&GraphFolder> for GraphFolder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use tempfile::TempDir;
+
+    thread_local! {
+        /// Set to make the next removal on this thread fail once its folder is renamed: no
+        /// file permission can do that for every user, root included.
+        pub(super) static CUT_REMOVAL_SHORT: Cell<bool> = const { Cell::new(false) };
+    }
 
     /// A graph folder with empty finished `versions`, the last one active.
     fn folder_with(versions: &[u32]) -> (TempDir, GraphFolder) {
@@ -1367,26 +1380,22 @@ mod tests {
         assert!(!cannot_sync(&io::Error::from(io::ErrorKind::PermissionDenied)));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_removal_cut_short_leaves_no_partial_version() {
-        use std::os::unix::fs::PermissionsExt;
         let (_dir, folder) = folder_with(&[0, 1]);
-        // A folder whose files cannot be removed stops the removal of data0 part way.
-        let stuck = folder.root().join("data0").join("stuck");
-        fs::create_dir(&stuck).unwrap();
-        File::create(stuck.join("file")).unwrap();
-        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
+        File::create(folder.root().join("data0").join("file")).unwrap();
+        // Stops the removal of data0 once it is renamed, before any of it is removed.
+        CUT_REMOVAL_SHORT.set(true);
         assert!(swap(&folder, 2).finish(true).is_err());
         assert_eq!(state(&folder), (2, vec![1, 2], None));
         assert!(matches!(
             folder.root().check_version(0),
             Err(GraphFolderError::VersionNotFound(0))
         ));
+        let left = folder.root().join("data0.removing");
+        assert!(left.join("file").exists());
 
         // The next removal takes what is left.
-        let left = folder.root().join("data0.removing");
-        fs::set_permissions(left.join("stuck"), fs::Permissions::from_mode(0o700)).unwrap();
         swap(&folder, 3).finish(true).unwrap();
         assert_eq!(state(&folder), (3, vec![3], None));
         assert!(!left.exists());
