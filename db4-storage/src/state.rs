@@ -73,13 +73,15 @@ impl<I: From<usize> + Into<usize>> StateIndex<I> {
         }
     }
 
+    fn chunk_sizes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.offsets.windows(2).map(|w| w[1] - w[0])
+    }
+
     /// Create a new StateIndex for mapping the union of both indexes
     pub fn union(&self, other: &Self) -> Self {
-        let chunk_sizes =
-            |index: &Self| index.offsets.windows(2).map(|w| w[1] - w[0]).collect_vec();
-        let counts = chunk_sizes(self)
-            .into_iter()
-            .zip_longest(chunk_sizes(other))
+        let counts = self
+            .chunk_sizes()
+            .zip_longest(other.chunk_sizes())
             .map(|sizes| sizes.reduce(usize::max));
         let max_page_len = self.max_page_len.max(other.max_page_len);
         Self::new(counts, max_page_len)
