@@ -28,7 +28,7 @@ use pyo3::{
 use std::collections::HashMap;
 
 pub(crate) use crate::{
-    db::api::state::{ops::IntoDynNodeOp, NodeStateOps, OrderedNodeStateOps},
+    db::api::state::{ops::IntoDynNodeOp, NodeStateOps, OptionalOrderedNodeStateOps},
     prelude::*,
     python::graph::node_state::node_state::ops::NodeFilterOp,
 };
@@ -97,7 +97,8 @@ impl_lazy_node_state_ord!(
     /// A lazy view over a float interval statistic (in milliseconds) of each node, such as the mean.
     IntervalsFloatView<IntervalsFloat<DynamicGraph>>,
     "NodeStateOptionF64",
-    "Optional[float]"
+    "Optional[float]",
+    optional
 );
 
 type IntervalsI64<G> = ArrowMap<Map<HistoryIntervals<G>, Option<i64>>, IntervalStruct>;
@@ -105,7 +106,8 @@ impl_lazy_node_state_ord!(
     /// A lazy view over an integer interval statistic (in milliseconds) of each node, such as the median, minimum or maximum.
     IntervalsIntegerView<IntervalsI64<DynamicGraph>>,
     "NodeStateOptionI64",
-    "Optional[int]"
+    "Optional[int]",
+    optional
 );
 
 // Custom functions for computed NodeState<Intervals>
