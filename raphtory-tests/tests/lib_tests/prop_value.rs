@@ -69,6 +69,74 @@ fn cast_upper_bounds_proptest() {
 }
 
 #[test]
+fn test_upper_bounds_cast_at_max() {
+    check_upper_bound_cast(Prop::U8(u8::MAX), PropType::F32);
+    check_upper_bound_cast(Prop::U16(u16::MAX), PropType::F32);
+    check_upper_bound_cast(Prop::U32(u32::MAX), PropType::F32);
+    check_upper_bound_cast(Prop::U64(u64::MAX), PropType::F32);
+    check_upper_bound_cast(Prop::I32(i32::MAX), PropType::F32);
+    check_upper_bound_cast(Prop::I64(i64::MAX), PropType::F32);
+
+    check_upper_bound_cast(Prop::U8(u8::MAX), PropType::F64);
+    check_upper_bound_cast(Prop::U16(u16::MAX), PropType::F64);
+    check_upper_bound_cast(Prop::U32(u32::MAX), PropType::F64);
+    check_upper_bound_cast(Prop::U64(u64::MAX), PropType::F64);
+    check_upper_bound_cast(Prop::I32(i32::MAX), PropType::F64);
+    check_upper_bound_cast(Prop::I64(i64::MAX), PropType::F64);
+}
+
+#[test]
+fn test_lower_bounds_cast_at_max() {
+    check_lower_bound_cast(Prop::U8(u8::MAX), PropType::F32);
+    check_lower_bound_cast(Prop::U16(u16::MAX), PropType::F32);
+    check_lower_bound_cast(Prop::U32(u32::MAX), PropType::F32);
+    check_lower_bound_cast(Prop::U64(u64::MAX), PropType::F32);
+    check_lower_bound_cast(Prop::I32(i32::MAX), PropType::F32);
+    check_lower_bound_cast(Prop::I64(i64::MAX), PropType::F32);
+
+    check_lower_bound_cast(Prop::U8(u8::MAX), PropType::F64);
+    check_lower_bound_cast(Prop::U16(u16::MAX), PropType::F64);
+    check_lower_bound_cast(Prop::U32(u32::MAX), PropType::F64);
+    check_lower_bound_cast(Prop::U64(u64::MAX), PropType::F64);
+    check_lower_bound_cast(Prop::I32(i32::MAX), PropType::F64);
+    check_lower_bound_cast(Prop::I64(i64::MAX), PropType::F64);
+}
+
+#[test]
+fn test_upper_bounds_cast_at_min() {
+    check_upper_bound_cast(Prop::U8(u8::MIN), PropType::F32);
+    check_upper_bound_cast(Prop::U16(u16::MIN), PropType::F32);
+    check_upper_bound_cast(Prop::U32(u32::MIN), PropType::F32);
+    check_upper_bound_cast(Prop::U64(u64::MIN), PropType::F32);
+    check_upper_bound_cast(Prop::I32(i32::MIN), PropType::F32);
+    check_upper_bound_cast(Prop::I64(i64::MIN), PropType::F32);
+
+    check_upper_bound_cast(Prop::U8(u8::MIN), PropType::F64);
+    check_upper_bound_cast(Prop::U16(u16::MIN), PropType::F64);
+    check_upper_bound_cast(Prop::U32(u32::MIN), PropType::F64);
+    check_upper_bound_cast(Prop::U64(u64::MIN), PropType::F64);
+    check_upper_bound_cast(Prop::I32(i32::MIN), PropType::F64);
+    check_upper_bound_cast(Prop::I64(i64::MIN), PropType::F64);
+}
+
+#[test]
+fn test_lower_bounds_cast_at_min() {
+    check_lower_bound_cast(Prop::U8(u8::MIN), PropType::F32);
+    check_lower_bound_cast(Prop::U16(u16::MIN), PropType::F32);
+    check_lower_bound_cast(Prop::U32(u32::MIN), PropType::F32);
+    check_lower_bound_cast(Prop::U64(u64::MIN), PropType::F32);
+    check_lower_bound_cast(Prop::I32(i32::MIN), PropType::F32);
+    check_lower_bound_cast(Prop::I64(i64::MIN), PropType::F32);
+
+    check_lower_bound_cast(Prop::U8(u8::MIN), PropType::F64);
+    check_lower_bound_cast(Prop::U16(u16::MIN), PropType::F64);
+    check_lower_bound_cast(Prop::U32(u32::MIN), PropType::F64);
+    check_lower_bound_cast(Prop::U64(u64::MIN), PropType::F64);
+    check_lower_bound_cast(Prop::I32(i32::MIN), PropType::F64);
+    check_lower_bound_cast(Prop::I64(i64::MIN), PropType::F64);
+}
+
+#[test]
 fn cast_lower_bounds_proptest() {
     proptest!(ProptestConfig::with_cases(1000000), |(input_value in numeric_prop_type().prop_flat_map(|dtype| prop(&dtype)), target_type in numeric_prop_type())| {
         check_lower_bound_cast(input_value, target_type)
