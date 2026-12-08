@@ -48,6 +48,22 @@ use typing::{
     static_qualified_type, static_set_type, static_string_type, string_shape,
 };
 
+pub(crate) trait Truthy: Send + Sync + Clone {
+    fn truthy(self) -> bool;
+}
+
+impl Truthy for bool {
+    fn truthy(self) -> bool {
+        self
+    }
+}
+
+impl Truthy for Option<Prop> {
+    fn truthy(self) -> bool {
+        matches!(self, Some(Prop::Bool(true)))
+    }
+}
+
 /// One view restriction, in the order it was applied. Each one is the graph
 /// view method of the same name applied to the view built so far.
 #[derive(Clone, Debug, PartialEq)]
@@ -303,6 +319,8 @@ pub enum EdgeLeaf {
     Src(Box<NodeExpr>),
     /// A node expression evaluated on the edge's destination node.
     Dst(Box<NodeExpr>),
+    /// A node expression evaluated on either src or dst based on the edge's direction
+    Nbr(Box<NodeExpr>),
 }
 
 /// What an exploded edge offers: the surface of `ExplodedEdgeFilter`.

@@ -2471,25 +2471,22 @@ fn simple_triangle() {
     for (t, src, dst) in &vs {
         graph.add_edge(*t, *src, *dst, NO_PROPS, None).unwrap();
     }
+    let windowed_graph = graph.window(0, 5);
+    let one = windowed_graph.node(1).expect("node");
+    let ns_win = one
+        .neighbours()
+        .id()
+        .filter_map(|id| id.to_u64())
+        .collect::<Vec<_>>();
 
-    test_storage!(&graph, |graph| {
-        let windowed_graph = graph.window(0, 5);
-        let one = windowed_graph.node(1).expect("node");
-        let ns_win = one
-            .neighbours()
-            .id()
-            .filter_map(|id| id.to_u64())
-            .collect::<Vec<_>>();
-
-        let one = graph.node(1).expect("node");
-        let ns = one
-            .neighbours()
-            .id()
-            .filter_map(|id| id.to_u64())
-            .collect::<Vec<_>>();
-        assert_eq!(ns, vec![2, 3]);
-        assert_eq!(ns_win, ns);
-    });
+    let one = graph.node(1).expect("node");
+    let ns = one
+        .neighbours()
+        .id()
+        .filter_map(|id| id.to_u64())
+        .collect::<Vec<_>>();
+    assert_eq!(ns, vec![2, 3]);
+    assert_eq!(ns_win, ns);
 }
 
 #[test]
@@ -3963,4 +3960,14 @@ fn count_temporal_edges_counts_distinct_updates_not_replays() {
         .unwrap();
     assert_eq!(h.count_temporal_edges(), 2);
     assert_eq!(exploded(&h), 2);
+}
+
+#[test]
+fn auto_event_id_follows_explicit_event_id() {
+    let g = Graph::new();
+    g.add_node(EventTime::new(1, 5), "a", NO_PROPS, None, None)
+        .unwrap();
+    g.add_node(1, "a", NO_PROPS, None, None).unwrap();
+    let event_ids: Vec<_> = g.node("a").unwrap().history().event_id().collect();
+    assert_eq!(event_ids, [5, 6]);
 }

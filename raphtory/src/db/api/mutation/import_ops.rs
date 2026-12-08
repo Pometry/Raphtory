@@ -322,7 +322,7 @@ fn import_node_internal<
         let props = row
             .into_iter()
             .map(|(prop_id, prop)| (src_meta.get_prop_name(prop_id, false), prop));
-        graph.add_node(t, id, props, node_type.as_str(), layer.as_str())?;
+        graph.add_node(t.t(), id, props, node_type.as_str(), layer.as_str())?;
     }
 
     let imported = graph.node(id).expect("node added");

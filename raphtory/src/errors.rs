@@ -335,6 +335,9 @@ pub enum GraphError {
     #[error("Expression is not an edge filter")]
     NotEdgeFilter,
 
+    #[error("Cannot filter neighbours by exploded edges")]
+    NotPathFilter,
+
     #[error("Operator {0} requires a property value, but none was provided.")]
     InvalidFilterExpectSingleGotNone(FilterOperator),
 

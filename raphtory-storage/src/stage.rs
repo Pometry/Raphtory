@@ -4,6 +4,8 @@ use crate::{
         graph::{GraphStorage, Immutable},
         locked::ReadLockedGraph,
     },
+    mutation::MutationError,
+    recovery_ops::RecoveryOps,
 };
 use db4_graph::TemporalGraph;
 use parking_lot::{lock_api::ArcMutexGuard, RawMutex};
@@ -176,6 +178,10 @@ impl GraphStorage {
         let extension = Extension::load(&staged_graph_path, config)?;
 
         let temporal_graph = TemporalGraph::load(staged_graph_path, extension)?;
+
+        // There is nothing to recover because of the checkpoint, but the new WAL needs to point
+        // to the end of the WAL stream for future writes.
+        temporal_graph.run_recovery()?;
         let graph = G::from_storage(src, GraphStorage::from(temporal_graph));
 
         Ok(Stage {
@@ -200,6 +206,9 @@ pub enum StageError {
 
     #[error(transparent)]
     Immutable(#[from] Immutable),
+
+    #[error(transparent)]
+    Mutation(#[from] MutationError),
 
     #[error("graph directory is missing")]
     MissingGraphDir,

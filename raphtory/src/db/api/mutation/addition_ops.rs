@@ -229,10 +229,6 @@ impl<G: InternalAdditionOps + StaticGraphViewOps> AdditionOps for G {
             .map_err(into_graph_err)?;
         let (prop_names, props) = prop_writer.into_props_and_names();
         let layer_id = mutable_graph.resolve_layer(layer).inner();
-        mutable_graph
-            .edge_meta()
-            .temporal_prop_mapper()
-            .mark_props_in_layer(layer_id, props.iter().map(|(id, _)| *id));
 
         let src_id = writer.src().inner();
         let dst_id = writer.dst().inner();
@@ -264,6 +260,7 @@ impl<G: InternalAdditionOps + StaticGraphViewOps> AdditionOps for G {
             .edge_meta()
             .temporal_prop_mapper()
             .mark_props_in_layer(layer_id, props.iter().map(|(id, _)| *id));
+
         writer.update_properties(ti, layer_id, props);
 
         // Update the src, dst and edge segments with the lsn of the wal entry.
