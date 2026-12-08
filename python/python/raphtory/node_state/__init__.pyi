@@ -6280,11 +6280,14 @@ class OutputNodeState(object):
         Arguments:
             other (OutputNodeState): OutputNodeState to merge with
             index_merge_priority (str): "left" or "right" to take left or right index, "union" to union index sets. Defaults to "left".
-            default_column_merge_priority (str): "left" or "right" to prioritize left or right columns by default, "exclude" to exclude columns by default. Defaults to "left".
+            default_column_merge_priority (str): "left" or "right" to keep the columns of both sides, taking a column both have from the left or right, "exclude" to exclude columns by default. Defaults to "left".
             column_merge_priority_map (dict, optional): map of column names (str) to merge priority ("left", "right", or "exclude"). Defaults to None.
 
         Returns:
             OutputNodeState: The merged node state.
+
+        Raises:
+            Exception: if every column is excluded.
         """
 
     def nodes(self) -> Nodes:
@@ -6323,7 +6326,7 @@ class OutputNodeState(object):
         Sort the nodes by one or more columns and keep the first k
 
         Arguments:
-            sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "desc"}`. None defaults to 'asc'
+            sort_params (Dict): Map of column names of this state to sort order ('asc' or 'desc'), e.g. `{"pagerank": "asc"}`. None defaults to 'desc', so the k largest are kept
             k (int): Number of top entries to return.
 
         Returns:

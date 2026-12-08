@@ -1009,8 +1009,14 @@ impl GraphMutationOps for TemporalGraph {
 
 impl InternalAdditionOps for TemporalGraph {
     fn write_lock(&self) -> Result<WriteLockedGraph<'_, Extension>, MutationError> {
-        let locked_g = self.write_locked_graph();
-        Ok(locked_g)
+        let bulk_load = self.storage().bulk_load_exclusive_arc();
+
+        // Prevent bulk loads on an outdated graph.
+        if bulk_load.outdated {
+            return Err(StorageError::Outdated.into());
+        }
+
+        Ok(WriteLockedGraph::new(self, bulk_load))
     }
 
     fn mutable(&self) -> Result<&TemporalGraph, Immutable> {
@@ -1020,10 +1026,14 @@ impl InternalAdditionOps for TemporalGraph {
 
 impl DurabilityOps for TemporalGraph {
     fn transaction_manager(&self) -> Result<TransactionGuard<'_>, MutationError> {
-        Ok(TransactionGuard::new(
-            &self.transaction_manager,
-            self.storage().bulk_load_shared(),
-        ))
+        let bulk_load = self.storage().try_bulk_load_shared()?;
+
+        // Prevent writes on an outdated graph.
+        if bulk_load.outdated {
+            return Err(StorageError::Outdated.into());
+        }
+
+        Ok(TransactionGuard::new(&self.transaction_manager, bulk_load))
     }
 
     fn wal(&self) -> Result<&Wal, MutationError> {

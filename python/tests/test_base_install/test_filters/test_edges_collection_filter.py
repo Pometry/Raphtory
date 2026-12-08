@@ -714,3 +714,42 @@ def test_a_view_on_a_collection_is_its_exists_test():
         assert _ids(graph.edges[window]) != _ids(graph.edges)
 
     return check
+
+
+def _init_windowed(graph):
+    graph.add_edge(1, "a", "b", layer="x")
+    graph.add_edge(7, "a", "b", layer="y")
+    graph.add_edge(2, "b", "c", layer="x")
+    return graph
+
+
+def _updates(exploded):
+    return sorted((e.id, e.time.t, e.layer_name) for e in exploded)
+
+
+@with_variants(_init_windowed)
+def test_a_window_on_an_edge_collection_scopes_explode_and_select():
+    """A window on a collection keeps its members and narrows how each is seen, so `explode`
+    gives each member's updates inside the window and `select` asks its question there.
+    """
+
+    def check(graph):
+        windowed = graph.edges.window(5, 10)
+        each = [e.window(5, 10) for e in graph.edges]
+        assert _ids(windowed) == _ids(graph.edges)
+        assert _updates(windowed.explode()) == _updates(
+            update for e in each for update in e.explode()
+        )
+        assert _ids(windowed[Edge.is_active()]) == {e.id for e in each if e.is_active()}
+        assert _ids(windowed[Edge.exists()]) == _ids(graph.window(5, 10).edges)
+
+        nested = graph.nodes.edges.window(5, 10)
+        assert [_updates(edges) for edges in nested.explode()] == [
+            _updates(update for e in n.edges for update in e.window(5, 10).explode())
+            for n in graph.nodes
+        ]
+        assert [_ids(edges) for edges in nested[Edge.is_active()]] == [
+            {e.id for e in n.edges if e.window(5, 10).is_active()} for n in graph.nodes
+        ]
+
+    return check
