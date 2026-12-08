@@ -55,7 +55,7 @@ use walkdir::WalkDir;
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
 #[cfg(feature = "vectors")]
 use {
-    crate::model::graph::vectorised_graph::GqlVectorisedGraph,
+    crate::{error_chain, model::graph::vectorised_graph::GqlVectorisedGraph},
     raphtory_vectors::{
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
@@ -688,8 +688,9 @@ impl Data {
             .await
             .map_err(|error| {
                 error!(
-                    "An error occurred when trying to vectorise graph {}: {error}",
-                    path
+                    "An error occurred when trying to vectorise graph {}: {}",
+                    path,
+                    error_chain(&error)
                 );
                 error
             })?;
