@@ -66,6 +66,8 @@ mod plain_tests;
 #[cfg(test)]
 mod race_tests;
 #[cfg(test)]
+mod swap_tests;
+#[cfg(test)]
 use pause::Gap;
 
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
@@ -700,6 +702,8 @@ impl Data {
         let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
         let mut active = folder.version();
         if active == version {
+            #[cfg(test)]
+            pause::at(Gap::ExactVersionActive).await;
             let graph = self
                 .inner
                 .cache

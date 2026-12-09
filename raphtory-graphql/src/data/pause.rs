@@ -20,6 +20,8 @@ pub(crate) enum Gap {
     StageFinishing,
     /// An undo has taken the active graph out of the cache and not yet moved the pointer back.
     UndoEvicted,
+    /// A read of an exact version found it active on disk and has not yet loaded it.
+    ExactVersionActive,
 }
 
 /// Holds the task it is set for at one gap, the first time it gets there, until let go.
