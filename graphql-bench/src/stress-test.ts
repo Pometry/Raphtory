@@ -34,10 +34,25 @@ const TIME_MAX = 100;
 const TRAVERSAL_RATIO = 0.3; // chance for the query to continue with a traversal from a node
 
 // query type rates
-const ADD_EDGE_WEIGHT = 1;
-const ADD_NODE_WEIGHT = 1;
-const DELETE_EDGE_WEIGHT = 1;
-const READ_QUERY_RATE = 6;
+// Weights are per iteration, but iterations send different numbers of requests:
+// addEdge/addNode/addEdgeToNewNode = 1 write, deleteEdge = 2 reads + 1 write,
+// read query = 3 reads, the two lock-order views = 1 read each.
+// 3/3/3/3 writes and 5/4/3 reads give 12 writes : 28 reads = 30% writes / 70% reads as the
+// server sees them.
+const ADD_EDGE_WEIGHT = 3;
+const ADD_NODE_WEIGHT = 3;
+const DELETE_EDGE_WEIGHT = 3;
+const ADD_EDGE_TO_NEW_NODE_WEIGHT = 3;
+const READ_QUERY_RATE = 5;
+const METADATA_WINDOW_VIEW_WEIGHT = 4;
+const DEGREE_VIEW_WEIGHT = 3;
+
+// Every node of the fixed universe gets metadata `m`, 1 for even ids and 0 for odd ones. It is
+// a function of the name because the server refuses to change a metadata value once set.
+const META_KEY = "m";
+const nodeMeta = (name: string) => [
+  { key: META_KEY, value: { u64: Number(name.slice(1)) % 2 === 0 ? 1 : 0 } },
+];
 
 // Entity query inside of the graph:
 const NODE_BY_NAME_WEIGHT = 1;
@@ -137,6 +152,9 @@ const OP = {
   graphSize: defineOp("graph_size", "read"),
   entityIds: defineOp("entity_ids", "read"),
   edgePage: defineOp("edge_page", "read"),
+  addEdgeToNewNode: defineOp("add_edge_to_new_node", "write"),
+  metadataWindowView: defineOp("metadata_window_view", "read"),
+  degreeView: defineOp("degree_view", "read"),
   setup: defineOp("setup", "write"),
 };
 
@@ -216,13 +234,36 @@ export function setup() {
     },
     OP.setup,
   );
+  // Every node of the universe exists from the start with its metadata, so the metadata
+  // filter of `metadataWindowView` matches half of them.
+  fetchAndCheck(
+    errorRate,
+    {
+      updateGraph: {
+        __args: { path: "empty" },
+        addNodes: {
+          __args: {
+            nodes: Array.from({ length: NUM_NODES }, (_, i) => ({
+              name: `n${i}`,
+              metadata: nodeMeta(`n${i}`),
+              updates: [{ time: 0, properties: [] }],
+            })),
+          },
+        },
+      },
+    },
+    OP.setup,
+  );
 }
 
 const QUERIES: Option<() => void>[] = [
   { query: addEdge, weight: ADD_EDGE_WEIGHT },
   { query: addNode, weight: ADD_NODE_WEIGHT },
   { query: deleteEdge, weight: DELETE_EDGE_WEIGHT },
+  { query: addEdgeToNewNode, weight: ADD_EDGE_TO_NEW_NODE_WEIGHT },
   { query: randomComposedReadQuery, weight: READ_QUERY_RATE },
+  { query: metadataWindowView, weight: METADATA_WINDOW_VIEW_WEIGHT },
+  { query: degreeView, weight: DEGREE_VIEW_WEIGHT },
 ];
 
 export default function randomReadWriteQuery() {
@@ -264,6 +305,7 @@ function addEdge() {
 }
 
 function addNode() {
+  const name = randomNodeName();
   fetchAndCheck(
     errorRate,
     {
@@ -275,7 +317,8 @@ function addNode() {
           __args: {
             nodes: [
               {
-                name: randomNodeName(),
+                name,
+                metadata: nodeMeta(name),
                 updates: [
                   {
                     time: randomTime(),
@@ -305,10 +348,142 @@ function queryGraphSize(path: string) {
     },
     OP.graphSize,
   );
-  return {
+  knownSize = {
     numNodes: response.data.graph.countNodes as number,
     numEdges: response.data.graph.countEdges as number,
   };
+  return knownSize;
+}
+
+// The last graph size this VU saw; the lock-order views page from it rather than asking again,
+// so they stay one request each.
+let knownSize = { numNodes: NUM_NODES, numEdges: LAYERS.length };
+
+// Nodes this VU created that are not in the fixed universe, like the writers of
+// test_node_lock_order.rs; the degree view reads the latest one back while others are added.
+let newNodes = 0;
+let lastNewNode: string | undefined;
+
+/** An edge from a node of the universe to a node no one has seen yet: every call grows the
+ * node count, so new node segments keep being created under the readers. */
+function addEdgeToNewNode() {
+  newNodes += 1;
+  const name = `new-${__VU}-${newNodes}`;
+  fetchAndCheck(
+    errorRate,
+    {
+      updateGraph: {
+        __args: { path: "empty" },
+        addEdges: {
+          __args: {
+            edges: [
+              {
+                src: randomNodeName(),
+                dst: name,
+                layer: randomLayer(),
+                updates: [{ time: randomTime(), properties: [] }],
+              },
+            ],
+          },
+        },
+      },
+    },
+    OP.addEdgeToNewNode,
+  );
+  lastNewNode = name;
+}
+
+/** A node lookup with its degree, a page of nodes or a page of edges: what the readers of the
+ * lock-order tests do, inside their view. */
+function lockOrderRead(nodeName: string): GraphGenqlSelection {
+  const queries: Option<GraphGenqlSelection>[] = [
+    { weight: 2, query: { node: { __args: { name: nodeName }, name: true, degree: true } } },
+    {
+      weight: 1,
+      query: {
+        nodes: {
+          page: {
+            __args: { limit: PAGE_SIZE, offset: randomInt(Math.max(knownSize.numNodes, 1)) },
+            name: true,
+            degree: true,
+          },
+        },
+      },
+    },
+    {
+      weight: 1,
+      query: {
+        edges: {
+          page: {
+            __args: { limit: PAGE_SIZE, offset: randomInt(Math.max(knownSize.numEdges, 1)) },
+            id: true,
+            src: { name: true, degree: true },
+            dst: { name: true, degree: true },
+          },
+        },
+      },
+    },
+  ];
+  return pickRandomOption(queries);
+}
+
+/** test_edge_lock_order.rs: `g.filter(metadata m == 1).window(1, MAX)`, the view whose filter
+ * state is `Both`, read while edges are added. The window covers every time after 0. */
+function metadataWindowView() {
+  fetchAndCheck(
+    errorRate,
+    {
+      graph: {
+        __args: { path: "empty" },
+        filter: {
+          __args: {
+            expr: {
+              node: {
+                cmp: {
+                  op: "EQ",
+                  lhs: { read: { metadata: { name: META_KEY } } },
+                  rhs: { const: { u64: 1 } },
+                },
+              },
+            },
+          },
+          filter: {
+            __args: { expr: { view: [{ window: { start: 1, end: TIME_MAX + 1 } }] } },
+            ...lockOrderRead(randomNodeName()),
+          },
+        },
+      },
+    },
+    OP.metadataWindowView,
+  );
+}
+
+/** test_node_lock_order.rs: `g.filter(degree >= 1)`, the view whose filter state is `Nodes`,
+ * reading back the node this VU last created while new ones keep being added. */
+function degreeView() {
+  fetchAndCheck(
+    errorRate,
+    {
+      graph: {
+        __args: { path: "empty" },
+        filter: {
+          __args: {
+            expr: {
+              node: {
+                cmp: {
+                  op: "GE",
+                  lhs: { read: { field: { name: "DEGREE" } } },
+                  rhs: { const: { u64: 1 } },
+                },
+              },
+            },
+          },
+          ...lockOrderRead(lastNewNode ?? randomNodeName()),
+        },
+      },
+    },
+    OP.degreeView,
+  );
 }
 
 function deleteEdge() {

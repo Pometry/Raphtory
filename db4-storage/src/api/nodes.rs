@@ -1,6 +1,5 @@
 use crate::{
-    api::node_intervals::{Grain, NodeInterval},
-    api::time_buckets::{BoxedBuckets, TimeOrder, TimeSpan},
+    api::node_intervals::{Grain, NodeInterval, TimeOrder},
     LocalPOS,
     api::time_index::{TimeWindow, WindowRows},
     error::StorageError,
@@ -266,14 +265,20 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
 
     fn locked(&self) -> Self::ArcLockedSegment;
 
-    /// [`LockedNSSegment::node_buckets`] without holding this segment locked: parts and frozen
-    /// heads from one snapshot, the mutable head copied in chunks under short read locks.
-    fn node_buckets(
-        &self,
-        span: TimeSpan,
-        layers: impl Iterator<Item = LayerId>,
-        order: TimeOrder,
-    ) -> Option<Vec<BoxedBuckets<'static>>>;
+    /// [`LockedNSSegment::node_intervals`] without holding this segment locked: parts and
+    /// frozen heads from one snapshot, read as they are; the mutable head's runs listed under
+    /// its read lock with that snapshot, and each run's rows read under it again, with
+    /// whatever was frozen out of the head since then.
+    /// FIXME: not here in locked segment
+    // fn node_intervals(
+    //     &self,
+    //     window: Range<EventTime>,
+    //     layers: &[LayerId],
+    //     order: TimeOrder,
+    //     grain: Grain,
+    // ) -> Option<
+    //     impl Iterator<Item = <Self::ArcLockedSegment as LockedNSSegment>::Interval> + Send ,
+    // >;
 
     fn flush(&self) -> Result<(), StorageError> {
         let mut head = self.head_mut();
@@ -328,17 +333,8 @@ pub trait LockedNSSegment: Debug + Send + Sync {
     fn num_nodes(&self) -> u32;
 
     /// Positions of this snapshot's nodes in `window`.
-    fn window_rows(&self, window: &TimeWindow, layers: impl Iterator<Item = LayerId>)
+    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId])
     -> WindowRows;
-
-    /// This snapshot's node rows over `layers` in `span`, as bucket sources each in `order`
-    /// ([`crate::api::time_buckets`]); `None` when a part with times has no time index.
-    fn node_buckets<'a>(
-        &'a self,
-        span: TimeSpan,
-        layers: impl Iterator<Item = LayerId>,
-        order: TimeOrder,
-    ) -> Option<Vec<BoxedBuckets<'a>>>;
 
     /// An interval of this snapshot's node rows ([`crate::api::node_intervals`]).
     type Interval: NodeInterval + Clone + Send + Sync + 'static;
@@ -349,10 +345,10 @@ pub trait LockedNSSegment: Debug + Send + Sync {
     fn node_intervals(
         self: &Arc<Self>,
         window: Range<EventTime>,
-        layers: impl Iterator<Item = LayerId>,
+        layers: &[LayerId],
         order: TimeOrder,
         grain: Grain,
-    ) -> Option<impl Iterator<Item = Self::Interval> + Send + 'static>;
+    ) -> Option<impl Iterator<Item = Self::Interval> + Send>;
 
     /// Positions of this snapshot's nodes in `window`: an event window folds the intervals,
     /// whole groups at a time; a persistent one, or one a part cannot answer, is
@@ -360,15 +356,14 @@ pub trait LockedNSSegment: Debug + Send + Sync {
     fn rows_in(
         self: &Arc<Self>,
         window: &TimeWindow,
-        layers: impl Iterator<Item = LayerId>,
+        layers: &[LayerId],
     ) -> WindowRows {
         if window.persistent {
             return self.window_rows(window, layers);
         }
-        let layers: Vec<_> = layers.collect();
         let range = window.start..window.end;
         let order = TimeOrder::OldestFirst;
-        match self.node_intervals(range, layers.iter().copied(), order, Grain::Group) {
+        match self.node_intervals(range, layers, order, Grain::Group) {
             Some(intervals) => {
                 let mut rows = intervals.fold(WindowRows::default(), |mut rows, interval| {
                     let found = interval.rows();
@@ -379,7 +374,7 @@ pub trait LockedNSSegment: Debug + Send + Sync {
                 rows.maybe -= &rows.sure;
                 rows
             }
-            None => self.window_rows(window, layers.into_iter()),
+            None => self.window_rows(window, layers),
         }
     }
 

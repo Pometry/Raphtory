@@ -2,9 +2,9 @@ use super::{node_page::writer::NodeWriter, resolve_pos};
 use crate::{
     LocalPOS,
     api::{
+        node_intervals::{Grain, Located, TimeOrder, merge_in_order},
         node_type_index::NodeTypeIndexOps,
         nodes::{LockedNSSegment, NodeEntryOps, NodeSegmentOps},
-        time_buckets::{BoxedBuckets, TimeOrder, TimeSpan},
         time_index::{TimeWindow, WindowBitmaps, WindowRows},
     },
     error::StorageError,
@@ -27,12 +27,12 @@ use raphtory_api::{
 };
 use raphtory_core::{
     entities::{EID, VID},
-    storage::timeindex::AsTime,
+    storage::timeindex::{AsTime, EventTime},
 };
 use rayon::prelude::*;
 use std::{
     collections::HashMap,
-    ops::Deref,
+    ops::{Deref, Range},
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicU32},
 };
@@ -164,42 +164,38 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     }
 
     /// The nodes in `window` over the selected `layers`, each segment answering for itself.
-    pub fn window_rows<L: Iterator<Item = LayerId>>(
-        &self,
-        window: &TimeWindow,
-        layers: impl Fn() -> L + Sync,
-    ) -> WindowBitmaps {
+    pub fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
         let rows = self.segments.par_iter();
-        let rows = rows.map(|segment| segment.rows_in(window, layers()));
+        let rows = rows.map(|segment| segment.rows_in(window, layers));
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
 
-    /// Every segment's node rows over `layers` in `span` as bucket sources, each with the id
-    /// of its segment's first node; `None` when a part with times has no time index.
-    pub fn node_buckets<L: Iterator<Item = LayerId>>(
+    /// This snapshot's node rows over `layers` in event `window`, as intervals in `order` at
+    /// `grain`, merged across segments, each with its segment's first node; `None` when a
+    /// part with times has no time index.
+    pub fn node_intervals(
         &self,
-        span: TimeSpan,
-        layers: impl Fn() -> L,
+        window: Range<EventTime>,
+        layers: &[LayerId],
         order: TimeOrder,
-    ) -> Option<Vec<(usize, BoxedBuckets<'_>)>> {
+        grain: Grain,
+    ) -> Option<
+        impl Iterator<Item = Located<<NS::ArcLockedSegment as LockedNSSegment>::Interval>> + Send,
+    > {
         let stride = self.storage.max_segment_len() as usize;
-        let mut sources = Vec::new();
-        for (id, segment) in self.segments.iter().enumerate() {
-            let segment_sources = segment.node_buckets(span, layers(), order)?;
-            sources.extend(segment_sources.into_iter().map(|source| (id * stride, source)));
-        }
-        Some(sources)
-    }
-
-    /// [`Self::window_rows`] on the calling thread, one segment after another.
-    pub fn window_rows_seq<L: Iterator<Item = LayerId>>(
-        &self,
-        window: &TimeWindow,
-        layers: impl Fn() -> L,
-    ) -> WindowBitmaps {
-        let rows = self.segments.iter();
-        let rows = rows.map(|segment| segment.rows_in(window, layers()));
-        WindowBitmaps::from_segments_seq(self.storage.max_segment_len(), rows)
+        let segments = self
+            .segments
+            .iter()
+            .enumerate()
+            .filter_map(move |(id, segment)| {
+                let intervals = segment.node_intervals(window.clone(), layers, order, grain)?;
+                let first_node = id * stride;
+                Some(intervals.map(move |interval| Located {
+                    first_node,
+                    interval,
+                }))
+            });
+        Some(merge_in_order(segments, order))
     }
 }
 
@@ -234,53 +230,14 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     /// The nodes in `window` over the selected `layers`, from a snapshot of each segment
     /// taken and released in turn: a writer holding one segment while it waits for another
     /// is never waiting on this walk.
-    pub fn window_rows<L: Iterator<Item = LayerId>>(
-        &self,
-        window: &TimeWindow,
-        layers: impl Fn() -> L + Sync,
-    ) -> WindowBitmaps {
+    pub fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
         let rows = (0..self.segments.count()).into_par_iter().map(|id| {
             let segment = self.segments.get(id);
             segment.map_or_else(WindowRows::default, |segment| {
-                Arc::new(segment.locked()).rows_in(window, layers())
+                Arc::new(segment.locked()).rows_in(window, layers)
             })
         });
         WindowBitmaps::from_segments(self.max_segment_len(), rows)
-    }
-
-    /// Every segment's node rows over `layers` in `span` as bucket sources, each with the id
-    /// of its segment's first node, without holding any segment locked; `None` when a part
-    /// with times has no time index.
-    pub fn node_buckets<L: Iterator<Item = LayerId>>(
-        &self,
-        span: TimeSpan,
-        layers: impl Fn() -> L,
-        order: TimeOrder,
-    ) -> Option<Vec<(usize, BoxedBuckets<'static>)>> {
-        let stride = self.max_segment_len() as usize;
-        let mut sources = Vec::new();
-        for id in 0..self.segments.count() {
-            if let Some(segment) = self.segments.get(id) {
-                let segment_sources = segment.node_buckets(span, layers(), order)?;
-                sources.extend(segment_sources.into_iter().map(|source| (id * stride, source)));
-            }
-        }
-        Some(sources)
-    }
-
-    /// [`Self::window_rows`] on the calling thread, one segment snapshot after another.
-    pub fn window_rows_seq<L: Iterator<Item = LayerId>>(
-        &self,
-        window: &TimeWindow,
-        layers: impl Fn() -> L,
-    ) -> WindowBitmaps {
-        let rows = (0..self.segments.count()).map(|id| {
-            let segment = self.segments.get(id);
-            segment.map_or_else(WindowRows::default, |segment| {
-                Arc::new(segment.locked()).rows_in(window, layers())
-            })
-        });
-        WindowBitmaps::from_segments_seq(self.max_segment_len(), rows)
     }
 
     pub fn segments_iter(&self) -> impl Iterator<Item = &NS> {

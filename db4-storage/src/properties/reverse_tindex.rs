@@ -95,11 +95,6 @@ impl<V> ReverseTIndex<V> {
         }
     }
 
-    /// The `(time, position)` entries within `range` with their values, newest first.
-    pub fn range_rev(&self, range: Range<Entry>) -> impl Iterator<Item = (&Entry, &V)> {
-        self.range(range).rev()
-    }
-
     /// Every entry with its value, in order.
     pub fn iter(&self) -> impl Iterator<Item = (&Entry, &V)> {
         match self {

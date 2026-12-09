@@ -7,14 +7,14 @@
 //! nodes it meets: a node no bucket has shown yet has no update after the buckets walked, so
 //! once the best time found beats every bucket left, it is the answer.
 //!
-//! Every segment gives lazy bucket sources (its parts' time index buckets and its heads,
-//! [`storage::api::time_buckets`]); a heap orders them by their next bucket's bound. The
-//! running best cuts whole sources, the rest of a bucket, and the walk itself. A node is worked
-//! out once: a bitset marks the rows seen. The walk is sequential and starts no rayon job.
+//! The graph gives its node rows as one lazy stream of intervals in time order, merged across
+//! segments ([`storage::api::node_intervals`]): its parts' time index buckets and its heads'
+//! runs. The running best cuts the stream and the rest of an interval. A node is worked out
+//! once: a bitset marks the rows seen. The walk is sequential and starts no rayon job.
 //!
 //! Graphs below [`MIN_INDEXED_NODES`] nodes are scanned, and so are graphs whose index does
-//! not answer (index reads off, no layers, a part without a time index, a head frozen while
-//! the walk reads it). Design: docs/time-bounds-walk.md in the root repository.
+//! not answer (index reads off, no layers, a part without a time index). Design:
+//! docs/time-bounds-walk.md and docs/node-intervals.md in the root repository.
 //!
 //! [`GraphViewOps::latest_time`]: crate::db::api::view::GraphViewOps::latest_time
 
@@ -28,8 +28,14 @@ use raphtory_api::core::{
         timeindex::{AsTime, EventTime},
     },
 };
-use std::collections::BinaryHeap;
-use storage::api::time_buckets::{TimeOrder, TimeSpan};
+use storage::api::node_intervals::{Grain, NodeInterval, TimeOrder};
+
+/// The timestamps `lo..=hi` a walk covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TimeSpan {
+    lo: i64,
+    hi: i64,
+}
 
 /// Below this many nodes the scan is cheap and setting up a walk over every segment costs
 /// about as much as it saves.
@@ -193,43 +199,27 @@ fn walk<G: GraphView>(
     debug_assert!(!cuts || reduce.order() == order, "cuts need the walk's own order");
     let beats = |best: Option<EventTime>, bound: i64| cuts && reduce.beats(best, bound);
     let core = view.core_graph();
-    // the next bucket to walk is the greatest key
-    let key = |bound: i64| match order {
-        TimeOrder::NewestFirst => bound,
-        // monotone decreasing without overflow
-        TimeOrder::OldestFirst => !bound,
-    };
-    let mut sources = core.node_buckets(span, view.layer_ids(), order)?;
-    // sources by their next bucket; a source that has none never enters
-    let mut heap = BinaryHeap::with_capacity(sources.len());
-    for (i, (_, source)) in sources.iter_mut().enumerate() {
-        if let Some(next) = source.bound().ok()? {
-            heap.push((key(next), i));
-        }
-    }
+    let window = EventTime::start(span.lo)..span.hi.checked_add(1).map_or(EventTime::MAX, EventTime::start);
+    // intervals one bucket at a time, in the walk's order across every segment
+    let intervals = core.node_intervals(window, view.layer_ids(), order, Grain::Bucket)?;
     let mut seen = SegmentedBitsetMut::with_stride(core.node_stride());
     let mut best: Option<EventTime> = None;
-    while let Some((_, i)) = heap.pop() {
-        let (offset, source) = &mut sources[i];
-        let next = source.bound().ok()?.expect("a source in the heap has a bucket");
-        // the heap's top is the best bound left: nothing after it can beat the best
-        if beats(best, next) {
+    for located in intervals {
+        // every row of this interval has its updates in it at or before `edge` (newest first)
+        let edge = match order {
+            TimeOrder::NewestFirst => located.upper().min(span.hi),
+            TimeOrder::OldestFirst => located.lower().max(span.lo),
+        };
+        // the intervals left are no nearer the end the walk started at
+        if beats(best, edge) {
             break;
         }
-        let bucket = source
-            .next_bucket()
-            .ok()?
-            .expect("a source in the heap has a bucket");
-        // every row of this bucket has its updates in it at or before `edge` (newest first)
-        let edge = match order {
-            TimeOrder::NewestFirst => bucket.upper.min(span.hi),
-            TimeOrder::OldestFirst => bucket.lower.max(span.lo),
-        };
-        for row in bucket.rows.iter() {
+        let rows = located.rows();
+        for row in rows.sure.iter().chain(rows.maybe.iter()) {
             if beats(best, edge) {
                 break;
             }
-            let vid = *offset + row as usize;
+            let vid = located.first_node + row as usize;
             if seen.contains(vid) {
                 continue;
             }
@@ -237,12 +227,6 @@ fn walk<G: GraphView>(
             best = reduce.better(best, time(VID(vid)));
             if done(best) {
                 return Some(best);
-            }
-        }
-        // the source's later buckets are further from the end the walk started at
-        if let Some(next) = source.bound().ok()? {
-            if !beats(best, next) {
-                heap.push((key(next), i));
             }
         }
     }

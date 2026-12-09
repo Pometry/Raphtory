@@ -1,11 +1,8 @@
 use crate::{
     LocalPOS,
     api::{
-        node_intervals::{self, NodeInterval},
+        node_intervals::{self, Grain, NodeInterval, TimeOrder},
         nodes::{LockedNSSegment, NodeSegmentOps},
-        time_buckets::{
-            BoxedBuckets, HeadBuckets, HeadRead, Stale, TimeOrder, TimeSpan, node_families,
-        },
         time_index::{TimeWindow, WindowRows},
     },
     error::StorageError,
@@ -19,7 +16,6 @@ use crate::{
     wal::LSN,
 };
 use either::Either;
-use std::ops::Range;
 use parking_lot::RwLock;
 use raphtory_api::{
     ArcRwLockReadGuard, ArcRwLockWriteGuard,
@@ -38,6 +34,7 @@ use raphtory_core::{
     entities::{ELID, nodes::structure::adj::Adj},
     storage::timeindex::EventTime,
 };
+use std::ops::Range;
 use std::{
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
@@ -476,11 +473,30 @@ pub struct NodeSegmentView<EXT> {
     ext: EXT,
 }
 
-/// One layer family of a memory segment's head in one event window, as a single interval:
-/// the head holds every update's time, so its rows are all `sure`.
+/// A memory segment's head as its intervals read it.
+#[derive(Debug, Clone)]
+pub enum MemHead {
+    /// A locked snapshot: the head as it was locked.
+    Locked(Arc<ArcLockedSegmentView>),
+    /// The segment's head, read under its lock for each interval. A memory segment is never
+    /// frozen, so every row stays in it.
+    Live(Arc<RwLock<MemNodeSegment>>),
+}
+
+impl MemHead {
+    fn read<R>(&self, f: impl FnOnce(&MemNodeSegment) -> R) -> R {
+        match self {
+            MemHead::Locked(segment) => f(&segment.inner),
+            MemHead::Live(head) => f(&head.read()),
+        }
+    }
+}
+
+/// A run of a memory segment's head ([`node_intervals::head_runs`]) for one layer family in
+/// one event window: the head holds every update's time, so its rows are all `sure`.
 #[derive(Debug, Clone)]
 pub struct HeadInterval {
-    segment: Arc<ArcLockedSegmentView>,
+    head: MemHead,
     window: Range<EventTime>,
     lower: i64,
     upper: i64,
@@ -499,9 +515,39 @@ impl NodeInterval for HeadInterval {
     }
 
     fn rows(&self) -> WindowRows {
-        let window = self.window.clone();
-        node_intervals::head_rows(&self.segment.inner, self.layer, self.events, self.props, window)
+        let window = node_intervals::clip(&self.window, self.lower, self.upper);
+        let (layer, events, props) = (self.layer, self.events, self.props);
+        self.head
+            .read(|head| node_intervals::head_rows(head, layer, events, props, window))
     }
+}
+
+/// `head`'s runs of `families` in `window` at `grain`, as intervals in `order`; `now` is the
+/// head as `head` reads it.
+fn head_intervals<MNS: Deref<Target = MemNodeSegment> + Clone>(
+    head: MemHead,
+    window: Range<EventTime>,
+    families: impl IntoIterator<Item = (LayerId, bool, bool)>,
+    order: TimeOrder,
+    grain: Grain,
+) -> impl Iterator<Item = HeadInterval> + Send {
+    // the runs are listed now, while `now` is held
+    let families = families.into_iter().map(move |(layer, events, props)| {
+        let head = head.clone();
+        let runs = node_intervals::head_runs(head.deref(), layer, events, props, window.clone(), grain);
+        let (head, window) = (head.clone(), window.clone());
+        let runs = node_intervals::in_order(runs.into_iter(), order);
+        runs.map(move |(lower, upper)| HeadInterval {
+            head: head.clone(),
+            window: window.clone(),
+            lower,
+            upper,
+            layer,
+            events,
+            props,
+        })
+    });
+    node_intervals::merge_in_order(families, order)
 }
 
 #[derive(Debug)]
@@ -523,25 +569,11 @@ impl LockedNSSegment for ArcLockedSegmentView {
         self.num_nodes
     }
 
-    fn window_rows(
-        &self,
-        window: &TimeWindow,
-        layers: impl Iterator<Item = LayerId>,
-    ) -> WindowRows {
+    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows {
         window.segment_rows(true, layers, |layer, act, prop| {
             let head = self.inner.get_layer(layer);
             window.layer_rows(std::iter::empty(), head, prop, act)
         })
-    }
-
-    fn node_buckets<'a>(
-        &'a self,
-        span: TimeSpan,
-        layers: impl Iterator<Item = LayerId>,
-        order: TimeOrder,
-    ) -> Option<Vec<BoxedBuckets<'a>>> {
-        let head: &'a MemNodeSegment = &self.inner;
-        Some(head_buckets(head, span, layers, order))
     }
 
     type Interval = HeadInterval;
@@ -549,57 +581,25 @@ impl LockedNSSegment for ArcLockedSegmentView {
     fn node_intervals(
         self: &Arc<Self>,
         window: Range<EventTime>,
-        layers: impl Iterator<Item = LayerId>,
+        layers: &[LayerId],
         order: TimeOrder,
-        _grain: node_intervals::Grain,
-    ) -> Option<impl Iterator<Item = HeadInterval> + Send + 'static> {
+        grain: Grain,
+    ) -> Option<impl Iterator<Item = HeadInterval> + Send> {
+        let head = MemHead::Locked(self.clone());
         let families = node_intervals::families(layers);
-        let segment = self.clone();
-        let intervals = families.into_iter().filter_map(move |(layer, events, props)| {
-            let (lower, upper) =
-                node_intervals::head_span(&segment.inner, layer, events, props, window.clone())?;
-            Some(std::iter::once(HeadInterval {
-                segment: segment.clone(),
-                window: window.clone(),
-                lower,
-                upper,
-                layer,
-                events,
-                props,
-            }))
-        });
-        Some(node_intervals::merge_in_order(intervals, order))
+        Some(head_intervals(
+            head,
+            &self.inner,
+            window,
+            families,
+            order,
+            grain,
+        ))
     }
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a> {
         let pos = pos.into();
         MemNodeRef::new(pos, &self.inner)
-    }
-}
-
-/// One source per layer family of `head`.
-pub fn head_buckets<'a, H: HeadRead + Clone + 'a>(
-    head: H,
-    span: TimeSpan,
-    layers: impl Iterator<Item = LayerId>,
-    order: TimeOrder,
-) -> Vec<BoxedBuckets<'a>> {
-    node_families(layers)
-        .into_iter()
-        .map(|(layer, events, props)| {
-            Box::new(HeadBuckets::new(head.clone(), layer, events, props, span, order))
-                as BoxedBuckets<'a>
-        })
-        .collect()
-}
-
-/// A mutable head read under its lock for one call at a time.
-#[derive(Clone)]
-pub struct SharedHead(pub Arc<RwLock<MemNodeSegment>>);
-
-impl HeadRead for SharedHead {
-    fn read<R>(&self, f: impl FnOnce(&MemNodeSegment) -> R) -> Result<R, Stale> {
-        Ok(f(&self.0.read()))
     }
 }
 
@@ -746,13 +746,16 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         ArcLockedSegmentView::new(self.inner.read_arc(), self.num_nodes())
     }
 
-    fn node_buckets(
+    fn node_intervals(
         &self,
-        span: TimeSpan,
-        layers: impl Iterator<Item = LayerId>,
+        window: Range<EventTime>,
+        layers: &[LayerId],
         order: TimeOrder,
-    ) -> Option<Vec<BoxedBuckets<'static>>> {
-        Some(head_buckets(SharedHead(self.inner.clone()), span, layers, order))
+        grain: Grain,
+    ) -> Option<impl Iterator<Item = HeadInterval> + Send> {
+        // the runs are listed under the lock; each run's rows are read under it again
+        let families = node_intervals::families(layers);
+        Some(head_intervals(head, &now, window, families, order, grain))
     }
 
     fn flush_with_head(
@@ -918,23 +921,23 @@ mod test {
         );
         let locked =
             ArcLockedSegmentView::new(Arc::new(parking_lot::RwLock::new(segment)).read_arc(), 8);
-        let rows = |persistent, layers: &[usize]| {
+        let rows = |persistent, layers: &[LayerId]| {
             let window = TimeWindow {
                 persistent,
                 start: EventTime::start(2),
                 end: EventTime::start(6),
             };
-            locked.window_rows(&window, layers.iter().copied().map(LayerId))
+            locked.window_rows(&window, layers)
         };
         let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
         let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
             sure: set(sure),
             maybe: set(maybe),
         };
-        assert_eq!(rows(false, &[1]), expected(&[2, 4, 7], &[]));
+        assert_eq!(rows(false, &[LayerId(1)]), expected(&[2, 4, 7], &[]));
         // layer 1 holds the edge events; the static layer's properties are always read
-        assert_eq!(rows(false, &[0]), expected(&[2, 4], &[]));
-        assert_eq!(rows(true, &[1]), expected(&[], &[2, 4, 5, 7]));
+        assert_eq!(rows(false, &[LayerId(0)]), expected(&[2, 4], &[]));
+        assert_eq!(rows(true, &[LayerId(1)]), expected(&[], &[2, 4, 5, 7]));
         // no layer selected, as in a graph without edge layers: the static layer answers
         assert_eq!(rows(false, &[]), expected(&[2, 4], &[]));
     }
@@ -946,14 +949,17 @@ mod test {
         use super::{ArcLockedSegmentView, MemNodeSegment};
         use crate::{
             api::{
-                node_intervals::{self, NodeInterval, TimeOrder},
+                node_intervals::{Grain, NodeInterval, TimeOrder},
                 nodes::LockedNSSegment,
                 time_index::{TimeWindow, WindowRows},
             },
             properties::WriteMode,
         };
         use proptest::prelude::*;
-        use raphtory_api::core::{entities::LayerId, storage::timeindex::{AsTime, EventTime}};
+        use raphtory_api::core::{
+            entities::LayerId,
+            storage::timeindex::{AsTime, EventTime},
+        };
 
         // (time, event id, position, layer 0 = node property, else an edge in that layer)
         let update = (-10i64..10, 0usize..3, 0usize..8, 0usize..3);
@@ -985,14 +991,14 @@ mod test {
             ));
             let (start, end) = (EventTime(a.min(b), ids.0), EventTime(a.max(b) + 1, ids.1));
             let window = TimeWindow { persistent: false, start, end };
-            for layers in [vec![], vec![1], vec![2], vec![1, 2], vec![0, 1, 2]] {
-                let layers = || layers.iter().copied().map(LayerId);
-                let want = locked.window_rows(&window, layers());
-                prop_assert_eq!(&locked.rows_in(&window, layers()), &want);
+            for layers in [vec![], vec![LayerId(1)], vec![LayerId(2)], vec![LayerId(1), LayerId(2)], vec![LayerId(0), LayerId(1), LayerId(2)]] {
+                let layers = &layers;
+                let want = locked.window_rows(&window, layers);
+                prop_assert_eq!(&locked.rows_in(&window, layers), &want);
                 for order in [TimeOrder::NewestFirst, TimeOrder::OldestFirst] {
                     let mut got = WindowRows::default();
                     let mut last: Option<(i64, i64)> = None;
-                    for interval in locked.node_intervals(start..end, layers(), order, node_intervals::Grain::Bucket).unwrap() {
+                    for interval in locked.node_intervals(start..end, layers, order, Grain::Bucket).unwrap() {
                         let (lower, upper) = (interval.lower(), interval.upper());
                         prop_assert!(lower <= upper);
                         prop_assert!(start.t() <= lower && upper <= end.t());

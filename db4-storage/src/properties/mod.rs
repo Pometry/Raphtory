@@ -361,26 +361,21 @@ impl Properties {
         props.chain(events).map(|&(t, pos)| (pos, t))
     }
 
-    /// `(time, position)` of property updates (`props`) and edge events (`events`) in
-    /// `window`, both indexes merged in time order, newest first when `newest_first`.
-    pub fn positions_in_time_order(
+    /// The times of property updates (`props`) and edge events (`events`) in `window`, both
+    /// indexes merged, oldest first.
+    pub fn times_in(
         &self,
         props: bool,
         events: bool,
         window: Range<EventTime>,
-        newest_first: bool,
-    ) -> impl Iterator<Item = (EventTime, LocalPOS)> + '_ {
+    ) -> impl Iterator<Item = EventTime> + '_ {
         assert!(!self.unsorted, "reverse time index read during a bulk load");
         let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
-        let props = in_time_order(&self.prop_update_positions, props, range.clone(), newest_first);
-        let events = in_time_order(&self.event_positions, events, range, newest_first);
-        itertools::Itertools::merge_by(props, events, move |a, b| {
-            if newest_first {
-                a >= b
-            } else {
-                a <= b
-            }
-        })
+        let props = props.then(|| self.prop_update_positions.range(range.clone()));
+        let events = events.then(|| self.event_positions.range(range));
+        let props = props.into_iter().flatten().map(|(entry, _)| entry.0);
+        let events = events.into_iter().flatten().map(|(entry, _)| entry.0);
+        itertools::Itertools::merge(props, events)
     }
 
     /// The first and last time of property updates (`props`) and edge events (`events`) in
@@ -668,21 +663,6 @@ mod tests {
         assert_eq!(bulk.additions(0), online.additions(0));
         assert_eq!(bulk.additions(1), online.additions(1));
     }
-}
-
-/// `index`'s entries in `range` in time order (newest first when `newest_first`); none
-/// unless `on`.
-fn in_time_order<V>(
-    index: &reverse_tindex::ReverseTIndex<V>,
-    on: bool,
-    range: Range<reverse_tindex::Entry>,
-    newest_first: bool,
-) -> impl Iterator<Item = reverse_tindex::Entry> + '_ {
-    let entries = on.then(|| match newest_first {
-        true => itertools::Either::Left(index.range_rev(range.clone()).map(|(e, _)| *e)),
-        false => itertools::Either::Right(index.range(range).map(|(e, _)| *e)),
-    });
-    entries.into_iter().flatten()
 }
 
 /// The first and last time of `entries`, in time order.

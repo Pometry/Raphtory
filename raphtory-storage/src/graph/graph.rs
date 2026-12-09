@@ -9,6 +9,7 @@ use crate::graph::{
 };
 use db4_graph::TemporalGraph;
 use itertools::Either;
+use raphtory_api::core::storage::timeindex::EventTime;
 use raphtory_api::core::{
     entities::{
         edges::edge_ref::Dir,
@@ -21,11 +22,11 @@ use raphtory_api::core::{
     },
 };
 use raphtory_core::entities::{edges::edge_ref::EdgeRef, nodes::node_ref::NodeRef};
-use std::{collections::HashSet, fmt::Debug, iter, sync::Arc};
+use std::{collections::HashSet, fmt::Debug, iter, ops::Range, sync::Arc};
 use storage::{
     api::{
+        node_intervals::{Grain, Located, NodeInterval, TimeOrder},
         nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
-        time_buckets::{BoxedBuckets, TimeOrder, TimeSpan},
         time_index::{TimeWindow, WindowBitmaps},
     },
     error::StorageError,
@@ -37,6 +38,7 @@ use storage::{
 };
 use thiserror::Error;
 
+use storage::api::nodes::NodeSegmentOps;
 pub use storage::api::nodes::{
     GlobalPropCandidates as NodeGlobalPropCandidates, PropPredicate as NodePropPredicate,
     PropSemantics as NodePropSemantics,
@@ -213,53 +215,40 @@ impl GraphStorage {
                 .time_index_reads()
     }
 
-    /// [`Self::window_nodes`] on the calling thread, one segment after another, with no rayon
-    /// job: safe to call from inside a rayon job without the worker taking on other work while
-    /// it waits.
-    pub fn window_nodes_seq(
+    /// The node rows over `layers` in event `window`, as intervals in `order` at `grain`,
+    /// merged across segments, each with its segment's first node; `None` means scan (index
+    /// reads off, no layers, or a part without a time index). A locked graph's intervals read
+    /// the snapshot it holds; an unlocked graph's lock one segment at a time, only to list its
+    /// head's runs and to read one interval's rows.
+    pub fn node_intervals(
         &self,
-        window: &TimeWindow,
-        layers: &LayerIds,
-    ) -> Option<WindowBitmaps> {
-        if !self.time_index_answers(layers) {
-            return None;
-        }
-        let layers = || self.layer_ids_iter(layers);
-        Some(match self {
-            GraphStorage::Locked(storage) => storage.nodes().window_rows_seq(window, layers),
-            // one segment locked at a time, as `window_nodes` does
-            GraphStorage::Unlocked(storage) => {
-                storage.storage().nodes().window_rows_seq(window, layers)
-            }
-        })
-    }
-
-    /// The node rows over `layers` in `span`, as bucket sources in `order`, each with the id
-    /// of its segment's first node; `None` means scan (index reads off, no layers, or a part
-    /// without a time index). No segment stays locked between calls on a source.
-    pub fn node_buckets(
-        &self,
-        span: TimeSpan,
+        window: Range<EventTime>,
         layers: &LayerIds,
         order: TimeOrder,
-    ) -> Option<Vec<(usize, BoxedBuckets<'_>)>> {
+        grain: Grain,
+    ) -> Option<
+        impl Iterator<Item = Located<impl NodeInterval + Clone + Send + Sync + 'static>> + Send + use<>,
+    > {
         if !self.time_index_answers(layers) {
             return None;
         }
-        let layers = || self.layer_ids_iter(layers);
-        match self {
-            // the snapshot this graph already holds
-            GraphStorage::Locked(storage) => storage.nodes().node_buckets(span, layers, order),
-            GraphStorage::Unlocked(storage) => {
-                let sources = storage.storage().nodes().node_buckets(span, layers, order)?;
-                Some(
-                    sources
-                        .into_iter()
-                        .map(|(offset, source)| (offset, source as BoxedBuckets<'_>))
-                        .collect(),
-                )
-            }
-        }
+        let layers: Vec<_> = self.layer_ids_iter(layers).collect();
+        let layers = &layers;
+        Some(match self {
+            GraphStorage::Locked(storage) => Either::Left(
+                storage
+                    .nodes()
+                    .node_intervals(window, layers, order, grain)?,
+            ),
+            GraphStorage::Unlocked(storage) => Either::Right(
+                (0..storage.storage().nodes().num_segments())
+                    .map(|arc_ns_id| storage.storage().nodes().get_segment(arc_ns_id))
+                    .filter_map(|ns| {
+                        let ns = ns?.locked();
+                        ns.node_intervals(window.clone(), layers, order, grain)
+                    }),
+            ),
+        })
     }
 
     /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
