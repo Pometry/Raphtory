@@ -153,6 +153,8 @@ def test_arrow_ids_read_back_as_the_node_ids():
 
     for g in (by_name, by_number, Graph()):
         ids = g.nodes.id.arrow_compute()
-        assert {node.id: row["id"] for node, row in ids.items()} == {node.id: node.id for node in g.nodes}
+        assert {node.id: row["id"] for node, row in ids.items()} == {
+            node.id: node.id for node in g.nodes
+        }
         assert [ids.get(node.id)["id"] for node in g.nodes] == list(g.nodes.id)
         repr(ids)
