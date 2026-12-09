@@ -1084,7 +1084,9 @@ pub(crate) async fn apply_access_filter(
 pub(crate) mod data_tests {
     use super::InsertionError;
     use crate::{
-        config::app_config::AppConfigBuilder, data::Data, paths::ExistingGraphFolder,
+        config::app_config::AppConfigBuilder,
+        data::Data,
+        paths::{mark_dirty, ExistingGraphFolder, DIRTY_DIRECTORY},
         server::GraphServer,
     };
     use itertools::Itertools;
@@ -1247,6 +1249,62 @@ pub(crate) mod data_tests {
                 "could not get {graph}"
             )
         }
+    }
+
+    fn write_graph(work_dir: &Path, name: &str) {
+        let graph = Graph::new();
+        graph.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
+        let path = work_dir.join(name);
+        fs::create_dir_all(&path).unwrap();
+        graph.encode(&path).unwrap();
+    }
+
+    async fn create_graph(data: &Data, name: &str) -> Result<(), InsertionError> {
+        let work_dir = data.work_dir().write().await;
+        let folder = work_dir.clone().validate_path_for_insert(name, false)?;
+        drop(work_dir);
+        data.insert_graph(folder, Graph::new().into()).await
+    }
+
+    /// A crash in `delete_graph` after the folder is removed leaves a marker naming a missing
+    /// folder. It is cleared on the next lookup, and reads and creates work.
+    #[tokio::test]
+    async fn test_marker_for_a_deleted_graph_is_cleared() {
+        for (folder, deleted) in [("", "g"), ("ns", "ns/g")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let work_dir = tmp.path();
+            for name in ["keep", "ns/nested", deleted] {
+                write_graph(work_dir, name);
+            }
+            mark_dirty(&work_dir.join(deleted)).unwrap();
+            fs::remove_dir_all(work_dir.join(deleted)).unwrap();
+
+            let data = Data::new(work_dir, &Default::default(), Default::default());
+            for name in ["keep", "ns/nested"] {
+                data.get_graph_for_test(name).await.unwrap();
+            }
+            assert!(!work_dir.join(folder).join(DIRTY_DIRECTORY).exists());
+            create_graph(&data, deleted).await.unwrap();
+            create_graph(&data, "ns/h").await.unwrap();
+            assert_eq!(data.get_all_graph_folders().await.count(), 4);
+        }
+    }
+
+    /// A crash in `create_namespace` after the marker is written leaves it naming a folder that
+    /// was never made. It is cleared on the next lookup, and the namespace can then be created.
+    #[tokio::test]
+    async fn test_marker_for_a_namespace_never_created_is_cleared() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work_dir = tmp.path();
+        write_graph(work_dir, "keep");
+        mark_dirty(&work_dir.join("ns")).unwrap();
+
+        let data = Data::new(work_dir, &Default::default(), Default::default());
+        data.get_graph_for_test("keep").await.unwrap();
+        assert!(!work_dir.join(DIRTY_DIRECTORY).exists());
+        data.create_namespace("ns/inner").await.unwrap();
+        data.get_namespace("ns/inner").await.unwrap();
+        create_graph(&data, "ns/inner/g").await.unwrap();
     }
 
     /// While `deleteGraph` waits for a query still reading the graph, the server keeps answering
