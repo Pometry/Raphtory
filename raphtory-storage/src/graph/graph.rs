@@ -38,7 +38,6 @@ use storage::{
 };
 use thiserror::Error;
 
-use storage::api::nodes::NodeSegmentOps;
 pub use storage::api::nodes::{
     GlobalPropCandidates as NodeGlobalPropCandidates, PropPredicate as NodePropPredicate,
     PropSemantics as NodePropSemantics,
@@ -204,88 +203,59 @@ impl GraphStorage {
         )
     }
 
-    /// Whether the time index answers windows over `layers`; when not, the scan does.
-    fn time_index_answers(&self, layers: &LayerIds) -> bool {
-        // no layers: the scan answers
-        !layers.is_none()
-            && self
-                .temporal_graph()
-                .storage()
-                .extension()
-                .time_index_reads()
+    /// The layers the time index answers windows over, as `layers` selects them; `None` when
+    /// the scan answers (index reads off, or no layers).
+    pub fn time_index_layers(&self, layers: &LayerIds) -> Option<Vec<LayerId>> {
+        let reads = self
+            .temporal_graph()
+            .storage()
+            .extension()
+            .time_index_reads();
+        (reads && !layers.is_none()).then(|| self.layer_ids_iter(layers).collect())
     }
 
-    /// The node rows over `layers` in event `window`, as intervals in `order` at `grain`,
-    /// merged across segments, each with its segment's first node; `None` means scan (index
-    /// reads off, no layers, or a part without a time index). A locked graph's intervals read
-    /// the snapshot it holds; an unlocked graph's lock one segment at a time, only to list its
-    /// head's runs and to read one interval's rows.
-    pub fn node_intervals(
-        &self,
+    /// The node rows over `layers` (from [`Self::time_index_layers`]) in event `window`, as
+    /// intervals in `order` at `grain`, merged across segments, each with its segment's first
+    /// node. A locked graph's intervals read the snapshot it holds; an unlocked graph's lock
+    /// each segment as the merge starts, and keep it locked while its intervals are held.
+    pub fn node_intervals<'a>(
+        &'a self,
         window: Range<EventTime>,
-        layers: &LayerIds,
+        layers: &'a [LayerId],
         order: TimeOrder,
         grain: Grain,
-    ) -> Option<
-        impl Iterator<Item = Located<impl NodeInterval + Clone + Send + Sync + 'static>> + Send + use<>,
-    > {
-        if !self.time_index_answers(layers) {
-            return None;
-        }
-        let layers: Vec<_> = self.layer_ids_iter(layers).collect();
-        let layers = &layers;
-        Some(match self {
-            GraphStorage::Locked(storage) => Either::Left(
-                storage
-                    .nodes()
-                    .node_intervals(window, layers, order, grain)?,
-            ),
+    ) -> impl Iterator<Item = Located<impl NodeInterval + Clone + Send + Sync + 'static>> + Send + 'a
+    {
+        match self {
+            GraphStorage::Locked(storage) => {
+                Either::Left(storage.nodes().node_intervals(window, layers, order, grain))
+            }
             GraphStorage::Unlocked(storage) => Either::Right(
-                (0..storage.storage().nodes().num_segments())
-                    .map(|arc_ns_id| storage.storage().nodes().get_segment(arc_ns_id))
-                    .filter_map(|ns| {
-                        let ns = ns?.locked();
-                        ns.node_intervals(window.clone(), layers, order, grain)
-                    }),
+                storage
+                    .storage()
+                    .nodes()
+                    .node_intervals(window, layers, order, grain),
             ),
-        })
+        }
     }
 
     /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
     pub fn window_nodes(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
-        if !self.time_index_answers(layers) {
-            return None;
-        }
-        let layers = || self.layer_ids_iter(layers);
+        let layers = self.time_index_layers(layers)?;
         Some(match self {
             // the snapshot this graph already holds
-            GraphStorage::Locked(storage) => storage.nodes().window_rows(window, layers),
-            // one segment locked at a time: holding them all would wait on a writer that
-            // holds one segment while it waits for another
+            GraphStorage::Locked(storage) => storage.nodes().window_rows(window, &layers),
+            // one segment locked at a time
             GraphStorage::Unlocked(storage) => {
-                storage.storage().nodes().window_rows(window, layers)
+                storage.storage().nodes().window_rows(window, &layers)
             }
         })
     }
 
     /// The edges in `window` over `layers`, answered by each segment; `None` means scan.
     pub fn window_edges(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
-        // no layers: the scan answers
-        if layers.is_none() {
-            return None;
-        }
-        if !self
-            .temporal_graph()
-            .storage()
-            .extension()
-            .time_index_reads()
-        {
-            return None;
-        }
-        Some(
-            self.edges()
-                .window_rows(window, || self.layer_ids_iter(layers)),
-        )
+        let layers = self.time_index_layers(layers)?;
+        Some(self.edges().window_rows(window, &layers))
     }
 
     /// Rebuild the node property indexes. A no-op for backends

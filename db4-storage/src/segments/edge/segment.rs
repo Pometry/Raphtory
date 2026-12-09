@@ -489,11 +489,7 @@ impl LockedESegment for ArcLockedSegmentView {
         self.num_edges
     }
 
-    fn window_rows(
-        &self,
-        window: &TimeWindow,
-        layers: impl Iterator<Item = LayerId>,
-    ) -> WindowRows {
+    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows {
         window.segment_rows(false, layers, |layer, updates, _| {
             let head = self.inner.get_layer(layer);
             window.layer_rows(std::iter::empty(), head, updates, updates)
@@ -765,7 +761,8 @@ mod test {
                 start: EventTime::start(2),
                 end: EventTime::start(6),
             };
-            locked.window_rows(&window, layers.iter().copied().map(LayerId))
+            let layers: Vec<_> = layers.iter().copied().map(LayerId).collect();
+            locked.window_rows(&window, &layers)
         };
         let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
         let expected = |sure: &[u32], maybe: &[u32]| WindowRows {

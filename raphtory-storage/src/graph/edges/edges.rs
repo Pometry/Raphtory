@@ -77,11 +77,7 @@ impl<'a> EdgesStorageRef<'a> {
     }
 
     /// The edges in `window` over the selected `layers`, each segment answering for itself.
-    pub fn window_rows<L: Iterator<Item = LayerId>>(
-        self,
-        window: &TimeWindow,
-        layers: impl Fn() -> L + Sync,
-    ) -> WindowBitmaps {
+    pub fn window_rows(self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
         match self {
             EdgesStorageRef::Mem(storage) => storage.window_rows(window, layers),
             EdgesStorageRef::Unlocked(edges) => edges.storage().window_rows(window, layers),

@@ -265,21 +265,6 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
 
     fn locked(&self) -> Self::ArcLockedSegment;
 
-    /// [`LockedNSSegment::node_intervals`] without holding this segment locked: parts and
-    /// frozen heads from one snapshot, read as they are; the mutable head's runs listed under
-    /// its read lock with that snapshot, and each run's rows read under it again, with
-    /// whatever was frozen out of the head since then.
-    /// FIXME: not here in locked segment
-    // fn node_intervals(
-    //     &self,
-    //     window: Range<EventTime>,
-    //     layers: &[LayerId],
-    //     order: TimeOrder,
-    //     grain: Grain,
-    // ) -> Option<
-    //     impl Iterator<Item = <Self::ArcLockedSegment as LockedNSSegment>::Interval> + Send ,
-    // >;
-
     fn flush(&self) -> Result<(), StorageError> {
         let mut head = self.head_mut();
         head.sort_deferred();
@@ -333,49 +318,39 @@ pub trait LockedNSSegment: Debug + Send + Sync {
     fn num_nodes(&self) -> u32;
 
     /// Positions of this snapshot's nodes in `window`.
-    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId])
-    -> WindowRows;
+    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows;
 
     /// An interval of this snapshot's node rows ([`crate::api::node_intervals`]).
     type Interval: NodeInterval + Clone + Send + Sync + 'static;
 
     /// This snapshot's node rows over `layers` in event `window`, as intervals in `order`,
-    /// parts cut at `grain`; each holds the snapshot, so the iterator borrows nothing. `None`
-    /// when a part with times has no time index, so its rows can only be found by a scan.
-    fn node_intervals(
+    /// parts cut at `grain`. Each interval holds the snapshot, so the iterator borrows only
+    /// `layers`. With time index reads on every part with times has an index, so a snapshot
+    /// always answers.
+    fn node_intervals<'l>(
         self: &Arc<Self>,
         window: Range<EventTime>,
-        layers: &[LayerId],
+        layers: &'l [LayerId],
         order: TimeOrder,
         grain: Grain,
-    ) -> Option<impl Iterator<Item = Self::Interval> + Send>;
+    ) -> impl Iterator<Item = Self::Interval> + Send + use<'l, Self>;
 
     /// Positions of this snapshot's nodes in `window`: an event window folds the intervals,
-    /// whole groups at a time; a persistent one, or one a part cannot answer, is
-    /// [`Self::window_rows`].
-    fn rows_in(
-        self: &Arc<Self>,
-        window: &TimeWindow,
-        layers: &[LayerId],
-    ) -> WindowRows {
+    /// whole groups at a time; a persistent one is [`Self::window_rows`].
+    fn rows_in(self: &Arc<Self>, window: &TimeWindow, layers: &[LayerId]) -> WindowRows {
         if window.persistent {
             return self.window_rows(window, layers);
         }
         let range = window.start..window.end;
-        let order = TimeOrder::OldestFirst;
-        match self.node_intervals(range, layers, order, Grain::Group) {
-            Some(intervals) => {
-                let mut rows = intervals.fold(WindowRows::default(), |mut rows, interval| {
-                    let found = interval.rows();
-                    rows.sure |= found.sure;
-                    rows.maybe |= found.maybe;
-                    rows
-                });
-                rows.maybe -= &rows.sure;
-                rows
-            }
-            None => self.window_rows(window, layers),
-        }
+        let intervals = self.node_intervals(range, layers, TimeOrder::OldestFirst, Grain::Group);
+        let mut rows = intervals.fold(WindowRows::default(), |mut rows, interval| {
+            let found = interval.rows();
+            rows.sure |= found.sure;
+            rows.maybe |= found.maybe;
+            rows
+        });
+        rows.maybe -= &rows.sure;
+        rows
     }
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a>;

@@ -171,32 +171,37 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     }
 
     /// This snapshot's node rows over `layers` in event `window`, as intervals in `order` at
-    /// `grain`, merged across segments, each with its segment's first node; `None` when a
-    /// part with times has no time index.
-    pub fn node_intervals(
-        &self,
+    /// `grain`, merged across segments, each with its segment's first node.
+    pub fn node_intervals<'a>(
+        &'a self,
         window: Range<EventTime>,
-        layers: &[LayerId],
+        layers: &'a [LayerId],
         order: TimeOrder,
         grain: Grain,
-    ) -> Option<
-        impl Iterator<Item = Located<<NS::ArcLockedSegment as LockedNSSegment>::Interval>> + Send,
-    > {
+    ) -> impl Iterator<Item = Located<<NS::ArcLockedSegment as LockedNSSegment>::Interval>> + Send + 'a
+    {
         let stride = self.storage.max_segment_len() as usize;
-        let segments = self
-            .segments
-            .iter()
-            .enumerate()
-            .filter_map(move |(id, segment)| {
-                let intervals = segment.node_intervals(window.clone(), layers, order, grain)?;
-                let first_node = id * stride;
-                Some(intervals.map(move |interval| Located {
-                    first_node,
-                    interval,
-                }))
-            });
-        Some(merge_in_order(segments, order))
+        let segments = self.segments.iter().enumerate().map(move |(id, segment)| {
+            located(segment, id * stride, window.clone(), layers, order, grain)
+        });
+        merge_in_order(segments, order)
     }
+}
+
+/// `segment`'s intervals, each with `first_node`.
+fn located<'l, S: LockedNSSegment>(
+    segment: &Arc<S>,
+    first_node: usize,
+    window: Range<EventTime>,
+    layers: &'l [LayerId],
+    order: TimeOrder,
+    grain: Grain,
+) -> impl Iterator<Item = Located<S::Interval>> + Send + use<'l, S> {
+    let intervals = segment.node_intervals(window, layers, order, grain);
+    intervals.map(move |interval| Located {
+        first_node,
+        interval,
+    })
 }
 
 impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
@@ -228,8 +233,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     }
 
     /// The nodes in `window` over the selected `layers`, from a snapshot of each segment
-    /// taken and released in turn: a writer holding one segment while it waits for another
-    /// is never waiting on this walk.
+    /// taken and released in turn.
     pub fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
         let rows = (0..self.segments.count()).into_par_iter().map(|id| {
             let segment = self.segments.get(id);
@@ -238,6 +242,27 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
             })
         });
         WindowBitmaps::from_segments(self.max_segment_len(), rows)
+    }
+
+    /// The node rows over `layers` in event `window`, as intervals in `order` at `grain`,
+    /// merged across segments, each with its segment's first node. Each segment is locked
+    /// when the merge takes its first interval, which it does for every segment as it starts,
+    /// and stays locked while any of its intervals is held; a segment with no intervals in
+    /// `window` is released at once.
+    pub fn node_intervals<'a>(
+        &'a self,
+        window: Range<EventTime>,
+        layers: &'a [LayerId],
+        order: TimeOrder,
+        grain: Grain,
+    ) -> impl Iterator<Item = Located<<NS::ArcLockedSegment as LockedNSSegment>::Interval>> + Send + 'a
+    {
+        let stride = self.max_segment_len() as usize;
+        let segments = (0..self.segments.count()).filter_map(move |id| {
+            let segment = Arc::new(self.segments.get(id)?.locked());
+            Some(located(&segment, id * stride, window.clone(), layers, order, grain))
+        });
+        merge_in_order(segments, order)
     }
 
     pub fn segments_iter(&self) -> impl Iterator<Item = &NS> {

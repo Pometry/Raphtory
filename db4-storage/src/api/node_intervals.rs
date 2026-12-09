@@ -1,10 +1,10 @@
 //! A segment's node rows as intervals of time, lazily and in time order.
 //!
-//! A segment, or a locked snapshot of it, gives an iterator of owned [`NodeInterval`]s for an
-//! event window: its parts' time index buckets and its heads' runs, each for one layer family.
-//! Their bounds are known without reading rows; their rows are materialized only when asked
-//! for ([`NodeInterval::rows`]), and an unlocked segment's head is locked only while that
-//! happens. Iterators of intervals merge in time order ([`merge_in_order`]) up to the graph,
+//! A locked segment gives an iterator of owned [`NodeInterval`]s for an event window: its
+//! parts' time index buckets and its heads' runs, each for one layer family. Each interval
+//! holds the locked segment, so it outlives the iterator that made it. Their bounds are known
+//! without reading rows; their rows are materialized only when asked for
+//! ([`NodeInterval::rows`]). Iterators of intervals merge in time order ([`merge_in_order`]) up to the graph,
 //! each tagged with its segment's first node ([`Located`]), and become bitmaps at the end.
 
 use crate::{api::time_index::WindowRows, segments::node::segment::MemNodeSegment};
@@ -105,18 +105,11 @@ pub fn in_order<I: DoubleEndedIterator>(
 /// selected layer's edge events and property updates, and the static layer's property updates
 /// always (node history is there), as `TimeWindow::segment_rows` reads them.
 pub fn families(layers: &[LayerId]) -> impl Iterator<Item = (LayerId, bool, bool)> {
-    // let mut families: Vec<_> = layers.iter().map(|id| (*id, true, true)).collect();
-    // if !families.iter().any(|(id, _, _)| *id == STATIC_GRAPH_LAYER_ID) {
-    //     families.push((STATIC_GRAPH_LAYER_ID, false, true));
-    // }
-    // families
-    // just iterators
     let has_static = layers.iter().any(|id| *id == STATIC_GRAPH_LAYER_ID);
     layers
         .iter()
         .map(|id| (*id, true, true))
         .chain(std::iter::once((STATIC_GRAPH_LAYER_ID, false, true)).filter(move |_| !has_static))
-
 }
 
 /// The part of `window` at timestamps `lower..=upper`.

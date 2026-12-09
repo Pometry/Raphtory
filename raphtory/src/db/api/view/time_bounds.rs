@@ -201,7 +201,8 @@ fn walk<G: GraphView>(
     let core = view.core_graph();
     let window = EventTime::start(span.lo)..span.hi.checked_add(1).map_or(EventTime::MAX, EventTime::start);
     // intervals one bucket at a time, in the walk's order across every segment
-    let intervals = core.node_intervals(window, view.layer_ids(), order, Grain::Bucket)?;
+    let layers = core.time_index_layers(view.layer_ids())?;
+    let intervals = core.node_intervals(window, &layers, order, Grain::Bucket);
     let mut seen = SegmentedBitsetMut::with_stride(core.node_stride());
     let mut best: Option<EventTime> = None;
     for located in intervals {
