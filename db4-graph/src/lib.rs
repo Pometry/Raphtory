@@ -44,6 +44,8 @@ use storage::{
 };
 
 mod replay;
+#[cfg(test)]
+mod replay_tests;
 
 #[derive(Debug)]
 pub struct TemporalGraph<EXT = Extension>
