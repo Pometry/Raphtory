@@ -1,4 +1,4 @@
-from raphtory import Graph, filter
+from raphtory import Graph, NodeSortBy, filter
 
 
 def test_degree_window():
@@ -158,3 +158,19 @@ def test_lookup_agrees_with_iteration():
         degree = selected.degree()
         assert len(degree) == 1
         assert degree.get("b") is None
+
+
+def test_computed_values_stay_with_their_nodes_on_a_sorted_collection():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    g.add_edge(2, "a", "c")
+    g.add_edge(3, "c", "d")
+    by_name_reversed = g.nodes.sorted([NodeSortBy.by_name(reverse=True)])
+
+    degree = by_name_reversed.degree().compute()
+    arrow_degree = by_name_reversed.degree().arrow_compute()
+    earliest = by_name_reversed.earliest_time.dt.compute()
+    for node in g.nodes:
+        assert degree[node.name] == node.degree()
+        assert arrow_degree[node.name] == {"degree": node.degree()}
+        assert earliest[node.name] == node.earliest_time.dt

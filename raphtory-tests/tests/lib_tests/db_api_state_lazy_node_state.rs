@@ -7,13 +7,13 @@ mod test {
                     ops::{node::Degree, NodeOp},
                     LazyNodeState,
                 },
-                view::{IntoDynamic, Select},
+                view::{IntoDynamic, NodeSortBy, NodeSortKey, Select},
             },
             graph::views::filter::model::node_filter::NodeFilter,
         },
         prelude::*,
     };
-    use raphtory_api::core::{entities::VID, Direction};
+    use raphtory_api::core::{entities::VID, storage::timeindex::AsTime, Direction};
     use raphtory_storage::core_ops::CoreGraphOps;
     use std::sync::Arc;
 
@@ -75,5 +75,27 @@ mod test {
         let (node, _) = by_name.get_by_index(0).unwrap();
         assert_eq!(node.name(), "b");
         assert!(by_name.get_by_index(1).is_none());
+    }
+
+    #[test]
+    fn computed_values_stay_with_their_nodes_on_a_sorted_collection() {
+        let g = Graph::new();
+        g.add_edge(1, "a", "b", NO_PROPS, None).unwrap();
+        g.add_edge(2, "a", "c", NO_PROPS, None).unwrap();
+        g.add_edge(3, "c", "d", NO_PROPS, None).unwrap();
+        let sorted = g.nodes().sorted(&[NodeSortBy {
+            reverse: true,
+            key: NodeSortKey::Name,
+        }]);
+
+        let degree = sorted.degree().compute();
+        let earliest = sorted.earliest_time().dt().compute_result_type().unwrap();
+        for node in g.nodes() {
+            assert_eq!(degree.get_by_node(node.node), Some(&node.degree()));
+            assert_eq!(
+                earliest.get_by_node(node.node),
+                Some(&node.earliest_time().map(|t| t.dt().unwrap()))
+            );
+        }
     }
 }
