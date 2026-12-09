@@ -7,6 +7,7 @@ use crate::core::{
 use array_ext::*;
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDateTime, Utc};
+use num_bigint::BigInt;
 use numpy::{
     datetime::{units::Milliseconds as NumpyMs, Datetime as NumpyDateTime},
     PyArray as NumpyArray,
@@ -17,7 +18,7 @@ use pyo3::{
     prelude::*,
     pybacked::PyBackedStr,
     sync::PyOnceLock,
-    types::{PyBool, PyDict, PyType},
+    types::{PyDict, PyFloat, PyInt, PyType},
     Bound, FromPyObject, IntoPyObject, IntoPyObjectExt, Py, PyAny, PyErr, PyResult, Python,
 };
 use pyo3_arrow::{PyArray, PyDataType};
@@ -41,10 +42,49 @@ mod array_ext {
     }
 }
 
-static DECIMAL_CLS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-
-fn get_decimal_cls(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+fn decimal_cls(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static DECIMAL_CLS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     DECIMAL_CLS.import(py, "decimal", "Decimal")
+}
+
+fn np_int32(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static NP_INT32: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    NP_INT32.import(py, "numpy", "int32")
+}
+
+fn np_int64(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static NP_INT32: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    NP_INT32.import(py, "numpy", "int64")
+}
+
+fn np_uint8(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static NP_INT32: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    NP_INT32.import(py, "numpy", "uint8")
+}
+
+fn np_uint16(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static NP_INT32: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    NP_INT32.import(py, "numpy", "uint16")
+}
+
+fn np_uint32(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static NP_INT32: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    NP_INT32.import(py, "numpy", "uint32")
+}
+
+fn np_uint64(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static NP_INT32: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    NP_INT32.import(py, "numpy", "uint64")
+}
+
+fn np_float32(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static NP_INT32: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    NP_INT32.import(py, "numpy", "float32")
+}
+
+fn np_float64(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static NP_INT32: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    NP_INT32.import(py, "numpy", "float64")
 }
 
 impl<'py> IntoPyObject<'py> for PropArray {
@@ -145,7 +185,7 @@ impl<'py> IntoPyObject<'py> for Prop {
             Prop::List(v) => v.into_pyobject(py)?.into_any(),
             Prop::Map(v) => v.deref().clone().into_pyobject(py)?.into_any(),
             Prop::Decimal(d) => {
-                let decl_cls = get_decimal_cls(py)?;
+                let decl_cls = decimal_cls(py)?;
                 decl_cls.call1((d.to_string(),))?
             }
         })
@@ -177,7 +217,7 @@ impl<'a, 'py: 'a> IntoPyObject<'py> for &'a Prop {
             Prop::List(PropArray::Vec(v)) => v.into_pyobject(py)?.into_any(),
             Prop::Map(v) => v.deref().clone().into_pyobject(py)?.into_any(),
             Prop::Decimal(d) => {
-                let decl_cls = get_decimal_cls(py)?;
+                let decl_cls = decimal_cls(py)?;
                 decl_cls.call1((d.to_string(),))?
             }
         })
@@ -383,27 +423,27 @@ impl PyProp {
     ///
     /// Arguments:
     ///     value (Decimal | str | int | float): the value to wrap. Strings must
-    ///         parse as a decimal. Note that floats only have ~15-17 digits of
-    ///         precision — pass a string or `decimal.Decimal` for higher precision.
+    ///         parse as a decimal. A float is read through its shortest repr, as
+    ///         `Decimal(str(value))`, so `0.1` gives `Decimal("0.1")`; pass a string or
+    ///         `decimal.Decimal` for more digits than a float holds.
     ///
     /// Returns:
     ///     Prop: The typed property value.
     #[staticmethod]
     pub fn decimal(value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let bd = if value.is_instance(get_decimal_cls(value.py())?)? {
+        let bd = if value.is_instance(decimal_cls(value.py())?)? {
             // decimal.Decimal — go via its str representation for full precision.
             let s = value.str()?.to_cow()?.into_owned();
             BigDecimal::from_str(&s)
                 .map_err(|_| PyTypeError::new_err(format!("Could not convert {s} to Decimal")))?
-        } else if let Ok(i) = value.extract::<i64>() {
+        } else if let Ok(i) = value.extract::<BigInt>() {
             BigDecimal::from(i)
-        } else if let Ok(u) = value.extract::<u64>() {
-            BigDecimal::from(u)
         } else if let Ok(f) = value.extract::<f64>() {
-            BigDecimal::try_from(f)
+            // the shortest digits that read back as `f`, not its exact binary expansion
+            BigDecimal::from_str(&f.to_string())
                 .map_err(|_| PyTypeError::new_err(format!("Could not convert {f} to Decimal")))?
-        } else if let Ok(s) = value.extract::<String>() {
-            BigDecimal::from_str(&s)
+        } else if let Ok(s) = value.extract::<&str>() {
+            BigDecimal::from_str(s)
                 .map_err(|_| PyTypeError::new_err(format!("Could not convert {s} to Decimal")))?
         } else {
             return Err(PyTypeError::new_err(format!(
@@ -444,19 +484,54 @@ impl<'py> FromPyObject<'_, 'py> for Prop {
             return Ok(pyref.0.clone());
         }
 
-        if ob.is_instance_of::<PyBool>() {
-            return Ok(Prop::Bool(ob.extract()?));
+        // pyo3's bool extraction also takes `numpy.bool_`, which `__index__` would read as an int
+        if let Ok(b) = ob.extract::<bool>() {
+            return Ok(Prop::Bool(b));
         }
 
-        if let Ok(v) = ob.extract() {
-            return Ok(Prop::I64(v));
+        // a Python int is always an `I64`, so a key's type does not depend on the first value's size
+        if ob.is_instance_of::<PyInt>() {
+            return ob.extract().map(Prop::I64).map_err(|_| {
+                PyTypeError::new_err(format!(
+                    "Could not convert {ob:?} to Prop: an int must fit in i64, use Prop.u64() or \
+                     Prop.decimal() for a larger value"
+                ))
+            });
         }
 
-        if let Ok(v) = ob.extract() {
-            return Ok(Prop::U64(v));
+        if ob.is_instance(np_uint8(ob.py())?)? {
+            return ob.extract().map(Prop::U8);
         }
 
-        if ob.is_instance(get_decimal_cls(ob.py())?)? {
+        if ob.is_instance(np_uint16(ob.py())?)? {
+            return ob.extract().map(Prop::U16);
+        }
+
+        if ob.is_instance(np_uint32(ob.py())?)? {
+            return ob.extract().map(Prop::U32);
+        }
+
+        if ob.is_instance(np_uint64(ob.py())?)? {
+            return ob.extract().map(Prop::U64);
+        }
+
+        if ob.is_instance(np_int32(ob.py())?)? {
+            return ob.extract().map(Prop::I32);
+        }
+
+        if ob.is_instance(np_int64(ob.py())?)? {
+            return ob.extract().map(Prop::I64);
+        }
+
+        if ob.is_instance(np_float32(ob.py())?)? {
+            return ob.extract().map(Prop::F32);
+        }
+
+        if ob.is_instance(np_float64(ob.py())?)? {
+            return ob.extract().map(Prop::F64);
+        }
+
+        if ob.is_instance(decimal_cls(ob.py())?)? {
             // this sits before f64, otherwise it will be picked up as f64
             let py_str = &ob.str()?;
             let rs_str = &py_str.to_cow()?;
@@ -471,8 +546,8 @@ impl<'py> FromPyObject<'_, 'py> for Prop {
                 });
         }
 
-        if let Ok(v) = ob.extract() {
-            return Ok(Prop::F64(v));
+        if let Ok(v) = ob.cast::<PyFloat>() {
+            return Ok(Prop::F64(v.value().into()));
         }
 
         if let Ok(d) = ob.extract() {
@@ -483,13 +558,15 @@ impl<'py> FromPyObject<'_, 'py> for Prop {
             return Ok(Prop::DTime(d));
         }
 
-        if let Ok(s) = ob.extract::<String>() {
+        if let Ok(s) = ob.extract::<&str>() {
             return Ok(Prop::Str(s.into()));
         }
+
         if let Ok(arrow) = ob.extract::<PyArray>() {
             let (arr, _) = arrow.into_inner();
             return Ok(Prop::List(PropArray::Array(arr)));
         }
+
         if let Ok(list) = ob.extract::<Vec<Prop>>() {
             // a list's elements must share one type: find out here, where a TypeError is the
             // answer, rather than in PropArray::dtype(), where the mismatch is a panic

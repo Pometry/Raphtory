@@ -62,6 +62,24 @@ mod test {
         assert_eq!(min_float, &0.0);
         assert_eq!(min_int, &1);
     }
+
+    #[test]
+    fn mean_does_not_wrap_on_a_large_total() {
+        let g = Graph::new();
+        for node in 0..3 {
+            g.add_node(0, node, NO_PROPS, None, None).unwrap();
+        }
+        let state = NodeState::new_from_values(g.clone(), [i64::MAX; 3]);
+
+        assert_eq!(state.mean(), i64::MAX as f64);
+    }
+
+    #[test]
+    fn mean_of_an_empty_state_is_nan() {
+        let state: NodeState<i64, _> = NodeState::new_empty(Graph::new());
+
+        assert!(state.mean().is_nan());
+    }
 }
 
 #[cfg(test)]

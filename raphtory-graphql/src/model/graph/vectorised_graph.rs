@@ -12,7 +12,7 @@ use async_graphql::Context;
 use dynamic_graphql::{
     ExpandObject, ExpandObjectFields, InputObject, OneOfInput, ResolvedObject, ResolvedObjectFields,
 };
-use raphtory::{db::api::view::MaterializedGraph, errors::GraphResult};
+use raphtory::db::api::view::MaterializedGraph;
 use raphtory_api::core::{storage::timeindex::AsTime, utils::time::IntoTime};
 use raphtory_vectors::{
     cache::CachedEmbeddingModel,
@@ -44,7 +44,7 @@ pub enum EmbeddingModel {
 }
 
 impl EmbeddingModel {
-    async fn cache<'a>(self, ctx: &Context<'a>) -> GraphResult<CachedEmbeddingModel> {
+    async fn cache<'a>(self, ctx: &Context<'a>) -> Result<CachedEmbeddingModel, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         match self {
             Self::OpenAI(OpenAIConfig {

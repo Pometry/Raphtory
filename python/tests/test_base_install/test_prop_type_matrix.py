@@ -129,6 +129,25 @@ def test_comparison_is_exact_beyond_float53():
     assert g.filter(w == Prop.u64(umax - 1)).count_nodes() == 0
 
 
+@pytest.mark.parametrize(
+    "stored, member, expected",
+    [
+        (Decimal(2**53 + 1), 2**53 + 1, 1),  # equal, and apart through f64
+        (Decimal("2.5"), 2.5, 1),
+        (Decimal("0.1"), 0.1, 0),  # the float 0.1 is not exactly 1/10
+    ],
+)
+def test_is_in_agrees_with_eq_on_decimals(stored, member, expected):
+    """`is_in` looks a value up by hash, `==` compares it: a Decimal must hash as the number it
+    equals."""
+    g = Graph()
+    g.add_node(0, "n", properties={"x": stored})
+    node = filter.Node.property("x")
+    assert g.filter(node == member).count_nodes() == expected
+    assert g.filter(node.is_in([member])).count_nodes() == expected
+    assert g.filter(node.is_not_in([member])).count_nodes() == 1 - expected
+
+
 def test_bool_ordering_and_membership():
     """Bools support the full operator set (`False < True`); a number is refused as a member of
     an `is_in` set, as it is by `==`."""

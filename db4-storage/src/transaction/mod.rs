@@ -1,3 +1,4 @@
+use crate::pages::GraphState;
 use parking_lot::RwLockReadGuard;
 use std::{
     ops::Deref,
@@ -40,11 +41,14 @@ impl Default for TransactionManager {
 /// cannot run while a bulk load holds the graph. Keep it until the update ends.
 pub struct TransactionGuard<'a> {
     manager: &'a TransactionManager,
-    _bulk_load: RwLockReadGuard<'a, ()>,
+    _bulk_load: RwLockReadGuard<'a, GraphState>,
 }
 
 impl<'a> TransactionGuard<'a> {
-    pub fn new(manager: &'a TransactionManager, bulk_load: RwLockReadGuard<'a, ()>) -> Self {
+    pub fn new(
+        manager: &'a TransactionManager,
+        bulk_load: RwLockReadGuard<'a, GraphState>,
+    ) -> Self {
         Self {
             manager,
             _bulk_load: bulk_load,

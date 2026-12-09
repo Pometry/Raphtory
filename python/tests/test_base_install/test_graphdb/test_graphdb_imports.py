@@ -89,7 +89,7 @@ def test_import_node_as():
     with pytest.raises(Exception) as excinfo:
         gg.import_node_as(b, "Y")
 
-    assert "Node already exists" in str(excinfo.value)
+    assert "Node 'Y' already exists" in str(excinfo.value)
 
     assert gg.nodes.name == ["X", "Y"]
     y = gg.node("Y")

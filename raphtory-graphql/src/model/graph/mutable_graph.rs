@@ -1,6 +1,7 @@
 use crate::{
     auth_policy::MutationNotifier,
     data::{Data, GraphWrite},
+    error_chain,
     graph::{GraphWithVectors, UpdateEmbeddings},
     model::graph::{
         edge::GqlEdge, graph::GqlGraph, node::GqlNode, node_id::GqlNodeId, property::Value,
@@ -239,8 +240,9 @@ impl GqlMutableGraph {
         self.post_mutation_ops().await;
         if let Err(error) = node.update_embeddings().await {
             error!(
-                "Failed to embed the node added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed the node added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -281,8 +283,9 @@ impl GqlMutableGraph {
         self.post_mutation_ops().await;
         if let Err(error) = node.update_embeddings().await {
             error!(
-                "Failed to embed the node added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed the node added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -343,8 +346,9 @@ impl GqlMutableGraph {
         let count = succeeded.len();
         if let Err(error) = self.graph.update_node_embeddings(succeeded).await {
             error!(
-                "Failed to embed {count} nodes added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed {count} nodes added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
         if let Some(failures) = batch_failures {
@@ -396,8 +400,9 @@ impl GqlMutableGraph {
         self.post_mutation_ops().await;
         if let Err(error) = edge.update_embeddings().await {
             error!(
-                "Failed to embed the edge added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed the edge added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -454,8 +459,9 @@ impl GqlMutableGraph {
         let count = edge_pairs.len();
         if let Err(error) = self.graph.update_edge_embeddings(edge_pairs).await {
             error!(
-                "Failed to embed {count} edges added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed {count} edges added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -491,8 +497,9 @@ impl GqlMutableGraph {
         self.post_mutation_ops().await;
         if let Err(error) = edge.update_embeddings().await {
             error!(
-                "Failed to embed the edge added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed the edge added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -763,8 +770,9 @@ impl GqlMutableNode {
         self.post_mutation_ops().await;
         if let Err(error) = self.node.update_embeddings().await {
             error!(
-                "Failed to re-embed an updated node in graph {}: {error}",
-                self.node.graph.folder().local_path()
+                "Failed to re-embed an updated node in graph {}: {}",
+                self.node.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -852,8 +860,9 @@ impl GqlMutableEdge {
         self.post_mutation_ops().await;
         if let Err(error) = self.edge.update_embeddings().await {
             error!(
-                "Failed to re-embed an updated edge in graph {}: {error}",
-                self.edge.graph.folder().local_path()
+                "Failed to re-embed an updated edge in graph {}: {}",
+                self.edge.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -885,8 +894,9 @@ impl GqlMutableEdge {
         self.post_mutation_ops().await;
         if let Err(error) = self.edge.update_embeddings().await {
             error!(
-                "Failed to re-embed an updated edge in graph {}: {error}",
-                self.edge.graph.folder().local_path()
+                "Failed to re-embed an updated edge in graph {}: {}",
+                self.edge.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -918,8 +928,9 @@ impl GqlMutableEdge {
         self.post_mutation_ops().await;
         if let Err(error) = self.edge.update_embeddings().await {
             error!(
-                "Failed to re-embed an updated edge in graph {}: {error}",
-                self.edge.graph.folder().local_path()
+                "Failed to re-embed an updated edge in graph {}: {}",
+                self.edge.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -953,8 +964,9 @@ impl GqlMutableEdge {
         self.post_mutation_ops().await;
         if let Err(error) = self.edge.update_embeddings().await {
             error!(
-                "Failed to re-embed an updated edge in graph {}: {error}",
-                self.edge.graph.folder().local_path()
+                "Failed to re-embed an updated edge in graph {}: {}",
+                self.edge.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 

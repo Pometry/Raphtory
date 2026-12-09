@@ -2,7 +2,10 @@ use crate::{
     core_ops::CoreGraphOps, graph::graph::Immutable, mutation::addition_ops::InheritAdditionOps,
 };
 use raphtory_api::{
-    core::entities::properties::prop::{InvalidBigDecimal, PropError},
+    core::entities::{
+        properties::prop::{InvalidBigDecimal, PropError},
+        GID,
+    },
     inherit::Base,
     ArcRwLockReadGuard, ArcRwLockWriteGuard,
 };
@@ -41,6 +44,8 @@ pub enum MutationError {
     Immutable(#[from] Immutable),
     #[error("Node type already set")]
     NodeTypeError,
+    #[error("Node '{0}' already exists")]
+    NodeExistsError(GID),
     #[error(transparent)]
     InvalidNodeId(#[from] InvalidNodeId),
     #[error(transparent)]

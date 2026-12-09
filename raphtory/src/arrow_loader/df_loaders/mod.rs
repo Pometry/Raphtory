@@ -233,9 +233,9 @@ pub(crate) fn load_graph_props_from_df<
         // Load the secondary index column if it exists, otherwise generate from start_id.
         let secondary_index_col = match secondary_index_index {
             Some(col_index) => {
-                // Update the event_id to reflect ingesting new secondary indices.
+                // Move the event_id one above the ingested secondary indices.
                 let col = df.secondary_index_col(col_index)?;
-                graph.set_max_event_id(col.max());
+                graph.set_max_event_id(col.max().saturating_add(1));
                 col
             }
             None => {
@@ -282,9 +282,9 @@ pub(crate) fn extract_secondary_index_col<G: InternalAdditionOps + AdditionOps>(
 ) -> Result<SecondaryIndexCol, GraphError> {
     let secondary_index_col = match secondary_index_index {
         Some(col_index) => {
-            // Update the event_id to reflect ingesting new secondary indices.
+            // Move the event_id one above the ingested secondary indices.
             let col = df.secondary_index_col(col_index)?;
-            session.set_max_event_id(col.max());
+            session.set_max_event_id(col.max().saturating_add(1));
             col
         }
         None => {

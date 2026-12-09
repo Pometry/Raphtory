@@ -42,9 +42,11 @@ pub type EdgeOp<'graph> = Arc<
 /// collection of exploded edges it is asked once per exploded edge.
 pub trait EdgeItem: Copy + Debug + Default + Send + Sync + 'static {
     /// `select` with the items that pass `filter` taken out, on top of the
-    /// selections already made.
-    fn select<'graph, F: CreateFilter + 'graph>(
+    /// selections already made. The filter is judged in `graph`, the view the
+    /// collection is seen through.
+    fn select<'graph, G: GraphView + 'graph, F: CreateFilter + 'graph>(
         self,
+        graph: G,
         select: DynGraphArc<'graph>,
         filter: F,
     ) -> Result<DynGraphArc<'graph>, GraphError>;
@@ -59,23 +61,25 @@ pub struct Edge;
 pub struct ExplodedEdge;
 
 impl EdgeItem for Edge {
-    fn select<'graph, F: CreateFilter + 'graph>(
+    fn select<'graph, G: GraphView + 'graph, F: CreateFilter + 'graph>(
         self,
+        graph: G,
         select: DynGraphArc<'graph>,
         filter: F,
     ) -> Result<DynGraphArc<'graph>, GraphError> {
-        let filter = filter.create_edge_filter(select.clone())?;
+        let filter = filter.create_edge_filter(graph)?;
         Ok(Arc::new(EdgeExprFilteredGraph::new(select, filter)))
     }
 }
 
 impl EdgeItem for ExplodedEdge {
-    fn select<'graph, F: CreateFilter + 'graph>(
+    fn select<'graph, G: GraphView + 'graph, F: CreateFilter + 'graph>(
         self,
+        graph: G,
         select: DynGraphArc<'graph>,
         filter: F,
     ) -> Result<DynGraphArc<'graph>, GraphError> {
-        let filter = filter.create_edge_filter(select.clone())?;
+        let filter = filter.create_edge_filter(graph)?;
         Ok(Arc::new(ExplodedEdgeExprFilteredGraph::new(select, filter)))
     }
 }
@@ -91,14 +95,15 @@ pub enum DynEdgeItem {
 }
 
 impl EdgeItem for DynEdgeItem {
-    fn select<'graph, F: CreateFilter + 'graph>(
+    fn select<'graph, G: GraphView + 'graph, F: CreateFilter + 'graph>(
         self,
+        graph: G,
         select: DynGraphArc<'graph>,
         filter: F,
     ) -> Result<DynGraphArc<'graph>, GraphError> {
         match self {
-            DynEdgeItem::Edge => Edge.select(select, filter),
-            DynEdgeItem::Exploded => ExplodedEdge.select(select, filter),
+            DynEdgeItem::Edge => Edge.select(graph, select, filter),
+            DynEdgeItem::Exploded => ExplodedEdge.select(graph, select, filter),
         }
     }
 }
@@ -306,21 +311,17 @@ impl<'graph, G: GraphViewOps<'graph>, K: EdgeItem> BaseEdgeViewOps<'graph> for E
         &self,
         op: F,
     ) -> Self::Exploded {
+        // Membership comes from the current selection; each edge is exploded
+        // in the view the new collection is seen through.
         let edges = self.edges.clone();
+        let select = self.select.clone();
         let edges = Arc::new(move |graph: DynGraphArc<'graph>| {
-            let graph = graph.clone();
             let op = op.clone();
-            edges(graph.clone())
+            edges(select.clone())
                 .flat_map(move |e| op(&graph, e))
                 .into_dyn_boxed()
         });
-        let select = self.select.clone();
-        Edges {
-            base_graph: self.base_graph.clone(),
-            select,
-            edges,
-            kind: Default::default(),
-        }
+        Edges::new(self.base_graph.clone(), edges)
     }
 }
 
@@ -348,7 +349,9 @@ impl<'graph, G: GraphView + 'graph, K: EdgeItem> Select<'graph> for Edges<'graph
         // the kind of item decides what the predicate is asked about.
         Ok(Edges {
             base_graph: self.base_graph.clone(),
-            select: self.kind.select(self.select.clone(), filter)?,
+            select: self
+                .kind
+                .select(self.base_graph.clone(), self.select.clone(), filter)?,
             edges: self.edges.clone(),
             kind: self.kind,
         })
@@ -550,22 +553,17 @@ impl<'graph, G: GraphViewOps<'graph>, K: EdgeItem> BaseEdgeViewOps<'graph>
         &self,
         op: F,
     ) -> Self::Exploded {
+        // Membership comes from the current selection; each edge is exploded
+        // in the view the new collection is seen through.
         let edges = self.edges.clone();
         let select = self.select.clone();
         let edges = Arc::new(move |graph: DynGraphArc<'graph>, n: VID| {
-            let graph = graph.clone();
             let op = op.clone();
-            edges(graph.clone(), n)
+            edges(select.clone(), n)
                 .flat_map(move |e| op(&graph, e))
                 .into_dyn_boxed()
         });
-        NestedEdges {
-            graph: self.graph.clone(),
-            nodes: self.nodes.clone(),
-            select,
-            edges,
-            kind: Default::default(),
-        }
+        NestedEdges::new(self.graph.clone(), self.nodes.clone(), edges)
     }
 }
 
@@ -579,7 +577,9 @@ impl<'graph, G: GraphView + 'graph, K: EdgeItem> Select<'graph> for NestedEdges<
         Ok(NestedEdges {
             graph: self.graph.clone(),
             nodes: self.nodes.clone(),
-            select: self.kind.select(self.select.clone(), filter)?,
+            select: self
+                .kind
+                .select(self.graph.clone(), self.select.clone(), filter)?,
             edges: self.edges.clone(),
             kind: self.kind,
         })

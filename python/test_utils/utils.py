@@ -70,8 +70,8 @@ def with_variants(init_fn, variants=None):
 
     def decorator(func):
         @wraps(func)
-        def wrapper():
-            check = func()
+        def wrapper(*args, **kwargs):
+            check = func(*args, **kwargs)
             assert callable(
                 check
             ), f"Expected test function to return a callable, got {type(check)}"

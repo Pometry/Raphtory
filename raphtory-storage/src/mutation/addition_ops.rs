@@ -48,6 +48,7 @@ pub trait GraphMutationOps: Send + Sync {
         &self,
         node: NodeRef,
         node_type: Option<&str>,
+        fail_if_exists: bool,
     ) -> Result<AtomicAddNode<'_>, MutationError>;
 
     fn atomic_update_graph_props(&self) -> GraphPropWriterT<'_>;

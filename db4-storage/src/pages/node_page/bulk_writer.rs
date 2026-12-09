@@ -12,10 +12,7 @@ use raphtory_api::core::{
     },
     storage::timeindex::EventTime,
 };
-use raphtory_core::{
-    entities::{EID, ELID, GID, LayerId, VID},
-    storage::timeindex::AsTime,
-};
+use raphtory_core::entities::{EID, ELID, GID, LayerId, VID};
 use std::ops::DerefMut;
 
 #[derive(Debug)]
@@ -108,7 +105,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
     }
 
     #[inline(always)]
-    pub fn update_timestamp<T: AsTime>(&mut self, t: T, pos: LocalPOS, e_id: ELID) {
+    pub fn update_timestamp(&mut self, t: EventTime, pos: LocalPOS, e_id: ELID) {
         self.node_writer.update_timestamp(t, pos, e_id);
     }
 

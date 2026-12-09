@@ -28,7 +28,7 @@ use raphtory_api::{
 };
 use raphtory_core::{
     entities::{ELID, nodes::structure::adj::Adj},
-    storage::timeindex::{AsTime, EventTime},
+    storage::timeindex::EventTime,
 };
 use std::{
     ops::{Deref, DerefMut},
@@ -242,9 +242,9 @@ impl MemNodeSegment {
         }
     }
 
-    pub fn add_outbound_edge<T: AsTime>(
+    pub fn add_outbound_edge(
         &mut self,
-        t: Option<T>,
+        t: Option<EventTime>,
         src_pos: LocalPOS,
         dst: VID,
         e_id: ELID,
@@ -274,7 +274,7 @@ impl MemNodeSegment {
 
     pub fn add_inbound_edge(
         &mut self,
-        t: Option<impl AsTime>,
+        t: Option<EventTime>,
         dst_pos: LocalPOS,
         src: VID,
         e_id: ELID,
@@ -305,16 +305,15 @@ impl MemNodeSegment {
         (new_entry, added_size)
     }
 
-    fn update_timestamp_inner<T: AsTime>(&mut self, t: T, row: usize, e_id: ELID) {
+    fn update_timestamp_inner(&mut self, ts: EventTime, row: usize, e_id: ELID) {
         let mut prop_mut_entry = self.layers[e_id.layer().0]
             .properties_mut()
             .get_mut_entry(row);
-        let ts = EventTime::new(t.t(), t.i());
 
         prop_mut_entry.addition_timestamp(ts, e_id);
     }
 
-    pub fn update_timestamp<T: AsTime>(&mut self, t: T, node_pos: LocalPOS, e_id: ELID) -> usize {
+    pub fn update_timestamp(&mut self, t: EventTime, node_pos: LocalPOS, e_id: ELID) -> usize {
         let layer_id = e_id.layer();
         let (est_size, row) = {
             let segment_container = self.get_or_create_layer(layer_id); //&mut self.layers[e_id.layer()];
@@ -419,7 +418,7 @@ pub struct NodeSegmentView<EXT> {
     inner: Arc<RwLock<MemNodeSegment>>,
     segment_id: usize,
     max_num_node: AtomicU32,
-    _ext: EXT,
+    ext: EXT,
 }
 
 #[derive(Debug)]
@@ -500,13 +499,17 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
         Self {
             inner,
             segment_id,
-            _ext: ext,
+            ext: ext,
             max_num_node: AtomicU32::new(0),
         }
     }
 
     fn segment_id(&self) -> usize {
         self.segment_id
+    }
+
+    fn max_segment_len(&self) -> u32 {
+        self.ext.config().max_node_page_len()
     }
 
     fn is_dirty(&self) -> bool {
@@ -535,11 +538,6 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
     #[inline(always)]
     fn head_mut(&self) -> parking_lot::RwLockWriteGuard<'_, MemNodeSegment> {
         loop_lock_write(&self.inner)
-    }
-
-    #[inline(always)]
-    fn try_head_mut(&self) -> Option<parking_lot::RwLockWriteGuard<'_, MemNodeSegment>> {
-        self.inner.try_write()
     }
 
     fn try_head_mut_for(
@@ -755,7 +753,7 @@ mod test {
         );
 
         writer.update_timestamp(
-            17,
+            EventTime::start(17),
             LocalPOS(1),
             ELID::new_addition(EID(0), STATIC_GRAPH_LAYER_ID, Dir::Out),
         );

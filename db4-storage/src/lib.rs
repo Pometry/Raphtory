@@ -149,6 +149,12 @@ pub mod error {
 
         #[error("Graph requires WAL recovery; load with WAL enabled")]
         RecoveryRequired,
+
+        #[error("Graph is locked by a bulk load or stage; retry once it finishes")]
+        BulkLoadInProgress,
+
+        #[error("Graph has been replaced by a newer version; retry on the current graph")]
+        Outdated,
     }
 
     impl StorageError {

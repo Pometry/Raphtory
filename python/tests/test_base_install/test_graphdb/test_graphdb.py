@@ -2765,7 +2765,7 @@ def test_create_node_graph():
             properties={"value": 60, "value_f": 31.3, "value_str": "abc123"},
         )
 
-    assert "Node already exists" in str(excinfo.value)
+    assert "Node 'shivam' already exists" in str(excinfo.value)
 
 
 def test_create_node_graph_with_deletion():
@@ -2784,7 +2784,7 @@ def test_create_node_graph_with_deletion():
             properties={"value": 60, "value_f": 31.3, "value_str": "abc123"},
         )
 
-    assert "Node already exists" in str(excinfo.value)
+    assert "Node 'shivam' already exists" in str(excinfo.value)
 
 
 def test_edge_layer_properties():
