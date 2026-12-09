@@ -3610,7 +3610,7 @@ pub(crate) mod data_tests {
             _ => Ok(()),
         };
         let response =
-            run_with_upload(&schema, r#"mutation { deleteNamespace(path: "ns/") }"#).await;
+            run_with_upload(&schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
         assert_eq!(
             response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
             "{response}"
