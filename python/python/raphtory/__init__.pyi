@@ -518,6 +518,18 @@ class GraphView(object):
             WindowSet: A `WindowSet` object.
         """
 
+    def save(self, path: str | PathLike) -> None:
+        """
+        Saves the graph or view in a new folder at `path`, as parquet tables. A view saves only what
+        it shows.
+
+        Arguments:
+            path (str | PathLike): the folder to save in, which must be empty or not exist yet.
+
+        Returns:
+            None:
+        """
+
     def shrink_end(self, end: TimeInput) -> GraphView:
         """
         Set the end of the window to the smaller of `end` and `self.end()`

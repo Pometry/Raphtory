@@ -14,15 +14,12 @@ use crate::{
     errors::GraphError,
     parquet_encoder::{
         encode_node_metadata, encode_node_rows, node_cprop_fixed_fields, node_cprop_schema,
-        node_tprop_fixed_fields, node_tprop_schema, LAYER_ID_COL, NODE_VID_COL, TYPE_ID_COL,
+        node_tprop_fixed_fields, node_tprop_schema, NODE_INTERNAL_COLS,
     },
     prelude::GraphViewOps,
 };
 use raphtory_storage::graph::graph::GraphStorage;
 use rayon::prelude::*;
-
-/// The internal ids among the node encoders' fixed columns, which the exported tables leave out.
-const NODE_INTERNAL_COLS: [&str; 3] = [NODE_VID_COL, LAYER_ID_COL, TYPE_ID_COL];
 
 /// Builds the node update table of `nodes`: one row per update of each node, on its node layer.
 /// With `latest_only`, only the updates that hold the latest value of a property are kept, each with

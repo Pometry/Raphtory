@@ -1,20 +1,23 @@
 use crate::{
     db::api::{
-        mutation::AdditionOps, storage::storage::PersistenceStrategy, view::StaticGraphViewOps,
+        mutation::AdditionOps,
+        storage::storage::PersistenceStrategy,
+        view::{internal::GraphView, StaticGraphViewOps},
     },
     errors::GraphError,
     serialise::{
         metadata::build_graph_metadata,
-        parquet::{ParquetDecoder, ParquetEncoder},
+        parquet::{encode_graph_storage_to_parquet, ParquetDecoder, ParquetEncoder},
     },
 };
 use raphtory_api::core::storage::graph_folder::{
-    get_zip_graph_path, GraphFolder, GraphPaths, Metadata, Raph, DEFAULT_DATA_PATH,
+    get_zip_graph_path, GraphFolder, GraphMetadata, GraphPaths, Metadata, Raph, DEFAULT_DATA_PATH,
     DEFAULT_GRAPH_PATH, GRAPH_META_PATH, ROOT_RAPH_PATH,
 };
 use std::{
     fs::File,
     io::{Cursor, Read, Seek, Write},
+    path::Path,
 };
 use storage::{Args, Extension};
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
@@ -86,6 +89,33 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
 
         Ok(())
     }
+}
+
+/// Saves `graph`, which can be a filtered view, in a new folder at `path`. The tables leave out the
+/// internal ids, and the metadata marks the folder as a saved graph.
+pub(crate) fn save_to_folder(graph: &impl GraphView, path: &Path) -> Result<(), GraphError> {
+    let write_folder = GraphFolder::from(path).init_write()?;
+    let keep_ids = false;
+    encode_graph_storage_to_parquet(
+        graph,
+        write_folder.graph_path()?,
+        graph.graph_type(),
+        keep_ids,
+    )?;
+
+    let data_folder = write_folder.data_path()?;
+    data_folder.write_graph_meta(Metadata {
+        path: data_folder.relative_graph_path()?,
+        meta: GraphMetadata {
+            is_diskgraph: false,
+            ..build_graph_metadata(graph)
+        },
+        src_version: None,
+        src_event_id: None,
+    })?;
+    let cleanup_old = false; // the folder was empty
+    write_folder.finish(cleanup_old)?;
+    Ok(())
 }
 
 pub trait StableDecode: StaticGraphViewOps + AdditionOps {

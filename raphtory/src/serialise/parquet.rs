@@ -13,8 +13,9 @@ use crate::{
     parquet_encoder::{
         encode_edge_cprop, encode_edge_deletions, encode_edge_tprop, encode_graph_cprop,
         encode_graph_tprop, encode_nodes_cprop, encode_nodes_tprop, RecordBatchSink, DST_GID_COL,
-        DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        SECONDARY_INDEX_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        DST_VID_COL, EDGE_COL_ID, EDGE_INTERNAL_COLS, LAYER_COL, LAYER_ID_COL, NODE_GID_COL,
+        NODE_INTERNAL_COLS, NODE_VID_COL, SECONDARY_INDEX_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL,
+        TYPE_COL, TYPE_ID_COL,
     },
     prelude::*,
 };
@@ -148,14 +149,16 @@ pub trait ParquetDecoder: Sized {
 impl ParquetEncoder for Graph {
     fn encode_parquet(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
         let gs = self.core_graph().lock();
-        encode_graph_storage_to_parquet(&gs, path, GraphType::EventGraph)
+        let keep_ids = true;
+        encode_graph_storage_to_parquet(&gs, path, GraphType::EventGraph, keep_ids)
     }
 }
 
 impl ParquetEncoder for PersistentGraph {
     fn encode_parquet(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
         let gs = self.core_graph().lock();
-        encode_graph_storage_to_parquet(&gs, path, GraphType::PersistentGraph)
+        let keep_ids = true;
+        encode_graph_storage_to_parquet(&gs, path, GraphType::PersistentGraph, keep_ids)
     }
 }
 
@@ -240,14 +243,43 @@ where
     }
 }
 
+/// Writes batches to a parquet file, keeping only some of their columns.
+struct ParquetFileSink {
+    writer: ArrowWriter<File>,
+    /// The columns of each batch to write.
+    columns: Vec<usize>,
+}
+
+impl RecordBatchSink for ParquetFileSink {
+    fn send_batch(&mut self, batch: RecordBatch) -> Result<(), GraphError> {
+        RecordBatchSink::send_batch(&mut self.writer, batch.project(&self.columns)?)
+    }
+
+    fn finish(self) -> Result<(), GraphError> {
+        RecordBatchSink::finish(self.writer)
+    }
+}
+
+/// A sink that writes batches of `schema` to file number `file_id` in `root_dir`, without the
+/// fixed columns named in `dropped_cols`.
 fn create_arrow_writer_sink(
     root_dir: &Path,
     schema: SchemaRef,
     file_id: usize,
     filename_num_digits: usize,
     key_value_metadata: Option<Vec<KeyValue>>,
-) -> Result<ArrowWriter<File>, GraphError> {
+    dropped_cols: &[&str],
+) -> Result<ParquetFileSink, GraphError> {
     std::fs::create_dir_all(root_dir)?;
+
+    // the fixed columns come first, so `index_of` finds them before any property of the same name
+    let dropped: Vec<usize> = dropped_cols
+        .iter()
+        .filter_map(|name| schema.index_of(name).ok())
+        .collect();
+    let columns: Vec<usize> = (0..schema.fields().len())
+        .filter(|i| !dropped.contains(i))
+        .collect();
 
     let writer_properties = WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
@@ -256,22 +288,31 @@ fn create_arrow_writer_sink(
 
     let filename = format!("{file_id:0filename_num_digits$}.parquet");
     let node_file = File::create(root_dir.join(filename))?;
-    Ok(ArrowWriter::try_new(
+    let writer = ArrowWriter::try_new(
         node_file,
-        schema.clone(),
+        Arc::new(schema.project(&columns)?),
         Some(writer_properties),
-    )?)
+    )?;
+    Ok(ParquetFileSink { writer, columns })
 }
 
-fn encode_graph_storage_to_parquet<G: GraphView>(
+/// Writes the tables of `g` into `path`, one folder per table. Without `keep_ids`, the node and
+/// edge tables leave out the internal ids, since they may have gaps when `g` is a filtered view.
+pub(crate) fn encode_graph_storage_to_parquet<G: GraphView>(
     g: &G,
     path: impl AsRef<Path>,
     graph_type: GraphType,
+    keep_ids: bool,
 ) -> Result<(), GraphError> {
     let base_dir = path.as_ref();
     let edge_t_file_id = AtomicUsize::new(0);
     let edge_c_file_id = AtomicUsize::new(0);
     let edge_d_file_id = AtomicUsize::new(0);
+    let (excluded_node_cols, excluded_edge_cols): (&[&str], &[&str]) = if keep_ids {
+        (&[], &[])
+    } else {
+        (&NODE_INTERNAL_COLS, &EDGE_INTERNAL_COLS)
+    };
 
     encode_edge_tprop(g, |schema, _chunk, num_digits| {
         create_arrow_writer_sink(
@@ -280,6 +321,7 @@ fn encode_graph_storage_to_parquet<G: GraphView>(
             edge_t_file_id.fetch_add(1, Ordering::Relaxed),
             num_digits,
             None,
+            excluded_edge_cols,
         )
     })?;
     encode_edge_cprop(g, |schema, _chunk, num_digits| {
@@ -289,6 +331,7 @@ fn encode_graph_storage_to_parquet<G: GraphView>(
             edge_c_file_id.fetch_add(1, Ordering::Relaxed),
             num_digits,
             None,
+            excluded_edge_cols,
         )
     })?;
     encode_edge_deletions(g, |schema, _chunk, num_digits| {
@@ -298,6 +341,7 @@ fn encode_graph_storage_to_parquet<G: GraphView>(
             edge_d_file_id.fetch_add(1, Ordering::Relaxed),
             num_digits,
             None,
+            excluded_edge_cols,
         )
     })?;
     encode_nodes_tprop(g, |schema, chunk, num_digits| {
@@ -307,6 +351,7 @@ fn encode_graph_storage_to_parquet<G: GraphView>(
             chunk,
             num_digits,
             None,
+            excluded_node_cols,
         )
     })?;
     encode_nodes_cprop(g, |schema, chunk, num_digits| {
@@ -316,6 +361,7 @@ fn encode_graph_storage_to_parquet<G: GraphView>(
             chunk,
             num_digits,
             None,
+            excluded_node_cols,
         )
     })?;
     encode_graph_tprop(g, |schema, chunk, num_digits| {
@@ -325,6 +371,7 @@ fn encode_graph_storage_to_parquet<G: GraphView>(
             chunk,
             num_digits,
             None,
+            &[],
         )
     })?;
     encode_graph_cprop(g, |schema, chunk, num_digits| {
@@ -343,6 +390,7 @@ fn encode_graph_storage_to_parquet<G: GraphView>(
             chunk,
             num_digits,
             Some(key_value_metadata),
+            &[],
         )
     })?;
     Ok(())

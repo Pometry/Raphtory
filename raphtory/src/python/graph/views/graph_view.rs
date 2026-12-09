@@ -397,6 +397,18 @@ impl PyGraphView {
         self.graph.materialize_at(&path)
     }
 
+    /// Saves the graph or view in a new folder at `path`, as parquet tables. A view saves only what
+    /// it shows.
+    ///
+    /// Arguments:
+    ///     path (str | PathLike): the folder to save in, which must be empty or not exist yet.
+    ///
+    /// Returns:
+    ///     None:
+    fn save(&self, py: Python<'_>, path: PathBuf) -> Result<(), GraphError> {
+        py.detach(|| self.graph.save(&path))
+    }
+
     /// Displays the graph
     pub fn __repr__(&self) -> String {
         self.repr()

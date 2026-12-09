@@ -7,14 +7,10 @@ use crate::{
     errors::GraphError,
     parquet_encoder::{
         edge_cprop_fixed_fields, edge_cprop_schema, edge_tprop_fixed_fields, edge_tprop_schema,
-        encode_edge_metadata, encode_edge_rows, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL,
-        SRC_GID_COL, SRC_VID_COL,
+        encode_edge_metadata, encode_edge_rows, EDGE_INTERNAL_COLS, SRC_GID_COL,
     },
     prelude::GraphViewOps,
 };
-
-/// The internal ids among the edge encoders' fixed columns, which the exported tables leave out.
-const EDGE_INTERNAL_COLS: [&str; 4] = [SRC_VID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL];
 
 /// Builds the edge update table of `edges`: one row per update of each edge. With `latest_only`,
 /// only the updates that hold the latest value of a property are kept, each with only those

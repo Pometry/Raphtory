@@ -1,5 +1,6 @@
 from __future__ import unicode_literals
 
+import json
 import math
 import os
 import pickle
@@ -18,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from numpy.testing import assert_equal as check_arr
 from pytest import fixture
@@ -1184,6 +1186,39 @@ def test_save_load_graph():
         assert view.node(13).in_degree() == 1
         del view
         del g
+
+
+def test_save_view(tmp_path):
+    g = Graph()
+    g.add_node(1, "a", {"x": 1}, node_type="person")
+    g.add_edge(2, "a", "b", {"w": 1.0}, layer="friends")
+    g.add_edge(5, "b", "c", {"w": 2.0}, layer="friends")
+
+    # the window hides node c and its edge
+    g.window(0, 3).save(tmp_path / "saved")
+
+    data = tmp_path / "saved" / "data0"
+    meta = json.loads((data / "meta.json").read_text())
+    assert meta["meta"]["node_count"] == 2
+    assert not meta["meta"]["is_diskgraph"]
+
+    # the tables hold names, not internal ids
+    tables = data / meta["path"]
+    nodes = pq.read_table(tables / "nodes_c")
+    assert nodes.to_pylist() == [
+        {"rap_node_gid": "a", "rap_node_type": "person"},
+        {"rap_node_gid": "b", "rap_node_type": None},
+    ]
+    edges = pq.read_table(tables / "edges_t").drop_columns("rap_secondary_index")
+    assert edges.to_pylist() == [
+        {
+            "rap_time": 2,
+            "rap_src_gid": "a",
+            "rap_dst_gid": "b",
+            "rap_layer": "friends",
+            "w": 1.0,
+        }
+    ]
 
 
 def test_graph_at():

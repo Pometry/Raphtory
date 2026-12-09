@@ -48,6 +48,12 @@ pub const EDGE_COL_ID: &str = "rap_edge_id";
 pub const LAYER_COL: &str = "rap_layer";
 pub const LAYER_ID_COL: &str = "rap_layer_id";
 
+/// The internal ids among the node encoders' fixed columns.
+pub(crate) const NODE_INTERNAL_COLS: [&str; 3] = [NODE_VID_COL, LAYER_ID_COL, TYPE_ID_COL];
+/// The internal ids among the edge encoders' fixed columns.
+pub(crate) const EDGE_INTERNAL_COLS: [&str; 4] =
+    [SRC_VID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL];
+
 pub trait RecordBatchSink {
     fn send_batch(&mut self, batch: RecordBatch) -> Result<(), GraphError>;
     fn finish(self) -> Result<(), GraphError>

@@ -101,6 +101,10 @@ pub trait GraphViewOps<'graph>: GraphView + 'graph {
 
     fn materialize(&self) -> Result<MaterializedGraph, GraphError>;
 
+    /// Saves the view in a new folder at `path`, as parquet tables without the internal ids.
+    #[cfg(feature = "io")]
+    fn save(&self, path: impl AsRef<Path>) -> Result<(), GraphError>;
+
     fn subgraph<I: IntoIterator<Item = V>, V: AsNodeRef>(&self, nodes: I) -> NodeSubgraph<Self>;
 
     fn cache_view(&self) -> CachedView<Self>;
@@ -728,6 +732,11 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         } else {
             Err(GraphError::DiskGraphNotEnabled)
         }
+    }
+
+    #[cfg(feature = "io")]
+    fn save(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
+        crate::serialise::save_to_folder(self, path.as_ref())
     }
 
     fn subgraph<I: IntoIterator<Item = V>, V: AsNodeRef>(&self, nodes: I) -> NodeSubgraph<G> {
