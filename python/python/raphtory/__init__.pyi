@@ -518,13 +518,15 @@ class GraphView(object):
             WindowSet: A `WindowSet` object.
         """
 
-    def save(self, path: str | PathLike) -> None:
+    def save(
+        self, path: str | PathLike, format: Optional[Literal["folder", "zip"]] = None
+    ) -> None:
         """
-        Saves the graph or view in a new folder at `path`, as parquet tables. A view saves only what
-        it shows.
+        Saves the graph or view at `path`, as parquet tables. A view saves only what it shows.
 
         Arguments:
-            path (str | PathLike): the folder to save in, which must be empty or not exist yet.
+            path (str | PathLike): where to save. It must not exist yet, or be an empty folder.
+            format (Literal["folder", "zip"], optional): "folder" for a folder of files, "zip" for the same files in a single zip file. If not given, a `path` ending in ".zip" is saved as a zip and any other `path` as a folder.
 
         Returns:
             None:

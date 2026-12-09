@@ -10,6 +10,7 @@ import shutil
 import string
 import sys
 import tempfile
+import zipfile
 from decimal import Decimal
 from math import isclose
 from datetime import date, datetime, timezone
@@ -1219,6 +1220,27 @@ def test_save_view(tmp_path):
             "w": 1.0,
         }
     ]
+
+
+def test_save_zip(tmp_path):
+    g = Graph()
+    g.add_edge(1, "a", "b", {"w": 1.0})
+
+    g.save(tmp_path / "folder")
+    g.save(tmp_path / "inferred.zip")
+    g.save(tmp_path / "custom.raphtory", format="zip")
+    g.save(tmp_path / "folder.zip", format="folder")
+
+    # a zip holds the files of a folder save
+    folder = tmp_path / "folder"
+    folder_files = sorted(
+        p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()
+    )
+    for zip_path in [tmp_path / "inferred.zip", tmp_path / "custom.raphtory"]:
+        with zipfile.ZipFile(zip_path) as zip_file:
+            zip_files = [name for name in zip_file.namelist() if not name.endswith("/")]
+            assert sorted(zip_files) == folder_files
+    assert (tmp_path / "folder.zip").is_dir()
 
 
 def test_graph_at():

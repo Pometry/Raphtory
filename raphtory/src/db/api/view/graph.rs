@@ -1,5 +1,5 @@
 #[cfg(feature = "io")]
-use crate::serialise::metadata::build_graph_metadata;
+use crate::serialise::{metadata::build_graph_metadata, SaveFormat};
 use crate::{
     arrow_loader::{
         dataframe::{DFChunk, DFView},
@@ -101,9 +101,21 @@ pub trait GraphViewOps<'graph>: GraphView + 'graph {
 
     fn materialize(&self) -> Result<MaterializedGraph, GraphError>;
 
-    /// Saves the view in a new folder at `path`, as parquet tables without the internal ids.
+    /// Saves the view at `path` as parquet tables without the internal ids: in a zip file if `path`
+    /// ends in `.zip`, otherwise in a folder.
     #[cfg(feature = "io")]
-    fn save(&self, path: impl AsRef<Path>) -> Result<(), GraphError>;
+    fn save(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
+        let path = path.as_ref();
+        self.save_with_format(path, SaveFormat::from_path(path))
+    }
+
+    /// Saves the view at `path` in `format`, as parquet tables without the internal ids.
+    #[cfg(feature = "io")]
+    fn save_with_format(
+        &self,
+        path: impl AsRef<Path>,
+        format: SaveFormat,
+    ) -> Result<(), GraphError>;
 
     fn subgraph<I: IntoIterator<Item = V>, V: AsNodeRef>(&self, nodes: I) -> NodeSubgraph<Self>;
 
@@ -735,8 +747,15 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
     }
 
     #[cfg(feature = "io")]
-    fn save(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
-        crate::serialise::save_to_folder(self, path.as_ref())
+    fn save_with_format(
+        &self,
+        path: impl AsRef<Path>,
+        format: SaveFormat,
+    ) -> Result<(), GraphError> {
+        match format {
+            SaveFormat::Folder => crate::serialise::save_to_folder(self, path.as_ref()),
+            SaveFormat::Zip => crate::serialise::save_to_zip(self, path.as_ref()),
+        }
     }
 
     fn subgraph<I: IntoIterator<Item = V>, V: AsNodeRef>(&self, nodes: I) -> NodeSubgraph<G> {

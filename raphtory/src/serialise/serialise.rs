@@ -91,6 +91,29 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
     }
 }
 
+/// How a graph is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveFormat {
+    /// A folder of parquet tables.
+    Folder,
+    /// The files of [`SaveFormat::Folder`] in a single zip file.
+    Zip,
+}
+
+impl SaveFormat {
+    /// The format of `path` when none is given: a zip if it ends in `.zip`, a folder otherwise.
+    pub fn from_path(path: &Path) -> Self {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+        {
+            SaveFormat::Zip
+        } else {
+            SaveFormat::Folder
+        }
+    }
+}
+
 /// Saves `graph`, which can be a filtered view, in a new folder at `path`. The tables leave out the
 /// internal ids, and the metadata marks the folder as a saved graph.
 pub(crate) fn save_to_folder(graph: &impl GraphView, path: &Path) -> Result<(), GraphError> {
@@ -115,6 +138,20 @@ pub(crate) fn save_to_folder(graph: &impl GraphView, path: &Path) -> Result<(), 
     })?;
     let cleanup_old = false; // the folder was empty
     write_folder.finish(cleanup_old)?;
+    Ok(())
+}
+
+/// Saves `graph`, which can be a filtered view, in a new zip file at `path`, holding the files
+/// [`save_to_folder`] writes. They are written to a temporary folder next to `path` first, so this
+/// needs free space for both.
+pub(crate) fn save_to_zip(graph: &impl GraphView, path: &Path) -> Result<(), GraphError> {
+    // fails before encoding when `path` is taken
+    let zip_file = File::create_new(path)?;
+    // next to the zip rather than in the system's temporary folder, which may be too small
+    let temp_dir = tempfile::tempdir_in(path.parent().unwrap_or(Path::new(".")))?;
+    let folder = temp_dir.path().join("graph");
+    save_to_folder(graph, &folder)?;
+    GraphFolder::from(&folder).zip_from_folder(zip_file)?;
     Ok(())
 }
 

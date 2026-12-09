@@ -29,8 +29,9 @@ use crate::{
         types::repr::{Repr, StructReprBuilder},
         utils::PyNodeRef,
     },
+    serialise::SaveFormat,
 };
-use pyo3::{prelude::*, Borrowed};
+use pyo3::{exceptions::PyValueError, prelude::*, Borrowed};
 use raphtory_api::{core::storage::arc_str::ArcStr, python::timeindex::PyOptionalEventTime};
 use std::path::PathBuf;
 
@@ -61,6 +62,19 @@ impl<'py> FromPyObject<'_, 'py> for DynamicGraph {
     type Error = PyErr;
     fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
         Ok(ob.extract::<PyRef<PyGraphView>>()?.graph.clone())
+    }
+}
+
+impl<'py> FromPyObject<'_, 'py> for SaveFormat {
+    type Error = PyErr;
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        match ob.extract::<&str>()? {
+            "folder" => Ok(SaveFormat::Folder),
+            "zip" => Ok(SaveFormat::Zip),
+            other => Err(PyValueError::new_err(format!(
+                "format must be \"folder\" or \"zip\", not {other:?}"
+            ))),
+        }
     }
 }
 /// A read-only view of a graph, restricted by time, layer, node set or filter.
@@ -397,16 +411,25 @@ impl PyGraphView {
         self.graph.materialize_at(&path)
     }
 
-    /// Saves the graph or view in a new folder at `path`, as parquet tables. A view saves only what
-    /// it shows.
+    /// Saves the graph or view at `path`, as parquet tables. A view saves only what it shows.
     ///
     /// Arguments:
-    ///     path (str | PathLike): the folder to save in, which must be empty or not exist yet.
+    ///     path (str | PathLike): where to save. It must not exist yet, or be an empty folder.
+    ///     format (Literal["folder", "zip"], optional): "folder" for a folder of files, "zip" for the same files in a single zip file. If not given, a `path` ending in ".zip" is saved as a zip and any other `path` as a folder.
     ///
     /// Returns:
     ///     None:
-    fn save(&self, py: Python<'_>, path: PathBuf) -> Result<(), GraphError> {
-        py.detach(|| self.graph.save(&path))
+    #[pyo3(signature = (path, format = None))]
+    fn save(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        format: Option<SaveFormat>,
+    ) -> Result<(), GraphError> {
+        py.detach(|| match format {
+            Some(format) => self.graph.save_with_format(&path, format),
+            None => self.graph.save(&path),
+        })
     }
 
     /// Displays the graph
