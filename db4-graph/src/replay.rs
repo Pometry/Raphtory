@@ -114,7 +114,7 @@ where
                 break writers;
             }
         };
-        let mut edge_writer = replay_edge.then(|| edges.get_writer(eid));
+        let mut edge_writer = replay_edge.then(|| edges.writer(eid));
 
         for (segment_id, writer) in &mut node_writers {
             let segment_id = *segment_id;
@@ -251,7 +251,7 @@ where
                 .metadata_mapper()
                 .mark_props_in_layer(layer_id, props.iter().map(|(_, id, _)| *id));
 
-            let mut edge_writer = edges.get_writer(eid);
+            let mut edge_writer = edges.writer(eid);
 
             let (src, dst) = edge_writer.get_edge(layer_id, edge_pos).ok_or_else(|| {
                 StorageError::GenericFailure(format!(
@@ -335,7 +335,7 @@ where
                 break writers;
             }
         };
-        let mut edge_writer = replay_edge.then(|| edges.get_writer(eid));
+        let mut edge_writer = replay_edge.then(|| edges.writer(eid));
 
         for (segment_id, writer) in &mut node_writers {
             let segment_id = *segment_id;

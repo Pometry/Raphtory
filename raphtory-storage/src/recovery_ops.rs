@@ -43,7 +43,7 @@ pub trait RecoveryOps: DurabilityOps + InternalAdditionOps {
                 control_file.save()?;
 
                 let graph = self.mutable()?;
-                let _alone = graph.storage().bulk_load_exclusive();
+                let _alone = graph.storage().bulk_load_exclusive_arc();
                 let end_of_wal_lsn = wal.replay_to_graph(&mut &*graph, redo_lsn)?;
 
                 // Set the next LSN for future writes to the end of the WAL stream.

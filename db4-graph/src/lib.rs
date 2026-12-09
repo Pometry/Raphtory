@@ -483,11 +483,6 @@ where
         self.graph
     }
 
-    /// Release the segment write locks but keep writers out until the returned guard is dropped.
-    pub fn into_bulk_load_guard(self) -> RwLockWriteGuard<'a, ()> {
-        self._bulk_load
-    }
-
     pub fn extend_nodes(&mut self, mut new_segments: Vec<ArcRwLockWriteGuard<MemNodeSegment>>) {
         let nodes = self.graph.storage.nodes();
 
