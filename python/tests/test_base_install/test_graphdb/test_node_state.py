@@ -151,7 +151,10 @@ def test_lookup_agrees_with_iteration():
     g.add_node(10, "b", node_type="B")
 
     in_window = g.nodes.window(0, 5).degree()
-    assert dict((node.name, value) for node, value in in_window.items()) == {"a": 0, "b": 0}
+    assert dict((node.name, value) for node, value in in_window.items()) == {
+        "a": 0,
+        "b": 0,
+    }
     assert in_window["b"] == 0
 
     for selected in (g.nodes.type_filter(["A"]), g.nodes[filter.Node.name() == "a"]):
