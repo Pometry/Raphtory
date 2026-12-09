@@ -259,6 +259,9 @@ mod tests {
         assert_eq!(swapped["extensions"]["versions"], json!({"g": 1}));
     }
 
+    /// A caller who may not read `g` asking for a version of it gets null and no error, the
+    /// same for a version on disk, one that is not, and a graph that does not exist: the answer
+    /// does not tell which versions exist. The same caller reads `h`.
     #[tokio::test]
     async fn hidden_graph_has_no_version() {
         let (_tmp, mut data) = read_only_graphs(8);
@@ -268,16 +271,24 @@ mod tests {
                 .with_graph("h", GraphPermission::Read { filter: None }),
         ));
         let schema = schema(&data);
-        let response = serde_json::to_value(
-            run_query_as_user(
-                &schema,
-                r#"{ graph(path: "g", version: 1) { countNodes } }"#,
-            )
-            .await,
-        )
-        .unwrap();
-        assert_eq!(response["data"]["graph"], Value::Null);
-        assert_eq!(response["extensions"]["versions"], Value::Null);
+        let hidden = [
+            r#"{ graph(path: "g", version: 1) { countNodes } }"#,
+            r#"{ graph(path: "g", version: 99) { countNodes } }"#,
+            r#"{ graph(path: "g", version: 1, minVersion: 1) { countNodes } }"#,
+            r#"{ graph(path: "g", minVersion: 99) { countNodes } }"#,
+            r#"{ graph(path: "missing", version: 1) { countNodes } }"#,
+        ];
+        for query in hidden {
+            let response = serde_json::to_value(run_query_as_user(&schema, query).await);
+            let response = response.unwrap();
+            assert_eq!(response["data"]["graph"], Value::Null, "{query}: {response}");
+            assert_eq!(response["errors"], Value::Null, "{query}: {response}");
+            assert_eq!(response["extensions"]["versions"], Value::Null, "{query}");
+        }
+        // the control: a graph it may read
+        let read = r#"{ graph(path: "h", version: 0) { countNodes } }"#;
+        let response = serde_json::to_value(run_query_as_user(&schema, read).await).unwrap();
+        assert_eq!(response["data"]["graph"]["countNodes"], 10, "{response}");
     }
 
     #[tokio::test]
