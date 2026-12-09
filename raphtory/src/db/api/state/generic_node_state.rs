@@ -1202,16 +1202,22 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     ) -> Self {
         let values: Vec<V> = values.into_iter().map(map).collect();
         //let fields = Vec::<Field>::from_type::<V>(TracingOptions::default()).unwrap();
-        let fields: Vec<Field> = Vec::<FieldRef>::from_type::<V>(TracingOptions::default())
-            .unwrap_or_else(|_| {
-                Vec::<FieldRef>::from_samples(&values, TracingOptions::default()).unwrap()
-            })
-            .into_iter()
-            .map(Arc::unwrap_or_clone)
-            .collect();
+        let fields = match Vec::<FieldRef>::from_type::<V>(TracingOptions::default()) {
+            Ok(fields) => fields,
+            // a type traced only from samples has no schema without rows
+            Err(_) if values.is_empty() => {
+                return Self::new(
+                    graph,
+                    RecordBatch::new_empty(Schema::empty().into()),
+                    index,
+                    node_cols,
+                )
+            }
+            Err(_) => Vec::<FieldRef>::from_samples(&values, TracingOptions::default()).unwrap(),
+        };
         let fields: Vec<_> = fields
             .into_iter()
-            .map(|field| FieldRef::new(field.with_nullable(true)))
+            .map(|field| FieldRef::new(Arc::unwrap_or_clone(field).with_nullable(true)))
             .collect();
         let values = to_record_batch(&fields, &values).unwrap();
         Self::new(graph, values, index, node_cols)

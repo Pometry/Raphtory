@@ -4,7 +4,10 @@ pub(crate) use crate::db::api::{
     view::internal::{filtered_node::FilteredNodeStorageOps, FilterOps, FilterState, GraphView},
 };
 use raphtory_api::core::{
-    entities::{properties::prop::PropType, LayerIds, GID, VID},
+    entities::{
+        properties::prop::{Prop, PropExact, PropType},
+        LayerIds, GID, VID,
+    },
     storage::arc_str::ArcStr,
     Direction,
 };
@@ -12,7 +15,7 @@ use raphtory_storage::{
     core_ops::CoreGraphOps,
     graph::{graph::GraphStorage, nodes::node_storage_ops::NodeStorageOps},
 };
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Name;
@@ -54,8 +57,29 @@ pub struct Id;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct IdStruct {
+    #[serde(serialize_with = "gid_serialize", deserialize_with = "gid_deserialize")]
     id: GID,
 }
+
+/// Writes an id as a plain integer or string column, as the reader expects property values.
+fn gid_serialize<S: Serializer>(id: &GID, s: S) -> Result<S::Ok, S::Error> {
+    match id {
+        GID::U64(id) => s.serialize_u64(*id),
+        GID::Str(id) => s.serialize_str(id),
+    }
+}
+
+fn gid_deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<GID, D::Error> {
+    match PropExact::deserialize(d)?.0 {
+        Prop::U64(id) => Ok(GID::U64(id)),
+        Prop::Str(id) => Ok(GID::Str(id.to_string())),
+        other => Err(de::Error::custom(format!(
+            "expected a node id, found a {} value",
+            other.dtype()
+        ))),
+    }
+}
+
 impl From<GID> for IdStruct {
     fn from(id: GID) -> Self {
         IdStruct { id }
