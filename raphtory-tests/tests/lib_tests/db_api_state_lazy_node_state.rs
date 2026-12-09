@@ -1,12 +1,15 @@
 #[cfg(test)]
 mod test {
     use raphtory::{
-        db::api::{
-            state::{
-                ops::{node::Degree, NodeOp},
-                LazyNodeState,
+        db::{
+            api::{
+                state::{
+                    ops::{node::Degree, NodeOp},
+                    LazyNodeState,
+                },
+                view::{IntoDynamic, Select},
             },
-            view::IntoDynamic,
+            graph::views::filter::model::node_filter::NodeFilter,
         },
         prelude::*,
     };
@@ -36,5 +39,41 @@ mod test {
         assert_eq!(arc_deg.apply(g.core_graph(), VID(0)), 1);
 
         let _test_struct = TestWrapper(arc_deg);
+    }
+
+    /// a has type A and is active at t=1, b has type B and is active at t=10.
+    fn typed_nodes() -> Graph {
+        let g = Graph::new();
+        g.add_node(1, "a", NO_PROPS, Some("A"), None).unwrap();
+        g.add_node(10, "b", NO_PROPS, Some("B"), None).unwrap();
+        g
+    }
+
+    #[test]
+    fn lookup_finds_a_member_outside_the_window() {
+        let g = typed_nodes();
+        let degree = g.nodes().window(0, 5).degree();
+
+        assert_eq!(degree.len(), 2);
+        assert_eq!(degree.get_by_node("b"), Some(0));
+        let (node, value) = degree.get_by_index(1).unwrap();
+        assert_eq!((node.name(), value), ("b".to_string(), 0));
+    }
+
+    #[test]
+    fn lookup_skips_a_node_the_selection_excludes() {
+        let g = typed_nodes();
+        let by_type = g.nodes().type_filter(["A"]).degree();
+        assert_eq!(by_type.get_by_node("b"), None);
+
+        let by_name = g
+            .nodes()
+            .select(NodeFilter.name().eq("b"))
+            .unwrap()
+            .degree();
+        assert_eq!(by_name.get_by_node("a"), None);
+        let (node, _) = by_name.get_by_index(0).unwrap();
+        assert_eq!(node.name(), "b");
+        assert!(by_name.get_by_index(1).is_none());
     }
 }

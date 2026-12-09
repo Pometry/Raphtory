@@ -5,8 +5,8 @@ use crate::{
         api::{
             state::{
                 ops::{
-                    ArrowMapped, ArrowNodeOp, Const, DynNodeFilter, EarliestTime, FilterOps,
-                    HistoryOp, IntoArrowNodeOp, IntoDynNodeOp, LatestTime, NodeFilterOp, NodeOp,
+                    ArrowMapped, ArrowNodeOp, Const, DynNodeFilter, EarliestTime, HistoryOp,
+                    IntoArrowNodeOp, IntoDynNodeOp, LatestTime, NodeFilterOp, NodeOp,
                 },
                 GenericNodeState, Index, NodeState, NodeStateOps,
             },
@@ -663,8 +663,8 @@ impl<
         &'a self,
         index: usize,
     ) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
-        if self.graph().node_list_trusted() {
-            let vid = match self.nodes().node_list() {
+        if !self.nodes.is_list_filtered() {
+            let vid = match self.nodes.node_list() {
                 NodeList::All => self
                     .graph()
                     .core_graph()
@@ -690,8 +690,10 @@ impl<
     }
 
     fn get_by_node<N: AsNodeRef>(&'a self, node: N) -> Option<Self::Value> {
-        let node = (&self.graph()).node(node);
-        node.map(|node| self.op.apply(self.graph().core_graph(), node.node))
+        let vid = self.graph().internalise_node(node.as_node_ref())?;
+        self.nodes
+            .contains(vid)
+            .then(|| self.op.apply(self.graph().core_graph(), vid))
     }
 
     fn len(&self) -> usize {

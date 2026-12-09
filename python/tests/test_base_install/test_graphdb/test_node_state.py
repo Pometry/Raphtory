@@ -1,4 +1,4 @@
-from raphtory import Graph
+from raphtory import Graph, filter
 
 
 def test_degree_window():
@@ -143,3 +143,18 @@ def test_node_type_ordering_leaves_untyped_nodes_out():
 
     assert g.nodes.node_type.min() == "person"
     assert g.nodes.node_type.bottom_k(1).nodes().name.collect() == ["x"]
+
+
+def test_lookup_agrees_with_iteration():
+    g = Graph()
+    g.add_node(1, "a", node_type="A")
+    g.add_node(10, "b", node_type="B")
+
+    in_window = g.nodes.window(0, 5).degree()
+    assert dict((node.name, value) for node, value in in_window.items()) == {"a": 0, "b": 0}
+    assert in_window["b"] == 0
+
+    for selected in (g.nodes.type_filter(["A"]), g.nodes[filter.Node.name() == "a"]):
+        degree = selected.degree()
+        assert len(degree) == 1
+        assert degree.get("b") is None
