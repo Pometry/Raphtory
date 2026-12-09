@@ -60,6 +60,8 @@ use tracing::error;
 use walkdir::WalkDir;
 
 #[cfg(test)]
+mod claim_tests;
+#[cfg(test)]
 mod pause;
 #[cfg(test)]
 mod plain_tests;
