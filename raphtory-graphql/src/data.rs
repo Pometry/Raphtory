@@ -62,6 +62,8 @@ use walkdir::WalkDir;
 #[cfg(test)]
 mod pause;
 #[cfg(test)]
+mod plain_tests;
+#[cfg(test)]
 mod race_tests;
 #[cfg(test)]
 use pause::Gap;
