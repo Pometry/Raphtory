@@ -174,3 +174,13 @@ def test_computed_values_stay_with_their_nodes_on_a_sorted_collection():
         assert degree[node.name] == node.degree()
         assert arrow_degree[node.name] == {"degree": node.degree()}
         assert earliest[node.name] == node.earliest_time.dt
+
+
+def test_computed_nodes_keep_the_window():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    g.add_edge(10, "a", "c")
+    earliest = g.nodes.window(1, 5).earliest_time.dt
+
+    for computed in (earliest.compute(), earliest.compute_valid()):
+        assert computed.nodes().degree()["a"] == 1

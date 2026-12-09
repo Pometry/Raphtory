@@ -98,4 +98,22 @@ mod test {
             );
         }
     }
+
+    #[test]
+    fn computed_nodes_keep_the_window() {
+        let g = Graph::new();
+        g.add_edge(1, "a", "b", NO_PROPS, None).unwrap();
+        g.add_edge(10, "a", "c", NO_PROPS, None).unwrap();
+        let earliest = g.nodes().window(1, 5).earliest_time().dt();
+
+        let computed = earliest.compute_result_type().unwrap();
+        let valid = earliest.compute_valid_results();
+        let a_degrees: Vec<_> = computed
+            .iter()
+            .chain(valid.iter())
+            .filter(|(node, _)| node.name() == "a")
+            .map(|(node, _)| node.degree())
+            .collect();
+        assert_eq!(a_degrees, [1, 1]);
+    }
 }

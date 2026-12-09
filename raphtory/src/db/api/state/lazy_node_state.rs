@@ -255,21 +255,21 @@ impl<
 
     /// Computes a NodeState where the output values are results. Instead of keeping error values,
     /// the function fails if an error is encountered, and only Ok values are kept in the NodeState
-    pub fn compute_result_type<T: Send, E: Send>(&self) -> Result<NodeState<'graph, T, G>, E>
+    pub fn compute_result_type<T: Send, E: Send>(&self) -> Result<NodeState<'graph, T, GH>, E>
     where
         O: NodeOp<Output = Result<T, E>>,
     {
         let (index, values) = self.index_and_values(|storage, vid| self.op.apply(storage, vid));
         let values: Vec<T> = values.into_iter().collect::<Result<_, E>>()?;
         Ok(NodeState::new(
-            self.nodes.base_graph.clone(),
+            self.nodes.graph.clone(),
             values.into(),
             index,
         ))
     }
 
     /// Computes a NodeState where only the Ok values of the Results are kept. Errors are discarded.
-    pub fn compute_valid_results<T: Send, E: Send>(&self) -> NodeState<'graph, T, G>
+    pub fn compute_valid_results<T: Send, E: Send>(&self) -> NodeState<'graph, T, GH>
     where
         O: NodeOp<Output = Result<T, E>>,
     {
@@ -277,24 +277,15 @@ impl<
             .par_iter()
             .filter_map(|(node, value)| value.ok().map(|value| (node.node, value)))
             .unzip();
-        NodeState::new(
-            self.nodes.base_graph.clone(),
-            values.into(),
-            Index::new(keys),
-        )
+        NodeState::new(self.nodes.graph.clone(), values.into(), Index::new(keys))
     }
 
     // TODO(wyatt): if value is node(s), construct node_cols accordingly
     // Convert LazyNodeState to GenericNodeState
-    pub fn arrow_compute(&self) -> GenericNodeState<'graph, G> {
+    pub fn arrow_compute(&self) -> GenericNodeState<'graph, GH> {
         let (index, values) =
             self.index_and_values(|storage, vid| self.op.arrow_apply(storage, vid));
-        GenericNodeState::new_from_eval_with_index(
-            self.nodes.base_graph.clone(),
-            values,
-            index,
-            None,
-        )
+        GenericNodeState::new_from_eval_with_index(self.nodes.graph.clone(), values, index, None)
     }
 }
 
