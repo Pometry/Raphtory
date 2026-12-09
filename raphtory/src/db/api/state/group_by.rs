@@ -10,7 +10,6 @@ use crate::{
     prelude::{GraphViewOps, NodeStateOps},
 };
 use dashmap::DashMap;
-use indexmap::IndexSet;
 use raphtory_api::core::entities::VID;
 use rayon::prelude::*;
 use std::{fmt::Debug, hash::Hash, sync::Arc};
@@ -23,15 +22,26 @@ pub struct NodeGroups<V, G> {
 
 impl<'graph, V: Hash + Eq + Send + Sync + Clone, G: GraphViewOps<'graph>> NodeGroups<V, G> {
     pub(crate) fn new(values: impl ParallelIterator<Item = (VID, V)>, graph: G) -> Self {
-        let groups: DashMap<V, IndexSet<VID, ahash::RandomState>, ahash::RandomState> =
-            DashMap::default();
+        let groups: DashMap<V, Vec<VID>, ahash::RandomState> = DashMap::default();
         values.for_each(|(node, v)| {
-            groups.entry(v).or_default().insert(node);
+            groups.entry(v).or_default().push(node);
         });
+
+        let mut groups: Vec<_> = groups
+            .into_par_iter()
+            .map(|(value, mut nodes)| {
+                nodes.sort_unstable();
+                (value, nodes)
+            })
+            .collect();
+        // A hash map yields its groups in a different order every time, so order
+        // them by their first node for a group index to name the same group on
+        // every call.
+        groups.par_sort_unstable_by_key(|(_, nodes)| nodes[0]);
 
         let groups = groups
             .into_par_iter()
-            .map(|(k, v)| (k, Index::new(v)))
+            .map(|(value, nodes)| (value, nodes.into_iter().collect()))
             .collect();
 
         Self { groups, graph }

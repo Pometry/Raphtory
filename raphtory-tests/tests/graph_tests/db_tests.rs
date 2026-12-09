@@ -38,7 +38,10 @@ use raphtory_api::core::{
         time::{ParseTimeError, TryIntoTime, TryIntoTimeNeedsEventId},
     },
 };
-use raphtory_storage::mutation::addition_ops::{GraphMutationOps, InternalAdditionOps};
+use raphtory_storage::mutation::{
+    addition_ops::{GraphMutationOps, InternalAdditionOps},
+    MutationError,
+};
 use raphtory_tests::{
     test_storage,
     utils::{
@@ -400,7 +403,7 @@ fn import_node_as() {
     let _ = gg.add_node(1, "Y", NO_PROPS, None, None).unwrap();
     let res = gg.import_node_as(&g_b, "Y", false);
     match res {
-        Err(GraphError::NodeExistsError(id)) => {
+        Err(GraphError::MutationError(MutationError::NodeExistsError(id))) => {
             assert_eq!(id.to_string(), "Y");
         }
         Err(e) => panic!("Unexpected error: {:?}", e),
@@ -3652,7 +3655,23 @@ fn test_create_node() {
     assert_eq!(n.properties().get("test").unwrap(), Prop::Bool(true));
 
     let result = g.create_node(1, 1, [("test".to_string(), Prop::Bool(true))], None, None);
-    assert!(matches!(result, Err(GraphError::NodeExistsError(id)) if id == GID::U64(1)));
+    assert!(
+        matches!(result, Err(GraphError::MutationError(MutationError::NodeExistsError(id))) if id == GID::U64(1))
+    );
+}
+
+#[test]
+fn create_node_does_not_type_an_existing_node() {
+    let g = Graph::new();
+    g.add_node(0, 1, NO_PROPS, None, None).unwrap();
+    let result = g.create_node(1, 1, NO_PROPS, Some("person"), None);
+    assert!(
+        matches!(result, Err(GraphError::MutationError(MutationError::NodeExistsError(id))) if id == GID::U64(1))
+    );
+    assert_eq!(g.node(1).unwrap().node_type(), None);
+
+    let created = g.create_node(1, 2, NO_PROPS, Some("person"), None).unwrap();
+    assert_eq!(created.node_type().as_deref(), Some("person"));
 }
 
 #[test]

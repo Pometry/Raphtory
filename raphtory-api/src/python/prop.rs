@@ -491,7 +491,7 @@ impl<'py> FromPyObject<'_, 'py> for Prop {
 
         // a Python int is always an `I64`, so a key's type does not depend on the first value's size
         if ob.is_instance_of::<PyInt>() {
-            return ob.extract().map(Prop::I64).map_err(|err| {
+            return ob.extract().map(Prop::I64).map_err(|_| {
                 PyTypeError::new_err(format!(
                     "Could not convert {ob:?} to Prop: an int must fit in i64, use Prop.u64() or \
                      Prop.decimal() for a larger value"
