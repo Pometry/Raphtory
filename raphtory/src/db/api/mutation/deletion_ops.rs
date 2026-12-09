@@ -98,7 +98,7 @@ pub trait DeletionOps: InternalAdditionOps + StaticGraphViewOps + Sized {
         let node_ref = node.as_node_ref();
         let node_gid = node_ref.as_gid_ref();
         let ti = time_from_input_session(&mutable, t)?;
-        let mut writer = mutable.atomic_add_node(node_ref, None)?;
+        let mut writer = mutable.atomic_add_node(node_ref, None, false)?;
         let layer_id = mutable.resolve_layer(layer);
         let node_id = writer.node().inner();
         let lsn = wal.log_delete_node(

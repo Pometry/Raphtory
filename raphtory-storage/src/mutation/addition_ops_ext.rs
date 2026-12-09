@@ -1,6 +1,6 @@
 use crate::{
     durability_ops::DurabilityOps,
-    graph::{graph::Immutable, nodes::node_storage_ops::NodeStorageOps},
+    graph::graph::Immutable,
     mutation::{
         addition_ops::{
             GraphMutationOps, InternalAdditionOps, MetadataMutationOps, PropertyMutationOps,
@@ -33,7 +33,7 @@ use raphtory_core::{
     storage::timeindex::EventTime,
 };
 use storage::{
-    api::nodes::{NodeEntryOps, NodeSegmentOps},
+    api::nodes::{NodeEntryOps, NodeRefOps, NodeSegmentOps},
     error::StorageError,
     pages::{node_page::writer::NodeWriters, resolve_pos},
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
@@ -887,7 +887,7 @@ impl GraphMutationOps for TemporalGraph {
                     .nodes()
                     .node(node_vid)
                     .as_ref()
-                    .id()
+                    .gid()
                     .to_owned(),
             };
             return Err(MutationError::NodeExistsError(node_gid));
