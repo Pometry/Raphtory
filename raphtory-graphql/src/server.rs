@@ -730,6 +730,9 @@ async fn server_termination(
 }
 
 #[cfg(test)]
+mod hook_tests;
+
+#[cfg(test)]
 mod server_tests {
     use crate::{config::app_config::AppConfigBuilder, server::GraphServer};
     use chrono::prelude::*;
