@@ -948,3 +948,6 @@ impl ValidGraphFolder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
