@@ -41,7 +41,7 @@ pub const VECTORS_PATH: &str = "vectors";
 /// Temporary metadata file for atomic replacement.
 pub const DIRTY_PATH: &str = "dirty.json";
 /// Marker an overwrite that keeps the version it replaced leaves until it is resolved.
-pub const REPLACED_PATH: &str = "replaced.json";
+pub(crate) const REPLACED_PATH: &str = "replaced.json";
 
 /// Makes a rename or removal inside `dir` durable. Does nothing where a directory cannot be synced.
 pub fn sync_dir(dir: &Path) -> io::Result<()> {

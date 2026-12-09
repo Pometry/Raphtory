@@ -549,7 +549,7 @@ impl Data {
     }
 
     /// Runs the write gate, if one is set.
-    pub fn check_write(&self, path: &str, write: GraphWrite) -> Result<(), GQLError> {
+    pub(crate) fn check_write(&self, path: &str, write: GraphWrite) -> Result<(), GQLError> {
         let Some(gate) = self.inner.work_dir.write_gate.get() else {
             return Ok(());
         };
@@ -1707,7 +1707,7 @@ pub(crate) mod data_tests {
         serialise::metadata::replace_graph_in_folder,
     };
     use raphtory_api::core::storage::graph_folder::{
-        GraphFolder, GraphFolderError, GraphPaths, DIRTY_PATH, REPLACED_PATH, ROOT_RAPH_PATH,
+        GraphFolder, GraphFolderError, GraphPaths, DIRTY_PATH, ROOT_RAPH_PATH,
     };
     #[cfg(feature = "vectors")]
     use raphtory_vectors::{
@@ -2811,7 +2811,7 @@ pub(crate) mod data_tests {
 
         let root = tmp.path().join("g");
         assert_eq!(root.all_versions().unwrap(), vec![1]);
-        assert!(!root.join(REPLACED_PATH).exists());
+        assert!(root.replaced().unwrap().is_none());
         assert!(data.get_graph_version("g", Some(0)).await.is_err());
         let graph = data.get_graph_version("g", None).await.unwrap();
         assert_eq!(graph.graph().count_nodes(), 20);
@@ -2918,7 +2918,7 @@ pub(crate) mod data_tests {
             });
             assert!(resolved.await.unwrap());
             assert_eq!(root.all_versions().unwrap(), [3]);
-            assert!(!root.join(REPLACED_PATH).exists());
+            assert!(root.replaced().unwrap().is_none());
             let again = data.resolve_replaced("g", 1, Some(3), |_| unreachable!());
             assert!(!again.await.unwrap());
             let read = data.get_graph_version("g", None).await.unwrap();
@@ -2982,7 +2982,7 @@ pub(crate) mod data_tests {
         assert!(resolved.await.unwrap());
         assert_eq!(root.active_version().unwrap(), 1);
         assert_eq!(root.all_versions().unwrap(), [1]);
-        assert!(!root.join(REPLACED_PATH).exists());
+        assert!(root.replaced().unwrap().is_none());
         let active = data.get_graph_unchecked("g").await.unwrap();
         assert_eq!(active.folder().version(), 1);
         assert_eq!(active.graph().count_nodes(), 11);
@@ -3012,7 +3012,7 @@ pub(crate) mod data_tests {
         assert!(resolving.await.unwrap().unwrap());
         assert_eq!(root.active_version().unwrap(), 4);
         assert_eq!(root.all_versions().unwrap(), [3, 4]);
-        assert!(!root.join(REPLACED_PATH).exists());
+        assert!(root.replaced().unwrap().is_none());
     }
 
     #[tokio::test]
@@ -3029,7 +3029,7 @@ pub(crate) mod data_tests {
         let error = resolved.expect("not waited for").unwrap_err().to_string();
         assert!(error.contains("stage already in progress"), "{error}");
         assert_eq!(root.all_versions().unwrap(), [1, 3]);
-        assert!(root.join(REPLACED_PATH).exists());
+        assert!(root.replaced().unwrap().is_some());
 
         drop((claim, staged_from));
         let resolved = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
@@ -3577,5 +3577,22 @@ pub(crate) mod data_tests {
         );
         assert!(tmp.path().join("ns/h").exists());
         assert!(data.get_graph_for_test("ns/h").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn check_write_runs_the_write_gate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = Data::new(
+            tmp.path(),
+            &AppConfigBuilder::new().build(),
+            Default::default(),
+        );
+        assert!(data.check_write("g", GraphWrite::Update).is_ok());
+        data.work_dir()
+            .set_write_gate(|_, _| Err(WriteRefused::Elsewhere));
+        assert!(matches!(
+            data.check_write("g", GraphWrite::Update),
+            Err(GQLError::WriteElsewhere { graph }) if graph == "g"
+        ));
     }
 }

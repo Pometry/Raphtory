@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, sync::Arc};
 struct Served(Arc<Mutex<BTreeMap<String, u64>>>);
 
 /// Adds `extensions.versions: {path: version}` to every response that read a graph.
-pub struct VersionsExtension;
+pub(crate) struct VersionsExtension;
 
 impl ExtensionFactory for VersionsExtension {
     fn create(&self) -> Arc<dyn Extension> {

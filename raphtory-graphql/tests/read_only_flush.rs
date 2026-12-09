@@ -1,5 +1,6 @@
 //! Its own test binary: the flush runs on a pool thread, so only a global subscriber sees its log.
 use raphtory::prelude::*;
+use raphtory_api::core::storage::graph_folder::GraphPaths;
 use raphtory_graphql::{config::app_config::AppConfigBuilder, data::Data};
 use std::{
     io,
@@ -42,7 +43,7 @@ async fn reopening_a_read_only_graph_writable_logs_no_flush_error() {
     let config = AppConfigBuilder::new().with_cache_read_only(true).build();
     let data = Data::new(tmp.path(), &config, Default::default());
     let served = data.get_graph_unchecked("g").await.unwrap();
-    let version = served.folder().version();
+    let version = tmp.path().join("g").active_version().unwrap();
     drop(served);
 
     data.set_writable("g", true);

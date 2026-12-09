@@ -58,7 +58,7 @@ pub mod server;
 #[cfg(feature = "rdf")]
 mod sparql;
 pub mod url_encode;
-pub mod versions;
+mod versions;
 
 #[cfg(all(feature = "python", not(doctest)))]
 // no doctests in python as the docstrings are python not rust format
