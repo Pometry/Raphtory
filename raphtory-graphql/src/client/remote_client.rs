@@ -815,6 +815,9 @@ fn offset(query: &str, pos: Pos) -> Option<usize> {
 }
 
 #[cfg(test)]
+mod answer_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{with_min_versions, Annotated, ClientError, Limits, RemoteClient};
     use crate::{
