@@ -816,6 +816,8 @@ fn offset(query: &str, pos: Pos) -> Option<usize> {
 
 #[cfg(test)]
 mod answer_tests;
+#[cfg(test)]
+mod elsewhere_tests;
 
 #[cfg(test)]
 mod tests {
