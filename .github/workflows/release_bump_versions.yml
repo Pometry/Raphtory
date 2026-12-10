@@ -15,6 +15,10 @@ on:
           - major
           - minor
           - patch
+      custom_version:
+        description: 'Exact version to set, e.g. 0.19.8 (overrides the level above)'
+        type: 'string'
+        required: false
 
 permissions:
   contents: write
@@ -63,7 +67,7 @@ jobs:
         uses: actions-rs/cargo@v1
         with:
           command: release
-          args: --execute --no-confirm --no-publish --no-push --no-tag ${{ inputs.version }}
+          args: --execute --no-confirm --no-publish --no-push --no-tag ${{ inputs.custom_version || inputs.version }}
       - name: "Fetch version of crate package and save to env"
         id: set_version
         run: |
