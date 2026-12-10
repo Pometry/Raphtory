@@ -92,6 +92,9 @@ type Failed = (ClientError, Failure);
 /// The `data` of an answer, and its `extensions`.
 type Answer = (HashMap<String, JsonValue>, JsonValue);
 
+/// Asks the server for the id this client's writes are numbered under.
+const NEW_PRODUCER: &str = "mutation { newProducer }";
+
 /// Asks the server where a version it reported as pending stands.
 const VERSION_STATUS: &str =
     "query VersionStatus($path: String!, $version: Int!) { versionStatus(path: $path, version: $version) { status error } }";
@@ -228,6 +231,8 @@ impl RemoteClient {
     /// server took writes just then), sent again for up to 30 seconds: the server applies it
     /// once and answers a repeat with [`ClientError::Duplicate`]. Writes of one client, and of
     /// its copies, are then sent one at a time. On any other server this is [`Self::query`].
+    /// A client's first write asks the server for its producer, and that ask is sent again the
+    /// same way: against any server that cannot be reached it fails only after those 30 seconds.
     pub async fn write(
         &self,
         query: &str,
@@ -248,7 +253,8 @@ impl RemoteClient {
         Ok(data)
     }
 
-    /// Sends one write, and sends it again for up to 30 seconds while it may not have arrived.
+    /// Sends one request that is safe to repeat, and sends it again for up to 30 seconds while
+    /// it may not have arrived.
     async fn send_again(
         &self,
         query: &str,
@@ -273,10 +279,7 @@ impl RemoteClient {
         let ask = || async {
             let none = json!({});
             // Sent again like a write: one issued and never used costs nothing.
-            match self
-                .send_again("mutation { newProducer }", &none, None)
-                .await
-            {
+            match self.send_again(NEW_PRODUCER, &none, None).await {
                 Ok((data, _)) => {
                     let id = data.get("newProducer").and_then(|id| id.as_str());
                     Ok(id.map(str::to_owned))
@@ -379,8 +382,8 @@ impl RemoteClient {
                 .header(PRODUCER_HEADER, producer)
                 .header(SEQUENCE_HEADER, sequence);
         }
-        // Both are safe to send again, so a request that hangs is given up on.
-        if sequenced.is_some() || query == VERSION_STATUS {
+        // All are safe to send again, so a request that hangs is given up on.
+        if sequenced.is_some() || query == VERSION_STATUS || query == NEW_PRODUCER {
             request = request.timeout(self.limits.request);
         }
         // Lost on the way there or back: the request may or may not have run.
