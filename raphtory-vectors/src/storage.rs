@@ -91,7 +91,7 @@ pub(super) fn collection_names(generation: u64) -> (String, String) {
     }
 }
 
-/// Inverse of [`collection_names`]; None for tables that are not ours.
+/// Inverse of [`collection_names`].
 fn generation_of(table: &str) -> Option<u64> {
     let suffix = table
         .strip_prefix("nodes")
@@ -102,12 +102,7 @@ fn generation_of(table: &str) -> Option<u64> {
     }
 }
 
-/// Deletes the collections of every generation older than the one the meta at `path` points at.
-///
-/// A full `vectorise` leaves the generation it replaced on disk, because a `VectorisedGraph`
-/// opened on it may still be answering queries. Call this once nothing reads it any more.
-/// Newer generations are left alone: one can only be a rebuild in progress, or the remains of a
-/// failed one, which the next rebuild overwrites.
+/// Deletes the collections of generations older than the live one. Readers of them will fail.
 pub async fn drop_retired_generations(path: &Path) -> VectorResult<()> {
     let live = VectorMeta::read_from_path(&meta_path(path))
         .await?

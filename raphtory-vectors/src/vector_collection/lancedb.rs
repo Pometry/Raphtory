@@ -77,7 +77,6 @@ impl VectorCollectionFactory for LanceDb {
 }
 
 impl LanceDb {
-    /// Drops every table in the database at `path` whose name `retired` accepts.
     pub(crate) async fn drop_tables(
         path: &Path,
         retired: impl Fn(&str) -> bool,

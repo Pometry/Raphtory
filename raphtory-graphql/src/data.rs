@@ -716,10 +716,7 @@ impl Data {
             })
             .await?;
 
-        // Only now, with the entry no longer handing out the previous generation. The index is
-        // already live, so failing to reclaim the space is not a failure of the request.
-        // shortcut: a query that took the old vectors just before the swap and is still running
-        // can fail here; tie the delete to the old collections being dropped if that ever bites.
+        // after the swap, so the cache no longer hands out the generation being deleted
         if let Err(error) = drop_retired_generations(&vectors_path).await {
             warn!("Could not remove the previous vector index of graph {path}: {error}");
         }
@@ -1540,8 +1537,6 @@ pub(crate) mod data_tests {
         );
     }
 
-    /// Every full vectorise writes a new generation of tables; the ones it replaces have to go, or
-    /// each re-vectorise leaks a whole copy of the index.
     #[cfg(feature = "vectors")]
     #[tokio::test]
     async fn test_revectorise_removes_previous_generations() {
