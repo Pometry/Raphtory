@@ -23,7 +23,7 @@ def test_map_props():
         node.add_metadata({"test": TEST_PROPS})
         g_path = temp_dir + "/test"
         g.save_to_zip(g_path)
-        client.upload_graph(path="test", file_path=g_path, overwrite=True)
+        client.upload_graph(path="test", graph=g_path, overwrite=True)
         check_test_prop(client)
 
     work_dir = tempfile.mkdtemp()

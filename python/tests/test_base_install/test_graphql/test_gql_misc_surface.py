@@ -67,7 +67,7 @@ def test_nodes_ids():
     tmp = tempfile.mkdtemp()
     with GraphServer(tmp).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=graph)
+        client.upload_graph(path="g", graph=graph)
         for query, path, expected in cases:
             response = client.query(query)
             data = json.loads(response) if isinstance(response, str) else response

@@ -49,7 +49,7 @@ def test_the_flags_hide_rdf_graph_the_endpoint_and_shacl(config, rdf, endpoint, 
         rg = RdfGraph()
         rg.load_rdf(1, b"<http://ex/a> <http://ex/b> <http://ex/c> .")
         client = server.get_client()
-        client.send_graph(path="g", graph=rg.graph)
+        client.upload_graph(path="g", graph=rg.graph)
 
         fields = client.query(ROOT_FIELDS)["__schema"]["queryType"]["fields"]
         assert ("rdfGraph" in {field["name"] for field in fields}) == rdf

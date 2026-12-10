@@ -14,6 +14,7 @@ use raphtory::{
     errors::{GraphError, InvalidPathReason},
     prelude::{AdditionOps, GraphViewOps},
     serialise::{
+        is_native_zip,
         metadata::{build_graph_metadata, replace_graph_in_folder},
         StableDecode,
     },
@@ -554,16 +555,20 @@ impl ValidWriteableGraphFolder {
         args: Args,
     ) -> Result<(), PathValidationError> {
         self.with_internal_errors(|| {
-            if Extension::disk_storage_enabled() {
-                MaterializedGraph::decode_from_zip_at(
-                    ZipArchive::new(bytes)?,
-                    self.graph_folder(),
-                    args,
-                )?
-                .flush()?;
+            let mut zip = ZipArchive::new(bytes)?;
+            let disk = Extension::disk_storage_enabled();
+            let native = is_native_zip(&mut zip)?;
+            if native && !disk {
+                return Err(GraphError::DiskGraphNotEnabled);
+            }
+            if native || !disk {
+                // already in the format this server stores: extract with no re-ingest
+                self.global_path
+                    .data_path()?
+                    .unzip_to_folder(zip.into_inner())?;
             } else {
-                self.global_path.data_path()?.unzip_to_folder(bytes)?;
-            };
+                MaterializedGraph::decode_from_zip_at(zip, self.graph_folder(), args)?.flush()?;
+            }
             Ok::<_, GraphError>(())
         })
     }

@@ -1,10 +1,7 @@
 use crate::{
     client::{is_online, remote_client::RemoteClient, ClientError},
     model::graph::GqlGraphType,
-    python::{
-        client::remote_graph::PyRemoteGraph, encode_graph, translate_from_python,
-        translate_map_to_python,
-    },
+    python::{client::remote_graph::PyRemoteGraph, translate_from_python, translate_map_to_python},
 };
 use pyo3::{
     exceptions::{PyException, PyValueError},
@@ -13,9 +10,15 @@ use pyo3::{
 };
 use raphtory::{db::api::view::MaterializedGraph, python::utils::execute_async_task};
 use serde_json::Value as JsonValue;
-use std::{collections::HashMap, future::Future, str::FromStr, sync::Arc};
-use tracing::debug;
+use std::{collections::HashMap, future::Future, path::PathBuf, str::FromStr, sync::Arc};
 use url::Url;
+
+/// What `upload_graph` takes: a loaded graph, or the path of one saved on the client.
+#[derive(FromPyObject)]
+pub enum GraphSource {
+    Loaded(MaterializedGraph),
+    Saved(PathBuf),
+}
 
 /// A client for handling GraphQL operations in the context of Raphtory.
 ///
@@ -125,41 +128,31 @@ impl PyRaphtoryClient {
         translate_map_to_python(py, data)
     }
 
-    /// Send a graph to the server
+    /// Upload a graph to the server, either a loaded graph or one saved on the client.
+    ///
+    /// The graph is streamed from disk, so it does not have to fit in memory. A loaded disk
+    /// graph is sent as its own storage files, which the server opens without re-ingesting.
     ///
     /// Arguments:
-    ///     path (str): the path of the graph
-    ///     graph (Graph | PersistentGraph): the graph to send
+    ///     path (str): the path of the graph on the server
+    ///     graph (Graph | PersistentGraph | str | PathLike): the graph to upload, or the path
+    ///         of a saved graph (a folder or a zip) on the client
     ///     overwrite (bool): overwrite existing graph. Defaults to False.
     ///
     /// Returns:
     ///     None:
     #[pyo3(signature = (path, graph, overwrite = false))]
-    fn send_graph(&self, path: String, graph: MaterializedGraph, overwrite: bool) -> PyResult<()> {
-        let encoded_graph = encode_graph(graph)?;
-        let path_clone = path.clone();
+    fn upload_graph(&self, path: String, graph: GraphSource, overwrite: bool) -> PyResult<()> {
         self.run_async(move |client| async move {
-            client
-                .send_graph(&path_clone, &encoded_graph, overwrite)
-                .await
-        })?;
-        debug!("Sent graph '{path}' to the server");
-        Ok(())
-    }
-
-    /// Upload graph file from a path file_path on the client
-    ///
-    /// Arguments:
-    ///     path (str): the name of the graph
-    ///     file_path (str): the path of the graph on the client
-    ///     overwrite (bool): overwrite existing graph. Defaults to False.
-    ///
-    /// Returns:
-    ///     None:
-    #[pyo3(signature = (path, file_path, overwrite = false))]
-    fn upload_graph(&self, path: String, file_path: String, overwrite: bool) -> PyResult<()> {
-        self.run_async(move |client| async move {
-            client.upload_graph(&path, &file_path, overwrite).await
+            match graph {
+                GraphSource::Loaded(graph) => {
+                    client.upload_loaded_graph(&path, &graph, overwrite).await
+                }
+                GraphSource::Saved(file_path) => {
+                    let file_path = file_path.to_string_lossy();
+                    client.upload_graph(&path, &file_path, overwrite).await
+                }
+            }
         })
     }
 
