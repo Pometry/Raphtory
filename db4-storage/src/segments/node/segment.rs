@@ -1,7 +1,6 @@
 use crate::{
     LocalPOS,
     api::{
-        node_intervals::{self, Grain, NodeInterval, TimeOrder},
         nodes::{LockedNSSegment, NodeSegmentOps},
         time_index::{TimeWindow, WindowRows},
     },
@@ -34,7 +33,6 @@ use raphtory_core::{
     entities::{ELID, nodes::structure::adj::Adj},
     storage::timeindex::EventTime,
 };
-use std::ops::Range;
 use std::{
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
@@ -473,35 +471,6 @@ pub struct NodeSegmentView<EXT> {
     ext: EXT,
 }
 
-/// A run of a locked memory segment's head ([`node_intervals::head_runs`]) for one layer
-/// family in one event window: the head holds every update's time, so its rows are all `sure`.
-#[derive(Debug, Clone)]
-pub struct HeadInterval {
-    segment: Arc<ArcLockedSegmentView>,
-    window: Range<EventTime>,
-    lower: i64,
-    upper: i64,
-    layer: LayerId,
-    events: bool,
-    props: bool,
-}
-
-impl NodeInterval for HeadInterval {
-    fn lower(&self) -> i64 {
-        self.lower
-    }
-
-    fn upper(&self) -> i64 {
-        self.upper
-    }
-
-    fn rows(&self) -> WindowRows {
-        let window = node_intervals::clip(&self.window, self.lower, self.upper);
-        let head = &self.segment.inner;
-        node_intervals::head_rows(head, self.layer, self.events, self.props, window)
-    }
-}
-
 #[derive(Debug)]
 pub struct ArcLockedSegmentView {
     inner: ArcRwLockReadGuard<MemNodeSegment>,
@@ -526,35 +495,6 @@ impl LockedNSSegment for ArcLockedSegmentView {
             let head = self.inner.get_layer(layer);
             window.layer_rows(std::iter::empty(), head, prop, act)
         })
-    }
-
-    type Interval = HeadInterval;
-
-    fn node_intervals<'l>(
-        self: &Arc<Self>,
-        window: Range<EventTime>,
-        layers: &'l [LayerId],
-        order: TimeOrder,
-        grain: Grain,
-    ) -> impl Iterator<Item = HeadInterval> + Send + use<'l> {
-        let segment = self.clone();
-        let families = node_intervals::families(layers).map(move |(layer, events, props)| {
-            let head = &segment.inner;
-            let runs = node_intervals::head_runs(head, layer, events, props, window.clone(), grain);
-            let (segment, window) = (segment.clone(), window.clone());
-            node_intervals::in_order(runs.into_iter(), order).map(move |(lower, upper)| {
-                HeadInterval {
-                    segment: segment.clone(),
-                    window: window.clone(),
-                    lower,
-                    upper,
-                    layer,
-                    events,
-                    props,
-                }
-            })
-        });
-        node_intervals::merge_in_order(families, order)
     }
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a> {
@@ -888,83 +828,6 @@ mod test {
         assert_eq!(rows(true, &[LayerId(1)]), expected(&[], &[2, 4, 5, 7]));
         // no layer selected, as in a graph without edge layers: the static layer answers
         assert_eq!(rows(false, &[]), expected(&[2, 4], &[]));
-    }
-
-    /// A memory segment's intervals fold into its `window_rows` for event windows, in both
-    /// orders, and span exactly the updates of their family in the window.
-    #[test]
-    fn memory_segment_intervals_answer_as_window_rows() {
-        use super::{ArcLockedSegmentView, MemNodeSegment};
-        use crate::{
-            api::{
-                node_intervals::{Grain, NodeInterval, TimeOrder},
-                nodes::LockedNSSegment,
-                time_index::{TimeWindow, WindowRows},
-            },
-            properties::WriteMode,
-        };
-        use proptest::prelude::*;
-        use raphtory_api::core::{
-            entities::LayerId,
-            storage::timeindex::{AsTime, EventTime},
-        };
-
-        // (time, event id, position, layer 0 = node property, else an edge in that layer)
-        let update = (-10i64..10, 0usize..3, 0usize..8, 0usize..3);
-        proptest!(|(
-            updates in prop::collection::vec(update, 0..40),
-            a in -12i64..12,
-            b in -12i64..12,
-            ids in (0usize..3, 0usize..3),
-        )| {
-            let meta = Arc::new(Meta::default());
-            let mut segment = MemNodeSegment::new(0, 10, meta, Default::default());
-            for (i, &(t, id, pos, layer)) in updates.iter().enumerate() {
-                let time = EventTime(t, id);
-                match layer {
-                    0 => {
-                        segment.add_props(time, LocalPOS(pos as u32), LayerId(0),
-                            std::iter::empty::<(usize, Prop)>());
-                    }
-                    _ => {
-                        let edge = ELID::new_addition(EID(i), LayerId(layer), Dir::Out);
-                        segment.add_outbound_edge(Some(time), LocalPOS(pos as u32), VID(1),
-                            edge, WriteMode::Online);
-                    }
-                }
-            }
-            let locked = Arc::new(ArcLockedSegmentView::new(
-                Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
-                8,
-            ));
-            let (start, end) = (EventTime(a.min(b), ids.0), EventTime(a.max(b) + 1, ids.1));
-            let window = TimeWindow { persistent: false, start, end };
-            for layers in [vec![], vec![LayerId(1)], vec![LayerId(2)], vec![LayerId(1), LayerId(2)], vec![LayerId(0), LayerId(1), LayerId(2)]] {
-                let layers = &layers;
-                let want = locked.window_rows(&window, layers);
-                prop_assert_eq!(&locked.rows_in(&window, layers), &want);
-                for order in [TimeOrder::NewestFirst, TimeOrder::OldestFirst] {
-                    let mut got = WindowRows::default();
-                    let mut last: Option<(i64, i64)> = None;
-                    for interval in locked.node_intervals(start..end, layers, order, Grain::Bucket) {
-                        let (lower, upper) = (interval.lower(), interval.upper());
-                        prop_assert!(lower <= upper);
-                        prop_assert!(start.t() <= lower && upper <= end.t());
-                        if let Some((l, u)) = last {
-                            match order {
-                                TimeOrder::NewestFirst => prop_assert!(u >= upper),
-                                TimeOrder::OldestFirst => prop_assert!(l <= lower),
-                            }
-                        }
-                        last = Some((lower, upper));
-                        let rows = interval.rows();
-                        prop_assert!(rows.maybe.is_empty() && !rows.sure.is_empty());
-                        got.sure |= rows.sure;
-                    }
-                    prop_assert_eq!(&got, &want, "{:?}", order);
-                }
-            }
-        });
     }
 
     #[test]

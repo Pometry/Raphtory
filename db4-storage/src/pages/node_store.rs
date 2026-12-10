@@ -2,7 +2,6 @@ use super::{node_page::writer::NodeWriter, resolve_pos};
 use crate::{
     LocalPOS,
     api::{
-        node_intervals::{Grain, Located, TimeOrder, merge_in_order},
         node_type_index::NodeTypeIndexOps,
         nodes::{LockedNSSegment, NodeEntryOps, NodeSegmentOps},
         time_index::{TimeWindow, WindowBitmaps, WindowRows},
@@ -27,12 +26,12 @@ use raphtory_api::{
 };
 use raphtory_core::{
     entities::{EID, VID},
-    storage::timeindex::{AsTime, EventTime},
+    storage::timeindex::AsTime,
 };
 use rayon::prelude::*;
 use std::{
     collections::HashMap,
-    ops::{Deref, Range},
+    ops::Deref,
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicU32},
 };
@@ -66,7 +65,7 @@ where
     EXT: PersistenceStrategy<NS = NS>,
 {
     storage: Arc<NodeStorageInner<NS, EXT>>,
-    segments: Box<[Arc<NS::ArcLockedSegment>]>,
+    segments: Box<[NS::ArcLockedSegment]>,
 }
 
 impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
@@ -159,49 +158,17 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     }
 
     #[inline(always)]
-    pub fn segments(&self) -> &[Arc<NS::ArcLockedSegment>] {
+    pub fn segments(&self) -> &[NS::ArcLockedSegment] {
         &self.segments
     }
 
     /// The nodes in `window` over the selected `layers`, each segment answering for itself.
     pub fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
         let rows = self.segments.par_iter();
-        let rows = rows.map(|segment| segment.rows_in(window, layers));
+        let rows = rows.map(|segment| segment.window_rows(window, layers));
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
 
-    /// This snapshot's node rows over `layers` in event `window`, as intervals in `order` at
-    /// `grain`, merged across segments, each with its segment's first node.
-    pub fn node_intervals<'a>(
-        &'a self,
-        window: Range<EventTime>,
-        layers: &'a [LayerId],
-        order: TimeOrder,
-        grain: Grain,
-    ) -> impl Iterator<Item = Located<<NS::ArcLockedSegment as LockedNSSegment>::Interval>> + Send + 'a
-    {
-        let stride = self.storage.max_segment_len() as usize;
-        let segments = self.segments.iter().enumerate().map(move |(id, segment)| {
-            located(segment, id * stride, window.clone(), layers, order, grain)
-        });
-        merge_in_order(segments, order)
-    }
-}
-
-/// `segment`'s intervals, each with `first_node`.
-fn located<'l, S: LockedNSSegment>(
-    segment: &Arc<S>,
-    first_node: usize,
-    window: Range<EventTime>,
-    layers: &'l [LayerId],
-    order: TimeOrder,
-    grain: Grain,
-) -> impl Iterator<Item = Located<S::Interval>> + Send + use<'l, S> {
-    let intervals = segment.node_intervals(window, layers, order, grain);
-    intervals.map(move |interval| Located {
-        first_node,
-        interval,
-    })
 }
 
 impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
@@ -238,31 +205,10 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         let rows = (0..self.segments.count()).into_par_iter().map(|id| {
             let segment = self.segments.get(id);
             segment.map_or_else(WindowRows::default, |segment| {
-                Arc::new(segment.locked()).rows_in(window, layers)
+                segment.locked().window_rows(window, layers)
             })
         });
         WindowBitmaps::from_segments(self.max_segment_len(), rows)
-    }
-
-    /// The node rows over `layers` in event `window`, as intervals in `order` at `grain`,
-    /// merged across segments, each with its segment's first node. Each segment is locked
-    /// when the merge takes its first interval, which it does for every segment as it starts,
-    /// and stays locked while any of its intervals is held; a segment with no intervals in
-    /// `window` is released at once.
-    pub fn node_intervals<'a>(
-        &'a self,
-        window: Range<EventTime>,
-        layers: &'a [LayerId],
-        order: TimeOrder,
-        grain: Grain,
-    ) -> impl Iterator<Item = Located<<NS::ArcLockedSegment as LockedNSSegment>::Interval>> + Send + 'a
-    {
-        let stride = self.max_segment_len() as usize;
-        let segments = (0..self.segments.count()).filter_map(move |id| {
-            let segment = Arc::new(self.segments.get(id)?.locked());
-            Some(located(&segment, id * stride, window.clone(), layers, order, grain))
-        });
-        merge_in_order(segments, order)
     }
 
     pub fn segments_iter(&self) -> impl Iterator<Item = &NS> {
@@ -426,7 +372,7 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     pub fn locked(self: &Arc<Self>) -> ReadLockedNodeStorage<NS, EXT> {
         let segments = self
             .segments_iter()
-            .map(|segment| Arc::new(segment.locked()))
+            .map(|segment| segment.locked())
             .collect::<Box<_>>();
 
         ReadLockedNodeStorage {

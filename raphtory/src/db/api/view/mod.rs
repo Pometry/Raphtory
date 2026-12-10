@@ -9,7 +9,6 @@ mod layer;
 pub(crate) mod node;
 pub mod sort;
 pub(crate) mod time;
-pub mod time_bounds;
 
 pub(crate) use edge::BaseEdgeViewOps;
 pub use edge::EdgeViewOps;

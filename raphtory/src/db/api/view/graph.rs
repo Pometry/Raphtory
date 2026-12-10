@@ -16,7 +16,7 @@ use crate::{
         api::{
             properties::{Metadata, Properties},
             state::ops::filter::NodeTypeFilterOp,
-            view::{internal::*, time_bounds, *},
+            view::{internal::*, *},
         },
         graph::{
             edge::EdgeView,
@@ -817,17 +817,19 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         if self.layer_ids().is_all() && !self.filtered() {
             self.earliest_time_global().map(EventTime::start)
         } else {
-            let nodes = time_bounds::worth_indexing(self)
-                .then(|| time_bounds::indexed_bound(self, time_bounds::Bound::Earliest))
-                .flatten()
-                .unwrap_or_else(|| self.nodes().earliest_time().par_iter_values().flatten().min());
             self.properties()
                 .temporal()
                 .values()
                 .flat_map(|prop| prop.history().earliest_time())
                 .min()
                 .into_iter()
-                .chain(nodes)
+                .chain(
+                    self.nodes()
+                        .earliest_time()
+                        .par_iter_values()
+                        .flatten()
+                        .min(),
+                )
                 .min()
         }
     }
@@ -840,17 +842,13 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
             self.latest_time_global()
                 .map(|t| EventTime::new(t, event_id))
         } else {
-            let nodes = time_bounds::worth_indexing(self)
-                .then(|| time_bounds::indexed_bound(self, time_bounds::Bound::Latest))
-                .flatten()
-                .unwrap_or_else(|| self.nodes().latest_time().par_iter_values().flatten().max());
             self.properties()
                 .temporal()
                 .values()
                 .flat_map(|prop| prop.history().latest_time())
                 .max()
                 .into_iter()
-                .chain(nodes)
+                .chain(self.nodes().latest_time().par_iter_values().flatten().max())
                 .max()
         }
     }

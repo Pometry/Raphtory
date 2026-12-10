@@ -361,42 +361,6 @@ impl Properties {
         props.chain(events).map(|&(t, pos)| (pos, t))
     }
 
-    /// The times of property updates (`props`) and edge events (`events`) in `window`, both
-    /// indexes merged, oldest first.
-    pub fn times_in(
-        &self,
-        props: bool,
-        events: bool,
-        window: Range<EventTime>,
-    ) -> impl Iterator<Item = EventTime> + '_ {
-        assert!(!self.unsorted, "reverse time index read during a bulk load");
-        let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
-        let props = props.then(|| self.prop_update_positions.range(range.clone()));
-        let events = events.then(|| self.event_positions.range(range));
-        let props = props.into_iter().flatten().map(|(entry, _)| entry.0);
-        let events = events.into_iter().flatten().map(|(entry, _)| entry.0);
-        itertools::Itertools::merge(props, events)
-    }
-
-    /// The first and last time of property updates (`props`) and edge events (`events`) in
-    /// `window`; `None` when there are none.
-    pub fn time_bounds_in(
-        &self,
-        props: bool,
-        events: bool,
-        window: Range<EventTime>,
-    ) -> Option<(EventTime, EventTime)> {
-        assert!(!self.unsorted, "reverse time index read during a bulk load");
-        if window.start >= window.end {
-            return None;
-        }
-        let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
-        let props = props.then(|| ends(self.prop_update_positions.range(range.clone())));
-        let events = events.then(|| ends(self.event_positions.range(range)));
-        let both = props.flatten().into_iter().chain(events.flatten());
-        both.reduce(|(first, last), (f, l)| (first.min(f), last.max(l)))
-    }
-
     /// The reverse time index of property updates, `(time, position)` in order.
     pub fn reverse_tindex_props(&self) -> impl Iterator<Item = (EventTime, LocalPOS)> + '_ {
         assert!(!self.unsorted, "reverse time index read during a bulk load");
@@ -663,13 +627,4 @@ mod tests {
         assert_eq!(bulk.additions(0), online.additions(0));
         assert_eq!(bulk.additions(1), online.additions(1));
     }
-}
-
-/// The first and last time of `entries`, in time order.
-fn ends<'a, V: 'a>(
-    mut entries: impl DoubleEndedIterator<Item = (&'a reverse_tindex::Entry, &'a V)>,
-) -> Option<(EventTime, EventTime)> {
-    let first = entries.next()?.0 .0;
-    let last = entries.next_back().map_or(first, |(e, _)| e.0);
-    Some((first, last))
 }

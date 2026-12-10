@@ -9,7 +9,6 @@ use crate::graph::{
 };
 use db4_graph::TemporalGraph;
 use itertools::Either;
-use raphtory_api::core::storage::timeindex::EventTime;
 use raphtory_api::core::{
     entities::{
         edges::edge_ref::Dir,
@@ -22,10 +21,9 @@ use raphtory_api::core::{
     },
 };
 use raphtory_core::entities::{edges::edge_ref::EdgeRef, nodes::node_ref::NodeRef};
-use std::{collections::HashSet, fmt::Debug, iter, ops::Range, sync::Arc};
+use std::{collections::HashSet, fmt::Debug, iter, sync::Arc};
 use storage::{
     api::{
-        node_intervals::{Grain, Located, NodeInterval, TimeOrder},
         nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
         time_index::{TimeWindow, WindowBitmaps},
     },
@@ -212,31 +210,6 @@ impl GraphStorage {
             .extension()
             .time_index_reads();
         (reads && !layers.is_none()).then(|| self.layer_ids_iter(layers).collect())
-    }
-
-    /// The node rows over `layers` (from [`Self::time_index_layers`]) in event `window`, as
-    /// intervals in `order` at `grain`, merged across segments, each with its segment's first
-    /// node. A locked graph's intervals read the snapshot it holds; an unlocked graph's lock
-    /// each segment as the merge starts, and keep it locked while its intervals are held.
-    pub fn node_intervals<'a>(
-        &'a self,
-        window: Range<EventTime>,
-        layers: &'a [LayerId],
-        order: TimeOrder,
-        grain: Grain,
-    ) -> impl Iterator<Item = Located<impl NodeInterval + Clone + Send + Sync + 'static>> + Send + 'a
-    {
-        match self {
-            GraphStorage::Locked(storage) => {
-                Either::Left(storage.nodes().node_intervals(window, layers, order, grain))
-            }
-            GraphStorage::Unlocked(storage) => Either::Right(
-                storage
-                    .storage()
-                    .nodes()
-                    .node_intervals(window, layers, order, grain),
-            ),
-        }
     }
 
     /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
