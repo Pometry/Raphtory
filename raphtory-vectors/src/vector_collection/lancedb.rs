@@ -76,6 +76,22 @@ impl VectorCollectionFactory for LanceDb {
     }
 }
 
+impl LanceDb {
+    /// Drops every table in the database at `path` whose name `retired` accepts.
+    pub(crate) async fn drop_tables(
+        path: &Path,
+        retired: impl Fn(&str) -> bool,
+    ) -> VectorResult<()> {
+        let db = connect(path).await?;
+        for name in db.table_names().execute().await? {
+            if retired(&name) {
+                db.drop_table(&name, &[]).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub struct LanceDbCollection {
     table: Table, // maybe this should be built in every call to the collection from path?

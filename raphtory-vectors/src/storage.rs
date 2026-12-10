@@ -91,6 +91,33 @@ pub(super) fn collection_names(generation: u64) -> (String, String) {
     }
 }
 
+/// Inverse of [`collection_names`]; None for tables that are not ours.
+fn generation_of(table: &str) -> Option<u64> {
+    let suffix = table
+        .strip_prefix("nodes")
+        .or_else(|| table.strip_prefix("edges"))?;
+    match suffix.strip_prefix('_') {
+        Some(generation) => generation.parse().ok(),
+        None => suffix.is_empty().then_some(0),
+    }
+}
+
+/// Deletes the collections of every generation older than the one the meta at `path` points at.
+///
+/// A full `vectorise` leaves the generation it replaced on disk, because a `VectorisedGraph`
+/// opened on it may still be answering queries. Call this once nothing reads it any more.
+/// Newer generations are left alone: one can only be a rebuild in progress, or the remains of a
+/// failed one, which the next rebuild overwrites.
+pub async fn drop_retired_generations(path: &Path) -> VectorResult<()> {
+    let live = VectorMeta::read_from_path(&meta_path(path))
+        .await?
+        .generation;
+    LanceDb::drop_tables(&db_path(path), |table| {
+        generation_of(table).is_some_and(|generation| generation < live)
+    })
+    .await
+}
+
 impl VectorMeta {
     /// Atomically writes the new meta file
     pub(super) fn write_to_path(&self, path: &Path) -> Result<(), VectorError> {

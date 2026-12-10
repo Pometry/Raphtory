@@ -30,7 +30,9 @@ pub trait Vectorisable<G: StaticGraphViewOps> {
     /// Required after a change of template or embedding model, since every stored vector is then
     /// stale. The new documents are written to a fresh generation of collections and the index only
     /// switches to it once everything is in place, so the previous index keeps serving until then
-    /// and a rebuild that never finishes leaves it untouched.
+    /// and a rebuild that never finishes leaves it untouched. The previous generation stays on disk
+    /// afterwards; remove it with [`drop_retired_generations`](crate::storage::drop_retired_generations)
+    /// once nothing reads it.
     ///
     /// # Arguments:
     ///   * model - the embedding function to translate documents to embeddings
@@ -203,8 +205,9 @@ impl<G: StaticGraphViewOps + IntoDynamic + Send> IndexEntities<G> for G {
             .await?;
         edge_db.create_or_update_index().await?;
 
-        // last: until this lands, readers and reloads still use the previous generation. Retired
-        // generations stay on disk for the admin cleanup API to remove.
+        // last: until this lands, readers and reloads still use the previous generation. That
+        // generation is not deleted here because graphs already opened on it may still be serving
+        // queries; the owner calls `drop_retired_generations` once it has let go of them.
         if let Some(path) = path {
             let meta = VectorMeta {
                 template: template.clone(),

@@ -57,9 +57,13 @@ use crate::permissions::{refine, require_at_least_read, require_graph_write, Per
 use {
     crate::{error_chain, model::graph::vectorised_graph::GqlVectorisedGraph},
     raphtory_vectors::{
-        cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
-        vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
+        cache::CachedEmbeddingModel,
+        storage::{drop_retired_generations, LazyDiskVectorCache},
+        template::DocumentTemplate,
+        vectorisable::Vectorisable,
+        vectorised_graph::VectorisedGraph,
     },
+    tracing::warn,
 };
 
 #[derive(thiserror::Error, Debug)]
@@ -684,7 +688,7 @@ impl Data {
         // The indexing itself runs with no cache guard held: it embeds the whole graph, and holding
         // the entry would block every read of this graph for the duration. Readers keep being served
         // by the vectors currently in the entry while this runs.
-        let vectors = index(graph.graph().clone(), vectors_path)
+        let vectors = index(graph.graph().clone(), vectors_path.clone())
             .await
             .map_err(|error| {
                 error!(
@@ -711,6 +715,14 @@ impl Data {
                 Ok::<_, GQLError>(updated)
             })
             .await?;
+
+        // Only now, with the entry no longer handing out the previous generation. The index is
+        // already live, so failing to reclaim the space is not a failure of the request.
+        // shortcut: a query that took the old vectors just before the swap and is still running
+        // can fail here; tie the delete to the old collections being dropped if that ever bites.
+        if let Err(error) = drop_retired_generations(&vectors_path).await {
+            warn!("Could not remove the previous vector index of graph {path}: {error}");
+        }
 
         Ok(())
     }
@@ -1084,7 +1096,9 @@ pub(crate) async fn apply_access_filter(
 pub(crate) mod data_tests {
     use super::InsertionError;
     use crate::{
-        config::app_config::AppConfigBuilder, data::Data, paths::ExistingGraphFolder,
+        config::app_config::AppConfigBuilder,
+        data::Data,
+        paths::{ExistingGraphFolder, ValidGraphPaths},
         server::GraphServer,
     };
     use itertools::Itertools;
@@ -1524,6 +1538,66 @@ pub(crate) mod data_tests {
             2,
             "the previous index must still answer after a failed vectorise"
         );
+    }
+
+    /// Every full vectorise writes a new generation of tables; the ones it replaces have to go, or
+    /// each re-vectorise leaks a whole copy of the index.
+    #[cfg(feature = "vectors")]
+    #[tokio::test]
+    async fn test_revectorise_removes_previous_generations() {
+        fn fake_embedding(text: &str) -> Vec<f32> {
+            vec![text.len() as f32, 1.0]
+        }
+
+        let tmp_work_dir = tempfile::tempdir().unwrap();
+        let port = 1748;
+        let name = "revectorised_vg";
+
+        let graph = Graph::new();
+        for node in ["alice", "bob"] {
+            graph
+                .add_node(0, node, [("doc", node.to_string())], None, None)
+                .unwrap();
+        }
+        graph.encode(tmp_work_dir.path().join(name)).unwrap();
+
+        let configs = AppConfigBuilder::new().build();
+        let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
+        let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
+        let model = data
+            .inner
+            .vector_cache
+            .resolve()
+            .await
+            .unwrap()
+            .openai(OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into())
+            .await
+            .unwrap();
+        let template = DocumentTemplate {
+            node_template: Some("{{ properties.doc }}".to_owned()),
+            edge_template: None,
+        };
+
+        for _ in 0..3 {
+            data.vectorise_folder(name, &template, model.clone())
+                .await
+                .unwrap();
+        }
+
+        let graph = data.get_graph_unchecked(name).await.unwrap();
+        let db = graph
+            .folder()
+            .graph_folder()
+            .vectors_path()
+            .unwrap()
+            .join("db");
+        let mut tables: Vec<_> = fs::read_dir(db)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        tables.sort();
+        assert_eq!(tables, ["edges_2.lance", "nodes_2.lance"]);
+        assert_eq!(search_hits(&data, name, "alice").await, 2);
     }
 
     /// Number of documents a similarity search returns for `text`.
