@@ -351,7 +351,9 @@ impl<'a> AtomicAddNode<'a> {
     }
 
     pub fn set_lsn(&mut self, lsn: LSN) {
-        self.node_writer.head.set_lsn(lsn)
+        self.node_writer.head.set_lsn(lsn);
+        // The type row this write took is flushed only once its record is durable.
+        self.type_index_writer.set_lsn(lsn);
     }
 
     fn local_pos(&self) -> LocalPOS {
