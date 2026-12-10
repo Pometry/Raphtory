@@ -1,10 +1,8 @@
 use crate::{
-    LocalPOS, NodeDeletions, NodeEdgeAdditions, NodePropAdditions, NodeTProps,
+    LocalPOS, NodeEdgeAdditions, NodePropAdditions, NodeTProps,
     api::nodes::{NodeEntryOps, NodeRefOps},
     generic_t_props::WithTProps,
-    generic_time_ops::{
-        DeletionCellsRef, EdgeAdditionCellsRef, LayerIter, PropAdditionCellsRef, WithTimeCells,
-    },
+    generic_time_ops::{EdgeAdditionCellsRef, LayerIter, PropAdditionCellsRef, WithTimeCells},
     segments::{additions::MemTimeCell, node::segment::MemNodeSegment},
 };
 use either::Either;
@@ -156,8 +154,6 @@ impl<'a> WithTProps<'a> for MemNodeRef<'a> {
 impl<'a> NodeRefOps<'a> for MemNodeRef<'a> {
     type Additions = NodePropAdditions<'a>;
     type EdgeAdditions = NodeEdgeAdditions<'a>;
-
-    type Deletions = NodeDeletions<'a>;
     type TProps = NodeTProps<'a>;
 
     fn node_meta(self) -> &'a Arc<Meta> {
@@ -204,10 +200,6 @@ impl<'a> NodeRefOps<'a> for MemNodeRef<'a> {
 
     fn edge_additions<L: Into<LayerIter<'a>>>(self, layer_id: L) -> Self::EdgeAdditions {
         NodeEdgeAdditions::new_with_layer(EdgeAdditionCellsRef::new(self), layer_id)
-    }
-
-    fn node_deletions<L: Into<LayerIter<'a>>>(self, layer_id: L) -> Self::Deletions {
-        NodeDeletions::new_with_layer(DeletionCellsRef::new(self), layer_id)
     }
 
     fn degree(self, layers: &LayerIds, dir: Direction) -> usize {

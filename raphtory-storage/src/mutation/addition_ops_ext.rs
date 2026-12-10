@@ -321,10 +321,6 @@ impl<'a> AtomicAddNode<'a> {
         }
     }
 
-    pub fn delete(&mut self, t: EventTime, layer_id: LayerId) {
-        self.node_writer.delete(t, self.local_pos(), layer_id)
-    }
-
     pub fn can_set_type(&self) -> bool {
         self.vid.is_new() || self.get_type() == DEFAULT_NODE_TYPE_ID
     }

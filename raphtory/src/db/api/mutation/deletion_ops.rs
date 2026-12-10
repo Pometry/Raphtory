@@ -5,7 +5,7 @@ use crate::{
             mutation::{time_from_input_session, TryIntoInputTime},
             view::StaticGraphViewOps,
         },
-        graph::{edge::EdgeView, node::NodeView},
+        graph::edge::EdgeView,
     },
     errors::{into_graph_err, GraphError},
 };
@@ -83,49 +83,6 @@ pub trait DeletionOps: InternalAdditionOps + StaticGraphViewOps + Sized {
     ) -> Result<EdgeView<Self>, GraphError> {
         let time: i64 = t.parse_time(fmt)?;
         self.delete_edge(time, src, dst, layer)
-    }
-
-    fn delete_node<V: AsNodeRef, T: TryIntoInputTime>(
-        &self,
-        t: T,
-        node: V,
-        layer: Option<&str>,
-    ) -> Result<NodeView<'static, Self>, GraphError> {
-        let mutable = self.mutable()?;
-        let transaction_manager = mutable.transaction_manager()?;
-        let wal = mutable.wal()?;
-        let transaction_id = transaction_manager.begin_transaction();
-        let node_ref = node.as_node_ref();
-        let node_gid = node_ref.as_gid_ref();
-        let ti = time_from_input_session(&mutable, t)?;
-        let mut writer = mutable.atomic_add_node(node_ref, None, false)?;
-        let layer_id = mutable.resolve_layer(layer);
-        let node_id = writer.node().inner();
-        let lsn = wal.log_delete_node(
-            transaction_id,
-            ti,
-            node_gid,
-            node_id,
-            layer,
-            layer_id.inner(),
-        )?;
-        writer.delete(ti, layer_id.inner());
-
-        // Update node segment with the lsn of the wal entry.
-        writer.set_lsn(lsn);
-        transaction_manager.end_transaction(transaction_id);
-
-        // Segment lock can be released before flush to allow
-        // other operations to proceed.
-        drop(writer);
-
-        // Flush the wal entry to disk.
-        // Any error here is fatal.
-        if let Err(e) = wal.flush(lsn) {
-            return Err(GraphError::FatalWriteError(e));
-        }
-
-        Ok(NodeView::new_internal(self.clone(), node_id))
     }
 }
 

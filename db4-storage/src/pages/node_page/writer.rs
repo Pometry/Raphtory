@@ -169,16 +169,6 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         }
     }
 
-    pub fn delete(&mut self, t: EventTime, pos: LocalPOS, layer_id: LayerId) {
-        self.graph_stats.update_time(t.t());
-        let (is_new_node, add) = self.head.delete(t, pos, layer_id);
-        self.head.increment_est_size(add);
-
-        if is_new_node && !self.segment.has_node(pos, layer_id) {
-            self.graph_stats.increment(layer_id);
-        }
-    }
-
     pub fn get_metadata(&self, pos: LocalPOS, layer_id: LayerId, prop_id: usize) -> Option<Prop> {
         self.head
             .get_metadata(pos, layer_id, prop_id)
