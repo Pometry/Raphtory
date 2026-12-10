@@ -107,21 +107,17 @@ where
 
     let mut runner: TaskRunner<G, _> = TaskRunner::new(ctx);
 
-    Ok(runner.run(
+    runner.run(
         vec![Job::new(step1)],
         vec![Job::read_only(step2)],
         None,
         |_, _, _, local: Vec<FastRPState>, index| {
-            TypedNodeState::new(GenericNodeState::new_from_eval_with_index(
-                g.clone(),
-                local,
-                index,
-                None,
-            ))
+            GenericNodeState::new_from_eval_with_index(g.clone(), local, index, None)
+                .map(TypedNodeState::new)
         },
         threads,
         num_iters,
         None,
         None,
-    ))
+    )
 }

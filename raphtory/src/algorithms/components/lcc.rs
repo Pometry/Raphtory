@@ -4,6 +4,7 @@ use crate::{
         api::view::{GraphViewOps, StaticGraphViewOps},
         graph::views::node_subgraph::NodeSubgraph,
     },
+    errors::GraphError,
     prelude::{Graph, NodeStateGroupBy},
 };
 use raphtory_api::core::entities::VID;
@@ -22,17 +23,17 @@ use raphtory_storage::core_ops::CoreGraphOps;
 /// A raphtory graph, which essentially is a sub-graph of the graph `g`
 ///
 pub trait LargestConnectedComponent {
-    fn largest_connected_component(&self) -> NodeSubgraph<Self>
+    fn largest_connected_component(&self) -> Result<NodeSubgraph<Self>, GraphError>
     where
         Self: StaticGraphViewOps;
 }
 
 impl LargestConnectedComponent for Graph {
-    fn largest_connected_component(&self) -> NodeSubgraph<Self>
+    fn largest_connected_component(&self) -> Result<NodeSubgraph<Self>, GraphError>
     where
         Self: StaticGraphViewOps,
     {
-        let connected_components = weakly_connected_components(self).groups();
+        let connected_components = weakly_connected_components(self)?.groups();
 
         let lcc = connected_components
             .into_iter_groups()
@@ -43,6 +44,6 @@ impl LargestConnectedComponent for Graph {
                 nodes: nodes.nodes.into_index(self.core_graph()),
             });
 
-        lcc.unwrap_or(self.subgraph(Vec::<VID>::new()))
+        Ok(lcc.unwrap_or(self.subgraph(Vec::<VID>::new())))
     }
 }

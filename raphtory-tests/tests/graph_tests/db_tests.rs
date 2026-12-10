@@ -2910,7 +2910,7 @@ fn can_apply_algorithm_on_filtered_graph() {
 
     test_storage!(&graph, |graph| {
         let wl = graph.window(0, 3).layers(vec!["1", "2"]).unwrap();
-        assert_eq!(weakly_connected_components(&wl).groups().len(), 1);
+        assert_eq!(weakly_connected_components(&wl).unwrap().groups().len(), 1);
     });
 }
 
@@ -2922,8 +2922,8 @@ fn test_node_state_merge() {
     }
 
     let sg = graph.subgraph(1..200);
-    let degs = degree_centrality(&graph);
-    let pr = page_rank(&sg, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph).unwrap();
+    let pr = page_rank(&sg, None, None, None, None, false, None).unwrap();
 
     let m1 = pr
         .state
@@ -2960,8 +2960,8 @@ fn test_node_state_merge_union_of_whole_graph_states() {
     for i in 1..4u64 {
         graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
     }
-    let pr = page_rank(&graph, None, None, None, None, false, None);
-    let degs = degree_centrality(&graph);
+    let pr = page_rank(&graph, None, None, None, None, false, None).unwrap();
+    let degs = degree_centrality(&graph).unwrap();
 
     let union = pr
         .state
@@ -2984,8 +2984,8 @@ fn test_node_state_merge_keeps_the_other_sides_columns() {
     for i in 1..4u64 {
         graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
     }
-    let pr = page_rank(&graph, None, None, None, None, false, None);
-    let degs = degree_centrality(&graph);
+    let pr = page_rank(&graph, None, None, None, None, false, None).unwrap();
+    let degs = degree_centrality(&graph).unwrap();
 
     for priority in [MergePriority::Left, MergePriority::Right] {
         let merged = degs
@@ -3008,7 +3008,7 @@ fn test_node_state_merge_keeps_the_other_sides_columns() {
 fn test_node_state_merge_excluding_every_column_is_refused() {
     let graph = Graph::new();
     graph.add_edge(1, 1, 2, NO_PROPS, None).unwrap();
-    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let pr = page_rank(&graph, None, None, None, None, false, None).unwrap();
 
     let merged = pr
         .state

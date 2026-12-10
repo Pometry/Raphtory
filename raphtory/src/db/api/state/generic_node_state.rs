@@ -1157,6 +1157,13 @@ impl<
         self.state.len()
     }
 
+    /// Builds a new state from rows read out of this one (`sort_by*`, `top_k`, `bottom_k`).
+    ///
+    /// # Panics
+    ///
+    /// If the rows no longer convert to arrow. They were read out of a state of the same type, so
+    /// this is rare: it needs a schema traced from the rows, and a selection that leaves too little
+    /// to trace it from, such as a column that is `None` in every selected row.
     fn construct(
         &self,
         base_graph: Self::BaseGraph,
@@ -1173,7 +1180,8 @@ impl<
             values,
             Index::new(keys),
             Some(self.state.node_cols.clone()),
-        );
+        )
+        .expect("rows read out of a node state convert back to arrow");
         TypedNodeState::<'graph, V, Self::Graph, T> {
             state,
             converter: self.converter,
@@ -1189,7 +1197,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         values: Vec<V>,
         index: Index<VID>,
         node_cols: Option<NodeCols<'graph>>,
-    ) -> Self {
+    ) -> Result<Self, GraphError> {
         Self::new_from_eval_with_index_mapped(graph, values, index, |v| v, node_cols)
     }
 
@@ -1199,28 +1207,27 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         index: Index<VID>,
         map: impl Fn(R) -> V,
         node_cols: Option<NodeCols<'graph>>,
-    ) -> Self {
+    ) -> Result<Self, GraphError> {
         let values: Vec<V> = values.into_iter().map(map).collect();
-        //let fields = Vec::<Field>::from_type::<V>(TracingOptions::default()).unwrap();
         let fields = match Vec::<FieldRef>::from_type::<V>(TracingOptions::default()) {
             Ok(fields) => fields,
             // a type traced only from samples has no schema without rows
             Err(_) if values.is_empty() => {
-                return Self::new(
+                return Ok(Self::new(
                     graph,
                     RecordBatch::new_empty(Schema::empty().into()),
                     index,
                     node_cols,
-                )
+                ))
             }
-            Err(_) => Vec::<FieldRef>::from_samples(&values, TracingOptions::default()).unwrap(),
+            Err(_) => Vec::<FieldRef>::from_samples(&values, TracingOptions::default())?,
         };
         let fields: Vec<_> = fields
             .into_iter()
             .map(|field| FieldRef::new(Arc::unwrap_or_clone(field).with_nullable(true)))
             .collect();
-        let values = to_record_batch(&fields, &values).unwrap();
-        Self::new(graph, values, index, node_cols)
+        let values = to_record_batch(&fields, &values)?;
+        Ok(Self::new(graph, values, index, node_cols))
     }
 
     /// create a new empty NodeState
@@ -1242,7 +1249,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         graph: G,
         values: Vec<V>,
         node_cols: Option<NodeCols<'graph>>,
-    ) -> Self {
+    ) -> Result<Self, GraphError> {
         Self::new_from_eval_mapped(graph, values, |v| v, node_cols)
     }
 
@@ -1257,7 +1264,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         values: Vec<R>,
         map: impl Fn(R) -> V,
         node_cols: Option<NodeCols<'graph>>,
-    ) -> Self {
+    ) -> Result<Self, GraphError> {
         let index = Index::for_graph(graph.clone());
         Self::new_from_eval_with_index_mapped(graph.clone(), values, index, map, node_cols)
     }
@@ -1268,14 +1275,14 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         graph: G,
         values: impl Into<RecordBatch>,
         node_cols: Option<NodeCols<'graph>>,
-    ) -> Self {
+    ) -> Result<Self, GraphError> {
         let index = Index::for_graph(&graph);
-        Self::new(
+        Ok(Self::new(
             graph.clone(),
-            Self::convert_recordbatch(values.into()).unwrap(),
+            Self::convert_recordbatch(values.into())?,
             index,
             node_cols,
-        )
+        ))
     }
 
     /// create a new NodeState from a HashMap of values
@@ -1287,7 +1294,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         map: impl Fn(R) -> V,
         node_cols: Option<NodeCols<'graph>>,
     ) -> Result<Self, GraphError> {
-        let fields = Vec::<FieldRef>::from_type::<V>(TracingOptions::default()).unwrap();
+        let fields = Vec::<FieldRef>::from_type::<V>(TracingOptions::default())?;
         Self::new_from_map_with_schema(graph, values, map, node_cols, fields)
     }
 
@@ -1311,7 +1318,7 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
             mapped.push(map(value));
         }
 
-        let values = to_record_batch(&fields, &mapped).unwrap();
+        let values = to_record_batch(&fields, &mapped)?;
         Ok(Self::new(
             graph.clone(),
             values,

@@ -440,7 +440,9 @@ mod reciprocity_test {
             hash_map_result.insert("4".to_string(), 2.0 / 3.0);
             hash_map_result.insert("5".to_string(), 0.0);
 
-            let res = all_local_reciprocity(graph).to_hashmap(|value| value.reciprocity);
+            let res = all_local_reciprocity(graph)
+                .unwrap()
+                .to_hashmap(|value| value.reciprocity);
             assert_eq!(res, hash_map_result);
         });
     }

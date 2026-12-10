@@ -3,6 +3,7 @@ use crate::{
         state::{GenericNodeState, Index, TypedNodeState},
         view::StaticGraphViewOps,
     },
+    errors::GraphError,
     prelude::GraphViewOps,
 };
 use indexmap::IndexSet;
@@ -21,7 +22,7 @@ pub struct AlternatingMask {
 
 pub fn alternating_mask<G: StaticGraphViewOps>(
     g: &G,
-) -> TypedNodeState<'static, AlternatingMask, G> {
+) -> Result<TypedNodeState<'static, AlternatingMask, G>, GraphError> {
     let mut index = IndexSet::<VID, ahash::RandomState>::default();
     let mut values = Vec::new();
 
@@ -33,6 +34,6 @@ pub fn alternating_mask<G: StaticGraphViewOps>(
     }
 
     let state =
-        GenericNodeState::new_from_eval_with_index(g.clone(), values, Index::new(index), None);
-    TypedNodeState::new(state)
+        GenericNodeState::new_from_eval_with_index(g.clone(), values, Index::new(index), None)?;
+    Ok(TypedNodeState::new(state))
 }

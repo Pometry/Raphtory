@@ -4,6 +4,7 @@ use crate::{
         layout::fruchterman_reingold::{fruchterman_reingold_unbounded, CoordinateState},
     },
     db::api::state::TypedNodeState,
+    errors::GraphError,
     prelude::{NodeStateGroupBy, OrderedNodeStateOps, *},
 };
 
@@ -29,25 +30,23 @@ pub fn cohesive_fruchterman_reingold<'graph, G: GraphViewOps<'graph>>(
     node_start_size: f64,
     cooloff_factor: f64,
     dt: f64,
-) -> TypedNodeState<'graph, CoordinateState, G> {
-    let virtual_graph = g.materialize().unwrap();
+) -> Result<TypedNodeState<'graph, CoordinateState, G>, GraphError> {
+    let virtual_graph = g.materialize()?;
 
-    let connected_components = weakly_connected_components(&virtual_graph).groups();
+    let connected_components = weakly_connected_components(&virtual_graph)?.groups();
 
     if connected_components.len() > 1 {
         let degrees = virtual_graph.nodes().degree();
         let bridge_node = degrees.max_item().unwrap().0;
 
         for (_, isolated_nodes) in connected_components.iter() {
-            virtual_graph
-                .add_edge(
-                    0,
-                    &bridge_node,
-                    &isolated_nodes.degree().max_item().unwrap().0,
-                    NO_PROPS,
-                    None,
-                )
-                .unwrap();
+            virtual_graph.add_edge(
+                0,
+                &bridge_node,
+                &isolated_nodes.degree().max_item().unwrap().0,
+                NO_PROPS,
+                None,
+            )?;
         }
     }
 

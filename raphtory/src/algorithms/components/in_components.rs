@@ -125,13 +125,13 @@ where
 
     let mut runner = TaskRunner::new(ctx);
 
-    Ok(runner.run_with_index(
+    runner.run_with_index(
         index,
         vec![Job::new(step1)],
         vec![],
         None,
         |_, _, _, local: Vec<InState>, index| {
-            TypedNodeState::new_mapped(
+            Ok(TypedNodeState::new_mapped(
                 GenericNodeState::new_from_eval_with_index(
                     g.clone(),
                     local,
@@ -140,15 +140,15 @@ where
                         "in_components".to_string(),
                         (NodeStateOutputType::Nodes, None),
                     )])),
-                ),
+                )?,
                 InState::node_transform,
-            )
+            ))
         },
         threads,
         1,
         None,
         None,
-    ))
+    )
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug, Default)]

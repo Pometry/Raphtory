@@ -135,7 +135,7 @@ fn dijkstra_inner<
     mut targets: TreeMapIndex,
     weight_fn: impl Fn(EdgeView<&'a G>) -> V,
     neighbours_fn: impl Fn(NodeView<'a, &'a G>) -> Edges<'a, &'a G>,
-) -> GenericNodeState<'static, G> {
+) -> Result<GenericNodeState<'static, G>, GraphError> {
     // BinaryHeap is a max-heap; Reverse makes it pop the lowest cost first
     let mut heap = BinaryHeap::new();
     heap.push(Reverse(State {
@@ -424,7 +424,7 @@ pub fn dijkstra_single_source_shortest_paths<'a, G: StaticGraphViewOps, T: AsNod
     };
 
     Ok(TypedNodeState::new_mapped(
-        paths,
+        paths?,
         DistanceState::node_transform,
     ))
 }

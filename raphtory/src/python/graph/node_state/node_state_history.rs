@@ -13,6 +13,7 @@ use crate::{
         },
         graph::{node::NodeView, nodes::Nodes},
     },
+    errors::GraphError,
     impl_lazy_node_state, impl_node_state, impl_node_state_ops,
     prelude::{GraphViewOps, NodeStateOps, NodeViewOps},
     python::{

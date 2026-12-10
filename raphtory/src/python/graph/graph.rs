@@ -789,7 +789,7 @@ impl PyGraph {
     /// Returns:
     ///     GraphView: sub-graph of the graph `g` containing the largest connected component
     ///
-    pub fn largest_connected_component(&self) -> NodeSubgraph<Graph> {
+    pub fn largest_connected_component(&self) -> Result<NodeSubgraph<Graph>, GraphError> {
         self.graph.largest_connected_component()
     }
 

@@ -24,6 +24,7 @@ use crate::{
             nodes::{IntoDynNodes, Nodes},
         },
     },
+    errors::GraphError,
     prelude::*,
 };
 use chrono::{DateTime, Utc};
@@ -289,7 +290,7 @@ impl<
 
     // TODO(wyatt): if value is node(s), construct node_cols accordingly
     // Convert LazyNodeState to GenericNodeState
-    pub fn arrow_compute(&self) -> GenericNodeState<'graph, G> {
+    pub fn arrow_compute(&self) -> Result<GenericNodeState<'graph, G>, GraphError> {
         if self.nodes.is_filtered() {
             let storage = self.graph().core_graph().lock();
             let (keys, values): (IndexSet<_, ahash::RandomState>, Vec<_>) = self

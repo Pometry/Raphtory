@@ -135,14 +135,14 @@ impl GqlAlgorithms {
                     true,
                     damping_factor,
                 )
-                .into()
             })
-            .await?)
+            .await??
+            .into())
     }
 
     /// Returns the degree centrality of every node.
     pub async fn degree_centrality(&self) -> Result<GqlNodeState, GQLError> {
-        Ok(self.run(|graph| degree_centrality(&graph).into()).await?)
+        Ok(self.run(|graph| degree_centrality(&graph)).await??.into())
     }
 
     /// Returns the betweenness centrality of every node.
@@ -154,8 +154,9 @@ impl GqlAlgorithms {
         >,
     ) -> Result<GqlNodeState, GQLError> {
         Ok(self
-            .run(move |graph| betweenness_centrality(&graph, k, normalized.unwrap_or(true)).into())
-            .await?)
+            .run(move |graph| betweenness_centrality(&graph, k, normalized.unwrap_or(true)))
+            .await??
+            .into())
     }
 
     /// Returns the HITS hub and authority scores of every node.
@@ -167,8 +168,9 @@ impl GqlAlgorithms {
         >,
     ) -> Result<GqlNodeState, GQLError> {
         Ok(self
-            .run(move |graph| hits(&graph, iter_count.unwrap_or(20), threads).into())
-            .await?)
+            .run(move |graph| hits(&graph, iter_count.unwrap_or(20), threads))
+            .await??
+            .into())
     }
 
     /// Returns the shortest (unweighted) path from `source` to every reachable node.
@@ -291,15 +293,17 @@ impl GqlAlgorithms {
     /// Returns the weakly connected component id of every node.
     pub async fn weakly_connected_components(&self) -> Result<GqlNodeState, GQLError> {
         Ok(self
-            .run(|graph| weakly_connected_components(&graph).into())
-            .await?)
+            .run(|graph| weakly_connected_components(&graph))
+            .await??
+            .into())
     }
 
     /// Returns the strongly connected component id of every node.
     pub async fn strongly_connected_components(&self) -> Result<GqlNodeState, GQLError> {
         Ok(self
-            .run(|graph| strongly_connected_components(&graph).into())
-            .await?)
+            .run(|graph| strongly_connected_components(&graph))
+            .await??
+            .into())
     }
 
     /// Returns the community of every node (Louvain).
@@ -392,8 +396,9 @@ impl GqlAlgorithms {
     /// Returns the local reciprocity of every node.
     pub async fn all_local_reciprocity(&self) -> Result<GqlNodeState, GQLError> {
         Ok(self
-            .run(move |graph| all_local_reciprocity(&graph).into())
-            .await?)
+            .run(move |graph| all_local_reciprocity(&graph))
+            .await??
+            .into())
     }
 
     /// Returns the net sum of edge weights (balance) of every node.
@@ -551,9 +556,9 @@ impl GqlAlgorithms {
                 temporally_reachable_nodes(
                     &graph, threads, max_hops, start_time, seed_nodes, stop_nodes,
                 )
-                .into()
             })
-            .await?)
+            .await??
+            .into())
     }
 
     /// Returns the 2D layout position of every node (Fruchterman-Reingold).
@@ -575,9 +580,9 @@ impl GqlAlgorithms {
                     cooloff_factor.unwrap_or(0.95),
                     dt.unwrap_or(0.1),
                 )
-                .into()
             })
-            .await?)
+            .await??
+            .into())
     }
 
     /// Returns the 2D layout position of every node (cohesive Fruchterman-Reingold).
@@ -599,9 +604,9 @@ impl GqlAlgorithms {
                     cooloff_factor.unwrap_or(0.95),
                     dt.unwrap_or(0.1),
                 )
-                .into()
             })
-            .await?)
+            .await??
+            .into())
     }
 
     /// Returns the local temporal three-node motif counts of every node.
@@ -614,8 +619,9 @@ impl GqlAlgorithms {
         >,
     ) -> Result<GqlNodeState, GQLError> {
         Ok(self
-            .run(move |graph| temporal_three_node_motif(&graph, delta, threads).into())
-            .await?)
+            .run(move |graph| temporal_three_node_motif(&graph, delta, threads))
+            .await??
+            .into())
     }
 
     /// Returns the graph-wide temporal three-node motif counts: 40 counts in a

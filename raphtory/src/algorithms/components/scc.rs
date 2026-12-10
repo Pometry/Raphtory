@@ -7,6 +7,7 @@ use crate::{
         },
         graph::node::NodeView,
     },
+    errors::GraphError,
     prelude::*,
 };
 use serde::{Deserialize, Serialize};
@@ -97,7 +98,9 @@ where
 ///
 /// An [AlgorithmResult] containing the mapping from each node to its component ID
 ///
-pub fn strongly_connected_components<G>(graph: &G) -> TypedNodeState<'static, SCCState, G>
+pub fn strongly_connected_components<G>(
+    graph: &G,
+) -> Result<TypedNodeState<'static, SCCState, G>, GraphError>
 where
     G: StaticGraphViewOps,
 {
@@ -113,5 +116,5 @@ where
         }
     }
 
-    TypedNodeState::new(GenericNodeState::new_from_eval(graph.clone(), values, None))
+    GenericNodeState::new_from_eval(graph.clone(), values, None).map(TypedNodeState::new)
 }

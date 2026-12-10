@@ -18,6 +18,7 @@ use crate::{
             task_runner::TaskRunner,
         },
     },
+    errors::GraphError,
     prelude::*,
 };
 use itertools::Itertools;
@@ -82,7 +83,7 @@ pub fn temporally_reachable_nodes<G: StaticGraphViewOps, T: AsNodeRef>(
     start_time: i64,
     seed_nodes: Vec<T>,
     stop_nodes: Option<Vec<T>>,
-) -> TypedNodeState<'static, ReachabilityState, G> {
+) -> Result<TypedNodeState<'static, ReachabilityState, G>, GraphError> {
     let mut ctx: Context<G, ComputeStateVec> = g.into();
 
     let infected_nodes = seed_nodes
@@ -204,12 +205,8 @@ pub fn temporally_reachable_nodes<G: StaticGraphViewOps, T: AsNodeRef>(
                     reachable_nodes: hist,
                 }
             });
-            TypedNodeState::new(GenericNodeState::new_from_eval_with_index(
-                g.clone(),
-                data,
-                index,
-                None,
-            ))
+            GenericNodeState::new_from_eval_with_index(g.clone(), data, index, None)
+                .map(TypedNodeState::new)
         },
         threads,
         max_hops,

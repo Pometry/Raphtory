@@ -3,6 +3,7 @@ use crate::{
         state::{GenericNodeState, TypedNodeState},
         view::StaticGraphViewOps,
     },
+    errors::GraphError,
     prelude::*,
 };
 use rayon::prelude::*;
@@ -33,10 +34,10 @@ impl PartialEq<f64> for CentralityScore {
 /// An [AlgorithmResult] containing the degree centrality of each node.
 pub fn degree_centrality<G: StaticGraphViewOps>(
     g: &G,
-) -> TypedNodeState<'static, CentralityScore, G> {
+) -> Result<TypedNodeState<'static, CentralityScore, G>, GraphError> {
     // NodeState<'static, f64, G> {
     let max_degree = match g.nodes().degree().max() {
-        None => return TypedNodeState::new(GenericNodeState::new_empty(g.clone())),
+        None => return Ok(TypedNodeState::new(GenericNodeState::new_empty(g.clone()))),
         Some(v) => v,
     };
 
@@ -51,5 +52,5 @@ pub fn degree_centrality<G: StaticGraphViewOps>(
             })
             .collect()
     };
-    TypedNodeState::new(GenericNodeState::new_from_eval(g.clone(), values, None))
+    GenericNodeState::new_from_eval(g.clone(), values, None).map(TypedNodeState::new)
 }

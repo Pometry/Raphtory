@@ -137,8 +137,8 @@ pub fn local_triangle_count(graph: &PyGraphView, v: PyNodeRef) -> Option<usize> 
 #[pyo3(signature = (graph))]
 pub fn weakly_connected_components(
     graph: &PyGraphView,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    components::weakly_connected_components(&graph.graph).to_output_nodestate()
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(components::weakly_connected_components(&graph.graph)?.to_output_nodestate())
 }
 
 /// Strongly connected components
@@ -154,8 +154,8 @@ pub fn weakly_connected_components(
 #[pyo3(signature = (graph))]
 pub fn strongly_connected_components(
     graph: &PyGraphView,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    components::strongly_connected_components(&graph.graph).to_output_nodestate()
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(components::strongly_connected_components(&graph.graph)?.to_output_nodestate())
 }
 
 /// In components -- Finding the "in-component" of a node in a directed graph involves identifying all nodes that can be reached following only incoming edges.
@@ -272,8 +272,8 @@ pub fn pagerank(
     use_l2_norm: bool,
     damping_factor: Option<f64>,
     weight: Option<&str>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    page_rank(
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(page_rank(
         &graph.graph,
         weight,
         Some(iter_count),
@@ -281,8 +281,8 @@ pub fn pagerank(
         max_diff,
         use_l2_norm,
         damping_factor,
-    )
-    .to_output_nodestate()
+    )?
+    .to_output_nodestate())
 }
 
 /// Temporally reachable nodes -- the nodes that are reachable by a time respecting path followed out from a set of seed nodes at a starting time.
@@ -308,16 +308,16 @@ pub fn temporally_reachable_nodes(
     start_time: i64,
     seed_nodes: Vec<PyNodeRef>,
     stop_nodes: Option<Vec<PyNodeRef>>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    temporal_reachability_rs(
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(temporal_reachability_rs(
         &graph.graph,
         None,
         max_hops,
         start_time,
         seed_nodes,
         stop_nodes,
-    )
-    .to_output_nodestate()
+    )?
+    .to_output_nodestate())
 }
 
 /// Local clustering coefficient - measures the degree to which nodes in a graph tend to cluster together.
@@ -467,8 +467,10 @@ pub fn global_reciprocity(graph: &PyGraphView) -> f64 {
 ///     OutputNodeState: Mapping of nodes to `{'reciprocity': float}`.
 ///
 #[pyfunction]
-pub fn all_local_reciprocity(graph: &PyGraphView) -> OutputTypedNodeState<'static, DynamicGraph> {
-    all_local_reciprocity_rs(&graph.graph).to_output_nodestate()
+pub fn all_local_reciprocity(
+    graph: &PyGraphView,
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(all_local_reciprocity_rs(&graph.graph)?.to_output_nodestate())
 }
 
 /// Computes the number of connected triplets within a graph
@@ -625,8 +627,8 @@ pub fn local_temporal_three_node_motifs(
     graph: &PyGraphView,
     delta: i64,
     threads: Option<usize>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    local_three_node_rs(&graph.graph, delta, threads).to_output_nodestate()
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(local_three_node_rs(&graph.graph, delta, threads)?.to_output_nodestate())
 }
 
 /// HITS (Hubs and Authority) Algorithm:
@@ -649,8 +651,8 @@ pub fn hits(
     graph: &PyGraphView,
     iter_count: usize,
     threads: Option<usize>,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    hits_rs(&graph.graph, iter_count, threads).to_output_nodestate()
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(hits_rs(&graph.graph, iter_count, threads)?.to_output_nodestate())
 }
 
 /// Computes the net edge weight of each node based on the specified direction.
@@ -692,8 +694,10 @@ pub fn balance(
 ///     OutputNodeState: NodeState mapping nodes to their associated degree centrality.
 #[pyfunction]
 #[pyo3[signature = (graph)]]
-pub fn degree_centrality(graph: &PyGraphView) -> OutputTypedNodeState<'static, DynamicGraph> {
-    degree_centrality_rs(&graph.graph).to_output_nodestate()
+pub fn degree_centrality(
+    graph: &PyGraphView,
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(degree_centrality_rs(&graph.graph)?.to_output_nodestate())
 }
 
 /// Returns the largest degree found in the graph
@@ -800,8 +804,8 @@ pub fn betweenness_centrality(
     graph: &PyGraphView,
     k: Option<usize>,
     normalized: bool,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    betweenness_rs(&graph.graph, k, normalized).to_output_nodestate()
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(betweenness_rs(&graph.graph, k, normalized)?.to_output_nodestate())
 }
 
 /// Computes components using a label propagation algorithm
@@ -976,16 +980,16 @@ pub fn fruchterman_reingold(
     node_start_size: f64,
     cooloff_factor: f64,
     dt: f64,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    fruchterman_reingold_rs(
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(fruchterman_reingold_rs(
         &graph.graph,
         iterations,
         scale,
         node_start_size,
         cooloff_factor,
         dt,
-    )
-    .to_output_nodestate()
+    )?
+    .to_output_nodestate())
 }
 
 /// Cohesive version of `fruchterman_reingold` that adds virtual edges between isolated nodes
@@ -1009,16 +1013,16 @@ pub fn cohesive_fruchterman_reingold(
     node_start_size: f64,
     cooloff_factor: f64,
     dt: f64,
-) -> OutputTypedNodeState<'static, DynamicGraph> {
-    cohesive_fruchterman_reingold_rs(
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(cohesive_fruchterman_reingold_rs(
         &graph.graph,
         iter_count,
         scale,
         node_start_size,
         cooloff_factor,
         dt,
-    )
-    .to_output_nodestate()
+    )?
+    .to_output_nodestate())
 }
 
 /// Temporal rich club coefficient
@@ -1147,6 +1151,8 @@ pub fn fast_rp(
 ///     OutputNodeState: NodeState mapping nodes to their associated alternating masks.
 #[pyfunction]
 #[pyo3[signature = (graph)]]
-pub fn alternating_mask(graph: &PyGraphView) -> OutputTypedNodeState<'static, DynamicGraph> {
-    alternating_mask_rs(&graph.graph).to_output_nodestate()
+pub fn alternating_mask(
+    graph: &PyGraphView,
+) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
+    Ok(alternating_mask_rs(&graph.graph)?.to_output_nodestate())
 }

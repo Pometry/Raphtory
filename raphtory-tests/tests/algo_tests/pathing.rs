@@ -596,6 +596,7 @@ mod generic_taint_tests {
             infected_nodes,
             stop_nodes,
         )
+        .unwrap()
         .into_iter()
         .map(|(n, v)| (n.name(), v.reachable_nodes))
         .collect()

@@ -6,6 +6,7 @@ use crate::{
         api::state::{GenericNodeState, Index, TypedNodeState},
         graph::node::NodeView,
     },
+    errors::GraphError,
     prelude::{GraphViewOps, NodeViewOps},
 };
 use std::collections::{HashMap, VecDeque};
@@ -30,7 +31,7 @@ pub fn betweenness_centrality<'graph, G: GraphViewOps<'graph>>(
     g: &G,
     k: Option<usize>,
     normalized: bool,
-) -> TypedNodeState<'graph, BetweennessCentrality, G> {
+) -> Result<TypedNodeState<'graph, BetweennessCentrality, G>, GraphError> {
     let index = Index::for_graph(g);
     // Initialize a hashmap to store betweenness centrality values.
     let mut betweenness: Vec<f64> = vec![0.0; g.count_nodes()];
@@ -108,12 +109,12 @@ pub fn betweenness_centrality<'graph, G: GraphViewOps<'graph>>(
         }
     }
 
-    TypedNodeState::new(GenericNodeState::new_from_eval_mapped(
+    Ok(TypedNodeState::new(GenericNodeState::new_from_eval_mapped(
         g.clone(),
         betweenness,
         |value| BetweennessCentrality {
             betweenness_centrality: value,
         },
         None,
-    ))
+    )?))
 }

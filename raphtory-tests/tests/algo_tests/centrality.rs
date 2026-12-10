@@ -42,6 +42,7 @@ fn test_betweenness_centrality() {
         expected.insert("6".to_string(), 0.0);
 
         let res = betweenness_centrality(graph, None, false)
+            .unwrap()
             .to_hashmap(|value| value.betweenness_centrality);
         assert_eq!(res, expected);
 
@@ -53,6 +54,7 @@ fn test_betweenness_centrality() {
         expected.insert("5".to_string(), 0.0);
         expected.insert("6".to_string(), 0.0);
         let res = betweenness_centrality(graph, None, true)
+            .unwrap()
             .to_hashmap(|value| value.betweenness_centrality);
         assert_eq!(res, expected);
     });
@@ -72,7 +74,9 @@ fn test_degree_centrality() {
         expected.insert("3".to_string(), 2.0 / 3.0);
         expected.insert("4".to_string(), 2.0 / 3.0);
 
-        let res = degree_centrality(graph).to_hashmap(|value| value.score);
+        let res = degree_centrality(graph)
+            .unwrap()
+            .to_hashmap(|value| value.score);
         assert_eq!(res, expected);
     });
 }
@@ -102,7 +106,7 @@ fn test_hits() {
         graph.add_edge(0, src, dst, NO_PROPS, None).unwrap();
     }
     test_storage!(&graph, |graph| {
-        let results = hits(graph, 20, None);
+        let results = hits(graph, 20, None).unwrap();
 
         let expected = HashMap::from([
             ("1".to_string(), (0.0431365, 0.096625775)),
@@ -154,6 +158,7 @@ fn test_page_rank() {
             ("4".to_string(), 0.20195),
         ]);
         let results = page_rank(graph, None, Some(1000), Some(1), None, true, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
         assert_eq_hashmaps_approx(&results, &expected, 1e-5);
     });
@@ -208,6 +213,7 @@ fn motif_page_rank() {
             ("5".to_string(), 0.19658),
         ]);
         let results = page_rank(graph, None, Some(1000), Some(4), None, true, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
 
         assert_eq_hashmaps_approx(&results, &expected, 1e-5);
@@ -228,6 +234,7 @@ fn two_nodes_page_rank() {
         let expected: HashMap<String, f64> =
             HashMap::from([("1".to_string(), 0.5), ("2".to_string(), 0.5)]);
         let results = page_rank(graph, None, Some(1000), Some(4), None, false, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
 
         assert_eq_hashmaps_approx(&results, &expected, 1e-3);
@@ -251,6 +258,7 @@ fn three_nodes_page_rank_one_dangling() {
             ("3".to_string(), 0.303),
         ]);
         let results = page_rank(graph, None, Some(10), Some(4), None, false, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
 
         assert_eq_hashmaps_approx(&results, &expected, 1e-3);
@@ -300,6 +308,7 @@ fn dangling_page_rank() {
             ("11".to_string(), 0.122),
         ]);
         let results = page_rank(graph, None, Some(1000), Some(4), None, true, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
 
         assert_eq_hashmaps_approx(&results, &expected, 1e-3);
@@ -349,6 +358,7 @@ fn page_rank_non_uniform_weights() {
             true,
             None,
         )
+        .unwrap()
         .to_hashmap(|value| value.score);
 
         assert_eq_hashmaps_approx(&results, &expected, 1e-5);
@@ -391,6 +401,7 @@ fn page_rank_dangling_weighted() {
             true,
             None,
         )
+        .unwrap()
         .to_hashmap(|value| value.score);
 
         assert_eq_hashmaps_approx(&results, &expected, 1e-5);
@@ -409,8 +420,10 @@ fn page_rank_uniform_weights_match_unweighted() {
 
     test_storage!(&graph, |graph| {
         let expected = page_rank(graph, None, Some(1000), Some(1), None, true, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
         let results = page_rank(graph, Some("weight"), Some(1000), Some(1), None, true, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
 
         assert_eq_hashmaps_approx(&results, &expected, 1e-5);
@@ -427,8 +440,10 @@ fn page_rank_missing_property_defaults_to_unweighted() {
 
     test_storage!(&graph, |graph| {
         let expected = page_rank(graph, None, Some(1000), Some(1), None, true, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
         let results = page_rank(graph, Some("weight"), Some(1000), Some(1), None, true, None)
+            .unwrap()
             .to_hashmap(|value| value.score);
 
         assert_eq_hashmaps_approx(&results, &expected, 1e-5);

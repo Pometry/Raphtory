@@ -8,7 +8,7 @@ mod test {
         for i in 0..10 {
             g.add_node(0, i, NO_PROPS, None, None).unwrap();
         }
-        let c = degree_centrality(&g);
+        let c = degree_centrality(&g).unwrap();
         assert_eq!(c.values_to_rows(), vec![0.0; 10])
     }
 }

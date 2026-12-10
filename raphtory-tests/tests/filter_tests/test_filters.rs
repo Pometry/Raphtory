@@ -2662,7 +2662,7 @@ mod test_node_filter {
         graph.add_node(1, 4, NO_PROPS, None, None).unwrap();
         graph.add_node(1, 5, NO_PROPS, None, None).unwrap();
 
-        let mask = alternating_mask(&graph);
+        let mask = alternating_mask(&graph).unwrap();
         let expected_nodes: Vec<_> = graph
             .nodes()
             .name()

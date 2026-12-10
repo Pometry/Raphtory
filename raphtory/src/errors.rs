@@ -166,6 +166,9 @@ pub enum GraphError {
     #[error("Arrow-rs error: {0}")]
     ArrowRs(#[from] ArrowError),
 
+    #[error("Node state values do not fit an arrow schema: {0}")]
+    SerdeArrow(#[from] serde_arrow::Error),
+
     #[error("Arrow-rs parquet error: {0}")]
     ParquetError(#[from] ParquetError),
 
