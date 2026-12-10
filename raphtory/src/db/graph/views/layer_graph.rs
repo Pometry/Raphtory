@@ -1,17 +1,14 @@
 use crate::{
     core::entities::LayerIds,
-    db::{
-        api::{
-            properties::internal::{
-                InheritEdgePropertySchemaOps, InheritNodePropertySchemaOps, InheritPropertiesOps,
-            },
-            view::internal::{
-                EdgeList, GraphView, Immutable, InheritEdgeHistoryFilter,
-                InheritExplodedEdgeFilterOps, InheritMaterialize, InheritNodeHistoryFilter,
-                InheritStorageOps, InheritTimeSemantics, InternalEdgeFilterOps,
-                InternalEdgeLayerFilterOps, InternalLayerOps, InternalNodeFilterOps, ListOps,
-                NodeList, Static,
-            },
+    db::api::{
+        properties::internal::{
+            InheritEdgePropertySchemaOps, InheritNodePropertySchemaOps, InheritPropertiesOps,
+        },
+        view::internal::{
+            EdgeList, GraphView, Immutable, InheritEdgeHistoryFilter, InheritExplodedEdgeFilterOps,
+            InheritMaterialize, InheritNodeHistoryFilter, InheritStorageOps, InheritTimeSemantics,
+            InternalEdgeFilterOps, InternalEdgeLayerFilterOps, InternalLayerOps,
+            InternalNodeFilterOps, ListOps, NodeList, Static,
         },
     },
 };

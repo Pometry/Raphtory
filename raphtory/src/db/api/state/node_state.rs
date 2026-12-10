@@ -890,17 +890,6 @@ impl<'a, 'graph: 'a, V: Clone + Send + Sync + 'graph, G: GraphViewOps<'graph>>
         })
     }
 
-    fn get_by_index(
-        &'a self,
-        index: usize,
-    ) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
-        let vid = self.keys.value(index)?;
-        Some((
-            NodeView::new_internal(&self.base_graph, vid),
-            &self.values[index],
-        ))
-    }
-
     fn get_by_node<N: AsNodeRef>(&'a self, node: N) -> Option<Self::Value> {
         let id = self.base_graph.internalise_node(node.as_node_ref())?;
         self.keys.index(&id).map(|i| &self.values[i])

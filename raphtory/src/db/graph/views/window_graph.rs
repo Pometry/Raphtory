@@ -48,8 +48,8 @@ use crate::{
             },
             view::{
                 internal::{
-                    EdgeList, GraphTimeSemanticsOps, GraphView, Immutable,
-                    InheritLayerOps, InheritMaterialize, InheritStorageOps, InternalEdgeFilterOps,
+                    EdgeList, GraphTimeSemanticsOps, GraphView, Immutable, InheritLayerOps,
+                    InheritMaterialize, InheritStorageOps, InternalEdgeFilterOps,
                     InternalEdgeLayerFilterOps, InternalExplodedEdgeFilterOps,
                     InternalNodeFilterOps, ListOps, NodeList, Static, TimeRanges, TimeSemantics,
                 },
@@ -73,10 +73,7 @@ use raphtory_api::{
 };
 use raphtory_storage::{
     core_ops::InheritCoreGraphOps,
-    graph::{
-        edges::edge_ref::EdgeEntryRef,
-        nodes::node_ref::NodeStorageRef,
-    },
+    graph::{edges::edge_ref::EdgeEntryRef, nodes::node_ref::NodeStorageRef},
 };
 use std::{
     fmt::{Debug, Formatter},
@@ -824,4 +821,3 @@ impl<G: GraphView> WindowedGraph<G> {
         }
     }
 }
-

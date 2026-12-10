@@ -1,10 +1,8 @@
 use crate::{
     core::entities::{EID, VID},
-    db::{
-        api::{
-            state::{Index, IndexParIter},
-            view::Base,
-        },
+    db::api::{
+        state::{Index, IndexParIter},
+        view::Base,
     },
 };
 use itertools::Itertools;

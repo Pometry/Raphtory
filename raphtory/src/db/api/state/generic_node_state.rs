@@ -905,6 +905,12 @@ where
     pub fn bool_col_filter(&self, col: &str) -> Result<NodeStateBoolColOp, GraphError> {
         NodeStateBoolColOp::new(self, col)
     }
+
+    /// The value at position `index` of the state.
+    fn value_at(&self, index: usize) -> Option<V> {
+        let deserializer = Deserializer::from_record_batch(&self.state.values).unwrap();
+        Some(V::deserialize(deserializer.get(index)?).unwrap())
+    }
 }
 
 impl<
@@ -1084,14 +1090,14 @@ impl<
     }
 
     fn into_iter_values(self) -> impl Iterator<Item = Self::OwnedValue> + Send + Sync {
-        (0..self.len()).map(move |i| self.get_by_index(i).unwrap().1)
+        (0..self.len()).map(move |i| self.value_at(i).unwrap())
     }
 
     #[allow(refining_impl_trait)]
     fn into_par_iter_values(self) -> impl IndexedParallelIterator<Item = Self::OwnedValue> {
         (0..self.len())
             .into_par_iter()
-            .map(move |i| self.get_by_index(i).unwrap().1)
+            .map(move |i| self.value_at(i).unwrap())
     }
 
     fn iter(&'a self) -> impl Iterator<Item = (NodeView<'a, &'a Self::Graph>, Self::Value)> + 'a {
@@ -1116,17 +1122,6 @@ impl<
                 V::deserialize(deserializer.get(i)?).unwrap(),
             ))
         })
-    }
-
-    fn get_by_index(
-        &'a self,
-        index: usize,
-    ) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
-        let vid = self.state.keys.value(index)?;
-        let deserializer = Deserializer::from_record_batch(&self.state.values).unwrap();
-        let item = V::deserialize(deserializer.get(index)?).unwrap();
-
-        Some((NodeView::new_internal(&self.state.base_graph, vid), item))
     }
 
     fn get_by_node<N: AsNodeRef>(&'a self, node: N) -> Option<Self::Value> {

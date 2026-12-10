@@ -12,8 +12,7 @@ use crate::{
             },
         },
         graph::views::{
-            deletion_graph::PersistentGraph, layer_graph::LayeredGraph,
-            window_graph::WindowedGraph,
+            deletion_graph::PersistentGraph, layer_graph::LayeredGraph, window_graph::WindowedGraph,
         },
     },
 };
@@ -62,7 +61,10 @@ pub trait IndexListOps: GraphView {
         let list = NodeList::List {
             elems: Index::from_segmented(ids, exact),
         };
-        Some((list.intersection(&self.node_list(), self.core_graph()), exact))
+        Some((
+            list.intersection(&self.node_list(), self.core_graph()),
+            exact,
+        ))
     }
 
     /// As [`Self::index_node_list`], for edges.
@@ -71,7 +73,10 @@ pub trait IndexListOps: GraphView {
         let list = EdgeList::List {
             elems: Index::from_segmented(ids, exact),
         };
-        Some((list.intersection(&self.edge_list(), self.core_graph()), exact))
+        Some((
+            list.intersection(&self.edge_list(), self.core_graph()),
+            exact,
+        ))
     }
 
     /// The nodes to visit: the time index's when it answers, the view's own list otherwise.
@@ -106,7 +111,13 @@ fn verified_rows<G: GraphView>(view: &G, ids: IndexIds) -> Option<(SegmentedBits
     let base = core.clone();
     let ranges = view.view_ranges();
     let verified = match semantics.is_persistent() {
-        true => verify(&PersistentGraph::from(base), ranges, layers, candidates, ids),
+        true => verify(
+            &PersistentGraph::from(base),
+            ranges,
+            layers,
+            candidates,
+            ids,
+        ),
         false => verify(&base, ranges, layers, candidates, ids),
     };
     Some((verified, plan.exact))
