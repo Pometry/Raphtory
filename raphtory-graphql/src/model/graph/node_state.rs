@@ -535,7 +535,9 @@ impl GqlNodeState {
     }
 
     /// Groups the nodes by their value in a column. Nodes with an empty cell form
-    /// their own group. Null if the column does not exist or contains nodes.
+    /// their own group. Groups are ordered by their first node, and the nodes of
+    /// a group are in node order. Null if the column does not exist or contains
+    /// nodes.
     pub async fn group_by(
         &self,
         #[graphql(desc = "Column name.")] column: String,

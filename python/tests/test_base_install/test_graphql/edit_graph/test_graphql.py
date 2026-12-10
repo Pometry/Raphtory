@@ -495,7 +495,7 @@ def test_create_node():
         with pytest.raises(Exception) as excinfo:
             client.query(create_node_query)
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_create_node_using_client():
@@ -523,7 +523,7 @@ def test_create_node_using_client():
         with pytest.raises(Exception) as excinfo:
             remote_graph.create_node(timestamp=0, id="oogway")
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_create_node_using_client_with_properties():
@@ -586,7 +586,7 @@ def test_create_node_using_client_with_properties():
                 },
             )
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_create_node_using_client_with_properties_node_type():
@@ -654,7 +654,7 @@ def test_create_node_using_client_with_properties_node_type():
                 node_type="master",
             )
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_create_node_using_client_with_node_type():
@@ -690,7 +690,7 @@ def test_create_node_using_client_with_node_type():
         with pytest.raises(Exception) as excinfo:
             remote_graph.create_node(timestamp=0, id="oogway", node_type="master")
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_edge_id():

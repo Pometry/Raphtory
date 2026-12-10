@@ -82,3 +82,64 @@ def test_valid_datetime_states_keep_only_the_nodes_with_a_value():
     for state in (g.nodes.earliest_time.dt, g.nodes.latest_time.dt):
         assert list(state.sorted_by_id_valid().nodes().name) == ["a"]
         assert list(state.compute_valid().nodes().name) == ["a"]
+
+
+def test_groups_come_in_the_order_of_their_first_node():
+    g = Graph()
+    for src, dst in [("a", "b"), ("a", "c"), ("d", "e"), ("a", "d"), ("f", "a")]:
+        g.add_edge(1, src, dst)
+    g.add_node(1, "z")
+    degree = g.nodes.degree()
+    degree_one = [node.name for node, value in degree.items() if value == 1]
+    first_seen = list(dict.fromkeys(value for _, value in degree.items()))
+
+    for _ in range(20):
+        groups = degree.groups()
+        assert [groups.group(i)[0] for i in range(len(groups))] == first_seen
+        assert groups.group(first_seen.index(1))[1].name.collect() == degree_one
+
+
+def test_ordering_ops_leave_missing_values_out():
+    g = Graph()
+    for time, name in (
+        (1, "a"),
+        (5, "a"),
+        (6, "a"),
+        (3, "b"),
+        (2, "c"),
+        (12, "c"),
+        (7, "d"),
+    ):
+        g.add_node(time, name)
+    # the smallest gap between a node's updates; b and d have one update, so no gap
+    gaps = g.nodes.history.intervals.min()
+
+    for state in (gaps, gaps.compute()):
+        assert state.min() == 1
+        assert state.max() == 10
+        assert state.median() == 10
+        assert state.min_item()[0].name == "a"
+        assert state.max_item()[0].name == "c"
+        assert state.bottom_k(2).nodes().name.collect() == ["a", "c"]
+        assert state.top_k(5).nodes().name.collect() == ["c", "a"]
+        # b and d are both missing, so they come last in node order
+        ascending = state.sorted().nodes().name.collect()
+        assert ascending[:2] == ["a", "c"]
+        assert sorted(ascending[2:]) == ["b", "d"]
+        descending = state.sorted(reverse=True).nodes().name.collect()
+        assert descending[:2] == ["c", "a"]
+        assert sorted(descending[2:]) == ["b", "d"]
+
+    no_gaps = g.window(7, 8).nodes.history.intervals.min()
+    assert no_gaps.min() is None
+    assert no_gaps.min_item() is None
+    assert no_gaps.top_k(1).nodes().name.collect() == []
+
+
+def test_node_type_ordering_leaves_untyped_nodes_out():
+    g = Graph()
+    g.add_node(1, "x", node_type="person")
+    g.add_node(1, "y")
+
+    assert g.nodes.node_type.min() == "person"
+    assert g.nodes.node_type.bottom_k(1).nodes().name.collect() == ["x"]

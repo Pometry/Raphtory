@@ -20,7 +20,10 @@ use raphtory_api::core::{
     },
     storage::{arc_str::OptionAsStr, timeindex::AsTime},
 };
-use raphtory_storage::{graph::graph::GraphStorage, mutation::addition_ops::InternalAdditionOps};
+use raphtory_storage::{
+    graph::graph::GraphStorage,
+    mutation::{addition_ops::InternalAdditionOps, MutationError},
+};
 use std::{borrow::Borrow, fmt::Debug};
 
 pub trait ImportOps: Sized {
@@ -297,7 +300,9 @@ fn import_node_internal<
     let id = id.as_node_ref();
     let exists = match graph.node(id) {
         Some(existing_node) if !merge => {
-            return Err(GraphError::NodeExistsError(existing_node.id()));
+            return Err(GraphError::MutationError(MutationError::NodeExistsError(
+                existing_node.id(),
+            )));
         }
         existing_node => existing_node.is_some(),
     };
@@ -317,7 +322,7 @@ fn import_node_internal<
         let props = row
             .into_iter()
             .map(|(prop_id, prop)| (src_meta.get_prop_name(prop_id, false), prop));
-        graph.add_node(t, id, props, node_type.as_str(), layer.as_str())?;
+        graph.add_node(t.t(), id, props, node_type.as_str(), layer.as_str())?;
     }
 
     let imported = graph.node(id).expect("node added");

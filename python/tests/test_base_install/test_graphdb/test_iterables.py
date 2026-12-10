@@ -1,3 +1,5 @@
+import math
+
 from raphtory import Graph, PersistentGraph
 from raphtory import algorithms
 from raphtory import graph_loader
@@ -273,3 +275,46 @@ def test_pytemporalprops():
     assert res.count() == 3
     assert res.mean() == res.average() == 40.0
     assert res.median() == (2, 10)
+
+
+def test_mean_of_an_empty_input_is_nan():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    g.add_node(2, "z")
+
+    empty = g.window(10, 20)
+    assert math.isnan(empty.edges.src.degree().mean())
+    assert math.isnan(empty.nodes.degree().mean())
+
+    # z has no neighbours, so its row is empty
+    row_means = g.nodes.neighbours.degree().mean().collect()
+    assert row_means[:2] == [1.0, 1.0]
+    assert math.isnan(row_means[2])
+
+
+def test_mean_does_not_wrap_on_a_large_total():
+    g = Graph()
+    for i in range(3):
+        g.add_edge(2**62 + i, "a", "b")
+
+    times = g.edges.explode().time.t
+    assert times.mean() == sum(times.collect()) / 3
+    assert g.nodes.edges.explode().time.t.mean().collect() == [times.mean()] * 2
+
+
+def test_min_and_max_of_an_iterable_leave_missing_values_out():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    g.add_edge(2, "a", "c")
+    g.add_edge(3, "b", "c")
+    g.add_node(4, "z")
+
+    # z has no neighbours, so its largest neighbour degree is missing
+    largest = g.nodes.neighbours.degree().max()
+    assert largest.collect() == [2, 2, 2, None]
+    assert largest.min() == 2
+
+    # z has no edges, so its earliest edge time is missing
+    earliest = g.nodes.edges.earliest_time.min()
+    assert earliest.min().t == 1
+    assert earliest.max().t == 2
