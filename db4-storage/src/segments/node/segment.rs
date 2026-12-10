@@ -807,6 +807,14 @@ mod test {
             edge(1, Dir::Into),
             WriteMode::Online,
         );
+        // node 1's only edge is added and deleted before the start
+        for (t, update) in [
+            (0, edge(2, Dir::Out)),
+            (1, ELID::new_deletion(EID(2), LayerId(1), Dir::Out)),
+        ] {
+            let at = Some(EventTime::start(t));
+            segment.add_outbound_edge(at, LocalPOS(1), VID(2), update, WriteMode::Online);
+        }
         let locked =
             ArcLockedSegmentView::new(Arc::new(parking_lot::RwLock::new(segment)).read_arc(), 8);
         let rows = |persistent, layers: &[LayerId]| {
@@ -826,7 +834,7 @@ mod test {
         // layer 1 holds the edge events; the static layer's properties are always read
         assert_eq!(rows(false, &[LayerId(0)]), expected(&[2, 4], &[]));
         // properties before the end and edges added before the end, never deleted
-        assert_eq!(rows(true, &[LayerId(1)]), expected(&[2, 4, 5, 7], &[]));
+        assert_eq!(rows(true, &[LayerId(1)]), expected(&[2, 4, 5, 7], &[1]));
         // no layer selected, as in a graph without edge layers: the static layer answers
         assert_eq!(rows(false, &[]), expected(&[2, 4], &[]));
     }

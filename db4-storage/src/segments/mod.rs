@@ -410,10 +410,10 @@ impl<T: HasRow> SegmentContainer<T> {
     /// Positions with a deletion in `window`; see [`Properties::positions_deleted_in`].
     pub fn deleted_in(
         &self,
-        all_deletions: bool,
+        edges: bool,
         window: Range<EventTime>,
     ) -> impl Iterator<Item = LocalPOS> + '_ {
-        self.properties.positions_deleted_in(all_deletions, window)
+        self.properties.positions_deleted_in(edges, window)
     }
 
     /// return filled entries ordered by index

@@ -60,6 +60,9 @@ pub struct Properties {
     /// Reverse time index of events, with the edge and deletion flag: for a node, the
     /// additions and deletions of its edges; for an edge, its deletions.
     event_positions: ReverseTIndex<EDID>,
+    /// Reverse time index of a node's edge deletions, so that a persistent window reads
+    /// only those; an edge's event index already holds only its deletions.
+    deletion_positions: ReverseTIndex,
     /// a bulk load appended to some cells without ordering them (see [`Self::sort_deferred`])
     unsorted: bool,
 }
@@ -170,6 +173,7 @@ impl Properties {
             self.t_additions_count = self.times_from_props.iter().map(|cell| cell.len()).sum();
             self.prop_update_positions.sort_dedup();
             self.event_positions.sort_dedup();
+            self.deletion_positions.sort_dedup();
         }
     }
 
@@ -361,22 +365,21 @@ impl Properties {
         props.chain(events).map(|&(t, pos)| (pos, t))
     }
 
-    /// Positions with a deletion in `window`: an edge head keeps only deletions in its event
-    /// index (`all_deletions`), a node head keeps its edge log there, flagged.
+    /// Positions with a deletion in `window`: an edge's (`edges`) from its event index, which
+    /// holds only deletions; a node's from its index of edge deletions.
     pub fn positions_deleted_in(
         &self,
-        all_deletions: bool,
+        edges: bool,
         window: Range<EventTime>,
     ) -> impl Iterator<Item = LocalPOS> + '_ {
         debug_assert!(!self.unsorted, "reverse time index read during a bulk load");
         let open = window.start < window.end;
         let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
-        let events = open.then(|| self.event_positions.range(range));
-        events
-            .into_iter()
-            .flatten()
-            .filter(move |(_, edge)| all_deletions || edge.is_deletion())
-            .map(|(&(_, pos), _)| pos)
+        let edge_deletions = (open && edges).then(|| self.event_positions.range(range.clone()));
+        let node_deletions = (open && !edges).then(|| self.deletion_positions.range(range));
+        let edge_deletions = edge_deletions.into_iter().flatten().map(|(entry, _)| entry);
+        let node_deletions = node_deletions.into_iter().flatten().map(|(entry, _)| entry);
+        edge_deletions.chain(node_deletions).map(|&(_, pos)| pos)
     }
 
     /// The reverse time index of property updates, `(time, position)` in order.
@@ -402,6 +405,7 @@ impl Properties {
     pub fn reverse_tindex_bytes(&self) -> usize {
         self.prop_update_positions.len() * std::mem::size_of::<reverse_tindex::Entry>()
             + self.event_positions.len() * std::mem::size_of::<(reverse_tindex::Entry, EDID)>()
+            + self.deletion_positions.len() * std::mem::size_of::<reverse_tindex::Entry>()
     }
 
     pub fn num_updates(&self) -> usize {
@@ -490,6 +494,9 @@ impl<'a> PropMutEntry<'a> {
                 prop_timestamps.set(t, edge_id);
                 let edge = edge_id.eid_and_flag();
                 self.properties.event_positions.insert(t, self.pos, edge);
+                if edge.is_deletion() {
+                    self.properties.deletion_positions.insert(t, self.pos, ());
+                }
             }
             WriteMode::Bulk => {
                 self.properties.unsorted = true;
@@ -498,6 +505,11 @@ impl<'a> PropMutEntry<'a> {
                 self.properties
                     .event_positions
                     .push_unsorted(t, self.pos, edge);
+                if edge.is_deletion() {
+                    self.properties
+                        .deletion_positions
+                        .push_unsorted(t, self.pos, ());
+                }
             }
         }
 
