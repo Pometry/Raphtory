@@ -91,24 +91,19 @@ pub trait ValidGraphPaths {
     }
 
     async fn last_opened(&self) -> Result<i64, PathValidationError> {
-        let cloned = self.graph_folder().root().to_path_buf();
-        self.with_internal_errors_async(blocking_io(move || cloned.last_opened()))
+        let folder = pinned(self)?;
+        self.with_internal_errors_async(blocking_io(move || folder.last_opened()))
             .await
     }
 
     async fn last_updated(&self) -> Result<i64, PathValidationError> {
-        let cloned = self.graph_folder().root().to_path_buf();
-        self.with_internal_errors_async(blocking_io(move || cloned.last_updated()))
+        let folder = pinned(self)?;
+        self.with_internal_errors_async(blocking_io(move || folder.last_updated()))
             .await
     }
 
     async fn read_metadata(&self) -> Result<GraphMetadata, PathValidationError> {
-        // The pinned version (no IO when pinned), so one listing never mixes versions.
-        let version = self
-            .graph_folder()
-            .active_version()
-            .with_path(self.local_path())?;
-        let folder = GraphFolder::from(self.graph_folder().root()).at_version(version);
+        let folder = pinned(self)?;
         blocking_compute(move || folder.read_graph_meta().map(|graph_meta| graph_meta.meta))
             .await
             .with_path(self.local_path())?
@@ -116,12 +111,20 @@ pub trait ValidGraphPaths {
     }
 }
 
+/// The folder of `paths` at its pinned version (no IO when pinned), so one listing never mixes
+/// versions.
+fn pinned<P: ValidGraphPaths + ?Sized>(paths: &P) -> Result<GraphFolder, PathValidationError> {
+    let folder = paths.graph_folder();
+    let version = folder.active_version().with_path(paths.local_path())?;
+    Ok(GraphFolder::from(folder.root()).at_version(version))
+}
+
 pub struct ValidPath(PathBuf);
 
-/// The one name for what a valid `path` opens: "g/" and "g/." open "g". A path that fails
-/// validation is returned as it is, so it never takes the name of a valid one.
+/// The one name for what a valid `path` opens. A path that fails validation, such as "g/" or
+/// "g/.", is returned as it is, so it never takes the name of a valid one.
 pub(crate) fn canonical_path(path: &str) -> Cow<'_, str> {
-    if path.contains("//") || path.contains('\\') {
+    if validate_spelling(path).is_err() {
         return Cow::Borrowed(path);
     }
     let names: Option<Vec<_>> = Path::new(path)

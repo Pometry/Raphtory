@@ -87,8 +87,6 @@ fn millis(at: SystemTime) -> i64 {
 
 /// Readers held on version 0 while 1 is active: a listing of the graph gives version 0's
 /// timestamps, as it gives its counts.
-// Fails today: lastUpdated and lastOpened read the metadata file of the version the pointer
-// names, not of the version the listing is pinned to.
 #[tokio::test]
 async fn a_listing_held_on_an_old_version_gives_that_versions_timestamps() {
     let tmp = tempfile::tempdir().unwrap();
@@ -124,9 +122,6 @@ async fn a_listing_held_on_an_old_version_gives_that_versions_timestamps() {
 
 /// A path validation refuses keeps its own spelling, so it never takes the name of a valid
 /// graph: a request for `g/` is not served the cached `g`.
-// Fails today: `g/`, `g/.` and `a/./b` are refused by validation since paths with a trailing
-// slash or a `.` were rejected, but `canonical_path` still turns them into `g` and `a/b`, so a
-// read of `g/` is served the graph `g` from the cache once `g` is cached.
 #[tokio::test]
 async fn a_path_that_fails_validation_never_takes_a_valid_graphs_name() {
     let tmp = tempfile::tempdir().unwrap();
