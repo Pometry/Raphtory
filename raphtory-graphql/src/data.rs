@@ -57,13 +57,9 @@ use crate::permissions::{refine, require_at_least_read, require_graph_write, Per
 use {
     crate::{error_chain, model::graph::vectorised_graph::GqlVectorisedGraph},
     raphtory_vectors::{
-        cache::CachedEmbeddingModel,
-        storage::{drop_retired_generations, LazyDiskVectorCache},
-        template::DocumentTemplate,
-        vectorisable::Vectorisable,
-        vectorised_graph::VectorisedGraph,
+        cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
+        vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
     },
-    tracing::warn,
 };
 
 #[derive(thiserror::Error, Debug)]
@@ -688,7 +684,7 @@ impl Data {
         // The indexing itself runs with no cache guard held: it embeds the whole graph, and holding
         // the entry would block every read of this graph for the duration. Readers keep being served
         // by the vectors currently in the entry while this runs.
-        let vectors = index(graph.graph().clone(), vectors_path.clone())
+        let vectors = index(graph.graph().clone(), vectors_path)
             .await
             .map_err(|error| {
                 error!(
@@ -710,16 +706,14 @@ impl Data {
             .cache
             .insert_or_replace_with(path, |old_graph| async move {
                 let current = old_graph.unwrap_or(fallback);
+                if let Some(old) = current.vectors() {
+                    old.retire(&vectors);
+                }
                 let updated = GraphWithVectors::new(current.graph().clone(), Some(vectors), folder);
                 updated.set_dirty(current.is_dirty());
                 Ok::<_, GQLError>(updated)
             })
             .await?;
-
-        // after the swap, so the cache no longer hands out the generation being deleted
-        if let Err(error) = drop_retired_generations(&vectors_path).await {
-            warn!("Could not remove the previous vector index of graph {path}: {error}");
-        }
 
         Ok(())
     }

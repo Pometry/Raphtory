@@ -29,7 +29,15 @@ use lancedb::{
     Connection, DistanceType, Table,
 };
 use roaring::RoaringTreemap;
-use std::{collections::HashSet, ops::Deref, path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    ops::Deref,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 const VECTOR_COL_NAME: &str = "vector";
 
@@ -56,6 +64,7 @@ impl VectorCollectionFactory for LanceDb {
         Ok(Self::DbType {
             table,
             dim,
+            retire: RetireOnDrop::new(&path, name),
             _path: path,
         })
     }
@@ -71,8 +80,32 @@ impl VectorCollectionFactory for LanceDb {
         Ok(Self::DbType {
             table,
             dim,
+            retire: RetireOnDrop::new(&path, name),
             _path: path,
         })
+    }
+}
+
+/// Deletes a retired table's directory when the last collection opened on it is dropped.
+struct RetireOnDrop {
+    dir: PathBuf,
+    retired: AtomicBool,
+}
+
+impl RetireOnDrop {
+    fn new(db: &CollectionPath, table: &str) -> Arc<Self> {
+        Arc::new(Self {
+            dir: db.deref().as_ref().join(format!("{table}.lance")),
+            retired: AtomicBool::new(false),
+        })
+    }
+}
+
+impl Drop for RetireOnDrop {
+    fn drop(&mut self) {
+        if self.retired.load(Ordering::Relaxed) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -95,10 +128,18 @@ impl LanceDb {
 pub struct LanceDbCollection {
     table: Table, // maybe this should be built in every call to the collection from path?
     dim: usize,
+    retire: Arc<RetireOnDrop>,
     _path: CollectionPath, // this is only necessary to avoid dropping temp dirs
 }
 
 impl LanceDbCollection {
+    /// Deletes the table once every handle to it is dropped, unless `live` is the same table.
+    pub(crate) fn retire(&self, live: &Self) {
+        if self.retire.dir != live.retire.dir {
+            self.retire.retired.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn schema(&self) -> Arc<Schema> {
         get_schema(self.dim)
     }
