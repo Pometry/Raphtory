@@ -69,14 +69,12 @@ fn a_folder_written_by_an_earlier_build_opens_unchanged() {
 /// A removal cut short leaves its folder renamed aside. An older build lists versions by every
 /// `data*` folder and fails on one it cannot parse, so nothing it reads as a version may be left
 /// that is not one.
-// Fails today: the folder is left as `data0.removing`, which an older build cannot parse, so
-// after a downgrade it cannot list the graph's versions.
 #[test]
 fn a_removal_cut_short_leaves_nothing_an_older_build_misreads() {
     let dir = written_by_an_earlier_build();
     let root = dir.path();
     // what a crash between the rename and the removal leaves
-    fs::rename(root.join("data0"), root.join("data0.removing")).unwrap();
+    fs::rename(root.join("data0"), root.join("removing0")).unwrap();
     assert_eq!(root.all_versions().unwrap(), [1]);
 
     let misread: Vec<String> = names(root)
@@ -89,14 +87,12 @@ fn a_removal_cut_short_leaves_nothing_an_older_build_misreads() {
 
 /// What a removal cut short left goes once the graph is opened and used again, even if no other
 /// version of it is ever removed.
-// Fails today: `data0.removing` stays on disk until another version of the same graph is removed,
-// which may never happen, holding the whole old version's space.
 #[test]
 fn what_a_removal_cut_short_left_does_not_stay_for_good() {
     let dir = written_by_an_earlier_build();
     let root = dir.path();
-    fs::rename(root.join("data0"), root.join("data0.removing")).unwrap();
-    File::create(root.join("data0.removing/graph0/segment")).unwrap();
+    fs::rename(root.join("data0"), root.join("removing0")).unwrap();
+    File::create(root.join("removing0/graph0/segment")).unwrap();
 
     // opened again after the crash, staged and swapped, nothing removed
     let folder = GraphFolder::from(root);
@@ -107,11 +103,10 @@ fn what_a_removal_cut_short_left_does_not_stay_for_good() {
     folder.set_active_version(2).unwrap();
     folder.set_active_version(1).unwrap();
     assert_eq!(folder.all_versions().unwrap(), [1, 2]);
-    assert!(!root.join("data0.removing").exists(), "{:?}", names(root));
+    assert!(!root.join("removing0").exists(), "{:?}", names(root));
 }
 
 /// A zip file pinned to a version is read at that version, like a folder.
-// Fails today: reading a zip's metadata ignores the pin and follows the zip's own pointer.
 #[test]
 fn a_pinned_zip_reads_its_pinned_version() {
     let dir = written_by_an_earlier_build();
@@ -133,7 +128,6 @@ fn a_pinned_zip_reads_its_pinned_version() {
 
 /// The number an extension picks is the one an interrupted swap was writing: that swap's folder
 /// is cleared and reused, as `init_swap` would after a crash.
-// Fails today: `swap_at` refuses the number because the interrupted swap's folder exists.
 #[test]
 fn a_picked_number_that_an_interrupted_swap_used_is_cleared_and_reused() {
     let dir = written_by_an_earlier_build();

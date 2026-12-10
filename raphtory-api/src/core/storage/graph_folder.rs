@@ -69,20 +69,27 @@ fn remove_dir_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Suffix of a data folder being removed: no longer a version.
-const REMOVING: &str = ".removing";
+/// Prefix of a data folder being removed: no longer a version, and not named `data*`, which
+/// would be read as one.
+const REMOVING: &str = "removing";
+
+/// Removes what a removal cut short left in `root`.
+fn remove_leftovers(root: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(REMOVING) {
+            remove_dir_if_present(&entry.path())?;
+        }
+    }
+    Ok(())
+}
 
 /// Removes `data{version}` from `root`, renamed first so that a removal cut short leaves no
 /// partial version. What an earlier removal left goes first.
 fn remove_version(root: &Path, version: u32) -> io::Result<()> {
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        if entry.file_name().to_string_lossy().ends_with(REMOVING) {
-            remove_dir_if_present(&entry.path())?;
-        }
-    }
+    remove_leftovers(root)?;
     let data = Raph::from_version(version).path;
-    let removing = root.join(format!("{data}{REMOVING}"));
+    let removing = root.join(format!("{REMOVING}{version}"));
     match fs::rename(root.join(data), &removing) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
@@ -91,7 +98,7 @@ fn remove_version(root: &Path, version: u32) -> io::Result<()> {
             if tests::CUT_REMOVAL_SHORT.take() {
                 return Err(io::Error::other("removal cut short"));
             }
-            fs::remove_dir_all(removing)
+            remove_dir_if_present(&removing)
         }
     }
 }
@@ -381,15 +388,6 @@ pub fn get_zip_graph_path_name<R: Read + Seek>(
     Ok(graph_path)
 }
 
-pub fn get_zip_meta_path<R: Read + Seek>(
-    zip: &mut ZipArchive<R>,
-) -> Result<String, GraphFolderError> {
-    let mut path = get_zip_data_path(zip)?;
-    path.push('/');
-    path.push_str(GRAPH_META_PATH);
-    Ok(path)
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RelativePath {
     pub path: String,
@@ -438,8 +436,8 @@ pub trait GraphPaths {
 
     fn relative_graph_path(&self) -> Result<String, GraphFolderError> {
         if self.is_zip() {
+            let data_path = self.relative_data_path()?;
             let mut zip = self.read_zip()?;
-            let data_path = get_zip_data_path(&mut zip)?;
             get_zip_graph_path_name(&mut zip, data_path)
         } else {
             let data_path = self.data_path()?;
@@ -465,8 +463,8 @@ pub trait GraphPaths {
         let mut json = String::new();
 
         if self.is_zip() {
+            let path = format!("{}/{GRAPH_META_PATH}", self.relative_data_path()?);
             let mut zip = self.read_zip()?;
-            let path = get_zip_meta_path(&mut zip)?;
             let mut zip_file = zip.by_name(&path)?;
             zip_file.read_to_string(&mut json)?;
         } else {
@@ -740,6 +738,7 @@ impl GraphFolder {
 
         let old_swap = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)?;
         fs::create_dir_all(self.root())?;
+        remove_leftovers(self.root())?;
 
         let swap_path = match old_swap {
             Some(relative_path) => {
@@ -771,15 +770,15 @@ impl GraphFolder {
     /// Makes the next [`init_swap`](Self::init_swap) write `data{version}`, which must not exist.
     /// An interrupted swap's folder is removed, as `init_swap` would clear it.
     pub fn swap_at(&self, version: u32) -> Result<(), GraphFolderError> {
-        let data_path = self.root.join(Raph::from_version(version).path);
-        if data_path.exists() {
-            return Err(GraphFolderError::NonEmptyGraphFolder(data_path));
-        }
         if let Some(interrupted) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
             let interrupted = self.root.join(interrupted);
             if interrupted.exists() {
                 fs::remove_dir_all(interrupted)?;
             }
+        }
+        let data_path = self.root.join(Raph::from_version(version).path);
+        if data_path.exists() {
+            return Err(GraphFolderError::NonEmptyGraphFolder(data_path));
         }
         Raph::from_version(version).write(&self.root.join(DIRTY_PATH))?;
         Ok(())
@@ -1392,7 +1391,7 @@ mod tests {
             folder.root().check_version(0),
             Err(GraphFolderError::VersionNotFound(0))
         ));
-        let left = folder.root().join("data0.removing");
+        let left = folder.root().join("removing0");
         assert!(left.join("file").exists());
 
         // The next removal takes what is left.
