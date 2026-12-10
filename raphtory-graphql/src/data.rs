@@ -853,9 +853,15 @@ impl Data {
     }
 
     /// The work dir write lock with the stage claim of `path`, taken once the active graph is out
-    /// of the cache; None while a stage holds the claim.
+    /// of the cache; None while a stage holds the claim. The claim is held while the graph is
+    /// taken out, so no stage starts from it, and let go before the flush waits for its readers.
     async fn replacing_unless_staged(&self, path: &str) -> Option<WorkDirWriteGuard> {
-        self.inner.cache.invalidate_with(path, flush_graph).await;
+        let claim = self.stage_lock(path).try_lock_owned().ok()?;
+        let flush = |graph| async move {
+            drop(claim);
+            flush_graph(graph).await
+        };
+        self.inner.cache.invalidate_with(path, flush).await;
         let claim = self.stage_lock(path).try_lock_owned().ok()?;
         Some(self.replacing_claimed(path, claim).await)
     }
@@ -1334,6 +1340,10 @@ impl Data {
                 pause::at(Gap::UndoEvicted).await;
             }
             let work_dir = self.replacing_claimed(path, claim).await;
+            // A read loaded the graph again since it was taken out: take it out again unlocked.
+            if evict && self.inner.cache.contains_key(path) {
+                continue;
+            }
             let pointer = root.active_version().map_err(GraphError::from)?;
             match active {
                 None => break (work_dir, pointer),
