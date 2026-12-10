@@ -579,6 +579,8 @@ impl ValidWriteableGraphFolder {
                 .overwrite_keeps(graph_name)
                 .map_err(refused)?;
         }
+        // Only the first missing folder of the path is made above; the picker reads this one.
+        fs::create_dir_all(graph_folder.root()).with_path(graph_name)?;
         let picked = work_dir_write_guard.dir.pick_version(graph_folder.root());
         if picked.is_err() {
             // A refused new graph must not leave its empty folder behind.
