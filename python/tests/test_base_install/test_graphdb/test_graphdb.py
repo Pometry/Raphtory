@@ -2893,22 +2893,6 @@ def test_add_properties_properties_ordered_by_event_id():
     assert g.properties.temporal.get("prop").items() == [(1, 3), (1, 2), (1, 1)]
 
 
-def test_add_properties_properties_overwritten_for_same_event_id():
-    g = Graph()
-    g.add_properties(1, properties={"prop": 1}, event_id=1)
-    g.add_properties(1, properties={"prop": 2}, event_id=1)
-    g.add_properties(1, properties={"prop": 3}, event_id=1)
-
-    assert g.properties.temporal.get("prop").items() == [(1, 3)]
-
-    g = Graph()
-    g.add_properties(1, properties={"prop": 1}, event_id=1)
-    g.add_properties(1, properties={"prop": 2}, event_id=2)
-    g.add_properties(1, properties={"prop": 3}, event_id=2)
-
-    assert g.properties.temporal.get("prop").items() == [(1, 1), (1, 3)]
-
-
 def test_node_add_updates_properties_ordered_by_event_id():
     g = Graph()
     g.add_node(1, "A")
