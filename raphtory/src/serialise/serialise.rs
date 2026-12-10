@@ -285,18 +285,20 @@ impl<T: ParquetDecoder + StaticGraphViewOps + AdditionOps> StableDecode for T {
         target: &(impl GraphPaths + ?Sized),
         args: Args,
     ) -> Result<Self, GraphError> {
-        target.init()?;
+        if path.is_zip() {
+            // also checks for disk storage, sets up `target` and writes its metadata
+            return Self::decode_from_zip_at(path.read_zip()?, target, args);
+        }
+        if !Extension::disk_storage_enabled() {
+            return Err(GraphError::DiskGraphNotEnabled);
+        }
 
-        let graph = if path.is_zip() {
-            let reader = path.read_zip()?;
-            Self::decode_from_zip_at(reader, target, args)?
-        } else {
-            Self::decode_parquet(
-                path.graph_path()?,
-                Some(target.graph_path()?.as_path()),
-                args,
-            )?
-        };
+        target.init()?;
+        let graph = Self::decode_parquet(
+            path.graph_path()?,
+            Some(target.graph_path()?.as_path()),
+            args,
+        )?;
 
         let graph_meta = Metadata {
             path: target.relative_graph_path()?,

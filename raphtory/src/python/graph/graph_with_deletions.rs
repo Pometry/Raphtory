@@ -143,7 +143,7 @@ impl PyPersistentGraph {
     }
 
     /// Load a graph from path: a disk graph or a graph written by `save` (as a folder or a zip
-    /// file). A saved graph is loaded into memory.
+    /// file). A saved graph is loaded into memory, or into a new disk graph at `at`.
     ///
     /// Arguments:
     ///     path (str | PathLike): the path of the graph folder or zip file
@@ -152,21 +152,33 @@ impl PyPersistentGraph {
     ///     read_only (bool): open as a read-only snapshot. Defaults to False.
     ///                       Multiple processes can hold a read-only handle to the same disk graph
     ///                       directory concurrently. Mutating the returned graph will fail.
+    ///     at (str | PathLike, optional): for a saved graph, the folder to load it into as a disk graph, which must
+    ///                                    be empty or not exist yet. Requires disk storage.
     ///
     /// Returns:
     ///     PersistentGraph: the graph loaded from path
-    #[pyo3(signature = (path, config = None, read_only = false))]
+    #[pyo3(signature = (path, config = None, read_only = false, at = None))]
     #[staticmethod]
     pub fn load(
         path: PathBuf,
         config: Option<PyArgs>,
         read_only: bool,
+        at: Option<PathBuf>,
     ) -> Result<PersistentGraph, GraphError> {
         let folder = GraphFolder::from(&path);
         if is_saved_graph(&folder) {
             let args = config.map(|PyArgs(args)| args).unwrap_or_default();
-            let graph = PersistentGraph::decode_with_config(&folder, args)?;
+            let graph = match at {
+                Some(at) => PersistentGraph::decode_at(&folder, &GraphFolder::from(at), args)?,
+                None => PersistentGraph::decode_with_config(&folder, args)?,
+            };
             return Ok(if read_only { graph.read_only() } else { graph });
+        }
+        if at.is_some() {
+            return Err(PyValueError::new_err(
+                "`at` only applies to a graph written by `save`; a disk graph is opened in place",
+            )
+            .into());
         }
         match (config, read_only) {
             (None, false) => PersistentGraph::load(&path),
