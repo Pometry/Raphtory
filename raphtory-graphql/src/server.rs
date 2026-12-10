@@ -297,7 +297,9 @@ impl GraphServer {
         self
     }
 
-    /// Serve `endpoint` at `path`, beside the server's own routes.
+    /// Serve `endpoint` at `path`, beside the server's own routes. The route is served as it is:
+    /// no token is checked for it, and it stays at `path`, not under the server's base path. A
+    /// path the server already serves fails the start.
     pub fn with_route(mut self, path: &str, endpoint: BoxEndpoint<'static>) -> Self {
         self.routes.push((path.to_owned(), endpoint));
         self
@@ -574,10 +576,13 @@ impl GraphServer {
                 })),
             )
             .at("/version", get(version));
-        let app = routes
-            .into_iter()
-            .fold(app, |app, (path, endpoint)| app.at(path, endpoint))
-            .with(Cors::new());
+        let mut app = app;
+        for (path, endpoint) in routes {
+            app = app
+                .try_at(&path, endpoint)
+                .map_err(|e| ServerError::EndpointError(format!("route {path}: {e}")))?;
+        }
+        let app = app.with(Cors::new());
         // `Cors` replaces `Vary`, so `Vary: Accept` is added outside it
         #[cfg(feature = "rdf")]
         let app = if config.schema.disable_rdf || config.schema.disable_sparql_endpoint {

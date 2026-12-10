@@ -13,7 +13,6 @@ const PUBLIC_KEY: &str = "MCowBQYDK2VwAyEADdrWr1kTLj+wSHlr45eneXmOjlHo3N1DjLIvDa
 
 /// A route added at a path the server serves itself is refused when the server starts, with an
 /// error naming the path, rather than taking the server down.
-// Fails today: the router panics on the second route at the same path, so `start` panics.
 #[tokio::test]
 async fn a_route_added_at_a_path_the_server_serves_is_refused_at_start() {
     for path in ["/health", "/ready", "/version"] {
@@ -81,8 +80,6 @@ async fn an_added_route_takes_no_token_and_ignores_the_base_path() {
 
 /// The doc of `with_route` says what an added route does not get: the token checks and the
 /// base path.
-// Fails today: it says only that the endpoint is served at the path, beside the server's own
-// routes.
 #[test]
 fn with_route_says_an_added_route_takes_no_token_and_ignores_the_base_path() {
     let source = include_str!("../server.rs");
