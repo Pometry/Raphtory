@@ -1,3 +1,4 @@
+use crate::db::api::view::internal::IndexListOps;
 use crate::{
     db::{
         api::{
@@ -67,7 +68,7 @@ impl<G: GraphView> NodeOp for NodeExistsOp<G> {
     }
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.graph.node_list()
+        self.graph.view_node_list()
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::db::api::view::internal::IndexListOps;
 use crate::db::{
     api::{
         state::ops::{ArrowNodeOp, IntoDynNodeOp, NodeOp},
@@ -32,7 +33,7 @@ impl<G: GraphView> NodeOp for EarliestTime<G> {
     type Output = Option<EventTime>;
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.view.node_list()
+        self.view.view_node_list()
     }
 
     fn apply(&self, storage: &GraphStorage, node: VID) -> Self::Output {
@@ -67,7 +68,7 @@ impl<G: GraphView> NodeOp for LatestTime<G> {
     type Output = Option<EventTime>;
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.view.node_list()
+        self.view.view_node_list()
     }
 
     fn apply(&self, storage: &GraphStorage, node: VID) -> Self::Output {
@@ -113,7 +114,7 @@ impl<'graph, G: GraphView + 'graph> NodeOp for HistoryOp<'graph, G> {
     type Output = History<'graph, NodeView<'graph, G>>;
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.graph.node_list()
+        self.graph.view_node_list()
     }
 
     fn apply(&self, _storage: &GraphStorage, node: VID) -> Self::Output {
@@ -147,7 +148,7 @@ impl<G: GraphView> NodeOp for EdgeHistoryCount<G> {
     type Output = usize;
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.view.node_list()
+        self.view.view_node_list()
     }
 
     fn apply(&self, storage: &GraphStorage, node: VID) -> Self::Output {

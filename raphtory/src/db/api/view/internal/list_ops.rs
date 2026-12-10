@@ -1,11 +1,10 @@
 use crate::{
-    core::entities::{LayerIds, EID, VID},
+    core::entities::{EID, VID},
     db::{
         api::{
             state::{Index, IndexParIter},
             view::Base,
         },
-        graph::views::window_graph::WindowMask,
     },
 };
 use itertools::Itertools;
@@ -21,26 +20,6 @@ pub trait ListOps {
     fn node_list(&self) -> NodeList;
 
     fn edge_list(&self) -> EdgeList;
-
-    /// Count without listing; valid only for views filtered by time and layers alone.
-    fn node_count(&self) -> Option<usize> {
-        None
-    }
-
-    /// As `node_count`, for edges.
-    fn edge_count(&self) -> Option<usize> {
-        None
-    }
-
-    /// This view's nodes over `layer_ids`, from the time index.
-    fn window_node_mask(&self, _layer_ids: &LayerIds) -> Option<WindowMask> {
-        None
-    }
-
-    /// This view's edges over `layer_ids`, from the time index.
-    fn window_edge_mask(&self, _layer_ids: &LayerIds) -> Option<WindowMask> {
-        None
-    }
 }
 
 pub trait InheritListOps: Base {}
@@ -55,22 +34,6 @@ where
 
     fn edge_list(&self) -> EdgeList {
         self.base().edge_list()
-    }
-
-    fn node_count(&self) -> Option<usize> {
-        self.base().node_count()
-    }
-
-    fn edge_count(&self) -> Option<usize> {
-        self.base().edge_count()
-    }
-
-    fn window_node_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
-        self.base().window_node_mask(layer_ids)
-    }
-
-    fn window_edge_mask(&self, layer_ids: &LayerIds) -> Option<WindowMask> {
-        self.base().window_edge_mask(layer_ids)
     }
 }
 

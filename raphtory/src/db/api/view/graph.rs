@@ -194,10 +194,18 @@ fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'gra
     let edges: Arc<
         dyn Fn(DynGraphArc<'graph>) -> BoxedLIter<'graph, EdgeRef> + Send + Sync + 'graph,
     > = Arc::new(move |graph| {
-        // a listed domain (a window's edge mask): walk it rather than every listed node's
-        // adjacency, which visits each node's whole edge history. A domain, not an answer:
-        // every listed edge is still checked, endpoints included (`filter_edge`)
-        if let EdgeList::List { elems } = graph.edge_list() {
+        // a listed domain (the time index's, or the view's own): walk it rather than every
+        // listed node's adjacency, which visits each node's whole edge history. Unless it is
+        // exactly the view's edges, every listed edge is still checked, endpoints included
+        // (`filter_edge`)
+        let listed = match graph.index_edge_list() {
+            Some((EdgeList::List { elems }, exact)) => Some((elems, exact)),
+            _ => match graph.edge_list() {
+                EdgeList::List { elems } => Some((elems, false)),
+                _ => None,
+            },
+        };
+        if let Some((elems, exact)) = listed {
             let graph = graph.clone();
             let gs = if locked {
                 graph.core_graph().lock()
@@ -210,7 +218,7 @@ fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'gra
                     .iter()
                     .filter_map(move |eid| {
                         let edge = edges.edge(eid, Dir::Out);
-                        graph.filter_edge(edge.as_ref()).then(|| edge.edge_ref())
+                        (exact || graph.filter_edge(edge.as_ref())).then(|| edge.edge_ref())
                     })
                     .into_dyn_boxed()
             })
@@ -855,11 +863,6 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
 
     #[inline]
     fn count_nodes(&self) -> usize {
-        if !self.filtered_inner() {
-            if let Some(count) = self.node_count() {
-                return count;
-            }
-        }
         let (node_list, trusted) = self.trusted_node_list();
         if trusted {
             match node_list {
@@ -897,16 +900,16 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
 
     #[inline]
     fn count_edges(&self) -> usize {
-        if !self.filtered_inner() {
-            if let Some(count) = self.edge_count() {
-                return count;
-            }
+        let indexed = self.index_edge_list();
+        if let Some((EdgeList::List { elems }, true)) = &indexed {
+            return elems.len();
         }
         if self.filtered() {
             let edges = self.core_edges();
             let edges = edges.as_ref();
+            let listed = indexed.map_or_else(|| self.edge_list(), |(list, _)| list);
             // a domain, not an answer: every listed edge is still checked
-            if let EdgeList::List { elems } = self.edge_list() {
+            if let EdgeList::List { elems } = listed {
                 return elems
                     .into_par_iter()
                     .filter(|eid| self.filter_edge(edges.edge(*eid, Dir::Out).as_ref()))
@@ -928,7 +931,7 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         if self.filtered() {
             let edges = core_edges.as_ref();
             // a domain, not an answer: every listed edge is still checked
-            if let EdgeList::List { elems } = self.edge_list() {
+            if let EdgeList::List { elems } = self.view_edge_list() {
                 return elems
                     .into_par_iter()
                     .map(|eid| edges.edge(eid, Dir::Out))

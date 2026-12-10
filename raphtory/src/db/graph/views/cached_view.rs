@@ -7,7 +7,7 @@ use crate::{
             },
             state::Index,
             view::internal::{
-                EdgeList, EdgeTimeSemanticsOps, FilterOps, GraphView, Immutable,
+                EdgeList, EdgeTimeSemanticsOps, FilterOps, GraphView, Immutable, IndexListOps,
                 InheritEdgeHistoryFilter, InheritLayerOps, InheritMaterialize,
                 InheritNodeHistoryFilter, InheritStorageOps, InheritTimeSemantics,
                 InternalEdgeFilterOps, InternalEdgeLayerFilterOps, InternalExplodedEdgeFilterOps,
@@ -117,7 +117,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
         let edge_masks = || vec![SegmentedBitsetMut::with_stride(edge_stride); layers];
         let event_masks = || vec![RoaringTreemap::new(); layers];
         let (global_nodes_mask, layered_node_masks) = graph
-            .node_list()
+            .view_node_list()
             .nodes_par_iter(&storage)
             .try_fold(
                 || (nodes(), node_masks()),

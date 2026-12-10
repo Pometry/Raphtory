@@ -41,6 +41,25 @@ impl WindowBitmaps {
         }
     }
 
+    /// No ids, over segments of `stride` ids.
+    pub fn empty(stride: usize) -> Self {
+        Self {
+            sure: SegmentedBitsetMut::with_stride(stride),
+            maybe: SegmentedBitsetMut::with_stride(stride),
+        }
+    }
+
+    /// The ids in either window: sure in either is sure.
+    pub fn union(mut self, other: &Self) -> Self {
+        self.sure.union_with(&other.sure);
+        self.maybe.union_with(&other.maybe);
+        let sure = self.sure.segments().to_vec();
+        for (maybe, sure) in self.maybe.segments_mut().iter_mut().zip(&sure) {
+            *maybe -= sure;
+        }
+        self
+    }
+
     /// The ids in the window: `sure`, plus the ids of `maybe` that pass `check`, checked
     /// segment by segment in parallel.
     pub fn verified(self, check: impl Fn(usize) -> bool + Sync) -> SegmentedBitset {

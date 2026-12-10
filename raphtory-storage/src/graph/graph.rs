@@ -204,12 +204,18 @@ impl GraphStorage {
     /// The layers the time index answers windows over, as `layers` selects them; `None` when
     /// the scan answers (index reads off, or no layers).
     pub fn time_index_layers(&self, layers: &LayerIds) -> Option<Vec<LayerId>> {
+        self.time_index_answers(layers)
+            .then(|| self.layer_ids_iter(layers).collect())
+    }
+
+    /// Whether [`Self::window_nodes`] and [`Self::window_edges`] answer over `layers`.
+    pub fn time_index_answers(&self, layers: &LayerIds) -> bool {
         let reads = self
             .temporal_graph()
             .storage()
             .extension()
             .time_index_reads();
-        (reads && !layers.is_none()).then(|| self.layer_ids_iter(layers).collect())
+        reads && !layers.is_none()
     }
 
     /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.

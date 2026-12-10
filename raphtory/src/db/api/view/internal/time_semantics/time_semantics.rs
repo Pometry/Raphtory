@@ -12,9 +12,19 @@ use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
     storage::timeindex::EventTime,
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
-use storage::EdgeEntryRef;
+use storage::{
+    api::time_index::{TimeWindow, WindowBitmaps},
+    EdgeEntryRef,
+};
+
+/// Which ids a time index answer holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexIds {
+    Nodes,
+    Edges,
+}
 
 #[derive(Clone, Debug)]
 pub enum TimeSemantics {
@@ -457,6 +467,45 @@ impl TimeSemantics {
                 windows: ranges,
             }),
         }
+    }
+
+    /// The nodes or edges over `layers` in the time this restriction keeps, from `core`'s time
+    /// index: one window's answer, or the union of each range's. `None` when it keeps all
+    /// time, or when the index does not answer; the caller scans.
+    pub fn index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        ids: IndexIds,
+    ) -> Option<WindowBitmaps> {
+        let windows: Vec<Range<EventTime>> = match self {
+            TimeSemantics::Base(_) => return None,
+            TimeSemantics::Window(window) => vec![window.window.clone()],
+            TimeSemantics::MultiWindow(multi) => multi.windows.iter().collect(),
+        };
+        if !core.time_index_answers(layers) {
+            return None;
+        }
+        let persistent = self.is_persistent();
+        let stride = match ids {
+            IndexIds::Nodes => core.node_stride(),
+            IndexIds::Edges => core.edge_stride(),
+        };
+        let mut rows = WindowBitmaps::empty(stride);
+        // an empty range keeps nothing
+        for range in windows.into_iter().filter(|range| range.start < range.end) {
+            let window = TimeWindow {
+                persistent,
+                start: range.start,
+                end: range.end,
+            };
+            let answer = match ids {
+                IndexIds::Nodes => core.window_nodes(&window, layers)?,
+                IndexIds::Edges => core.window_edges(&window, layers)?,
+            };
+            rows = rows.union(&answer);
+        }
+        Some(rows)
     }
 
     /// Restrict to one window, intersected with any restriction already

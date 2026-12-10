@@ -10,7 +10,10 @@ use crate::{
                 Index, LazyNodeState,
             },
             view::{
-                internal::{DynGraphArc, FilterOps, InternalFilter, InternalNodeSelect, NodeList},
+                internal::{
+                    DynGraphArc, FilterOps, IndexListOps, InternalFilter, InternalNodeSelect,
+                    NodeList,
+                },
                 sort::{compare_node, NodeSortBy},
                 BaseNodeViewOps, BoxedLIter, DynamicGraph, IntoDynBoxed, IntoDynamic,
             },
@@ -154,7 +157,7 @@ where
     /// The nodes to visit: this collection's list narrowed by the view's own, so a view
     /// that lists its nodes (a window answered by its time index) bounds a node type list.
     pub fn node_list(&self) -> NodeList {
-        let view = self.base_graph.node_list();
+        let view = self.base_graph.view_node_list();
         match (&self.nodes, view) {
             (
                 NodeList::All
