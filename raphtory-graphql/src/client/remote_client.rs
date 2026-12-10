@@ -435,7 +435,8 @@ impl RemoteClient {
     }
 
     /// Returns once every version an answer's `extensions.pending` names (by path) is committed,
-    /// asking the server where each stands. A version the server will not commit is
+    /// asking the server where each stands. A version the server will not commit, or does not
+    /// know, is
     /// [`ClientError::VersionLost`]. An answer without pending versions returns at once. Gives
     /// up with [`ClientError::VersionPending`] once the server has not answered for 30 seconds;
     /// a pending version is polled for as long as it takes.
@@ -454,7 +455,7 @@ impl RemoteClient {
                         let status = data.remove("versionStatus").unwrap_or_default();
                         match status["status"].as_str() {
                             Some("COMMITTED") => break,
-                            Some("LOST") => {
+                            Some("LOST" | "NOT_FOUND") => {
                                 return Err(ClientError::VersionLost {
                                     path: path.clone(),
                                     version: version.as_u64().unwrap_or_default(),
