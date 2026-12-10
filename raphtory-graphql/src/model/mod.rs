@@ -564,14 +564,12 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let dst_ns = parent_namespace(&new_path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &new_path, "create")?;
-        let (_, parent_graph, pin) = data
+        // Unpinned: a replace or delete waits for every pin on its graph, and may hold the work
+        // dir lock while it does, so taking that lock while pinned can deadlock.
+        let (_, parent_graph, _) = data
             .get_graph_requiring_read(ctx, parent_path, None)
             .await?;
         let work_dir = if overwrite {
-            if new_path == parent_path {
-                // Replacing the parent waits for every handle to it, this pin included.
-                drop(pin);
-            }
             data.write_work_dir_replacing(&new_path).await
         } else {
             data.work_dir().write().await

@@ -188,3 +188,38 @@ async fn deleting_a_graph_waits_for_the_queries_reading_it() {
         json!({ "deleteGraph": true })
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn crossed_subgraph_replacements_both_return() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let (_, schema) = serve(work_dir.path(), &Gate::default());
+    for g in ["g1", "g2"] {
+        run(
+            schema.clone(),
+            format!(r#"mutation {{ newGraph(path: "{g}", graphType: EVENT) }}"#),
+        )
+        .await;
+        run(
+            schema.clone(),
+            format!(
+                r#"{{ updateGraph(path: "{g}") {{ addNode(time: 1, name: "a") {{ success }} }} }}"#
+            ),
+        )
+        .await;
+    }
+    let replace = |parent: &str, new: &str| {
+        run(
+            schema.clone(),
+            format!(
+                r#"mutation {{ createSubgraph(parentPath: "{parent}", nodes: ["a"], newPath: "{new}", overwrite: true) }}"#
+            ),
+        )
+    };
+
+    for _ in 0..20 {
+        let both = async { tokio::join!(replace("g1", "g2"), replace("g2", "g1")) };
+        tokio::time::timeout(Duration::from_secs(20), both)
+            .await
+            .expect("each replacement waits only for the graph it replaces");
+    }
+}
