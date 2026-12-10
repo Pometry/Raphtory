@@ -94,64 +94,43 @@ impl GqlStagedGraph {
         )]
         layer_col: Option<String>,
     ) -> Result<bool, GQLError> {
-        if self.load_failed.load(Ordering::Relaxed) {
-            return Err(GqlStageError::SkippedAfterPriorFailure)?;
-        }
+        let data = ctx.data_unchecked::<Data>().clone();
 
-        let load_result = async {
-            let data = ctx.data_unchecked::<Data>();
-
+        self.load(move |graph| {
             // NOTE: skipping shared metadata for now until we figure out parsing of types
-            let properties_owned = properties.unwrap_or_default();
-            let metadata_owned = metadata.unwrap_or_default();
-            let schema = parse_json_schema(schema.as_deref())?;
-            let arced_schema = schema.map(Arc::new);
+            let properties = properties.unwrap_or_default();
+            let metadata = metadata.unwrap_or_default();
+            let property_strs: Vec<&str> = properties.iter().map(String::as_str).collect();
+            let metadata_strs: Vec<&str> = metadata.iter().map(String::as_str).collect();
+            let schema = parse_json_schema(schema.as_deref())?.map(Arc::new);
             let data_path = PathBuf::from(data_path);
 
-            data.is_parquet_path_allowed(&data_path)?;
-            let gql_stage = self.clone();
+            data.is_parquet_path_allowed(&data_path)
+                .map_err(GqlStageError::from)?;
 
-            blocking_write(move || {
-                let property_strs: Vec<&str> =
-                    properties_owned.iter().map(String::as_str).collect();
-                let metadata_strs: Vec<&str> = metadata_owned.iter().map(String::as_str).collect();
+            load_nodes_from_parquet(
+                &graph,
+                &data_path,
+                &time,
+                event_id.as_deref(),
+                &id,
+                node_type.as_deref(),
+                node_type_col.as_deref(),
+                &property_strs,
+                &metadata_strs,
+                None,
+                layer.as_deref(),
+                layer_col.as_deref(),
+                None,
+                None,
+                true,
+                schema,
+            )
+            .map_err(GqlStageError::Graph)?;
 
-                let guard = gql_stage.graph.lock();
-                let graph = guard.as_ref().ok_or(GqlStageError::AlreadyFinished)?;
-
-                load_nodes_from_parquet(
-                    &graph.materialized_graph(),
-                    &data_path,
-                    &time,
-                    event_id.as_deref(),
-                    &id,
-                    node_type.as_deref(),
-                    node_type_col.as_deref(),
-                    &property_strs,
-                    &metadata_strs,
-                    None,
-                    layer.as_deref(),
-                    layer_col.as_deref(),
-                    None,
-                    None,
-                    true,
-                    arced_schema,
-                )
-                .map_err(GqlStageError::Graph)
-            })
-            .await??;
-
-            Ok::<(), GQLError>(())
-        }
-        .await;
-
-        if load_result.is_err() {
-            self.load_failed.store(true, Ordering::Relaxed);
-        }
-
-        load_result?;
-
-        Ok(true)
+            Ok(true)
+        })
+        .await
     }
 
     /// Adds edges from parquet data to the staged graph. Returns true on success;
@@ -181,64 +160,43 @@ impl GqlStagedGraph {
         )]
         layer_col: Option<String>,
     ) -> Result<bool, GQLError> {
-        if self.load_failed.load(Ordering::Relaxed) {
-            return Err(GqlStageError::SkippedAfterPriorFailure)?;
-        }
+        let data = ctx.data_unchecked::<Data>().clone();
 
-        let load_result = async {
-            let data = ctx.data_unchecked::<Data>();
-
+        self.load(move |graph| {
             // NOTE: skipping shared metadata for now until we figure out parsing of types
-            let properties_owned = properties.unwrap_or_default();
-            let metadata_owned = metadata.unwrap_or_default();
-            let schema = parse_json_schema(schema.as_deref())?;
-            let arced_schema = schema.map(Arc::new);
+            let properties = properties.unwrap_or_default();
+            let metadata = metadata.unwrap_or_default();
+            let property_strs: Vec<&str> = properties.iter().map(String::as_str).collect();
+            let metadata_strs: Vec<&str> = metadata.iter().map(String::as_str).collect();
+            let schema = parse_json_schema(schema.as_deref())?.map(Arc::new);
             let data_path = PathBuf::from(data_path);
 
-            data.is_parquet_path_allowed(&data_path)?;
-            let gql_stage = self.clone();
+            data.is_parquet_path_allowed(&data_path)
+                .map_err(GqlStageError::from)?;
 
-            blocking_write(move || {
-                let property_strs: Vec<&str> =
-                    properties_owned.iter().map(String::as_str).collect();
-                let metadata_strs: Vec<&str> = metadata_owned.iter().map(String::as_str).collect();
+            load_edges_from_parquet(
+                &graph,
+                &data_path,
+                ColumnNames::new(
+                    time.as_str(),
+                    event_id.as_deref(),
+                    src.as_str(),
+                    dst.as_str(),
+                    layer_col.as_deref(),
+                ),
+                true,
+                &property_strs,
+                &metadata_strs,
+                None,
+                layer.as_deref(),
+                None,
+                schema,
+            )
+            .map_err(GqlStageError::Graph)?;
 
-                let guard = gql_stage.graph.lock();
-                let graph = guard.as_ref().ok_or(GqlStageError::AlreadyFinished)?;
-
-                load_edges_from_parquet(
-                    &graph.materialized_graph(),
-                    &data_path,
-                    ColumnNames::new(
-                        time.as_str(),
-                        event_id.as_deref(),
-                        src.as_str(),
-                        dst.as_str(),
-                        layer_col.as_deref(),
-                    ),
-                    true,
-                    &property_strs,
-                    &metadata_strs,
-                    None,
-                    layer.as_deref(),
-                    None,
-                    arced_schema,
-                )
-                .map_err(GqlStageError::Graph)
-            })
-            .await??;
-
-            Ok::<(), GQLError>(())
-        }
-        .await;
-
-        if load_result.is_err() {
-            self.load_failed.store(true, Ordering::Relaxed);
-        }
-
-        load_result?;
-
-        Ok(true)
+            Ok(true)
+        })
+        .await
     }
 
     /// Promote the staged snapshot and reload the graph in the server cache.
@@ -267,6 +225,34 @@ impl GqlStagedGraph {
 }
 
 impl GqlStagedGraph {
+    /// Runs `load` on the staged graph, on the write pool. If it fails, every later load in
+    /// this stage fails too and `finish` discards the stage.
+    pub(crate) async fn load<T: Send + 'static>(
+        &self,
+        load: impl FnOnce(MaterializedGraph) -> Result<T, GQLError> + Send + 'static,
+    ) -> Result<T, GQLError> {
+        if self.load_failed.load(Ordering::Relaxed) {
+            return Err(GqlStageError::SkippedAfterPriorFailure)?;
+        }
+
+        let gql_stage = self.clone();
+        let result = blocking_write(move || {
+            let guard = gql_stage.graph.lock();
+            let graph = guard.as_ref().ok_or(GqlStageError::AlreadyFinished)?;
+
+            load(graph.materialized_graph())
+        })
+        .await
+        .map_err(GQLError::from)
+        .and_then(|result| result);
+
+        if result.is_err() {
+            self.load_failed.store(true, Ordering::Relaxed);
+        }
+
+        result
+    }
+
     pub(crate) async fn new(
         ctx: &Context<'_>,
         graph_path: String,

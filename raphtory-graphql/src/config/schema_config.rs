@@ -33,8 +33,9 @@ pub struct SchemaConfig {
     /// return 404, leaving only the API (POST) plus the `/health` and `/version` routes.
     pub disable_ui: bool,
 
-    /// When true, the `rdfGraph` field is left out of the schema. This also turns off the SPARQL
-    /// endpoint and SHACL, as both run on `rdfGraph`.
+    /// When true, the `rdfGraph` query and the `stageRdf` mutation are left out of the schema.
+    /// This also turns off the SPARQL endpoint and SHACL, as both run on
+    /// `rdfGraph`.
     #[cfg(feature = "rdf")]
     pub disable_rdf: bool,
 

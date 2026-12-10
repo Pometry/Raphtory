@@ -1,5 +1,5 @@
 //! The `rdfGraph` field of the query root and the `RdfGraph` object: a stored graph viewed as
-//! RDF, with persistent semantics.
+//! RDF, with persistent semantics. Triples are written through `stageRdf` of the mutation root.
 use crate::{
     config::concurrency_config::ConcurrencyConfig,
     data::Data,
@@ -9,7 +9,8 @@ use crate::{
             timeindex::GqlTimeInput, windowset::GqlGraphWindowSet, GqlAlignmentUnit, GqlGraphType,
             WindowDuration,
         },
-        QueryRoot,
+        stage::{GqlStageError, GqlStagedGraph},
+        MutRoot, QueryRoot,
     },
     plugin::schema::RegisterPlugin,
     sparql::{
@@ -22,12 +23,14 @@ use crate::{
 };
 use async_graphql::Context;
 use dynamic_graphql::{
-    internal::Registry, ExpandObject, ExpandObjectFields, ResolvedObject, ResolvedObjectFields,
-    Result,
+    internal::Registry, ExpandObject, ExpandObjectFields, Mutation, MutationFields, ResolvedObject,
+    ResolvedObjectFields, Result,
 };
-use raphtory_rdf::{shacl::ShaclShapes, RdfError, RdfFormat, RdfView, SparqlFormat};
+use raphtory_rdf::{shacl::ShaclShapes, RdfError, RdfFormat, RdfGraph, RdfView, SparqlFormat};
+use std::path::PathBuf;
 
-/// Adds `rdfGraph` to the query root and, when `shacl`, `validateShacl` to `RdfGraph`.
+/// Adds `rdfGraph` to the query root, `stageRdf` to the mutation root and, when
+/// `shacl`, `validateShacl` to `RdfGraph`.
 #[derive(Clone, Copy)]
 pub struct RdfSchema {
     pub shacl: bool,
@@ -35,7 +38,7 @@ pub struct RdfSchema {
 
 impl RegisterPlugin for RdfSchema {
     fn register(&self, registry: Registry) -> Registry {
-        let registry = registry.register::<RdfGraphQuery>();
+        let registry = registry.register::<RdfGraphQuery>().register::<RdfMut>();
         if self.shacl {
             registry.register::<ShaclQuery>()
         } else {
@@ -315,6 +318,123 @@ impl<'a> ShaclQuery<'a> {
             },
         )
         .await
+    }
+}
+
+#[derive(Mutation)]
+pub struct RdfMut(MutRoot);
+
+#[MutationFields]
+impl RdfMut {
+    /// Begins staging RDF writes to the graph at `graphPath`; the returned `StagedRdfGraph`
+    /// collects loads and applies them together on `finish`. Fails with an error unless the
+    /// graph is stored on disk.
+    async fn stage_rdf(
+        ctx: &Context<'_>,
+        #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
+        #[graphql(
+            desc = "When true, promotes the staged version as the active graph after the stage is complete. When false, the staged version is saved to disk as an inactive version. While a stage is in progress, other writes to the graph fail and should be retried once it finishes."
+        )]
+        set_active: bool,
+    ) -> Result<GqlStagedRdfGraph, GQLError> {
+        Ok(GqlStagedRdfGraph(
+            GqlStagedGraph::new(ctx, graph_path, set_active).await?,
+        ))
+    }
+}
+
+/// A graph being staged as RDF: the triples of each document are written to a staged copy,
+/// applied together on `finish`.
+#[derive(ResolvedObject)]
+#[graphql(name = "StagedRdfGraph")]
+pub struct GqlStagedRdfGraph(GqlStagedGraph);
+
+#[ResolvedObjectFields]
+impl GqlStagedRdfGraph {
+    /// Version number of the staged graph.
+    async fn version(&self) -> Result<u32, GQLError> {
+        self.0.version().await
+    }
+
+    /// Asserts every triple of an RDF document at `time` in the staged graph, with persistent
+    /// semantics. Returns the number of triples read; after a failed load, every later load
+    /// in this stage fails too.
+    async fn load_rdf(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(
+            desc = "Path on the server to an RDF document; must be under `parquet.allowed_paths`."
+        )]
+        data_path: String,
+        #[graphql(desc = "The time the triples are asserted at.")] time: GqlTimeInput,
+        #[graphql(
+            desc = "The RDF format of the document; by default the one its file extension names. Formats that are not RDF, such as CSV, are errors."
+        )]
+        format: Option<GqlSparqlFormat>,
+        #[graphql(desc = "The IRI that relative IRIs of the document resolve against.")]
+        base_iri: Option<String>,
+    ) -> Result<usize, GQLError> {
+        self.read(ctx, data_path, time, format, base_iri, false)
+            .await
+    }
+
+    /// Retracts every triple of an RDF document at `time` in the staged graph. Blank-node
+    /// labels are used as written, so they must be the stored ones. Returns the number of
+    /// triples read; after a failed load, every later load in this stage fails too.
+    async fn retract_rdf(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(
+            desc = "Path on the server to an RDF document; must be under `parquet.allowed_paths`."
+        )]
+        data_path: String,
+        #[graphql(desc = "The time the triples are retracted at.")] time: GqlTimeInput,
+        #[graphql(
+            desc = "The RDF format of the document; by default the one its file extension names. Formats that are not RDF, such as CSV, are errors."
+        )]
+        format: Option<GqlSparqlFormat>,
+        #[graphql(desc = "The IRI that relative IRIs of the document resolve against.")]
+        base_iri: Option<String>,
+    ) -> Result<usize, GQLError> {
+        self.read(ctx, data_path, time, format, base_iri, true)
+            .await
+    }
+
+    /// Promote the staged snapshot and reload the graph in the server cache.
+    /// Returns true on success. If any load in this stage failed, the stage is
+    /// discarded instead and this fails with an error.
+    async fn finish(&self, ctx: &Context<'_>) -> Result<bool, GQLError> {
+        self.0.finish(ctx).await
+    }
+}
+
+impl GqlStagedRdfGraph {
+    async fn read(
+        &self,
+        ctx: &Context<'_>,
+        data_path: String,
+        time: GqlTimeInput,
+        format: Option<GqlSparqlFormat>,
+        base_iri: Option<String>,
+        retract: bool,
+    ) -> Result<usize, GQLError> {
+        let data = ctx.data_unchecked::<Data>().clone();
+        self.0
+            .load(move |graph| {
+                let format = format.map(GqlSparqlFormat::rdf_format).transpose()?;
+                let path = PathBuf::from(data_path);
+                data.is_parquet_path_allowed(&path)
+                    .map_err(GqlStageError::from)?;
+                let graph = RdfGraph::from(graph);
+                let base_iri = base_iri.as_deref();
+                let count = if retract {
+                    graph.retract_rdf_path(time.0, &path, format, base_iri)?
+                } else {
+                    graph.load_rdf_path(time.0, &path, format, base_iri)?
+                };
+                Ok(count)
+            })
+            .await
     }
 }
 
