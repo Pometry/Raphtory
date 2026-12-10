@@ -56,12 +56,14 @@ impl WindowBitmaps {
         sure.freeze()
     }
 
-    /// The ids sure to be in the window.
+    /// The ids sure to be in the window. For tests.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn sure(&self) -> &SegmentedBitsetMut {
         &self.sure
     }
 
-    /// The ids to check.
+    /// The ids to check. For tests.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn maybe(&self) -> &SegmentedBitsetMut {
         &self.maybe
     }
