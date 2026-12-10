@@ -1386,16 +1386,19 @@ fn graph_neighbours_window() {
                         .in_neighbours()
                         .id()
                         .filter_map(|id| id.as_u64())
+                        .sorted()
                         .collect::<Vec<_>>(),
                     v.window(1, 7)
                         .out_neighbours()
                         .id()
                         .filter_map(|id| id.as_u64())
+                        .sorted()
                         .collect::<Vec<_>>(),
                     v.window(0, 1)
                         .neighbours()
                         .id()
                         .filter_map(|id| id.as_u64())
+                        .sorted()
                         .collect::<Vec<_>>(),
                 )
             })
