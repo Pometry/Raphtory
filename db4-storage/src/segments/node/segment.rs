@@ -493,7 +493,7 @@ impl LockedNSSegment for ArcLockedSegmentView {
     fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows {
         window.segment_rows(true, layers, |layer, act, prop| {
             let head = self.inner.get_layer(layer);
-            window.layer_rows(std::iter::empty(), head, prop, act)
+            window.layer_rows(std::iter::empty(), head, true, prop, act)
         })
     }
 
@@ -825,7 +825,8 @@ mod test {
         assert_eq!(rows(false, &[LayerId(1)]), expected(&[2, 4, 7], &[]));
         // layer 1 holds the edge events; the static layer's properties are always read
         assert_eq!(rows(false, &[LayerId(0)]), expected(&[2, 4], &[]));
-        assert_eq!(rows(true, &[LayerId(1)]), expected(&[], &[2, 4, 5, 7]));
+        // properties before the end and edges added before the end, never deleted
+        assert_eq!(rows(true, &[LayerId(1)]), expected(&[2, 4, 5, 7], &[]));
         // no layer selected, as in a graph without edge layers: the static layer answers
         assert_eq!(rows(false, &[]), expected(&[2, 4], &[]));
     }

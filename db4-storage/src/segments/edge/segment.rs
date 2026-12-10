@@ -492,7 +492,7 @@ impl LockedESegment for ArcLockedSegmentView {
     fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows {
         window.segment_rows(false, layers, |layer, updates, _| {
             let head = self.inner.get_layer(layer);
-            window.layer_rows(std::iter::empty(), head, updates, updates)
+            window.layer_rows(std::iter::empty(), head, false, updates, updates)
         })
     }
 }
@@ -737,7 +737,8 @@ mod test {
     }
 
     /// A memory segment answers a window from its reverse time indexes, additions and
-    /// deletions alike: an event window exactly by event time, a persistent one as maybe.
+    /// deletions alike: an event window exactly by event time, a persistent one exactly too,
+    /// but for a row deleted before the start, which may have been added again.
     #[test]
     fn memory_segment_answers_a_window() {
         use crate::api::time_index::{TimeWindow, WindowRows};
@@ -751,6 +752,8 @@ mod test {
         segment.insert_edge_internal(6, LocalPOS(6), VID(4), VID(5), layer, none());
         segment.insert_edge_internal(2, LocalPOS(2), VID(6), VID(7), layer, none());
         segment.delete_edge_internal(4, LocalPOS(4), VID(0), VID(1), layer);
+        segment.insert_edge_internal(0, LocalPOS(3), VID(8), VID(9), layer, none());
+        segment.delete_edge_internal(1, LocalPOS(3), VID(8), VID(9), layer);
         let locked = ArcLockedSegmentView {
             inner: Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
             num_edges: 7,
@@ -772,7 +775,9 @@ mod test {
         // the update at the start is in, the one at the end is not
         assert_eq!(rows(false, &[1]), expected(&[1, 2, 4], &[]));
         assert_eq!(rows(false, &[0]), expected(&[], &[]));
-        assert_eq!(rows(true, &[1]), expected(&[], &[1, 2, 4]));
+        // 4 is alive at the start and deleted inside, 2 is added at the start's timestamp,
+        // 3 is deleted before the start
+        assert_eq!(rows(true, &[1]), expected(&[1, 2, 4], &[3]));
     }
 
     #[test]

@@ -361,6 +361,24 @@ impl Properties {
         props.chain(events).map(|&(t, pos)| (pos, t))
     }
 
+    /// Positions with a deletion in `window`: an edge head keeps only deletions in its event
+    /// index (`all_deletions`), a node head keeps its edge log there, flagged.
+    pub fn positions_deleted_in(
+        &self,
+        all_deletions: bool,
+        window: Range<EventTime>,
+    ) -> impl Iterator<Item = LocalPOS> + '_ {
+        debug_assert!(!self.unsorted, "reverse time index read during a bulk load");
+        let open = window.start < window.end;
+        let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
+        let events = open.then(|| self.event_positions.range(range));
+        events
+            .into_iter()
+            .flatten()
+            .filter(move |(_, edge)| all_deletions || edge.is_deletion())
+            .map(|(&(_, pos), _)| pos)
+    }
+
     /// The reverse time index of property updates, `(time, position)` in order.
     pub fn reverse_tindex_props(&self) -> impl Iterator<Item = (EventTime, LocalPOS)> + '_ {
         assert!(!self.unsorted, "reverse time index read during a bulk load");

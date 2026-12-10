@@ -3,11 +3,12 @@ use raphtory_api::core::{
     entities::{LayerId, properties::meta::STATIC_GRAPH_LAYER_ID},
     storage::{
         segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
-        timeindex::EventTime,
+        timeindex::{AsTime, EventTime},
     },
 };
 use rayon::prelude::*;
 use roaring::RoaringBitmap;
+use std::ops::Range;
 
 /// A window `[start, end)` by event time; an unbounded side is `EventTime::MIN` or
 /// `EventTime::MAX`.
@@ -105,6 +106,12 @@ pub struct PartAnswer {
     pub alive: RoaringBitmap,
     /// Persistent: updated at or before the start bucket; holds `alive`.
     pub touched: RoaringBitmap,
+    /// Persistent: of `touched`, every row with a deletion before the start bucket, and maybe
+    /// some deleted later.
+    pub deleted: RoaringBitmap,
+    /// Persistent: updated in the start bucket, so whether before or after the start is
+    /// unknown.
+    pub at_start: RoaringBitmap,
 }
 
 impl TimeWindow {
@@ -131,49 +138,63 @@ impl TimeWindow {
     }
 
     /// One layer's answer from its `parts`' answers (a part without times has none) and its
-    /// rows in `heads`, the mutable and frozen heads. `props` and `events` pick the heads'
-    /// reverse time indexes.
+    /// rows in `heads`, the mutable and frozen heads. `nodes` says whose heads they are;
+    /// `props` and `events` pick the heads' reverse time indexes (edges: both).
     pub fn layer_rows<'a, T: HasRow + 'a>(
         &self,
         parts: impl IntoIterator<Item = PartAnswer>,
         heads: impl IntoIterator<Item = &'a SegmentContainer<T>>,
+        nodes: bool,
         props: bool,
         events: bool,
     ) -> WindowRows {
-        let head = self.head_rows(heads, props, events);
-        let mut rows = LayerRows::new(self.persistent, &head.maybe);
+        let mut rows = LayerRows::new(self.persistent, &RoaringBitmap::new());
+        for head in heads {
+            rows.add(self.head_answer(head, nodes, props, events));
+        }
         parts.into_iter().for_each(|part| rows.add(part));
-        let mut rows = rows.finish();
-        rows.sure |= head.sure;
-        rows.maybe -= &rows.sure;
-        rows
+        rows.finish()
     }
 
-    /// Rows of `heads` updated in the window: the heads hold every update's event time, so
-    /// an event window is answered exactly. Persistent windows also read updates before the
-    /// start, which may decide a row, and so are all `maybe`.
-    fn head_rows<'a, T: HasRow + 'a>(
+    /// The answer of one head. The heads hold every update's event time, so an event window
+    /// is answered exactly. A persistent window folds the updates at its start's timestamp
+    /// into the state at the start: those after are sure, node properties before the end are
+    /// sure, and those before decide which rows are alive at the start, unless a deletion
+    /// does.
+    fn head_answer<T: HasRow>(
         &self,
-        heads: impl IntoIterator<Item = &'a SegmentContainer<T>>,
+        head: &SegmentContainer<T>,
+        nodes: bool,
         props: bool,
         events: bool,
-    ) -> WindowRows {
-        let from = if self.persistent {
-            EventTime::MIN
-        } else {
-            self.start
+    ) -> PartAnswer {
+        let positions = |props: bool, events: bool, window: Range<EventTime>| {
+            let updates = head.updated_in(props, events, window);
+            updates.map(|(pos, _)| pos.0).collect::<RoaringBitmap>()
         };
-        let mut rows = WindowRows::default();
-        let updates = heads
-            .into_iter()
-            .flat_map(|head| head.updated_in(props, events, from..self.end));
-        let found = if self.persistent {
-            &mut rows.maybe
-        } else {
-            &mut rows.sure
+        let mut answer = PartAnswer::default();
+        if !self.persistent {
+            answer.sure = positions(props, events, self.start..self.end);
+            return answer;
+        }
+        let after = EventTime::start(self.start.t().saturating_add(1)).max(self.start);
+        // node history: any property update before the end
+        let (history, activity) = match nodes {
+            true => (props, events),
+            false => (false, props || events),
         };
-        found.extend(updates.map(|(pos, _)| pos.0));
-        rows
+        answer.sure = positions(history, false, EventTime::MIN..self.end);
+        if activity {
+            answer.sure |= positions(props && !nodes, events, after..self.end);
+            answer.touched = positions(props && !nodes, events, EventTime::MIN..after);
+            let deleted = head.deleted_in(!nodes, EventTime::MIN..after);
+            answer.deleted = deleted.map(|pos| pos.0).collect();
+            answer.deleted &= &answer.touched;
+            // re-added after a deletion or not: the row's own check decides
+            answer.maybe = answer.deleted.clone();
+            answer.alive = &answer.touched - &answer.deleted;
+        }
+        answer
     }
 }
 
@@ -188,9 +209,15 @@ struct LayerRows {
     multi: RoaringBitmap,
     /// Persistent: alive at the start by one part.
     alive: RoaringBitmap,
+    /// Persistent: deleted before the start by one part.
+    deleted: RoaringBitmap,
+    /// Persistent: updated in some part's start bucket.
+    at_start: RoaringBitmap,
 }
 
 impl LayerRows {
+    /// `heads`: rows of heads whose times are unknown, so that are `maybe` and may hold a
+    /// deletion.
     fn new(persistent: bool, heads: &RoaringBitmap) -> Self {
         Self {
             persistent,
@@ -199,6 +226,8 @@ impl LayerRows {
             seen: heads.clone(),
             multi: RoaringBitmap::new(),
             alive: RoaringBitmap::new(),
+            deleted: heads.clone(),
+            at_start: RoaringBitmap::new(),
         }
     }
 
@@ -209,12 +238,18 @@ impl LayerRows {
             self.multi |= &self.seen & &part.touched;
             self.seen |= part.touched;
             self.alive |= part.alive;
+            self.deleted |= part.deleted;
+            self.at_start |= part.at_start;
         }
     }
 
+    /// A row alive by some part is alive at the start unless an update another part holds
+    /// may come later and be a deletion: one in a start bucket, or one of a row some part
+    /// deleted. A row never deleted is alive whichever of its updates is last.
     fn finish(mut self) -> WindowRows {
         if self.persistent {
-            self.sure |= self.alive - &self.multi;
+            let unsure = (&self.multi & &self.deleted) | &self.at_start;
+            self.sure |= self.alive - unsure;
             self.maybe |= self.multi;
         }
         self.maybe -= &self.sure;
