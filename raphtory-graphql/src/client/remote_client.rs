@@ -241,17 +241,25 @@ impl RemoteClient {
         };
         let mut last = self.producer.last.lock().await;
         *last += 1;
+        let sent = self.send_again(query, &variables, Some((producer, *last)));
+        let (data, extensions) = sent.await.map_err(|(error, _)| error)?;
+        drop(last);
+        self.settle(&extensions).await?;
+        Ok(data)
+    }
+
+    /// Sends one write, and sends it again for up to 30 seconds while it may not have arrived.
+    async fn send_again(
+        &self,
+        query: &str,
+        variables: &JsonValue,
+        sequenced: Option<(&str, u64)>,
+    ) -> Result<Answer, Failed> {
         let (started, mut pause) = (Instant::now(), RESEND_PAUSE);
         loop {
-            let sequenced = Some((producer, *last));
-            match self.send(query, &variables, sequenced, false).await {
+            match self.send(query, variables, sequenced, false).await {
                 Err((_, Failure::Again)) if started.elapsed() < self.limits.resend_for => {}
-                Err((error, _)) => return Err(error),
-                Ok((data, extensions)) => {
-                    drop(last);
-                    self.settle(&extensions).await?;
-                    return Ok(data);
-                }
+                answer => return answer,
             }
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(RESEND_PAUSE_MAX);
@@ -264,8 +272,9 @@ impl RemoteClient {
     async fn producer(&self) -> Result<Option<&str>, ClientError> {
         let ask = || async {
             let none = json!({});
+            // Sent again like a write: one issued and never used costs nothing.
             match self
-                .send("mutation { newProducer }", &none, None, false)
+                .send_again("mutation { newProducer }", &none, None)
                 .await
             {
                 Ok((data, _)) => {
