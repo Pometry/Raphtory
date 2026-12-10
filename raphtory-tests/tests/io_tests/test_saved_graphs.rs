@@ -247,6 +247,7 @@ fn load_graphql_master_from_parquet_loaders(parquet_dir: &Path) -> Graph {
             None,
             None,
             None,
+            false,
         )
         .unwrap();
     }

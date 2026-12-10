@@ -1197,14 +1197,15 @@ class Graph(GraphView):
         read_only: bool = False,
     ) -> Graph:
         """
-        Load a disk graph from path
+        Load a graph from path: a disk graph or a graph written by `save` (as a folder or a zip
+        file). A saved graph is loaded into memory.
 
         Arguments:
-            path (str | PathLike): the path of the graph folder
-            config (dict[str, Any], optional): specify a new config to override the values saved for the graph
+            path (str | PathLike): the path of the graph folder or zip file
+            config (dict[str, Any], optional): the config of the loaded graph. For a disk graph, it overrides the saved values
                                        (note that page sizes cannot be overridden; providing them raises an error)
             read_only (bool): open as a read-only snapshot. Defaults to False.
-                              Multiple processes can hold a read-only handle to the same graph
+                              Multiple processes can hold a read-only handle to the same disk graph
                               directory concurrently. Mutating the returned graph will fail.
 
         Returns:
@@ -1941,14 +1942,15 @@ class PersistentGraph(GraphView):
         read_only: bool = False,
     ) -> PersistentGraph:
         """
-        Load a disk graph from path
+        Load a graph from path: a disk graph or a graph written by `save` (as a folder or a zip
+        file). A saved graph is loaded into memory.
 
         Arguments:
-            path (str | PathLike): the path of the graph folder
-            config (dict[str, Any], optional): specify a new config to override the values saved for the graph
+            path (str | PathLike): the path of the graph folder or zip file
+            config (dict[str, Any], optional): the config of the loaded graph. For a disk graph, it overrides the saved values
                                        (note that page sizes cannot be overridden; providing them raises an error)
             read_only (bool): open as a read-only snapshot. Defaults to False.
-                              Multiple processes can hold a read-only handle to the same graph
+                              Multiple processes can hold a read-only handle to the same disk graph
                               directory concurrently. Mutating the returned graph will fail.
 
         Returns:

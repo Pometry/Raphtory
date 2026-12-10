@@ -445,6 +445,7 @@ fn get_parquet_df_loader_time(
             None,
             None,
             None,
+            false,
         )
         .unwrap();
         println!(

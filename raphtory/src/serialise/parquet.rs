@@ -446,6 +446,28 @@ fn decode_graph_storage(
         )?;
     }
 
+    // graphs saved by `save` have no internal ids, so their nodes and edges are found by name. Only
+    // the node table is checked: the edge and layer ids are assumed to be there exactly when the node
+    // ids are, since nothing writes one without the other (currently).
+    let resolve_nodes = !has_internal_ids(path.as_ref())?;
+    let (node_col, src_col, dst_col) = if resolve_nodes {
+        (NODE_GID_COL, SRC_GID_COL, DST_GID_COL)
+    } else {
+        (NODE_VID_COL, SRC_VID_COL, DST_VID_COL)
+    };
+    let mut edge_columns = ColumnNames::new(
+        TIME_COL,
+        Some(SECONDARY_INDEX_COL),
+        src_col,
+        dst_col,
+        Some(LAYER_COL),
+    );
+    if !resolve_nodes {
+        edge_columns = edge_columns
+            .with_layer_id_col(LAYER_ID_COL)
+            .with_edge_id_col(EDGE_COL_ID);
+    }
+
     let c_node_path = path.as_ref().join(NODES_C_PATH);
 
     if std::fs::exists(&c_node_path)? {
@@ -456,20 +478,23 @@ fn decode_graph_storage(
             .map(|s| s.as_str())
             .collect::<Vec<_>>();
 
+        // node metadata first, as it creates the nodes: at their saved ids, or by name with `is_materializing`
+        let is_materializing = true;
         load_node_metadata_from_parquet(
             &graph,
             &c_node_path,
             NODE_GID_COL,
             None,
             Some(TYPE_COL),
-            Some(NODE_VID_COL),
-            Some(TYPE_ID_COL),
+            (!resolve_nodes).then_some(NODE_VID_COL),
+            (!resolve_nodes).then_some(TYPE_ID_COL),
             &c_prop_columns,
             None,
             None,
             None,
             batch_size,
             None,
+            is_materializing,
         )?;
     }
 
@@ -491,22 +516,23 @@ fn decode_graph_storage(
             .map(|s| s.as_str())
             .collect::<Vec<_>>();
 
+        // by name, a node's rows need its type
         load_nodes_from_parquet(
             &graph,
             &t_node_path,
             TIME_COL,
             Some(SECONDARY_INDEX_COL),
-            NODE_VID_COL,
+            node_col,
             None,
-            None,
+            resolve_nodes.then_some(TYPE_COL),
             &t_prop_columns,
             &[],
             None,
             None,
             Some(LAYER_COL),
-            Some(LAYER_ID_COL),
+            (!resolve_nodes).then_some(LAYER_ID_COL),
             batch_size,
-            false,
+            resolve_nodes,
             None,
         )?;
     }
@@ -534,16 +560,8 @@ fn decode_graph_storage(
         load_edges_from_parquet(
             &graph,
             &t_edge_path,
-            ColumnNames::new(
-                TIME_COL,
-                Some(SECONDARY_INDEX_COL),
-                SRC_VID_COL,
-                DST_VID_COL,
-                Some(LAYER_COL),
-            )
-            .with_layer_id_col(LAYER_ID_COL)
-            .with_edge_id_col(EDGE_COL_ID),
-            false,
+            edge_columns,
+            resolve_nodes,
             &t_prop_columns,
             &[],
             None,
@@ -553,23 +571,16 @@ fn decode_graph_storage(
         )?;
     }
 
+    // before the edge metadata, which can't create the edges that only have deletions
     let d_edge_path = path.as_ref().join(EDGES_D_PATH);
 
     if std::fs::exists(&d_edge_path)? {
         load_edge_deletions_from_parquet(
             graph.core_graph(),
             &d_edge_path,
-            ColumnNames::new(
-                TIME_COL,
-                Some(SECONDARY_INDEX_COL),
-                SRC_VID_COL,
-                DST_VID_COL,
-                Some(LAYER_COL),
-            )
-            .with_layer_id_col(LAYER_ID_COL)
-            .with_edge_id_col(EDGE_COL_ID),
+            edge_columns,
             None,
-            false,
+            resolve_nodes,
             batch_size,
             None,
         )?;
@@ -595,19 +606,29 @@ fn decode_graph_storage(
         load_edge_metadata_from_parquet(
             &graph,
             &c_edge_path,
-            SRC_VID_COL,
-            DST_VID_COL,
+            src_col,
+            dst_col,
             &metadata,
             None,
             None,
             Some(LAYER_COL),
             batch_size,
             None,
-            false,
+            resolve_nodes,
         )?;
     }
 
     Ok(graph)
+}
+
+/// Whether the node and edge tables in `path` hold the internal ids, which `save` leaves out.
+fn has_internal_ids(path: &Path) -> Result<bool, GraphError> {
+    let c_node_path = path.join(NODES_C_PATH);
+    if !std::fs::exists(&c_node_path)? {
+        return Ok(false); // a graph without nodes has no node or edge tables
+    }
+    let (columns, _) = collect_prop_columns(&c_node_path, &[])?;
+    Ok(columns.iter().any(|col| col == NODE_VID_COL))
 }
 
 pub fn decode_graph_metadata(

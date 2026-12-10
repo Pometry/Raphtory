@@ -228,6 +228,7 @@ pub fn load_node_metadata_from_parquet<
     layer_col: Option<&str>,
     batch_size: Option<usize>,
     schema: Option<Arc<HashMap<String, PropType>>>,
+    is_materializing: bool, // creates missing nodes instead of failing; for inner parquet use only
 ) -> Result<(), GraphError> {
     let mut cols_to_check = std::iter::once(id)
         .chain(node_type_id_col)
@@ -257,7 +258,7 @@ pub fn load_node_metadata_from_parquet<
             metadata_properties,
             shared_metadata,
             graph,
-            false,
+            is_materializing,
             layer,
             layer_col,
         )?;

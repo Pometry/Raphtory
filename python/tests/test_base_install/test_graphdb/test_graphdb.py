@@ -1243,6 +1243,23 @@ def test_save_zip(tmp_path):
     assert (tmp_path / "folder.zip").is_dir()
 
 
+def test_save_load(tmp_path):
+    g = PersistentGraph()
+    g.add_node(1, "a", {"x": 1}, node_type="person")
+    g.add_edge(2, "a", "b", {"w": 1.0}, layer="friends")
+    g.add_edge(5, "b", "c", {"w": 2.0})
+    g.delete_edge(6, "a", "b", layer="friends")
+    g.node("a").add_metadata({"rack": 1})
+    g.edge("a", "b").add_metadata({"since": 2020}, layer="friends")
+    g.add_metadata({"name": "test"})
+    g.add_properties(3, {"version": 1})
+
+    for i, view in enumerate([g, g.window(3, 7)]):
+        for path in [tmp_path / f"folder{i}", tmp_path / f"graph{i}.zip"]:
+            view.save(path)
+            assert PersistentGraph.load(path) == view
+
+
 def test_graph_at():
     g = create_graph()
 

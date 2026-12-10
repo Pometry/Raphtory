@@ -7,7 +7,7 @@ use crate::{
     errors::GraphError,
     serialise::{
         metadata::build_graph_metadata,
-        parquet::{encode_graph_storage_to_parquet, ParquetDecoder, ParquetEncoder},
+        parquet::{encode_graph_storage_to_parquet, ParquetDecoder, ParquetEncoder, GRAPH_C_PATH},
     },
 };
 use raphtory_api::core::storage::graph_folder::{
@@ -153,6 +153,16 @@ pub(crate) fn save_to_zip(graph: &impl GraphView, path: &Path) -> Result<(), Gra
     save_to_folder(graph, &folder)?;
     GraphFolder::from(&folder).zip_from_folder(zip_file)?;
     Ok(())
+}
+
+/// Whether `folder` holds a saved graph, as a zip file or a folder of parquet tables, rather than
+/// a disk graph. It looks for the graph metadata table, because the metadata of a graph saved from
+/// a disk graph by `save_to_file` wrongly marks it as a disk graph.
+pub fn is_saved_graph(folder: &impl GraphPaths) -> bool {
+    folder.is_zip()
+        || folder
+            .graph_path()
+            .is_ok_and(|graph_path| graph_path.join(GRAPH_C_PATH).is_dir())
 }
 
 pub trait StableDecode: StaticGraphViewOps + AdditionOps {

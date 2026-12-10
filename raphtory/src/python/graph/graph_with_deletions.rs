@@ -33,14 +33,14 @@ use crate::{
         },
         utils::PyNodeRef,
     },
-    serialise::StableEncode,
+    serialise::{is_saved_graph, StableDecode, StableEncode},
 };
 use indexmap::IndexMap;
 use pyo3::{exceptions::PyValueError, prelude::*, pybacked::PyBackedStr, Borrowed};
 use raphtory_api::{
     core::{
         entities::{properties::prop::Prop, GID},
-        storage::arc_str::ArcStr,
+        storage::{arc_str::ArcStr, graph_folder::GraphFolder},
     },
     python::timeindex::EventTimeComponent,
 };
@@ -142,14 +142,15 @@ impl PyPersistentGraph {
         Ok(PyClassInitializer::from(PyGraphView::from(graph.clone())).add_subclass(Self { graph }))
     }
 
-    /// Load a disk graph from path
+    /// Load a graph from path: a disk graph or a graph written by `save` (as a folder or a zip
+    /// file). A saved graph is loaded into memory.
     ///
     /// Arguments:
-    ///     path (str | PathLike): the path of the graph folder
-    ///     config (dict[str, Any], optional): specify a new config to override the values saved for the graph
+    ///     path (str | PathLike): the path of the graph folder or zip file
+    ///     config (dict[str, Any], optional): the config of the loaded graph. For a disk graph, it overrides the saved values
     ///                                (note that page sizes cannot be overridden; providing them raises an error)
     ///     read_only (bool): open as a read-only snapshot. Defaults to False.
-    ///                       Multiple processes can hold a read-only handle to the same graph
+    ///                       Multiple processes can hold a read-only handle to the same disk graph
     ///                       directory concurrently. Mutating the returned graph will fail.
     ///
     /// Returns:
@@ -161,6 +162,12 @@ impl PyPersistentGraph {
         config: Option<PyArgs>,
         read_only: bool,
     ) -> Result<PersistentGraph, GraphError> {
+        let folder = GraphFolder::from(&path);
+        if is_saved_graph(&folder) {
+            let args = config.map(|PyArgs(args)| args).unwrap_or_default();
+            let graph = PersistentGraph::decode_with_config(&folder, args)?;
+            return Ok(if read_only { graph.read_only() } else { graph });
+        }
         match (config, read_only) {
             (None, false) => PersistentGraph::load(&path),
             (Some(PyArgs(args)), false) => PersistentGraph::load_with_config(&path, args),
@@ -1175,6 +1182,7 @@ impl PyPersistentGraph {
                     None,
                     None,
                     arced_schema.clone(),
+                    false,
                 )?;
             }
             if is_csv {
