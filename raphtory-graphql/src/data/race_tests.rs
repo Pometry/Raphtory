@@ -14,10 +14,8 @@ use raphtory_api::core::storage::graph_folder::GraphPaths;
 use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout};
 
-/// A delete lets go of the stage lock before it takes the graph out of the cache.
-/// A stage starting in that gap takes the cached graph. The delete's flush then waits for the
-/// stage to let go of it, while the stage's finish waits for the delete to let go of the cache
-/// entry, and neither ever does. An overwrite waits the same way.
+/// A stage that starts while a delete or overwrite takes the graph out of the cache does not wait
+/// on it forever: the delete holds the stage claim while the graph leaves the cache.
 #[tokio::test]
 async fn a_stage_started_as_a_delete_lets_go_of_the_stage_lock_still_ends() {
     if !Extension::disk_storage_enabled() {
@@ -85,9 +83,7 @@ async fn a_stage_started_as_a_delete_lets_go_of_the_stage_lock_still_ends() {
     assert!(!tmp.path().join("g").exists());
 }
 
-/// An undo takes the active graph out of the cache before it moves the pointer
-/// back. A read in that gap loads the version the pointer still names, and that version stays
-/// cached as the active one after the pointer has moved.
+/// A read during an undo does not keep the undone version cached as the active one.
 #[tokio::test]
 async fn a_read_during_an_undo_does_not_keep_the_undone_version_active() {
     let tmp = tempfile::tempdir().unwrap();

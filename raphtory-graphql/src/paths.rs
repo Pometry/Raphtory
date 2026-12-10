@@ -28,7 +28,6 @@ use raphtory_api::core::storage::graph_folder::{
 pub(crate) const DIRTY_DIRECTORY: &str = ".dirty_directory";
 
 use std::{
-    borrow::Cow,
     cmp::Ordering,
     fs,
     fs::File,
@@ -120,25 +119,6 @@ fn pinned<P: ValidGraphPaths + ?Sized>(paths: &P) -> Result<GraphFolder, PathVal
 }
 
 pub struct ValidPath(PathBuf);
-
-/// The one name for what a valid `path` opens. A path that fails validation, such as "g/" or
-/// "g/.", is returned as it is, so it never takes the name of a valid one.
-pub(crate) fn canonical_path(path: &str) -> Cow<'_, str> {
-    if validate_spelling(path).is_err() {
-        return Cow::Borrowed(path);
-    }
-    let names: Option<Vec<_>> = Path::new(path)
-        .components()
-        .map(|component| match component {
-            Component::Normal(name) => name.to_str(),
-            _ => None,
-        })
-        .collect();
-    match names.map(|names| names.join("/")) {
-        Some(canonical) if canonical != path => Cow::Owned(canonical),
-        _ => Cow::Borrowed(path),
-    }
-}
 
 /// Rejects spellings that `Path::components` would normalise to another path's folder.
 fn validate_spelling(relative_path: &str) -> Result<(), InvalidPathReason> {
@@ -312,7 +292,7 @@ impl ExistingGraphFolder {
             Ok(Self {
                 folder: ValidGraphFolder {
                     global_path: graph_folder,
-                    local_path: canonical_path(relative_path).into_owned(),
+                    local_path: relative_path.to_owned(),
                     work_dir_guard,
                 },
             })
@@ -598,7 +578,7 @@ impl ValidWriteableGraphFolder {
             work_dir_write_guard,
             global_path: data_path,
             dirty_marker: valid_path.cleanup,
-            local_path: canonical_path(graph_name).into_owned(),
+            local_path: graph_name.to_owned(),
             overwrite: !is_new,
         })
     }

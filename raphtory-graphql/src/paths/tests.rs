@@ -1,7 +1,7 @@
 //! Validating graph paths, the one name a graph is known by, and what a validated folder
 //! pinned to one version reports.
 
-use super::{canonical_path, ExistingGraphFolder, PathValidationError, ValidGraphPaths, ValidPath};
+use super::{ExistingGraphFolder, PathValidationError, ValidGraphPaths, ValidPath};
 use crate::{
     config::app_config::AppConfigBuilder,
     data::{Data, ReadHold},
@@ -128,7 +128,6 @@ async fn a_path_that_fails_validation_never_takes_a_valid_graphs_name() {
     let base = tmp.path().to_path_buf();
     for path in ["g", "a/b", "ns/deep/g"] {
         assert!(ValidPath::try_new(base.clone(), path).is_ok(), "{path}");
-        assert_eq!(canonical_path(path), path);
     }
     let refused = [
         "g/", "g/.", "./g", "a/./b", "a//b", "a\\b", "../g", "/g", "a/../g", ".hidden", "a/.g",
@@ -147,11 +146,6 @@ async fn a_path_that_fails_validation_never_takes_a_valid_graphs_name() {
             "{path} was served the cached g"
         );
     }
-    let renamed: Vec<_> = refused
-        .into_iter()
-        .filter(|path| canonical_path(path) != *path)
-        .collect();
-    assert!(renamed.is_empty(), "renamed: {renamed:?}");
 }
 
 /// Why `path` is refused, if it is refused as an invalid path.

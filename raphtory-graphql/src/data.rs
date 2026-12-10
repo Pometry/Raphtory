@@ -20,8 +20,7 @@ use crate::{
         stage::StagedGraph,
     },
     paths::{
-        canonical_path, get_relative_path, mark_dirty, validate_path_for_namespace_create,
-        ExistingGraphFolder,
+        get_relative_path, mark_dirty, validate_path_for_namespace_create, ExistingGraphFolder,
         InternalPathValidationError, PathValidationError, UnlockedGraphFolder, ValidGraphPaths,
         ValidPath, ValidWriteableGraphFolder,
     },
@@ -538,20 +537,18 @@ impl Data {
     /// Serves the graph at `path` writable from its next open, whatever the read-only settings
     /// say (`true`), or by those settings again (`false`). An open handle keeps its mode.
     pub fn set_writable(&self, path: &str, writable: bool) {
-        let path = canonical_path(path);
         let mut paths = self.inner.writable.write();
         if writable {
             // Old versions are served only while read-only.
-            self.inner.cache.forget_versions(&path);
-            paths.insert(path.into_owned());
+            self.inner.cache.forget_versions(path);
+            paths.insert(path.to_owned());
         } else {
-            paths.remove(&*path);
+            paths.remove(path);
         }
     }
 
     fn is_read_only(&self, path: &str) -> bool {
-        let path = canonical_path(path);
-        !self.inner.writable.read().contains(&*path) && self.inner.read_only.is_read_only(&path)
+        !self.inner.writable.read().contains(path) && self.inner.read_only.is_read_only(path)
     }
 
     /// Runs the write gate, if one is set.
@@ -572,7 +569,7 @@ impl Data {
         self.inner
             .staging
             .lock()
-            .entry(canonical_path(path).into_owned())
+            .entry(path.to_owned())
             .or_default()
             .clone()
     }
