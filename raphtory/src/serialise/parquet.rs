@@ -478,8 +478,8 @@ fn decode_graph_storage(
             .map(|s| s.as_str())
             .collect::<Vec<_>>();
 
-        // node metadata first, as it creates the nodes: at their saved ids, or by name with `is_materializing`
-        let is_materializing = true;
+        // node metadata first, as it creates the nodes: at their saved ids, or by name with `create_missing_nodes`
+        let create_missing_nodes = true;
         load_node_metadata_from_parquet(
             &graph,
             &c_node_path,
@@ -494,7 +494,7 @@ fn decode_graph_storage(
             None,
             batch_size,
             None,
-            is_materializing,
+            create_missing_nodes,
         )?;
     }
 

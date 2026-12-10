@@ -374,7 +374,7 @@ pub fn load_nodes_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
     Ok(())
 }
 
-/// Must be called from a single-threaded context if is_materializing == true && node_id_col.is_none() && node_type_id_col.is_none()
+/// Must be called from a single-threaded context if create_missing_nodes == true && node_id_col.is_none() && node_type_id_col.is_none()
 #[allow(clippy::too_many_arguments)]
 pub fn load_node_props_from_df<
     G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps + Debug,
@@ -388,7 +388,8 @@ pub fn load_node_props_from_df<
     metadata: &[&str],
     shared_metadata: Option<&HashMap<String, Prop>>,
     graph: &G,
-    is_materializing: bool,
+    // only applies when resolving nodes by name, without the id columns
+    create_missing_nodes: bool,
     layer: Option<&str>,
     layer_col: Option<&str>,
 ) -> Result<(), GraphError> {
@@ -484,7 +485,7 @@ pub fn load_node_props_from_df<
                 &df,
                 &node_col,
                 node_type_col,
-                is_materializing,
+                create_missing_nodes,
             )?;
 
         if pre_resolved && !node_col_resolved.is_empty() {
@@ -747,7 +748,7 @@ fn get_or_resolve_node_vids_no_events<'a: 'c, 'b: 'c, 'c>(
     df: &'b DFChunk,
     src_col: &'a NodeCol,
     node_type_col: LayerCol<'a>,
-    is_materializing: bool,
+    create_missing_nodes: bool,
 ) -> Result<
     (
         &'c [VID],
@@ -774,7 +775,7 @@ fn get_or_resolve_node_vids_no_events<'a: 'c, 'b: 'c, 'c>(
             df,
             src_col,
             node_type_col,
-            is_materializing,
+            create_missing_nodes,
         )
     }
 }
@@ -786,7 +787,7 @@ fn resolve_node_and_meta_for_node_col<'a>(
     df: &DFChunk,
     src_col: &NodeCol,
     node_type_col: LayerCol<'a>,
-    is_materializing: bool,
+    create_missing_nodes: bool,
 ) -> Result<
     (
         &'a [VID],
@@ -824,9 +825,9 @@ fn resolve_node_and_meta_for_node_col<'a>(
         // Create the node if it doesn't exist yet so metadata-only callers
         // (e.g. materialize loading node c_props before t_props) still
         // allocate a fresh VID in the target graph.
-        let res_vid = if is_materializing {
-            // Safe because load_node_props_from_df is called sequentially from the
-            // materialize_impl consumer loop (one record batch at a time), and the resolve loop is serial
+        let res_vid = if create_missing_nodes {
+            // Safe because load_node_props_from_df is called sequentially from the materialize_impl
+            // consumer loop and from decode_graph_storage (one batch at a time), and the resolve loop is serial
             // both here and in load_node_props_from_df, so no other thread resolves the same id concurrently.
             // Other future callers should make sure to utilize this pathway in single-threaded contexts only.
             unsafe {
