@@ -38,7 +38,10 @@ use raphtory_api::core::{
         time::{ParseTimeError, TryIntoTime, TryIntoTimeNeedsEventId},
     },
 };
-use raphtory_storage::mutation::addition_ops::{GraphMutationOps, InternalAdditionOps};
+use raphtory_storage::mutation::{
+    addition_ops::{GraphMutationOps, InternalAdditionOps},
+    MutationError,
+};
 use raphtory_tests::{
     test_storage,
     utils::{
@@ -399,7 +402,7 @@ fn import_node_as() {
     let _ = gg.add_node(1, "Y", NO_PROPS, None, None).unwrap();
     let res = gg.import_node_as(&g_b, "Y", false);
     match res {
-        Err(GraphError::NodeExistsError(id)) => {
+        Err(GraphError::MutationError(MutationError::NodeExistsError(id))) => {
             assert_eq!(id.to_string(), "Y");
         }
         Err(e) => panic!("Unexpected error: {:?}", e),
@@ -2922,27 +2925,95 @@ fn test_node_state_merge() {
     let degs = degree_centrality(&graph);
     let pr = page_rank(&sg, None, None, None, None, false, None);
 
-    let m1 = pr.state.merge(
-        &degs.state,
-        MergePriority::Left,
-        MergePriority::Left,
-        Some(HashMap::from([(
-            "degree_centrality".to_string(),
-            MergePriority::Right,
-        )])),
-    );
+    let m1 = pr
+        .state
+        .merge(
+            &degs.state,
+            MergePriority::Left,
+            MergePriority::Left,
+            Some(HashMap::from([(
+                "degree_centrality".to_string(),
+                MergePriority::Right,
+            )])),
+        )
+        .unwrap();
     assert_eq!(m1.values().num_rows(), sg.count_nodes());
 
-    let m2 = degs.state.merge(
-        &pr.state,
-        MergePriority::Left,
-        MergePriority::Left,
-        Some(HashMap::from([(
-            "pagerank_score".to_string(),
-            MergePriority::Right,
-        )])),
-    );
+    let m2 = degs
+        .state
+        .merge(
+            &pr.state,
+            MergePriority::Left,
+            MergePriority::Left,
+            Some(HashMap::from([(
+                "pagerank_score".to_string(),
+                MergePriority::Right,
+            )])),
+        )
+        .unwrap();
     assert_eq!(m2.values().num_rows(), graph.count_nodes());
+}
+
+#[test]
+fn test_node_state_merge_union_of_whole_graph_states() {
+    let graph = Graph::new();
+    for i in 1..4u64 {
+        graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
+    }
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph);
+
+    let union = pr
+        .state
+        .merge(
+            &degs.state,
+            MergePriority::Exclude,
+            MergePriority::Left,
+            None,
+        )
+        .unwrap();
+    assert_eq!(union.values().num_rows(), 4);
+    for name in ["pagerank_score", "degree_centrality"] {
+        assert_eq!(union.values().column_by_name(name).unwrap().null_count(), 0);
+    }
+}
+
+#[test]
+fn test_node_state_merge_keeps_the_other_sides_columns() {
+    let graph = Graph::new();
+    for i in 1..4u64 {
+        graph.add_edge(0, i, i + 1, NO_PROPS, None).unwrap();
+    }
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+    let degs = degree_centrality(&graph);
+
+    for priority in [MergePriority::Left, MergePriority::Right] {
+        let merged = degs
+            .state
+            .merge(&pr.state, MergePriority::Left, priority, None)
+            .unwrap();
+        let names: Vec<_> = merged
+            .values()
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .sorted()
+            .collect();
+        assert_eq!(names, ["degree_centrality", "pagerank_score"]);
+    }
+}
+
+#[test]
+fn test_node_state_merge_excluding_every_column_is_refused() {
+    let graph = Graph::new();
+    graph.add_edge(1, 1, 2, NO_PROPS, None).unwrap();
+    let pr = page_rank(&graph, None, None, None, None, false, None);
+
+    let merged = pr
+        .state
+        .merge(&pr.state, MergePriority::Left, MergePriority::Exclude, None);
+    assert!(matches!(merged, Err(GraphError::InvalidValue { .. })));
 }
 
 #[test]
@@ -3583,7 +3654,23 @@ fn test_create_node() {
     assert_eq!(n.properties().get("test").unwrap(), Prop::Bool(true));
 
     let result = g.create_node(1, 1, [("test".to_string(), Prop::Bool(true))], None, None);
-    assert!(matches!(result, Err(GraphError::NodeExistsError(id)) if id == GID::U64(1)));
+    assert!(
+        matches!(result, Err(GraphError::MutationError(MutationError::NodeExistsError(id))) if id == GID::U64(1))
+    );
+}
+
+#[test]
+fn create_node_does_not_type_an_existing_node() {
+    let g = Graph::new();
+    g.add_node(0, 1, NO_PROPS, None, None).unwrap();
+    let result = g.create_node(1, 1, NO_PROPS, Some("person"), None);
+    assert!(
+        matches!(result, Err(GraphError::MutationError(MutationError::NodeExistsError(id))) if id == GID::U64(1))
+    );
+    assert_eq!(g.node(1).unwrap().node_type(), None);
+
+    let created = g.create_node(1, 2, NO_PROPS, Some("person"), None).unwrap();
+    assert_eq!(created.node_type().as_deref(), Some("person"));
 }
 
 #[test]
@@ -3941,4 +4028,14 @@ fn count_temporal_edges_counts_distinct_updates_not_replays() {
         .unwrap();
     assert_eq!(h.count_temporal_edges(), 2);
     assert_eq!(exploded(&h), 2);
+}
+
+#[test]
+fn auto_event_id_follows_explicit_event_id() {
+    let g = Graph::new();
+    g.add_node(EventTime::new(1, 5), "a", NO_PROPS, None, None)
+        .unwrap();
+    g.add_node(1, "a", NO_PROPS, None, None).unwrap();
+    let event_ids: Vec<_> = g.node("a").unwrap().history().event_id().collect();
+    assert_eq!(event_ids, [5, 6]);
 }

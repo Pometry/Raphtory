@@ -5,28 +5,25 @@ use raphtory_api::core::{
     entities::GID,
     storage::{arc_str::ArcStr, timeindex::EventTime},
 };
-use std::iter::Sum;
+use std::convert::identity;
 
 pub(crate) trait MeanExt<V>: Iterator<Item = V>
 where
-    V: AsPrimitive<f64> + Sum<V>,
+    V: AsPrimitive<f64>,
 {
+    /// Adds up in `f64`, so a large total cannot wrap; an empty input gives NaN.
     fn mean(self) -> f64
     where
         Self: Sized,
     {
-        let mut count: usize = 0;
-        let sum: V = self.inspect(|_| count += 1).sum();
-
-        if count > 0 {
-            sum.as_() / (count as f64)
-        } else {
-            0.0
-        }
+        let (count, sum) = self.fold((0usize, 0f64), |(count, sum), value| {
+            (count + 1, sum + value.as_())
+        });
+        sum / count as f64
     }
 }
 
-impl<I: ?Sized + Iterator<Item = V>, V: AsPrimitive<f64> + Sum<V>> MeanExt<V> for I {}
+impl<I: ?Sized + Iterator<Item = V>, V: AsPrimitive<f64>> MeanExt<V> for I {}
 
 py_float_iterable!(
     /// A lazy iterable of floats.
@@ -96,24 +93,28 @@ py_iterable!(
     /// A lazy iterable of optional integers.
     OptionI64Iterable, Option<i64> => "Optional[int]"
 );
-_py_ord_max_min_methods!(OptionI64Iterable, Option<i64>, "int");
+_py_ord_max_min_methods!(OptionI64Iterable, Option<i64>, "int", identity);
 py_iterable_comp!(OptionI64Iterable, Option<i64>, OptionI64IterableCmp);
 py_iterable!(
     /// A lazy iterable of optional integers, as returned by the per-row min and max of a nested iterable.
     OptionOptionI64Iterable, Option<Option<i64>> => "Optional[int]"
 );
-_py_ord_max_min_methods!(OptionOptionI64Iterable, Option<Option<i64>>, "int");
+_py_ord_max_min_methods!(OptionOptionI64Iterable, Option<i64>, "int", Option::flatten);
 py_iterable_comp!(
     OptionOptionI64Iterable,
     Option<Option<i64>>,
     OptionOptionI64IterableCmp
 );
 
-py_nested_ordered_iterable!(
+py_nested_iterable!(
     /// A lazy nested iterable of optional integers, one inner iterable per outer element.
+    NestedOptionI64Iterable, Option<i64> => "Optional[int]"
+);
+_py_nested_ord_max_min_methods!(
     NestedOptionI64Iterable,
     Option<i64>,
-    OptionOptionI64Iterable => "Optional[int]"
+    OptionOptionI64Iterable,
+    identity
 );
 py_iterable_comp!(
     NestedOptionI64Iterable,
@@ -139,7 +140,12 @@ py_iterable!(
     /// A lazy iterable of optional event times.
     OptionEventTimeIterable, Option<EventTime> => "Optional[EventTime]"
 );
-_py_ord_max_min_methods!(OptionEventTimeIterable, Option<EventTime>, "EventTime");
+_py_ord_max_min_methods!(
+    OptionEventTimeIterable,
+    Option<EventTime>,
+    "EventTime",
+    identity
+);
 py_iterable_comp!(
     OptionEventTimeIterable,
     Option<EventTime>,
@@ -151,19 +157,24 @@ py_iterable!(
 );
 _py_ord_max_min_methods!(
     OptionOptionEventTimeIterable,
-    Option<Option<EventTime>>,
-    "EventTime"
+    Option<EventTime>,
+    "EventTime",
+    Option::flatten
 );
 py_iterable_comp!(
     OptionOptionEventTimeIterable,
     Option<Option<EventTime>>,
     OptionOptionEventTimeIterableCmp
 );
-py_nested_ordered_iterable!(
+py_nested_iterable!(
     /// A lazy nested iterable of optional event times, one inner iterable per outer element.
+    NestedOptionEventTimeIterable, Option<EventTime> => "Optional[EventTime]"
+);
+_py_nested_ord_max_min_methods!(
     NestedOptionEventTimeIterable,
     Option<EventTime>,
-    OptionOptionEventTimeIterable => "Optional[EventTime]"
+    OptionOptionEventTimeIterable,
+    identity
 );
 py_iterable_comp!(
     NestedOptionEventTimeIterable,
@@ -180,7 +191,7 @@ py_iterable!(
     /// A lazy iterable of optional non-negative integers.
     OptionUsizeIterable, Option<usize> => "Optional[int]"
 );
-_py_ord_max_min_methods!(OptionUsizeIterable, Option<usize>, "int");
+_py_ord_max_min_methods!(OptionUsizeIterable, Option<usize>, "int", identity);
 py_iterable_comp!(OptionUsizeIterable, Option<usize>, OptionUsizeIterableCmp);
 py_nested_numeric_iterable!(
     /// A lazy nested iterable of non-negative integers, one inner iterable per outer element.
@@ -198,17 +209,26 @@ py_iterable!(
     /// A lazy iterable of optional non-negative integers, as returned by the per-row min and max of a nested iterable.
     OptionOptionUsizeIterable, Option<Option<usize>> => "Optional[int]"
 );
-_py_ord_max_min_methods!(OptionOptionUsizeIterable, Option<Option<usize>>, "int");
+_py_ord_max_min_methods!(
+    OptionOptionUsizeIterable,
+    Option<usize>,
+    "int",
+    Option::flatten
+);
 py_iterable_comp!(
     OptionOptionUsizeIterable,
     Option<Option<usize>>,
     OptionOptionUsizeIterableCmp
 );
-py_nested_ordered_iterable!(
+py_nested_iterable!(
     /// A lazy nested iterable of optional non-negative integers, one inner iterable per outer element.
+    NestedOptionUsizeIterable, Option<usize> => "Optional[int]"
+);
+_py_nested_ord_max_min_methods!(
     NestedOptionUsizeIterable,
     Option<usize>,
-    OptionOptionUsizeIterable => "Optional[int]"
+    OptionOptionUsizeIterable,
+    identity
 );
 py_iterable_comp!(
     NestedOptionUsizeIterable,
