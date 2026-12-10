@@ -67,7 +67,6 @@ impl GraphWalOps for NoWal {
         Ok(0)
     }
 
-
     fn log_add_node_metadata(
         &self,
         _transaction_id: TransactionID,

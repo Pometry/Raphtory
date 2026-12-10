@@ -57,10 +57,10 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::{any::Any, path::Path, sync::Arc};
 use storage::{
-    api::node_type_index::NodeTypeIndexOps, persist::strategy::PersistenceStrategy, Config,
-    Extension,
+    api::{node_type_index::NodeTypeIndexOps, nodes::NodeRefOps},
+    persist::strategy::PersistenceStrategy,
+    Config, Extension,
 };
-use storage::api::nodes::NodeRefOps;
 
 /// This trait GraphViewOps defines operations for accessing
 /// information about a graph. The trait has associated types
