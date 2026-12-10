@@ -601,7 +601,7 @@ fn an_opaque_filter_has_no_wire_form() {
     let graph = Graph::new();
     graph.add_node(1, 1, NO_PROPS, None, None).unwrap();
     graph.add_node(1, 2, NO_PROPS, None, None).unwrap();
-    let mask = alternating_mask(&graph);
+    let mask = alternating_mask(&graph).unwrap();
     let opaque = NodeFilter::by_column(&mask, "bool_col").unwrap();
     let err = GqlFilter::try_from(&opaque).unwrap_err();
     assert!(err.to_string().contains(OPAQUE_FILTER_ERROR), "{err}");
