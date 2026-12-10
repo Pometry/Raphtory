@@ -144,16 +144,13 @@ impl QueryRoot {
     ) -> Result<Option<GqlGraph>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         // Ok(None) = permission denied (hides existence/access level); Err = load failed.
-        let Some((folder, graph)) = data
+        let Some((folder, graph, pin)) = data
             .get_graph_with_read_permission(ctx, path, graph_type)
             .await?
         else {
             return Ok(None);
         };
-        let plugin_data = data.plugin_data(path).await?;
-        Ok(Some(
-            GqlGraph::new(folder, graph).with_plugin_data(plugin_data),
-        ))
+        Ok(Some(GqlGraph::new(folder, graph).pinned(pin)))
     }
 
     /// Returns lightweight metadata for a graph (node/edge counts, timestamps) without loading it.
@@ -261,7 +258,7 @@ impl QueryRoot {
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
     ) -> Result<String, GQLError> {
         let data = ctx.data_unchecked::<Data>();
-        let (_, graph) = data.get_graph_requiring_read(ctx, &path, None).await?;
+        let (_, graph, _pin) = data.get_graph_requiring_read(ctx, &path, None).await?;
         let materialized = blocking_compute(move || graph.materialize()).await??;
         Ok(url_encode_graph(materialized)?)
     }
@@ -567,10 +564,14 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let dst_ns = parent_namespace(&new_path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &new_path, "create")?;
-        let (_, parent_graph) = data
+        let (_, parent_graph, pin) = data
             .get_graph_requiring_read(ctx, parent_path, None)
             .await?;
         let work_dir = if overwrite {
+            if new_path == parent_path {
+                // Replacing the parent waits for every handle to it, this pin included.
+                drop(pin);
+            }
             data.write_work_dir_replacing(&new_path).await
         } else {
             data.work_dir().write().await

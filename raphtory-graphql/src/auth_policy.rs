@@ -1,5 +1,5 @@
 use crate::{
-    graph::GraphWithVectors,
+    graph::{GraphWithVectors, PluginData},
     model::graph::{filtering::GraphAccessFilter, GqlGraphType},
     paths::UnlockedGraphFolder,
     rayon::{blocking_cache, CachingError},
@@ -201,11 +201,15 @@ impl DynGraphWithFolder {
 
 /// Stops the graph cache evicting a graph while held.
 #[derive(Clone)]
-pub struct GraphPin(#[allow(dead_code)] GraphWithVectors); // holds GraphWithVectors without exposing it
+pub struct GraphPin(GraphWithVectors); // holds GraphWithVectors without exposing it
 
 impl GraphPin {
     pub(crate) fn new(graph: GraphWithVectors) -> Self {
         Self(graph)
+    }
+
+    pub(crate) fn plugin_data(&self) -> &PluginData {
+        self.0.plugin_data()
     }
 }
 

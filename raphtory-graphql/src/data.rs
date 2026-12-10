@@ -474,6 +474,9 @@ impl Data {
     /// The work dir write lock, for replacing or deleting the graph at `path`. The graph is first
     /// taken out of the cache and flushed, which waits for queries still using it. Waiting here
     /// rather than under the lock leaves other graphs loadable meanwhile.
+    ///
+    /// The caller must not hold a handle or [`GraphPin`] to the graph at `path`, or this waits
+    /// forever.
     pub(crate) async fn write_work_dir_replacing(&self, path: &str) -> WorkDirWriteGuard {
         self.inner.cache.invalidate_with(path, flush_graph).await;
         self.inner.work_dir.write().await
@@ -847,18 +850,7 @@ impl Data {
 // ---------------------------------------------------------------------------
 
 impl Data {
-    /// Loads and filters the graph using an already-verified permission.
-    async fn load_filtered(
-        &self,
-        path: &str,
-        graph_type: Option<GqlGraphType>,
-        filter: Option<&GraphAccessFilter>,
-    ) -> Result<DynGraphWithFolder, GQLError> {
-        let (view, _pin) = self.load_filtered_pinned(path, graph_type, filter).await?;
-        Ok(view)
-    }
-
-    /// [`Self::load_filtered`], with the graph pinned in the cache until the [`GraphPin`] drops.
+    /// Loads and filters the graph, pinned in the cache until the [`GraphPin`] drops.
     ///
     /// ⚠ Skips permission checks: `filter` must come from an already-verified permission.
     pub async fn load_filtered_pinned(
@@ -868,6 +860,15 @@ impl Data {
         filter: Option<&GraphAccessFilter>,
     ) -> Result<(DynGraphWithFolder, GraphPin), GQLError> {
         let gwv = self.get_graph_unchecked(path).await?;
+        Self::filter_loaded(gwv, graph_type, filter).await
+    }
+
+    /// [`Self::load_filtered_pinned`] for a graph already loaded.
+    async fn filter_loaded(
+        gwv: GraphWithVectors,
+        graph_type: Option<GqlGraphType>,
+        filter: Option<&GraphAccessFilter>,
+    ) -> Result<(DynGraphWithFolder, GraphPin), GQLError> {
         let typed_graph = match graph_type {
             Some(GqlGraphType::Event) => match gwv.graph() {
                 MaterializedGraph::EventGraph(g) => MaterializedGraph::EventGraph(g.clone()),
@@ -895,38 +896,44 @@ impl Data {
         Ok((view, GraphPin::new(gwv)))
     }
 
-    /// The read a refinement resolved to, applying its filter if it has one.
+    /// The read a refinement of `gwv` resolved to, applying its filter if it has one, with the
+    /// graph pinned until the [`GraphPin`] drops.
     async fn load_refined(
-        &self,
-        path: &str,
+        gwv: GraphWithVectors,
         refined: MaybeCachedFilteredRead,
         graph_type: Option<GqlGraphType>,
-    ) -> Result<(UnlockedGraphFolder, DynamicGraph), GQLError> {
-        match refined {
-            MaybeCachedFilteredRead::FromCache(prepared) => Ok(prepared.into_parts()),
-            MaybeCachedFilteredRead::Filter(filter) => Ok(self
-                .load_filtered(path, graph_type, filter.as_ref())
-                .await?
-                .into_parts()),
-        }
+    ) -> Result<(UnlockedGraphFolder, DynamicGraph, GraphPin), GQLError> {
+        let (view, pin) = match refined {
+            MaybeCachedFilteredRead::FromCache(prepared) => (prepared, GraphPin::new(gwv)),
+            MaybeCachedFilteredRead::Filter(filter) => {
+                Self::filter_loaded(gwv, graph_type, filter.as_ref()).await?
+            }
+        };
+        let (folder, graph) = view.into_parts();
+        Ok((folder, graph, pin))
     }
 
     /// For the `graph()` resolver: permission denial → `Ok(None)` (null to client, hides
     /// existence and access level). Load failure → `Err` (graph was deleted, etc.).
+    /// The graph stays cached until the returned [`GraphPin`] drops.
     pub async fn get_graph_with_read_permission(
         &self,
         ctx: &Context<'_>,
         path: &str,
         graph_type: Option<GqlGraphType>,
-    ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph)>, GQLError> {
+    ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph, GraphPin)>, GQLError> {
         match require_at_least_read(ctx, &self.auth_policy, path) {
-            Ok(perm) => match refine(ctx, &self.auth_policy, path, graph_type, perm).await {
-                Ok(refined) => self.load_refined(path, refined, graph_type).await.map(Some),
-                // Refinement denied access — hide the graph, as with any other read denial.
-                Err(GQLError::Permission(_)) => Ok(None),
-                // The read was allowed but could not be prepared, as `load_refined` reports it.
-                Err(e) => Err(e),
-            },
+            Ok(perm) => {
+                // Loaded before refining: a view the policy has cached is over the graph we pin.
+                let gwv = self.get_graph_unchecked(path).await?;
+                match refine(ctx, &self.auth_policy, path, graph_type, perm).await {
+                    Ok(refined) => Self::load_refined(gwv, refined, graph_type).await.map(Some),
+                    // Refinement denied access — hide the graph, as with any other read denial.
+                    Err(GQLError::Permission(_)) => Ok(None),
+                    // The read was allowed but could not be prepared, as `load_refined` reports it.
+                    Err(e) => Err(e),
+                }
+            }
             Err(_) => Ok(None),
         }
     }
@@ -940,10 +947,11 @@ impl Data {
         ctx: &Context<'_>,
         path: &str,
         graph_type: Option<GqlGraphType>,
-    ) -> Result<(UnlockedGraphFolder, DynamicGraph), GQLError> {
+    ) -> Result<(UnlockedGraphFolder, DynamicGraph, GraphPin), GQLError> {
         let perm = require_at_least_read(ctx, &self.auth_policy, path)?;
+        let gwv = self.get_graph_unchecked(path).await?;
         let refined = refine(ctx, &self.auth_policy, path, graph_type, perm).await?;
-        self.load_refined(path, refined, graph_type).await
+        Self::load_refined(gwv, refined, graph_type).await
     }
 
     /// Checks read permission then returns the raw `GraphWithVectors` (unfiltered).

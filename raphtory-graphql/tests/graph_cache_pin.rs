@@ -1,0 +1,190 @@
+//! A graph a query is reading stays in the graph cache until the query is done.
+
+use async_graphql::{dynamic::Schema, Request};
+use dynamic_graphql::{internal::Registry, ExpandObject, ExpandObjectFields};
+use raphtory::{db::api::storage::storage::Args, prelude::GraphViewOps};
+use raphtory_graphql::{
+    auth::Access, config::app_config::AppConfigBuilder, data::Data, model::graph::graph::GqlGraph,
+    plugin::schema::RegisterPlugin, server::GraphServer,
+};
+use serde_json::{json, Value};
+use std::{path::Path, sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
+
+/// Holds a query open at its `hold` field until the test releases it.
+#[derive(Clone)]
+struct Gate {
+    entered: Arc<Semaphore>,
+    release: Arc<Semaphore>,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self {
+            entered: Arc::new(Semaphore::new(0)),
+            release: Arc::new(Semaphore::new(0)),
+        }
+    }
+}
+
+#[derive(ExpandObject)]
+struct Hold<'a>(&'a GqlGraph);
+
+#[ExpandObjectFields]
+impl Hold<'_> {
+    /// Waits for the test to release it, then counts the nodes of the view it was resolved on.
+    async fn hold(&self, ctx: &async_graphql::Context<'_>) -> usize {
+        let gate = ctx.data_unchecked::<Gate>();
+        gate.entered.add_permits(1);
+        gate.release.acquire().await.unwrap().forget();
+        self.0.graph().count_nodes()
+    }
+}
+
+#[derive(Clone)]
+struct HoldPlugin;
+
+impl RegisterPlugin for HoldPlugin {
+    fn register(&self, registry: Registry) -> Registry {
+        registry.register::<Hold>()
+    }
+}
+
+/// A server that caches one graph at a time.
+fn serve(work_dir: &Path, gate: &Gate) -> (Data, Arc<Schema>) {
+    let config = AppConfigBuilder::new().with_cache_capacity(1).build();
+    let server = GraphServer::new(work_dir.to_path_buf(), Some(config), Args::default())
+        .unwrap()
+        .with_schema_data(gate.clone())
+        .with_schema_plugin(HoldPlugin);
+    let data = server.data().clone();
+    (data, Arc::new(server.build_schema(None).unwrap()))
+}
+
+async fn run(schema: Arc<Schema>, query: String) -> Value {
+    let res = schema.execute(Request::new(query).data(Access::Rw)).await;
+    assert_eq!(res.errors, []);
+    res.data.into_json().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_keeps_its_graph_cached_until_it_is_done() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    {
+        let (_, schema) = serve(work_dir.path(), &gate);
+        for g in ["g1", "g2"] {
+            run(
+                schema.clone(),
+                format!(r#"mutation {{ newGraph(path: "{g}", graphType: EVENT) }}"#),
+            )
+            .await;
+            run(
+                schema.clone(),
+                format!(r#"{{ updateGraph(path: "{g}") {{ addNode(time: 1, name: "a") {{ success }} }} }}"#),
+            )
+            .await;
+        }
+    } // dropping the server flushes both graphs, so the next one loads them clean
+
+    let (data, schema) = serve(work_dir.path(), &gate);
+    let held = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { hold } }"#.to_string(),
+    ));
+    gate.entered.acquire().await.unwrap().forget();
+
+    run(
+        schema.clone(),
+        r#"{ graph(path: "g2") { countNodes } }"#.to_string(),
+    )
+    .await;
+    assert!(
+        data.get_cached_graph("g1").await.is_some(),
+        "g1 was evicted while a query was reading it"
+    );
+    run(
+        schema.clone(),
+        r#"{ updateGraph(path: "g1") { addNode(time: 2, name: "late") { success } } }"#.to_string(),
+    )
+    .await;
+
+    gate.release.add_permits(1);
+    let held = tokio::time::timeout(Duration::from_secs(20), held)
+        .await
+        .expect("the held query finishes once released")
+        .unwrap();
+    // one copy of g1: the write made while the query was held is visible to it
+    assert_eq!(held, json!({ "graph": { "hold": 2 } }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn creating_a_subgraph_over_its_parent_returns() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let (_, schema) = serve(work_dir.path(), &Gate::default());
+    run(
+        schema.clone(),
+        r#"mutation { newGraph(path: "g1", graphType: EVENT) }"#.to_string(),
+    )
+    .await;
+    run(
+        schema.clone(),
+        r#"{ updateGraph(path: "g1") { addEdge(time: 1, src: "a", dst: "b") { success } } }"#
+            .to_string(),
+    )
+    .await;
+
+    let replaced = tokio::time::timeout(
+        Duration::from_secs(20),
+        run(
+            schema.clone(),
+            r#"mutation { createSubgraph(parentPath: "g1", nodes: ["a"], newPath: "g1", overwrite: true) }"#.to_string(),
+        ),
+    )
+    .await
+    .expect("replacing the parent does not wait on the parent's own pin");
+    assert_eq!(replaced, json!({ "createSubgraph": "g1" }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_graph_waits_for_the_queries_reading_it() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let (_, schema) = serve(work_dir.path(), &gate);
+    run(
+        schema.clone(),
+        r#"mutation { newGraph(path: "g1", graphType: EVENT) }"#.to_string(),
+    )
+    .await;
+    run(
+        schema.clone(),
+        r#"{ updateGraph(path: "g1") { addNode(time: 1, name: "a") { success } } }"#.to_string(),
+    )
+    .await;
+
+    let held = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { hold } }"#.to_string(),
+    ));
+    gate.entered.acquire().await.unwrap().forget();
+    let mut deleted = tokio::spawn(run(
+        schema.clone(),
+        r#"mutation { deleteGraph(path: "g1") }"#.to_string(),
+    ));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut deleted)
+            .await
+            .is_err(),
+        "the delete finished while a query was still reading the graph"
+    );
+
+    gate.release.add_permits(1);
+    assert_eq!(held.await.unwrap(), json!({ "graph": { "hold": 1 } }));
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), deleted)
+            .await
+            .expect("the delete finishes once the query is done")
+            .unwrap(),
+        json!({ "deleteGraph": true })
+    );
+}
