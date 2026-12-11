@@ -16,6 +16,7 @@ categories.workspace = true
 [dependencies]
 raphtory.workspace = true
 raphtory-api.workspace = true
+arrow-array.workspace = true
 oxigraph = { workspace = true, features = ["rdf-12"] }
 spareval.workspace = true
 spargebra.workspace = true

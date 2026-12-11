@@ -5,18 +5,15 @@ use crate::{
     auth::Roles,
     auth_policy::AuthorizationPolicy,
     data::Data,
-    model::{
-        graph::{
-            collection::GqlCollection,
-            graph::GqlGraph,
-            meta_graph::MetaGraph,
-            mutable_graph::GqlMutableGraph,
-            namespace::{is_namespace_visible, Namespace},
-            namespaced_item::NamespacedItem,
-            node_id::GqlNodeId,
-            GqlGraphType,
-        },
-        stage::GqlStagedGraph,
+    model::graph::{
+        collection::GqlCollection,
+        graph::GqlGraph,
+        meta_graph::MetaGraph,
+        mutable_graph::GqlMutableGraph,
+        namespace::{is_namespace_visible, Namespace},
+        namespaced_item::NamespacedItem,
+        node_id::GqlNodeId,
+        GqlGraphType,
     },
     paths::{ExistingGraphFolder, ValidGraphPaths, ValidWriteableGraphFolder},
     permissions::{parent_namespace, require_graph_write, require_namespace_write},
@@ -60,7 +57,8 @@ pub(crate) mod schema;
 pub(crate) mod sorting;
 pub mod stage;
 
-pub(crate) fn parse_json_schema(
+/// Column types from a JSON object of `{"column_name": column_type}`.
+pub fn parse_json_schema(
     json: Option<&str>,
 ) -> Result<Option<HashMap<String, PropType>>, GraphError> {
     let json = match json {
@@ -462,35 +460,6 @@ impl Mut {
             return Err(e);
         }
         Ok(path.to_owned())
-    }
-
-    /// Begins staging writes to the graph at `graphPath`; the returned `StagedGraph`
-    /// collects loads and applies them together on `finish`. Fails with an error
-    /// unless the graph is stored on disk.
-    pub async fn stage<'a>(
-        ctx: &Context<'a>,
-        #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
-        #[graphql(
-            desc = "When true, promotes the staged version as the active graph after the stage \
-                    is complete. When false, the staged version is saved to disk as an \
-                    inactive version. While a stage is in progress, other writes to the graph \
-                    fail and should be retried once it finishes."
-        )]
-        set_active: bool,
-    ) -> Result<GqlStagedGraph, GQLError> {
-        GqlStagedGraph::new(ctx, graph_path, set_active).await
-    }
-
-    /// Set the active version and start serving it immediately.
-    pub async fn set_active_version<'a>(
-        ctx: &Context<'a>,
-        #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
-        #[graphql(desc = "Version id to serve.")] version: u32,
-    ) -> Result<bool, GQLError> {
-        let data = ctx.data_unchecked::<Data>();
-        require_graph_write(ctx, &data.auth_policy, &graph_path)?;
-        data.set_active_version(&graph_path, version).await?;
-        Ok(true)
     }
 
     /// Create an empty namespace at `path`.
