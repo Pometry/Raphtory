@@ -23,7 +23,10 @@ use raphtory_api::core::{
 use raphtory_core::entities::{edges::edge_ref::EdgeRef, nodes::node_ref::NodeRef};
 use std::{collections::HashSet, fmt::Debug, iter, sync::Arc};
 use storage::{
-    api::nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
+    api::{
+        nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
+        time_index::{TimeWindow, WindowBitmaps},
+    },
     error::StorageError,
     pages::SegmentCounts,
     persist::strategy::PersistenceStrategy,
@@ -135,6 +138,16 @@ impl GraphStorage {
         }
     }
 
+    /// Node ids per node segment: the stride of node id sets.
+    pub fn node_stride(&self) -> usize {
+        self.temporal_graph().storage().nodes().max_segment_len() as usize
+    }
+
+    /// Edge ids per edge segment: the stride of edge id sets.
+    pub fn edge_stride(&self) -> usize {
+        self.temporal_graph().storage().edges().max_page_len() as usize
+    }
+
     pub fn num_node_segments(&self) -> usize {
         match self {
             GraphStorage::Locked(storage) => storage.graph().storage().nodes().num_segments(),
@@ -186,6 +199,42 @@ impl GraphStorage {
             predicate,
             semantics,
         )
+    }
+
+    /// The layers the time index answers windows over, as `layers` selects them; `None` when
+    /// the scan answers (index reads off, or no layers).
+    pub fn time_index_layers(&self, layers: &LayerIds) -> Option<Vec<LayerId>> {
+        self.time_index_answers(layers)
+            .then(|| self.layer_ids_iter(layers).collect())
+    }
+
+    /// Whether [`Self::window_nodes`] and [`Self::window_edges`] answer over `layers`.
+    pub fn time_index_answers(&self, layers: &LayerIds) -> bool {
+        let reads = self
+            .temporal_graph()
+            .storage()
+            .extension()
+            .time_index_reads();
+        reads && !layers.is_none()
+    }
+
+    /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
+    pub fn window_nodes(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
+        let layers = self.time_index_layers(layers)?;
+        Some(match self {
+            // the snapshot this graph already holds
+            GraphStorage::Locked(storage) => storage.nodes().window_rows(window, &layers),
+            // one segment locked at a time
+            GraphStorage::Unlocked(storage) => {
+                storage.storage().nodes().window_rows(window, &layers)
+            }
+        })
+    }
+
+    /// The edges in `window` over `layers`, answered by each segment; `None` means scan.
+    pub fn window_edges(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
+        let layers = self.time_index_layers(layers)?;
+        Some(self.edges().window_rows(window, &layers))
     }
 
     /// Rebuild the node property indexes. A no-op for backends

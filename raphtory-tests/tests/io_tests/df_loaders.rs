@@ -7,7 +7,7 @@ mod io_tests {
         ArrayRef, Int32Array, Int64Array,
     };
     use itertools::Itertools;
-    use proptest::proptest;
+    use proptest::{prop_assume, proptest};
     use raphtory::{
         arrow_loader::{
             dataframe::{DFChunk, DFView},
@@ -1110,6 +1110,94 @@ mod io_tests {
                 .with_max_edge_page_len(2),
         )
         .unwrap()
+    }
+
+    /// Bulk loads, then compares with the same edges added online and, on disk, after a
+    /// reload. Bulk writers append times unordered, so flushes during the load (on disk, run
+    /// with a small `RAPHTORY_MAX_MEMORY_BYTES` to flush often) and the end of the load must
+    /// order them. Few distinct edges with many updates each grow cells past the `BTreeMap`
+    /// cutoff.
+    fn check_bulk_load_ordered(edges: &[(u64, u64, i64, String, i64)], chunk_size: usize) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let args = Args::default()
+            .with_max_node_page_len(2)
+            .with_max_edge_page_len(2);
+        let (g, on_disk) = match Graph::new_at_path_with_config(dir.path(), args) {
+            Ok(g) => (g, true),
+            Err(GraphError::DiskGraphNotEnabled) => (small_pages_graph(), false),
+            Err(err) => panic!("{err}"),
+        };
+        let props = ["str_prop", "int_prop"];
+        let column_names = ColumnNames::new("time", None, "src", "dst", None);
+        load_edges_from_df(
+            build_df(chunk_size, edges),
+            column_names,
+            true,
+            &props,
+            &[],
+            None,
+            None,
+            &g,
+            false,
+        )
+        .unwrap();
+        let expected = Graph::new();
+        for (src, dst, time, str_prop, int_prop) in edges {
+            let props = [
+                ("str_prop", str_prop.clone().into_prop()),
+                ("int_prop", int_prop.into_prop()),
+            ];
+            expected.add_edge(*time, *src, *dst, props, None).unwrap();
+        }
+        assert_graph_equal(&g, &expected);
+        if on_disk {
+            g.flush().unwrap();
+            drop(g);
+            let reloaded = Graph::load(dir.path()).unwrap();
+            assert_graph_equal(&reloaded, &expected);
+        }
+    }
+
+    /// A bulk load that fails after writing some chunks still orders what it wrote, when its
+    /// locked segments drop.
+    #[test]
+    fn test_failed_bulk_load_is_still_ordered() {
+        proptest!(|(edges in build_edge_list(300, 4), chunk_size in 1usize..=300)| {
+            // an empty load returns before reading any chunk, so it never sees the error
+            prop_assume!(!edges.is_empty());
+            let DFView { names, chunks, num_rows } = build_df(chunk_size, &edges);
+            let failing = DFView {
+                names,
+                chunks: chunks.chain(std::iter::once(Err(GraphError::DiskGraphNotEnabled))),
+                num_rows,
+            };
+            let g = small_pages_graph();
+            let props = ["str_prop", "int_prop"];
+            let column_names = ColumnNames::new("time", None, "src", "dst", None);
+            let res = load_edges_from_df(failing, column_names, true, &props, &[], None, None, &g, false);
+            assert!(res.is_err());
+
+            let expected = Graph::new();
+            for (src, dst, time, str_prop, int_prop) in &edges {
+                let props = [
+                    ("str_prop", str_prop.clone().into_prop()),
+                    ("int_prop", int_prop.into_prop()),
+                ];
+                expected.add_edge(*time, *src, *dst, props, None).unwrap();
+            }
+            assert_graph_equal(&g, &expected);
+            // online writes after the failed load find everything ordered
+            g.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
+            expected.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
+            assert_graph_equal(&g, &expected);
+        })
+    }
+
+    #[test]
+    fn test_bulk_load_orders_deferred_times_proptest() {
+        proptest!(|(edges in build_edge_list(600, 4), chunk_size in 1usize..=600)| {
+            check_bulk_load_ordered(&edges, chunk_size);
+        })
     }
 
     #[test]

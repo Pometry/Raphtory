@@ -879,14 +879,11 @@ fn and_of_a_subgraph_and_a_name_test_visits_their_intersection() {
 }
 
 #[test]
-fn and_of_two_windows_visits_every_node() {
+fn and_of_two_windows_visits_the_nodes_in_both() {
     let g = build_domain_graph();
     let both = || GraphFilter.window(0, 2).and(GraphFilter.window(6, 9));
-    let domain = filter_domain(both(), &g);
-    assert!(
-        matches!(domain, NodeList::All),
-        "a window reports its base's list, got {domain:?}"
-    );
+    // each window lists its nodes from the time index; the `and` visits their intersection
+    assert_eq!(listed(filter_domain(both(), &g)), vids(&g, &["a"]));
     assert_eq!(selected_names(both(), &g), vec!["a"]);
 }
 

@@ -1,4 +1,7 @@
-use crate::db::api::{state::ops::ArrowNodeOp, view::internal::NodeList};
+use crate::db::api::{
+    state::ops::ArrowNodeOp,
+    view::internal::{IndexListOps, NodeList},
+};
 pub(crate) use crate::db::api::{
     state::{generic_node_state::InputNodeStateValue, ops::IntoDynNodeOp, NodeOp},
     view::internal::{filtered_node::FilteredNodeStorageOps, FilterOps, FilterState, GraphView},
@@ -196,7 +199,7 @@ impl<G: GraphView> NodeOp for Degree<G> {
     type Output = usize;
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.view.node_list()
+        self.view.view_node_list()
     }
 
     fn prop_type(&self) -> PropType {
@@ -249,7 +252,7 @@ impl<G: GraphView> NodeOp for DegreeBoundsOp<G> {
     type Output = DegreeBounds;
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.view.node_list()
+        self.view.view_node_list()
     }
 
     fn apply(&self, storage: &GraphStorage, node: VID) -> DegreeBounds {

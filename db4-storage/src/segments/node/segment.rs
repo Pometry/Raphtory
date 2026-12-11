@@ -1,10 +1,13 @@
 use crate::{
     LocalPOS,
-    api::nodes::{LockedNSSegment, NodeSegmentOps},
+    api::{
+        nodes::{LockedNSSegment, NodeSegmentOps},
+        time_index::{TimeWindow, WindowRows},
+    },
     error::StorageError,
     loop_lock_write, loop_lock_write_arc,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
-    properties::PropEntry,
+    properties::{PropEntry, WriteMode},
     segments::{
         HasRow, SegmentContainer,
         node::entry::{MemNodeEntry, MemNodeRef},
@@ -140,6 +143,10 @@ impl MemNodeSegment {
         self.layers[0].meta()
     }
 
+    pub fn num_layers(&self) -> usize {
+        self.layers.len()
+    }
+
     pub fn get_layer(&self, layer_id: LayerId) -> Option<&SegmentContainer<AdjEntry>> {
         self.layers.get(layer_id.0)
     }
@@ -161,8 +168,11 @@ impl MemNodeSegment {
     /// Replaces this segment with an empty instance, returning the old segment
     /// with its data.
     ///
-    /// The new segment will have the same number of layers as the original.
+    /// The new segment will have the same number of layers as the original. The old one is
+    /// ordered first ([`Self::sort_deferred`]): a bulk load may hand its head over mid-load, and
+    /// outside a bulk load nothing is unordered.
     pub fn take(&mut self) -> Self {
+        self.sort_deferred();
         let layers = self.layers.iter_mut().map(|layer| layer.take()).collect();
         let est_size = std::mem::take(&mut self.est_size);
 
@@ -173,6 +183,15 @@ impl MemNodeSegment {
             layers,
             est_size,
             lsn: self.lsn,
+        }
+    }
+
+    /// Orders what a bulk load left unordered (addition cells and inbound adjacency sets);
+    /// cheap when nothing is.
+    pub fn sort_deferred(&mut self) {
+        for layer in &mut self.layers {
+            layer.properties_mut().sort_deferred();
+            layer.sort_unsorted_rows(|entry| entry.adj.sort_dedup_into());
         }
     }
 
@@ -248,6 +267,7 @@ impl MemNodeSegment {
         src_pos: LocalPOS,
         dst: VID,
         e_id: ELID,
+        mode: WriteMode,
     ) -> (bool, usize) {
         let dst = dst.into();
         let layer_id = e_id.layer();
@@ -264,7 +284,7 @@ impl MemNodeSegment {
         };
         layer.inc_out_count(is_new_edge as usize);
         if let Some(t) = t {
-            self.update_timestamp_inner(t, row, e_id.into_outbound());
+            self.update_timestamp_inner(t, row, src_pos, e_id.into_outbound(), mode);
         }
         let layer_est_size = self.layers[layer_id.0].est_size();
         let added_size =
@@ -278,26 +298,41 @@ impl MemNodeSegment {
         dst_pos: LocalPOS,
         src: VID,
         e_id: ELID,
+        mode: WriteMode,
     ) -> (bool, usize) {
         let layer_id = e_id.layer();
         let dst_pos = dst_pos.into();
 
         let layer = self.get_or_create_layer(layer_id);
+        debug_assert!(
+            mode == WriteMode::Bulk || !layer.has_unsorted_rows(),
+            "online write during a bulk load"
+        );
         let est_size = layer.est_size();
 
         let (is_new_edge, row, new_entry) = {
             let add_in = layer.reserve_local_row(dst_pos);
             let new_entry = add_in.is_new();
             let add_in = add_in.inner();
-            let is_new_edge = add_in.adj.add_edge_into(src, e_id.eid());
             let row = add_in.row;
+            let is_new_edge = match mode {
+                WriteMode::Online => add_in.adj.add_edge_into(src, e_id.eid()),
+                // a bulk load adds each inbound edge once; duplicates are removed (and
+                // uncounted) by `sort_deferred`
+                WriteMode::Bulk => {
+                    if add_in.adj.add_edge_into_unsorted(src, e_id.eid()) {
+                        layer.mark_unsorted_row(row);
+                    }
+                    true
+                }
+            };
             (is_new_edge, row, new_entry)
         };
 
         layer.inc_inb_count(is_new_edge as usize);
 
         if let Some(t) = t {
-            self.update_timestamp_inner(t, row, e_id.into_inbound());
+            self.update_timestamp_inner(t, row, dst_pos, e_id.into_inbound(), mode);
         }
         let layer_est_size = self.layers[layer_id.0].est_size();
         let added_size =
@@ -305,15 +340,28 @@ impl MemNodeSegment {
         (new_entry, added_size)
     }
 
-    fn update_timestamp_inner(&mut self, ts: EventTime, row: usize, e_id: ELID) {
+    fn update_timestamp_inner(
+        &mut self,
+        ts: EventTime,
+        row: usize,
+        pos: LocalPOS,
+        e_id: ELID,
+        mode: WriteMode,
+    ) {
         let mut prop_mut_entry = self.layers[e_id.layer().0]
             .properties_mut()
-            .get_mut_entry(row);
+            .get_mut_entry(row, pos);
 
-        prop_mut_entry.addition_timestamp(ts, e_id);
+        prop_mut_entry.addition_timestamp(ts, e_id, mode);
     }
 
-    pub fn update_timestamp(&mut self, t: EventTime, node_pos: LocalPOS, e_id: ELID) -> usize {
+    pub fn update_timestamp(
+        &mut self,
+        t: EventTime,
+        node_pos: LocalPOS,
+        e_id: ELID,
+        mode: WriteMode,
+    ) -> usize {
         let layer_id = e_id.layer();
         let (est_size, row) = {
             let segment_container = self.get_or_create_layer(layer_id); //&mut self.layers[e_id.layer()];
@@ -321,7 +369,7 @@ impl MemNodeSegment {
             let row = segment_container.reserve_local_row(node_pos).inner().row();
             (est_size, row)
         };
-        self.update_timestamp_inner(t, row, e_id);
+        self.update_timestamp_inner(t, row, node_pos, e_id, mode);
         let layer_est_size = self.layers[layer_id.0].est_size();
         layer_est_size - est_size
     }
@@ -338,8 +386,8 @@ impl MemNodeSegment {
         let row = layer.reserve_local_row(node_pos);
         let is_new = row.is_new();
         let row = row.inner().row;
-        let mut prop_mut_entry = layer.properties_mut().get_mut_entry(row);
-        prop_mut_entry.append_t_props(t, props);
+        let mut prop_mut_entry = layer.properties_mut().get_mut_entry(row, node_pos);
+        prop_mut_entry.append_t_props(t, props, WriteMode::Online);
         let layer_est_size = layer.est_size();
         (is_new, layer_est_size - est_size)
     }
@@ -369,7 +417,9 @@ impl MemNodeSegment {
         let row = segment_container.reserve_local_row(node_pos).map(|a| a.row);
         let is_new = row.is_new();
         let row = row.inner();
-        let mut prop_mut_entry = segment_container.properties_mut().get_mut_entry(row);
+        let mut prop_mut_entry = segment_container
+            .properties_mut()
+            .get_mut_entry(row, node_pos);
         prop_mut_entry.append_const_props(props);
 
         let layer_est_size = segment_container.est_size();
@@ -438,6 +488,13 @@ impl LockedNSSegment for ArcLockedSegmentView {
 
     fn num_nodes(&self) -> u32 {
         self.num_nodes
+    }
+
+    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows {
+        window.segment_rows(true, layers, |layer, act, prop| {
+            let head = self.inner.get_layer(layer);
+            window.layer_rows(std::iter::empty(), head, true, prop, act)
+        })
     }
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a> {
@@ -666,6 +723,121 @@ mod test {
     use raphtory_core::entities::{EID, ELID, VID};
     use std::sync::Arc;
     use tempfile::tempdir;
+
+    /// The reverse time indexes map times to positions, whatever order the positions were
+    /// first written in: here position 5 is row 0 and position 2 is row 1, in each layer.
+    #[test]
+    fn reverse_time_indexes_hold_positions() {
+        use super::MemNodeSegment;
+        use crate::properties::WriteMode;
+        use raphtory_api::core::{entities::LayerId, storage::timeindex::AsTime};
+
+        let meta = Arc::new(Meta::default());
+        let mut segment = MemNodeSegment::new(0, 10, meta, Default::default());
+        let none = std::iter::empty::<(usize, Prop)>;
+        segment.add_props(EventTime::start(1), LocalPOS(5), LayerId(0), none());
+        segment.add_props(EventTime::start(2), LocalPOS(2), LayerId(0), none());
+        let edge = |id, dir| ELID::new_addition(EID(id), LayerId(1), dir);
+        segment.add_outbound_edge(
+            Some(EventTime::start(3)),
+            LocalPOS(7),
+            VID(1),
+            edge(0, Dir::Out),
+            WriteMode::Online,
+        );
+        segment.add_inbound_edge(
+            Some(EventTime::start(4)),
+            LocalPOS(3),
+            VID(1),
+            edge(1, Dir::Into),
+            WriteMode::Online,
+        );
+        let props: Vec<_> = segment
+            .get_layer(LayerId(0))
+            .unwrap()
+            .properties()
+            .reverse_tindex_props()
+            .map(|(t, pos)| (t.t(), pos))
+            .collect();
+        let events: Vec<_> = segment
+            .get_layer(LayerId(1))
+            .unwrap()
+            .properties()
+            .reverse_tindex_events()
+            .map(|(t, pos, _)| (t.t(), pos))
+            .collect();
+        assert_eq!(props, vec![(1, LocalPOS(5)), (2, LocalPOS(2))]);
+        assert_eq!(events, vec![(3, LocalPOS(7)), (4, LocalPOS(3))]);
+    }
+
+    /// A memory segment answers a window from its reverse time indexes: positions updated
+    /// inside are sure, at a bound time maybe, outside absent.
+    #[test]
+    fn memory_segment_answers_a_window() {
+        use super::{ArcLockedSegmentView, MemNodeSegment};
+        use crate::{
+            api::{
+                nodes::LockedNSSegment,
+                time_index::{TimeWindow, WindowRows},
+            },
+            properties::WriteMode,
+        };
+        use raphtory_api::core::{entities::LayerId, storage::timeindex::EventTime};
+        use roaring::RoaringBitmap;
+
+        let meta = Arc::new(Meta::default());
+        let mut segment = MemNodeSegment::new(0, 10, meta, Default::default());
+        let none = std::iter::empty::<(usize, Prop)>;
+        segment.add_props(EventTime::start(1), LocalPOS(5), LayerId(0), none());
+        segment.add_props(EventTime::start(2), LocalPOS(4), LayerId(0), none());
+        segment.add_props(EventTime::start(3), LocalPOS(2), LayerId(0), none());
+        segment.add_props(EventTime::start(6), LocalPOS(6), LayerId(0), none());
+        let edge = |id, dir| ELID::new_addition(EID(id), LayerId(1), dir);
+        segment.add_outbound_edge(
+            Some(EventTime::start(5)),
+            LocalPOS(7),
+            VID(1),
+            edge(0, Dir::Out),
+            WriteMode::Online,
+        );
+        segment.add_inbound_edge(
+            Some(EventTime::start(7)),
+            LocalPOS(3),
+            VID(1),
+            edge(1, Dir::Into),
+            WriteMode::Online,
+        );
+        // node 1's only edge is added and deleted before the start
+        for (t, update) in [
+            (0, edge(2, Dir::Out)),
+            (1, ELID::new_deletion(EID(2), LayerId(1), Dir::Out)),
+        ] {
+            let at = Some(EventTime::start(t));
+            segment.add_outbound_edge(at, LocalPOS(1), VID(2), update, WriteMode::Online);
+        }
+        let locked =
+            ArcLockedSegmentView::new(Arc::new(parking_lot::RwLock::new(segment)).read_arc(), 8);
+        let rows = |persistent, layers: &[LayerId]| {
+            let window = TimeWindow {
+                persistent,
+                start: EventTime::start(2),
+                end: EventTime::start(6),
+            };
+            locked.window_rows(&window, layers)
+        };
+        let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
+        let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
+            sure: set(sure),
+            maybe: set(maybe),
+        };
+        assert_eq!(rows(false, &[LayerId(1)]), expected(&[2, 4, 7], &[]));
+        // layer 1 holds the edge events; the static layer's properties are always read
+        assert_eq!(rows(false, &[LayerId(0)]), expected(&[2, 4], &[]));
+        // properties before the end and edges added before the end, never deleted
+        assert_eq!(rows(true, &[LayerId(1)]), expected(&[2, 4, 5, 7], &[1]));
+        // no layer selected, as in a graph without edge layers: the static layer answers
+        assert_eq!(rows(false, &[]), expected(&[2, 4], &[]));
+    }
 
     #[test]
     fn est_size_changes() {

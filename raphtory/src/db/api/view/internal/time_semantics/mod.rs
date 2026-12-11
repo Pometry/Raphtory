@@ -19,7 +19,7 @@ mod window_time_semantics;
 
 pub use history_filter::*;
 pub use time_ranges::TimeRanges;
-pub use time_semantics::TimeSemantics;
+pub use time_semantics::{IndexIds, TimeSemantics};
 pub use time_semantics_ops::*;
 
 /// Methods for defining time windowing semantics for a graph

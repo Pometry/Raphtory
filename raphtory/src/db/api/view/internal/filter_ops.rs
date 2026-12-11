@@ -1,4 +1,6 @@
-use crate::db::api::view::internal::{EdgeTimeSemanticsOps, GraphView, NodeTimeSemanticsOps};
+use crate::db::api::view::internal::{
+    EdgeTimeSemanticsOps, GraphView, IndexListOps, NodeTimeSemanticsOps,
+};
 use either::Either;
 use iter_enum::{
     DoubleEndedIterator, ExactSizeIterator, FusedIterator, IndexedParallelIterator, Iterator,
@@ -242,12 +244,18 @@ impl<G: GraphView> FilterOps for G {
             && self.node_filter_includes_exploded_edge_filter()
     }
 
+    /// Whether the list a listing visits ([`IndexListOps::view_node_list`]) is exactly the
+    /// view's nodes.
     #[inline]
     fn node_list_trusted(&self) -> bool {
-        self.list_trusted(false)
+        self.list_trusted(false) || self.index_plan().is_some_and(|plan| plan.exact)
     }
 
     fn trusted_node_list(&self) -> (NodeList, bool) {
+        if let Some((list, exact)) = self.index_node_list() {
+            let trusted = exact || self.list_trusted(list.dynamically_trusted());
+            return (list, trusted);
+        }
         let list = self.node_list();
         let trusted = self.list_trusted(list.dynamically_trusted());
         (list, trusted)

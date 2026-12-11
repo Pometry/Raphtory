@@ -47,7 +47,7 @@ use raphtory_api::core::storage::graph_folder::GraphPaths;
 #[cfg(feature = "io")]
 use raphtory_api::core::storage::graph_folder::Metadata as GraphFolderMetadata;
 use raphtory_api::core::{
-    entities::properties::meta::Meta,
+    entities::{edges::edge_ref::Dir, properties::meta::Meta},
     storage::{arc_str::ArcStr, timeindex::EventTime},
     Direction,
 };
@@ -191,7 +191,49 @@ pub trait GraphViewOps<'graph>: GraphView + 'graph {
 fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'graph, G> {
     let edges: Arc<
         dyn Fn(DynGraphArc<'graph>) -> BoxedLIter<'graph, EdgeRef> + Send + Sync + 'graph,
-    > = Arc::new(move |graph| match graph.trusted_node_list() {
+    > = Arc::new(move |graph| {
+        // a listed domain (the time index's, or the view's own): walk it rather than every
+        // listed node's adjacency, which visits each node's whole edge history. Unless it is
+        // exactly the view's edges, every listed edge is still checked, endpoints included
+        // (`filter_edge`)
+        let listed = match graph.index_edge_list() {
+            Some((EdgeList::List { elems }, exact)) => Some((elems, exact)),
+            _ => match graph.edge_list() {
+                EdgeList::List { elems } => Some((elems, false)),
+                _ => None,
+            },
+        };
+        if let Some((elems, exact)) = listed {
+            let graph = graph.clone();
+            let gs = if locked {
+                graph.core_graph().lock()
+            } else {
+                graph.core_graph().clone()
+            };
+            return GenLockedIter::from((gs, elems, graph), move |(gs, elems, graph)| {
+                let edges = gs.edges();
+                elems
+                    .iter()
+                    .filter_map(move |eid| {
+                        let edge = edges.edge(eid, Dir::Out);
+                        (exact || graph.filter_edge(edge.as_ref())).then(|| edge.edge_ref())
+                    })
+                    .into_dyn_boxed()
+            })
+            .into_dyn_boxed();
+        }
+        edges_from_node_list(graph, locked)
+    });
+    Edges::new(g.clone(), edges)
+}
+
+/// The edges of a graph without a listed edge domain: every edge, or the out-edges of its
+/// listed nodes.
+fn edges_from_node_list<'graph>(
+    graph: DynGraphArc<'graph>,
+    locked: bool,
+) -> BoxedLIter<'graph, EdgeRef> {
+    match graph.trusted_node_list() {
         (NodeList::All, _) => {
             let layer_ids = graph.layer_ids().clone();
             let graph = graph.clone();
@@ -247,8 +289,7 @@ fn edges_inner<'graph, G: GraphView + 'graph>(g: &G, locked: bool) -> Edges<'gra
                     .into_dyn_boxed()
             }
         }
-    });
-    Edges::new(g.clone(), edges)
+    }
 }
 
 fn df_view_from_record_batch(
@@ -782,19 +823,22 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         if self.layer_ids().is_all() && !self.filtered() {
             self.earliest_time_global().map(EventTime::start)
         } else {
+            let nodes = match self.cached_time_bounds(self.layer_ids()) {
+                Some((earliest, _)) => earliest,
+                None => self
+                    .nodes()
+                    .earliest_time()
+                    .par_iter_values()
+                    .flatten()
+                    .min(),
+            };
             self.properties()
                 .temporal()
                 .values()
                 .flat_map(|prop| prop.history().earliest_time())
                 .min()
                 .into_iter()
-                .chain(
-                    self.nodes()
-                        .earliest_time()
-                        .par_iter_values()
-                        .flatten()
-                        .min(),
-                )
+                .chain(nodes)
                 .min()
         }
     }
@@ -813,7 +857,10 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
                 .flat_map(|prop| prop.history().latest_time())
                 .max()
                 .into_iter()
-                .chain(self.nodes().latest_time().par_iter_values().flatten().max())
+                .chain(match self.cached_time_bounds(self.layer_ids()) {
+                    Some((_, latest)) => latest,
+                    None => self.nodes().latest_time().par_iter_values().flatten().max(),
+                })
                 .max()
         }
     }
@@ -857,10 +904,22 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
 
     #[inline]
     fn count_edges(&self) -> usize {
+        let indexed = self.index_edge_list();
+        if let Some((EdgeList::List { elems }, true)) = &indexed {
+            return elems.len();
+        }
         if self.filtered() {
             let edges = self.core_edges();
+            let edges = edges.as_ref();
+            let listed = indexed.map_or_else(|| self.edge_list(), |(list, _)| list);
+            // a domain, not an answer: every listed edge is still checked
+            if let EdgeList::List { elems } = listed {
+                return elems
+                    .into_par_iter()
+                    .filter(|eid| self.filter_edge(edges.edge(*eid, Dir::Out).as_ref()))
+                    .count();
+            }
             edges
-                .as_ref()
                 .par_iter(self.layer_ids())
                 .filter(|e| self.filter_edge(e.as_ref()))
                 .count()
@@ -874,8 +933,17 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         let layer_ids = self.layer_ids();
         let edge_time_semantics = self.edge_time_semantics();
         if self.filtered() {
-            core_edges
-                .as_ref()
+            let edges = core_edges.as_ref();
+            // a domain, not an answer: every listed edge is still checked
+            if let EdgeList::List { elems } = self.view_edge_list() {
+                return elems
+                    .into_par_iter()
+                    .map(|eid| edges.edge(eid, Dir::Out))
+                    .filter(|edge| self.filter_edge(edge.as_ref()))
+                    .map(|edge| edge_time_semantics.edge_exploded_count(edge.as_ref(), self))
+                    .sum();
+            }
+            edges
                 .par_iter(layer_ids)
                 .filter(|e| self.filter_edge(e.as_ref()))
                 .map(move |edge| edge_time_semantics.edge_exploded_count(edge.as_ref(), self))

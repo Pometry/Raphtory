@@ -21,6 +21,7 @@ use std::{
 mod edge_filter_ops;
 mod filter;
 mod filter_ops;
+mod index_lists;
 mod into_dynamic;
 mod list_ops;
 mod materialize;
@@ -31,6 +32,7 @@ mod wrapped_graph;
 pub use edge_filter_ops::*;
 pub use filter::*;
 pub use filter_ops::*;
+pub use index_lists::*;
 pub use into_dynamic::{IntoDynGraphArc, IntoDynHop, IntoDynamic};
 pub use list_ops::*;
 pub use materialize::*;
@@ -92,7 +94,9 @@ impl<T: BoxableGraphView + Sized + Clone + IntoDynGraphArc> GraphView for T {}
 
 impl<G: InheritViewOps> InheritNodeFilterOps for G {}
 
-impl<G: InheritViewOps> InheritListOps for G {}
+impl<G: InheritViewOps> InheritListOps for G {
+    const SHOWS_ITS_BASE: bool = true;
+}
 
 impl<G: InheritViewOps> InheritAllEdgeFilterOps for G {}
 
