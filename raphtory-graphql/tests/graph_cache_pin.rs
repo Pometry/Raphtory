@@ -17,7 +17,14 @@ use raphtory_graphql::{
     server::GraphServer,
 };
 use serde_json::{json, Value};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tokio::sync::Semaphore;
 
 /// Holds a query open at its `hold` field until the test releases it.
@@ -51,6 +58,14 @@ impl Hold<'_> {
     async fn held(&self, ctx: &async_graphql::Context<'_>) -> GqlGraph {
         wait_at(ctx).await;
         self.0.clone()
+    }
+
+    /// How many times `bump` was called before on views of the same served graph.
+    async fn bump(&self) -> usize {
+        self.0
+            .plugin_data()
+            .get_or_init(|| AtomicUsize::new(0))
+            .fetch_add(1, Ordering::SeqCst)
     }
 }
 
@@ -361,4 +376,42 @@ async fn a_query_reloading_a_graph_being_deleted_does_not_deadlock_the_delete() 
         json!({ "graph": { "held": { "exportTo": true } } })
     );
     assert_eq!(deleted.unwrap(), json!({ "deleteGraph": true }));
+}
+
+/// A server with g1 holding one node at t=1.
+async fn serve_g1(work_dir: &Path) -> Arc<Schema> {
+    let (_, schema) = serve(work_dir, &Gate::default());
+    run(
+        schema.clone(),
+        r#"mutation { newGraph(path: "g1", graphType: EVENT) }"#.to_string(),
+    )
+    .await;
+    run(
+        schema.clone(),
+        r#"{ updateGraph(path: "g1") { addNode(time: 1, name: "a") { success } } }"#.to_string(),
+    )
+    .await;
+    schema
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_graph_window_shares_the_plugin_data_of_its_graph() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let schema = serve_g1(work_dir.path()).await;
+    let res = run(
+        schema,
+        r#"{ graph(path: "g1") { bump rolling(window: {epoch: 10}) { list { bump } } } }"#
+            .to_string(),
+    )
+    .await;
+    let bumps = [
+        &res["graph"]["bump"],
+        &res["graph"]["rolling"]["list"][0]["bump"],
+    ];
+    // the two fields resolve in either order, but count on one shared value
+    assert_eq!(
+        bumps.map(|b| b.as_u64().unwrap()).iter().sum::<u64>(),
+        1,
+        "{res}"
+    );
 }

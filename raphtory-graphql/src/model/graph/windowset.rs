@@ -8,7 +8,6 @@ use crate::{
         nodes::GqlNodes,
         path_from_node::GqlPathFromNode,
     },
-    paths::UnlockedGraphFolder,
     rayon::blocking_compute,
     GQLError,
 };
@@ -86,10 +85,10 @@ impl<T: WindowItem<Ctx = ()>> GqlWindowSet<T> {
     }
 }
 
-/// A graph's windows are built in the graph's folder.
+/// A graph's windows are views of the graph they were split from.
 impl GqlWindowSet<DynamicGraph> {
-    pub(crate) fn new(ws: WindowSet<'static, DynamicGraph>, path: UnlockedGraphFolder) -> Self {
-        Self { ws, ctx: path }
+    pub(crate) fn new(ws: WindowSet<'static, DynamicGraph>, graph: GqlGraph) -> Self {
+        Self { ws, ctx: graph }
     }
 }
 
@@ -159,7 +158,7 @@ pub type GqlEdgesWindowSet = GqlWindowSet<Edges<'static, DynamicGraph, DynEdgeIt
 
 impl WindowItem for DynamicGraph {
     type Gql = GqlGraph;
-    type Ctx = UnlockedGraphFolder;
+    type Ctx = GqlGraph;
     type Description = WindowSetDescription<Self>;
     const NAME: &'static str = "GraphWindowSet";
     const DESCRIPTION: &'static str =
@@ -168,8 +167,8 @@ impl WindowItem for DynamicGraph {
         `list` / `page` (or count with `count`). Subsequent view ops apply\n\
         per-window.";
 
-    fn to_gql(window: Self::WindowedViewType, path: &UnlockedGraphFolder) -> GqlGraph {
-        GqlGraph::new(path.clone(), window)
+    fn to_gql(window: Self::WindowedViewType, graph: &GqlGraph) -> GqlGraph {
+        graph.apply(|_| window)
     }
 }
 

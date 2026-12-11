@@ -103,9 +103,9 @@ impl GqlGraph {
         }
     }
 
-    fn apply<F, G>(&self, graph_operation: F) -> Self
+    pub(crate) fn apply<F, G>(&self, graph_operation: F) -> Self
     where
-        F: Fn(&DynamicGraph) -> G,
+        F: FnOnce(&DynamicGraph) -> G,
         G: StaticGraphViewOps + IntoDynamic,
     {
         Self {
@@ -259,7 +259,7 @@ impl GqlGraph {
         } else {
             self.graph.rolling(window, step)?
         };
-        Ok(GqlGraphWindowSet::new(ws, self.path.clone()))
+        Ok(GqlGraphWindowSet::new(ws, self.clone()))
     }
 
     /// Creates an expanding window with the specified step size.
@@ -286,7 +286,7 @@ impl GqlGraph {
         } else {
             self.graph.expanding(step)?
         };
-        Ok(GqlGraphWindowSet::new(ws, self.path.clone()))
+        Ok(GqlGraphWindowSet::new(ws, self.clone()))
     }
 
     /// Return a graph containing only the activity between start and end, by default raphtory stores times in milliseconds from the unix epoch.
