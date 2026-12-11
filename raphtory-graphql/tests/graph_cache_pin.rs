@@ -415,3 +415,22 @@ async fn a_graph_window_shares_the_plugin_data_of_its_graph() {
         "{res}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_graph_of_an_update_shares_the_plugin_data_of_its_graph() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let schema = serve_g1(work_dir.path()).await;
+    run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { bump } }"#.to_string(),
+    )
+    .await;
+    assert_eq!(
+        run(
+            schema,
+            r#"{ updateGraph(path: "g1") { graph { bump } } }"#.to_string()
+        )
+        .await,
+        json!({ "updateGraph": { "graph": { "bump": 1 } } })
+    );
+}
