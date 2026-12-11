@@ -24,7 +24,7 @@ use either::Either;
 use raphtory_api::{
     core::{
         entities::{
-            edges::edge_ref::Dir, properties::meta::STATIC_GRAPH_LAYER_ID, LayerId, ELID, VID,
+            edges::edge_ref::Dir, properties::meta::STATIC_GRAPH_LAYER_ID, LayerId, EID, ELID, VID,
         },
         storage::{
             segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
@@ -464,6 +464,24 @@ fn exploded_events<'graph, G: GraphViewOps<'graph>>(
         .into_iter()
 }
 
+impl<G> CachedView<G> {
+    /// Whether one of `layer_ids` shows edge `eid`; all of them is the union of every layer's.
+    #[inline]
+    fn edge_in_layers(&self, eid: EID, layer_ids: &LayerIds) -> bool {
+        let in_layer = |id: usize| {
+            self.layered_mask
+                .get(id)
+                .is_some_and(|(_, edges, _)| edges.contains(eid.0))
+        };
+        match layer_ids {
+            LayerIds::None => false,
+            LayerIds::All => self.global_edges_mask.contains(eid.0),
+            LayerIds::One(id) => in_layer(id.0),
+            LayerIds::Multiple(ids) => ids.iter().any(|id| in_layer(id.0)),
+        }
+    }
+}
+
 /// Run-length encode where that is smaller: masks of mostly visible ids shrink a lot.
 fn optimized(mut mask: SegmentedBitsetMut) -> SegmentedBitset {
     for segment in mask.segments_mut() {
@@ -615,15 +633,14 @@ impl<'graph, G: GraphViewOps<'graph>> InternalEdgeFilterOps for CachedView<G> {
 
     #[inline]
     fn internal_filter_edge(&self, edge: EdgeEntryRef, layer_ids: &LayerIds) -> bool {
-        let filter_fn = |(_, edges, _): &LayerMasks| edges.contains(edge.eid().0);
-        match layer_ids {
-            LayerIds::None => false,
-            LayerIds::All => self.layered_mask.iter().any(filter_fn),
-            LayerIds::One(id) => self.layered_mask.get(id.0).is_some_and(filter_fn),
-            LayerIds::Multiple(multiple) => multiple
-                .iter()
-                .any(|id| self.layered_mask.get(id.0).is_some_and(filter_fn)),
-        }
+        self.edge_in_layers(edge.eid(), layer_ids)
+    }
+
+    /// The masks hold every filter of the view, the window included, so the id alone answers:
+    /// an adjacency walk need not load the edge.
+    #[inline]
+    fn internal_filter_edge_id(&self, eid: EID, layer_ids: &LayerIds) -> Option<bool> {
+        Some(self.edge_in_layers(eid, layer_ids))
     }
     fn edge_filter_includes_window_filter(&self) -> bool {
         true
