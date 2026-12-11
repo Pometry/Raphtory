@@ -1,9 +1,11 @@
 use crate::{
-    LocalPOS, NodeEdgeAdditions, NodePropAdditions, NodeTProps,
+    LocalPOS, NodeDeletions, NodeEdgeAdditions, NodePropAdditions, NodeTProps,
     api::nodes::{NodeEntryOps, NodeRefOps},
     generic_t_props::WithTProps,
-    generic_time_ops::{EdgeAdditionCellsRef, LayerIter, PropAdditionCellsRef, WithTimeCells},
-    segments::{additions::MemAdditions, node::segment::MemNodeSegment},
+    generic_time_ops::{
+        DeletionCellsRef, EdgeAdditionCellsRef, LayerIter, PropAdditionCellsRef, WithTimeCells,
+    },
+    segments::{additions::MemTimeCell, node::segment::MemNodeSegment},
 };
 use either::Either;
 use itertools::Itertools;
@@ -42,7 +44,7 @@ impl<'a, MNS: Deref<Target = MemNodeSegment>> MemNodeEntry<'a, MNS> {
     }
 }
 
-impl<'a, MNS: Deref<Target = MemNodeSegment> + Send + Sync + 'a> NodeEntryOps<'a>
+impl<'a, MNS: Deref<Target = MemNodeSegment> + Send + Sync + 'a> NodeEntryOps
     for MemNodeEntry<'a, MNS>
 {
     type Ref<'b>
@@ -51,10 +53,7 @@ impl<'a, MNS: Deref<Target = MemNodeSegment> + Send + Sync + 'a> NodeEntryOps<'a
         'a: 'b,
         MNS: 'b;
 
-    fn as_ref<'b>(&'b self) -> Self::Ref<'b>
-    where
-        'a: 'b,
-    {
+    fn as_ref<'b>(&'b self) -> Self::Ref<'b> {
         MemNodeRef {
             pos: self.pos,
             ns: self.ns.deref(),
@@ -75,7 +74,7 @@ impl<'a> MemNodeRef<'a> {
 }
 
 impl<'a> WithTimeCells<'a> for MemNodeRef<'a> {
-    type TimeCell = MemAdditions<'a>;
+    type TimeCell = MemTimeCell<'a>;
 
     fn t_props_tc(
         self,
@@ -85,7 +84,7 @@ impl<'a> WithTimeCells<'a> for MemNodeRef<'a> {
         self.ns
             .as_ref()
             .get(layer_id.0)
-            .map(|seg| MemAdditions::Props(seg.times_from_props(self.pos)))
+            .map(|seg| MemTimeCell::Props(seg.times_from_props(self.pos)))
             .into_iter()
             .map(move |t_cell| {
                 range
@@ -102,7 +101,7 @@ impl<'a> WithTimeCells<'a> for MemNodeRef<'a> {
         self.ns
             .as_ref()
             .get(layer_id.0)
-            .map(|seg| MemAdditions::Edges(seg.additions(self.pos)))
+            .map(|seg| MemTimeCell::Edges(seg.additions(self.pos)))
             .into_iter()
             .map(move |t_cell| {
                 range
@@ -119,7 +118,7 @@ impl<'a> WithTimeCells<'a> for MemNodeRef<'a> {
         self.ns
             .as_ref()
             .get(layer_id.0)
-            .map(|seg| MemAdditions::Edges(seg.deletions(self.pos)))
+            .map(|seg| MemTimeCell::Deletions(seg.deletions(self.pos)))
             .into_iter()
             .map(move |t_cell| {
                 range
@@ -157,9 +156,11 @@ impl<'a> WithTProps<'a> for MemNodeRef<'a> {
 impl<'a> NodeRefOps<'a> for MemNodeRef<'a> {
     type Additions = NodePropAdditions<'a>;
     type EdgeAdditions = NodeEdgeAdditions<'a>;
+
+    type Deletions = NodeDeletions<'a>;
     type TProps = NodeTProps<'a>;
 
-    fn node_meta(&self) -> &Arc<Meta> {
+    fn node_meta(self) -> &'a Arc<Meta> {
         self.ns.node_meta()
     }
 
@@ -205,35 +206,46 @@ impl<'a> NodeRefOps<'a> for MemNodeRef<'a> {
         NodeEdgeAdditions::new_with_layer(EdgeAdditionCellsRef::new(self), layer_id)
     }
 
+    fn node_deletions<L: Into<LayerIter<'a>>>(self, layer_id: L) -> Self::Deletions {
+        NodeDeletions::new_with_layer(DeletionCellsRef::new(self), layer_id)
+    }
+
     fn degree(self, layers: &LayerIds, dir: Direction) -> usize {
         match layers {
             LayerIds::One(layer_id) => self.ns.degree(self.pos, *layer_id, dir),
             LayerIds::All => self.ns.degree(self.pos, STATIC_GRAPH_LAYER_ID, dir),
             LayerIds::None => 0,
-            LayerIds::Multiple(ids) => match dir {
-                Direction::OUT => ids
-                    .iter()
-                    .map(|id| self.out_nbrs_sorted(id))
-                    .kmerge()
-                    .dedup()
-                    .count(),
-                Direction::IN => ids
-                    .iter()
-                    .map(|id| self.inb_nbrs_sorted(id))
-                    .kmerge()
-                    .dedup()
-                    .count(),
-                Direction::BOTH => ids
-                    .iter()
-                    .map(|id| {
-                        self.out_nbrs_sorted(id)
-                            .merge(self.inb_nbrs_sorted(id))
+            LayerIds::Multiple(ids) => {
+                if ids.contains(STATIC_GRAPH_LAYER_ID) {
+                    // static graph is a superset of all layers
+                    self.ns.degree(self.pos, STATIC_GRAPH_LAYER_ID, dir)
+                } else {
+                    match dir {
+                        Direction::OUT => ids
+                            .iter()
+                            .map(|id| self.out_nbrs_sorted(id))
+                            .kmerge()
                             .dedup()
-                    })
-                    .kmerge()
-                    .dedup()
-                    .count(),
-            },
+                            .count(),
+                        Direction::IN => ids
+                            .iter()
+                            .map(|id| self.inb_nbrs_sorted(id))
+                            .kmerge()
+                            .dedup()
+                            .count(),
+                        Direction::BOTH => ids
+                            .iter()
+                            .map(|id| {
+                                self.out_nbrs_sorted(id)
+                                    .merge(self.inb_nbrs_sorted(id))
+                                    .dedup()
+                            })
+                            .kmerge()
+                            .dedup()
+                            .count(),
+                    }
+                }
+            }
         }
     }
 
@@ -251,22 +263,22 @@ impl<'a> NodeRefOps<'a> for MemNodeRef<'a> {
         eid.map(|eid| EdgeRef::new_outgoing(eid, src_id, dst))
     }
 
-    fn temporal_prop_layer(self, layer_id: LayerId, prop_id: usize) -> Self::TProps {
+    fn t_prop(self, layer_id: LayerId, prop_id: usize) -> Self::TProps {
         NodeTProps::new_with_layer(self, layer_id, prop_id)
     }
 
-    fn internal_num_layers(&self) -> usize {
+    fn num_layers(&self) -> usize {
         self.ns.as_ref().len()
     }
 
-    fn has_layer_inner(self, layer_id: LayerId) -> bool {
+    fn has_layer(self, layer_id: LayerId) -> bool {
         self.ns
             .as_ref()
             .get(layer_id.0)
             .is_some_and(|layer| layer.has_item(self.pos))
     }
 
-    fn temp_prop_rows(
+    fn t_prop_rows(
         self,
         w: Option<Range<EventTime>>,
         prop_ids: &'a [usize],
