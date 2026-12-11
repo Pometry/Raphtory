@@ -5,7 +5,7 @@ use crate::{
     core::entities::nodes::node_ref::{AsNodeRef, NodeRef},
     db::{
         api::{
-            properties::{internal::NodePropertySchemaOps, Metadata, Properties},
+            properties::{Metadata, Properties},
             state::{
                 ops,
                 ops::{
@@ -13,7 +13,6 @@ use crate::{
                     node::Degree,
                     DynNodeFilter, IntoDynNodeOp, NodeFilterOp,
                 },
-                NodeStateOps,
             },
             view::{
                 filter_ops::Select,
@@ -32,13 +31,16 @@ use crate::{
         },
     },
     errors::GraphError,
+    export::{node_metadata, node_updates},
     prelude::PropertiesOps,
     python::{
         filter::filter_expr::PyFilterExpr,
         graph::{
             history::{NestedHistoryIterable, PyHistory},
             node_state::DynLazyNodeState,
-            properties::{MetadataListList, MetadataView, PropertiesView, PyNestedPropsIterable},
+            properties::{
+                CollectionOf, MetadataListList, MetadataView, PropertiesView, PyNestedPropsIterable,
+            },
             sorting::PyNodeSortBy,
         },
         types::{iterable::FromIterable, repr::StructReprBuilder, wrappers::iterables::*},
@@ -49,29 +51,22 @@ use crate::{
 use indexmap::IndexMap;
 use pyo3::{
     exceptions::PyTypeError, prelude::*, pybacked::PyBackedStr, pyclass, pymethods, types::PyDict,
-    Borrowed, IntoPyObjectExt, Py, PyAny, PyResult, Python,
+    Borrowed, IntoPyObjectExt, PyAny, PyResult, Python,
 };
+use pyo3_arrow::PyTable;
 use python::{
     types::repr::{iterator_repr, Repr},
-    utils::{
-        export::{create_row, extract_properties, get_column_names_from_props},
-        PyGenericIterator,
-    },
+    utils::PyGenericIterator,
 };
 use raphtory_api::{
     core::{
         entities::{properties::prop::Prop, GID},
-        storage::{arc_str::ArcStr, timeindex::AsTime},
+        storage::arc_str::ArcStr,
         utils::hashing::calculate_hash,
     },
     python::timeindex::{EventTimeComponent, PyOptionalEventTime},
 };
-use raphtory_storage::core_ops::CoreGraphOps;
-use rayon::{iter::IntoParallelIterator, prelude::*};
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashSet, sync::Arc};
 
 /// A node (or vertex) in the graph.
 #[pyclass(name = "Node", subclass, module = "raphtory", frozen, from_py_object)]
@@ -441,6 +436,25 @@ pub struct PyNodes {
     pub(crate) nodes: DynNodes,
 }
 
+impl PyNodes {
+    /// The node update table and the node metadata table of these nodes as pyarrow Tables.
+    fn node_tables<'py>(
+        &self,
+        py: Python<'py>,
+        latest_only: bool,
+        convert_datetime: bool,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let (updates, metadata) = py.detach(|| {
+            let updates = node_updates(&self.nodes, latest_only, convert_datetime)?;
+            Ok::<_, GraphError>((updates, node_metadata(&self.nodes)?))
+        })?;
+        Ok((
+            PyTable::try_new(updates.batches, updates.schema)?.into_pyarrow(py)?,
+            PyTable::try_new(metadata.batches, metadata.schema)?.into_pyarrow(py)?,
+        ))
+    }
+}
+
 impl<'py> FromPyObject<'_, 'py> for DynNodes {
     type Error = PyErr;
     fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
@@ -651,8 +665,7 @@ impl PyNodes {
     ///     PropertiesView: A view of the node properties.
     #[getter]
     fn properties(&self) -> PropertiesView {
-        let nodes = self.nodes.clone();
-        (move || nodes.properties().into_iter_values()).into()
+        PropertiesView::new(CollectionOf::Nodes(self.nodes.clone()))
     }
 
     /// The metadata of the nodes.
@@ -661,8 +674,7 @@ impl PyNodes {
     ///     MetadataView: A view of the metadata of the nodes.
     #[getter]
     fn metadata(&self) -> MetadataView {
-        let nodes = self.nodes.clone();
-        (move || nodes.metadata().into_iter_values()).into()
+        MetadataView::new(CollectionOf::Nodes(self.nodes.clone()))
     }
 
     /// Returns the degree of each node: the number of distinct nodes it has an edge to or from.
@@ -689,84 +701,76 @@ impl PyNodes {
         self.nodes.out_degree()
     }
 
-    /// Converts the graph's nodes into a Pandas DataFrame.
+    /// Converts the nodes into two pandas DataFrames: their updates, with one row per update, and
+    /// their metadata, with one row per node.
     ///
-    /// This method will create a DataFrame with the following columns:
-    /// - "name": The name of the node.
-    /// - "type": The node type, or an empty string if it has none.
-    /// - one column per property and metadata name; a name used for both gets `<name>_temporal` and `<name>_metadata` columns.
-    /// - "update_history": The update history of the node.
+    /// The updates DataFrame has the following columns:
+    /// - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
+    /// - "rap_node_type": the type of the node, empty if it has none.
+    /// - "rap_time": the time of the update, in milliseconds since the epoch.
+    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+    /// - "rap_layer": the node layer of the update, empty for the default layer.
     ///
-    /// Args:
-    ///     include_property_history (bool): A boolean, if set to `True`, the history of each property is included, if `False`, only the latest value is shown. Defaults to False.
-    ///     convert_datetime (bool): A boolean, if set to `True` will convert the timestamp to python datetimes. Defaults to False.
+    /// These are followed by one column per temporal property. A cell is empty when the update did
+    /// not set that property.
+    ///
+    /// The metadata DataFrame has the columns "rap_node_gid" and "rap_node_type", followed by one
+    /// column per metadata key. A cell is empty when the node has no value for that key.
+    ///
+    /// Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
+    ///
+    /// Arguments:
+    ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
+    ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
-    ///     DataFrame: the view of the node data as a pandas Dataframe.
-    #[pyo3(signature = (include_property_history = false, convert_datetime = false))]
-    pub fn to_df(
+    ///     tuple[DataFrame, DataFrame]: the node updates and the node metadata as pandas DataFrames.
+    #[pyo3(signature = (latest_only = false, convert_datetime = false))]
+    pub fn to_df<'py>(
         &self,
-        include_property_history: bool,
+        py: Python<'py>,
+        latest_only: bool,
         convert_datetime: bool,
-    ) -> PyResult<Py<PyAny>> {
-        let mut column_names = vec![String::from("name"), String::from("type")];
-        // the ids the view shows, so a key it hides gets no column
-        let graph = self.nodes.graph();
-        let is_prop_both_temp_and_const = get_column_names_from_props(
-            &mut column_names,
-            graph.node_meta(),
-            graph.node_visible_temporal_prop_ids(),
-            graph.node_visible_metadata_ids(),
-        );
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let (updates, metadata) = self.node_tables(py, latest_only, convert_datetime)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("types_mapper", py.import("pandas")?.getattr("ArrowDtype")?)?;
+        Ok((
+            updates.call_method("to_pandas", (), Some(&kwargs))?,
+            metadata.call_method("to_pandas", (), Some(&kwargs))?,
+        ))
+    }
 
-        let node_tuples: Vec<_> = self
-            .nodes
-            .collect()
-            .into_par_iter()
-            .flat_map(|item| {
-                let mut properties_map: HashMap<String, Prop> = HashMap::new();
-                let mut prop_time_dict: HashMap<i64, HashMap<String, Prop>> = HashMap::new();
-                extract_properties(
-                    include_property_history,
-                    convert_datetime,
-                    false,
-                    &column_names,
-                    &is_prop_both_temp_and_const,
-                    &item.properties(),
-                    &item.metadata(),
-                    &mut properties_map,
-                    &mut prop_time_dict,
-                    item.start().map(|t| t.t()).unwrap_or(0),
-                );
-
-                let row_header: Vec<Prop> = vec![
-                    Prop::from(item.name()),
-                    Prop::from(item.node_type().unwrap_or_else(|| ArcStr::from(""))),
-                ];
-
-                let start_point = 2;
-                let history = item.history().t().collect();
-
-                create_row(
-                    convert_datetime,
-                    false,
-                    &column_names,
-                    properties_map,
-                    prop_time_dict,
-                    row_header,
-                    start_point,
-                    history,
-                )
-            })
-            .collect();
-
-        Python::attach(|py| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item("columns", column_names.clone())?;
-            let pandas = PyModule::import(py, "pandas")?;
-            let df_data = pandas.call_method("DataFrame", (node_tuples,), Some(&kwargs))?;
-            Ok(df_data.unbind())
-        })
+    /// Converts the nodes into two pyarrow Tables: their updates, with one row per update, and
+    /// their metadata, with one row per node.
+    ///
+    /// The updates Table has the following columns:
+    /// - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
+    /// - "rap_node_type": the type of the node, empty if it has none.
+    /// - "rap_time": the time of the update, in milliseconds since the epoch.
+    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+    /// - "rap_layer": the node layer of the update, empty for the default layer.
+    ///
+    /// These are followed by one column per temporal property. A cell is empty when the update did
+    /// not set that property.
+    ///
+    /// The metadata Table has the columns "rap_node_gid" and "rap_node_type", followed by one
+    /// column per metadata key. A cell is empty when the node has no value for that key.
+    ///
+    /// Arguments:
+    ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
+    ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
+    ///
+    /// Returns:
+    ///     tuple[pyarrow.Table, pyarrow.Table]: the node updates and the node metadata as pyarrow Tables.
+    #[pyo3(signature = (latest_only = false, convert_datetime = false))]
+    pub fn to_arrow<'py>(
+        &self,
+        py: Python<'py>,
+        latest_only: bool,
+        convert_datetime: bool,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        self.node_tables(py, latest_only, convert_datetime)
     }
 
     /// Filter nodes by node type.
@@ -1106,8 +1110,7 @@ impl PyPathFromNode {
     ///     PropertiesView: The properties, with one value per entity for each key.
     #[getter]
     fn properties(&self) -> PropertiesView {
-        let path = self.path.clone();
-        (move || path.properties()).into()
+        PropertiesView::new(CollectionOf::Path(self.path.clone()))
     }
 
     /// The node metadata.
@@ -1116,8 +1119,7 @@ impl PyPathFromNode {
     ///     MetadataView: The metadata, with one value per entity for each key.
     #[getter]
     fn metadata(&self) -> MetadataView {
-        let path = self.path.clone();
-        (move || path.metadata()).into()
+        MetadataView::new(CollectionOf::Path(self.path.clone()))
     }
 
     /// The node in-degrees.

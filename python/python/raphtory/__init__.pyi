@@ -3327,24 +3327,62 @@ class Nodes(object):
             OptionalEventTime: The earliest time that this Nodes is valid, or an empty OptionalEventTime (falsy, equal to None) if the Nodes is valid for all times.
         """
 
-    def to_df(
-        self, include_property_history: bool = False, convert_datetime: bool = False
-    ) -> DataFrame:
+    def to_arrow(
+        self, latest_only: bool = False, convert_datetime: bool = False
+    ) -> tuple[pyarrow.Table, pyarrow.Table]:
         """
-        Converts the graph's nodes into a Pandas DataFrame.
+        Converts the nodes into two pyarrow Tables: their updates, with one row per update, and
+        their metadata, with one row per node.
 
-        This method will create a DataFrame with the following columns:
-        - "name": The name of the node.
-        - "type": The node type, or an empty string if it has none.
-        - one column per property and metadata name; a name used for both gets `<name>_temporal` and `<name>_metadata` columns.
-        - "update_history": The update history of the node.
+        The updates Table has the following columns:
+        - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
+        - "rap_node_type": the type of the node, empty if it has none.
+        - "rap_time": the time of the update, in milliseconds since the epoch.
+        - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+        - "rap_layer": the node layer of the update, empty for the default layer.
 
-        Args:
-            include_property_history (bool): A boolean, if set to `True`, the history of each property is included, if `False`, only the latest value is shown. Defaults to False.
-            convert_datetime (bool): A boolean, if set to `True` will convert the timestamp to python datetimes. Defaults to False.
+        These are followed by one column per temporal property. A cell is empty when the update did
+        not set that property.
+
+        The metadata Table has the columns "rap_node_gid" and "rap_node_type", followed by one
+        column per metadata key. A cell is empty when the node has no value for that key.
+
+        Arguments:
+            latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
+            convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
         Returns:
-            DataFrame: the view of the node data as a pandas Dataframe.
+            tuple[pyarrow.Table, pyarrow.Table]: the node updates and the node metadata as pyarrow Tables.
+        """
+
+    def to_df(
+        self, latest_only: bool = False, convert_datetime: bool = False
+    ) -> tuple[DataFrame, DataFrame]:
+        """
+        Converts the nodes into two pandas DataFrames: their updates, with one row per update, and
+        their metadata, with one row per node.
+
+        The updates DataFrame has the following columns:
+        - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
+        - "rap_node_type": the type of the node, empty if it has none.
+        - "rap_time": the time of the update, in milliseconds since the epoch.
+        - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
+        - "rap_layer": the node layer of the update, empty for the default layer.
+
+        These are followed by one column per temporal property. A cell is empty when the update did
+        not set that property.
+
+        The metadata DataFrame has the columns "rap_node_gid" and "rap_node_type", followed by one
+        column per metadata key. A cell is empty when the node has no value for that key.
+
+        Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
+
+        Arguments:
+            latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
+            convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
+
+        Returns:
+            tuple[DataFrame, DataFrame]: the node updates and the node metadata as pandas DataFrames.
         """
 
     def type_filter(self, node_types: list[str]) -> Nodes:
@@ -5505,29 +5543,64 @@ class Edges(object):
           EventTimeIterable: Iterable of `EventTime`s.
         """
 
-    def to_df(
-        self,
-        include_property_history: bool = True,
-        convert_datetime: bool = False,
-        explode: bool = False,
-    ) -> DataFrame:
+    def to_arrow(
+        self, latest_only: bool = False, convert_datetime: bool = False
+    ) -> tuple[pyarrow.Table, pyarrow.Table]:
         """
-        Converts the graph's edges into a Pandas DataFrame.
+        Converts the edges into two pyarrow Tables: their temporal updates, with one row per update,
+        and their metadata, with one row per layer of each edge.
 
-        This method will create a DataFrame with the following columns:
-        - "src": The source node of the edge.
-        - "dst": The destination node of the edge.
-        - "layer": The layer of the edge.
-        - one column per property and metadata name; a name used for both gets `<name>_temporal` and `<name>_metadata` columns.
-        - "update_history": The update history of the edge.
+        The updates Table has the following columns:
+        - "rap_time": the time of the update, in milliseconds since the epoch.
+        - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
+        - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
+        - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
+        - "rap_layer": the layer of the update, "_default" for the default layer.
 
-        Args:
-            include_property_history (bool): A boolean, if set to `True`, the history of each property is included, if `False`, only the latest value is shown. Ignored if exploded. Defaults to True.
-            convert_datetime (bool): A boolean, if set to `True` will convert the timestamp to python datetimes. Defaults to False.
-            explode (bool): A boolean, if set to `True`, will explode each edge update into its own row. Defaults to False.
+        These are followed by one column per temporal property. A cell is empty when the update did
+        not set that property.
+
+        The metadata Table has the columns "rap_src_gid", "rap_dst_gid" and "rap_layer", followed
+        by one column per metadata key. A cell is empty when the edge has no value for that key in that
+        layer.
+
+        Arguments:
+            latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
+            convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
 
         Returns:
-            DataFrame: If successful, this PyObject will be a Pandas DataFrame.
+            tuple[pyarrow.Table, pyarrow.Table]: the edge updates and the edge metadata as pyarrow Tables.
+        """
+
+    def to_df(
+        self, latest_only: bool = False, convert_datetime: bool = False
+    ) -> tuple[DataFrame, DataFrame]:
+        """
+        Converts the edges into two pandas DataFrames: their temporal updates, with one row per
+        update, and their metadata, with one row per layer of each edge.
+
+        The updates DataFrame has the following columns:
+        - "rap_time": the time of the update, in milliseconds since the epoch.
+        - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
+        - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
+        - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
+        - "rap_layer": the layer of the update, "_default" for the default layer.
+
+        These are followed by one column per temporal property. A cell is empty when the update did
+        not set that property.
+
+        The metadata DataFrame has the columns "rap_src_gid", "rap_dst_gid" and "rap_layer",
+        followed by one column per metadata key. A cell is empty when the edge has no value for that
+        key in that layer.
+
+        Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
+
+        Arguments:
+            latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
+            convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
+
+        Returns:
+            tuple[DataFrame, DataFrame]: the edge updates and the edge metadata as pandas DataFrames.
         """
 
     def valid_layers(self, names: list[str]) -> Edges:
@@ -6804,7 +6877,29 @@ class Metadata(object):
         """
 
 class MetadataView(object):
-    """The metadata of a collection of nodes or edges, such as `nodes.metadata`."""
+    """
+    The metadata of a collection of nodes or edges.
+
+    It can also be read as a table through the Arrow PyCapsule interface, for example with
+    `pyarrow.table(g.nodes.metadata)`, and loaded into a graph with `load_node_metadata` or
+    `load_edge_metadata`.
+    """
+
+    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
+        """
+        Export the metadata as an Arrow table through the Arrow PyCapsule interface.
+
+        The metadata of nodes has one row per node, with the columns "rap_node_gid" and
+        "rap_node_type". The metadata of edges has one row per layer of each edge, with the columns
+        "rap_src_gid", "rap_dst_gid" and "rap_layer". These are followed by one column per metadata
+        key. A cell is empty when the node or edge has no value for that key.
+
+        Arguments:
+            requested_schema (object | None): A PyCapsule holding a C ArrowSchema to cast the table to, if the columns can be cast to it.
+
+        Returns:
+            object: A PyCapsule holding a C ArrowArrayStream.
+        """
 
     def __contains__(self, key):
         """Return bool(key in self)."""
@@ -6832,6 +6927,9 @@ class MetadataView(object):
 
     def __ne__(self, value):
         """Return self!=value."""
+
+    def __repr__(self):
+        """Return repr(self)."""
 
     def as_dict(self) -> dict[str, list]:
         """
@@ -6969,7 +7067,28 @@ class TemporalProperties(object):
         """
 
 class PropertiesView(object):
-    """The properties of a collection of nodes or edges, such as `nodes.properties`."""
+    """
+    The properties of a collection of nodes or edges.
+
+    It can also be read as a table of updates through the Arrow PyCapsule interface, for example
+    with `pyarrow.table(g.nodes.properties)`, and loaded into a graph with `load_nodes` or
+    `load_edges`.
+    """
+
+    def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
+        """
+        Export the updates that hold the latest value of a property as an Arrow table through the
+        Arrow PyCapsule interface, each with just those properties.
+
+        The columns are those of the updates table of `Nodes.to_arrow()` or `Edges.to_arrow()`,
+        with "rap_time" in milliseconds since the epoch.
+
+        Arguments:
+            requested_schema (object | None): A PyCapsule holding a C ArrowSchema to cast the table to, if the columns can be cast to it.
+
+        Returns:
+            object: A PyCapsule holding a C ArrowArrayStream.
+        """
 
     def __contains__(self, key):
         """Return bool(key in self)."""

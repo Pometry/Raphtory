@@ -1,5 +1,6 @@
-from raphtory import Graph
+from raphtory import Graph, PersistentGraph
 import pandas as pd
+import pyarrow as pa
 import json
 from pathlib import Path
 import numpy as np
@@ -1049,63 +1050,6 @@ def test_networkx_no_history():
     compare_list_of_dicts(edgeList, resultList)
 
 
-def save_df_to_json(df, filename):
-    df.to_json(filename)
-    # Below is if you want to pretty print the json
-    # json_str = df.to_json()
-    # parsed = json.loads(json_str)
-    # with open(filename, "w") as f:
-    #    json.dump(parsed, f, indent=4)
-
-
-# DO NOT RUN UNLESS RECREATING THE OUTPUT
-def build_to_df():
-    g = build_graph()
-
-    edge_df = g.edges.to_df()
-    save_df_to_json(edge_df, "expected/dataframe_output/edge_df_all.json")
-    edge_df = g.edges.to_df(include_property_history=False)
-    save_df_to_json(edge_df, "expected/dataframe_output/edge_df_no_props.json")
-    edge_df = g.edges.to_df(explode=False)
-    save_df_to_json(edge_df, "expected/dataframe_output/edge_df_no_explode.json")
-    edge_df = g.edges.to_df(convert_datetime=False)
-    save_df_to_json(edge_df, "expected/dataframe_output/edge_df_no_datetime.json")
-
-    edge_df = g.edges.to_df(explode=True)
-    save_df_to_json(edge_df, "expected/dataframe_output/edge_df_explode.json")
-    edge_df = g.edges.to_df(explode=True, convert_datetime=True)
-    save_df_to_json(edge_df, "expected/dataframe_output/edge_df_explode_datetime.json")
-    edge_df = g.edges.to_df(explode=True, include_property_history=True)
-    save_df_to_json(edge_df, "expected/dataframe_output/edge_df_explode_no_hist.json")
-
-    node_df = g.nodes.to_df()
-    save_df_to_json(node_df, "expected/dataframe_output/node_df_all.json")
-    node_df = g.nodes.to_df(include_property_history=False)
-    save_df_to_json(node_df, "expected/dataframe_output/node_df_no_hist.json")
-    node_df = g.nodes.to_df(convert_datetime=False)
-    save_df_to_json(node_df, "expected/dataframe_output/node_df_no_datetime.json")
-
-
-def jsonify_df(df):
-    """
-    normalises data frame using json with sorted keys to enable order-invariant comparison of rows between data frames
-    """
-    lines = []
-    for _, row in df.iterrows():
-        values = sorted(zip(df.columns, (normalise_dict(v) for v in row)))
-        lines.append(values)
-    lines.sort()
-    return lines
-
-
-def compare_df(df1, df2):
-    # Have to do this way due to the number of maps inside the dataframes
-    # Comparison is invariant to the order of rows and columns
-    s1 = jsonify_df(df1)
-    s2 = jsonify_df(df2)
-    assert s1 == s2
-
-
 def normalise_dict(d):
     s = json.dumps(
         d,
@@ -1122,62 +1066,652 @@ def compare_list_of_dicts(list1, list2):
     )
 
 
-def test_to_df():
-    g = build_graph()
+def build_node_update_graph():
+    g = Graph()
+    g.add_node(1, "a", properties={"x": 1}, node_type="server")
+    g.add_node(2, "a", properties={"y": "up"})
+    g.add_node(3, "b")
+    g.add_node(4, "b", properties={"x": 7}, layer="maintenance")
+    g.node("a").add_metadata({"rack": 3})
+    g.node("b").add_metadata({"owner": "ops"})
+    return g
 
-    compare_df(
-        g.edges.to_df(),
-        pd.read_json(base_dir / "expected/dataframe_output/edge_df_all.json"),
+
+def cells(df):
+    """The rows of a DataFrame as tuples, with empty cells as None."""
+    return [
+        tuple(None if pd.isna(v) else v for v in row)
+        for row in df.itertuples(index=False)
+    ]
+
+
+def node_rows(df):
+    """The rows of a node update DataFrame without event ids, sorted by node and time."""
+    return sorted(
+        cells(df.drop(columns="rap_secondary_index")), key=lambda row: (row[0], row[2])
     )
 
-    compare_df(
-        g.edges.to_df(include_property_history=False),
-        pd.read_json(base_dir / "expected/dataframe_output/edge_df_no_props.json"),
+
+NODE_UPDATE_COLS = ["rap_node_gid", "rap_time", "rap_secondary_index", "rap_layer"]
+
+
+def test_nodes_to_df_history():
+    df, _ = build_node_update_graph().nodes.to_df()
+
+    assert list(df.columns) == [
+        "rap_node_gid",
+        "rap_node_type",
+        "rap_time",
+        "rap_secondary_index",
+        "rap_layer",
+        "x",
+        "y",
+    ]
+    assert node_rows(df) == [
+        ("a", "server", 1, None, 1, None),
+        ("a", "server", 2, None, None, "up"),
+        ("b", None, 3, None, None, None),
+        ("b", None, 4, "maintenance", 7, None),
+    ]
+    event_ids = df["rap_secondary_index"]
+    assert event_ids.notna().all() and event_ids.is_unique
+    # an integer property keeps its type even though some updates leave it empty
+    assert str(df["x"].dtype) == "int64[pyarrow]"
+
+
+def test_nodes_to_df_latest():
+    g = build_node_update_graph()
+    g.add_node(5, "a", properties={"x": 2})  # replaces a's x from time 1
+    g.add_edge(6, "a", "c")  # c only exists through an edge
+    df, _ = g.nodes.to_df(latest_only=True)
+    history, _ = g.nodes.to_df()
+
+    assert list(df.columns) == list(history.columns)
+    # only the updates that hold a property's latest value, each with just those properties
+    assert node_rows(df) == [
+        ("a", "server", 2, None, None, "up"),
+        ("a", "server", 5, None, 2, None),
+        ("b", None, 4, "maintenance", 7, None),
+    ]
+    # each row is an update from the history, with the same time, event id and layer
+    assert set(cells(df[NODE_UPDATE_COLS])) <= set(cells(history[NODE_UPDATE_COLS]))
+    # rows are grouped by node, in node order
+    with_rows = set(df["rap_node_gid"])
+    assert list(dict.fromkeys(df["rap_node_gid"])) == [
+        node for node in g.nodes.id if node in with_rows
+    ]
+    # the values are the latest values the properties API reports
+    for name in ["x", "y"]:
+        values = {
+            node: value
+            for node, value in zip(df["rap_node_gid"], df[name])
+            if not pd.isna(value)
+        }
+        latest = g.nodes.properties.temporal.get(name).value()
+        assert values == {
+            node: value for node, value in zip(g.nodes.id, latest) if value is not None
+        }
+    # an integer property keeps its type even though some rows leave it empty
+    assert str(df["x"].dtype) == "int64[pyarrow]"
+
+
+def test_nodes_to_df_latest_follows_the_view():
+    g = build_node_update_graph()
+
+    # b's update at time 4 is outside the window, and its update at time 3 sets no property
+    df, _ = g.window(0, 4).nodes.to_df(latest_only=True)
+    assert node_rows(df) == [
+        ("a", "server", 1, None, 1, None),
+        ("a", "server", 2, None, None, "up"),
+    ]
+
+    # b's update on the "other" layer is outside the view
+    g.add_node(5, "b", properties={"x": 9}, layer="other")
+    view = g.layer("maintenance")
+    df, _ = view.nodes.to_df(latest_only=True)
+    assert node_rows(df) == [
+        ("a", "server", 1, None, 1, None),
+        ("a", "server", 2, None, None, "up"),
+        ("b", None, 4, "maintenance", 7, None),
+    ]
+    values = {
+        node: value
+        for node, value in zip(df["rap_node_gid"], df["x"])
+        if not pd.isna(value)
+    }
+    assert values == dict(
+        zip(view.nodes.id, view.nodes.properties.temporal.get("x").value())
     )
 
-    compare_df(
-        g.edges.to_df(explode=False),
-        pd.read_json(base_dir / "expected/dataframe_output/edge_df_no_explode.json"),
+
+def test_nodes_to_df_latest_persistent_window():
+    g = PersistentGraph()
+    g.add_node(1, "a", properties={"x": 1})
+    g.add_node(2, "a", properties={"y": "up"})
+    g.add_node(6, "a", properties={"x": 3})
+    view = g.window(4, 10)
+    df, _ = view.nodes.to_df(latest_only=True)
+
+    # y was set before the window, so it is seen at the start of the window
+    assert node_rows(df) == [
+        ("a", None, 4, None, None, "up"),
+        ("a", None, 6, None, 3, None),
+    ]
+    history, _ = view.nodes.to_df()
+    assert set(cells(df[NODE_UPDATE_COLS])) <= set(cells(history[NODE_UPDATE_COLS]))
+
+
+def test_nodes_to_df_metadata():
+    g = build_node_update_graph()
+    g.add_edge(6, "a", "c")  # c only exists through an edge
+    _, metadata = g.nodes.to_df()
+
+    assert list(metadata.columns) == ["rap_node_gid", "rap_node_type", "rack", "owner"]
+    # one row per node, in node order, whether or not the node has metadata
+    assert list(metadata["rap_node_gid"]) == list(g.nodes.id)
+    assert sorted(cells(metadata)) == [
+        ("a", "server", 3, None),
+        ("b", None, None, "ops"),
+        ("c", None, None, None),
+    ]
+    # an integer key keeps its type even though some nodes have no value for it
+    assert str(metadata["rack"].dtype) == "int64[pyarrow]"
+    # the metadata does not depend on how the updates are returned
+    for kwargs in [{"latest_only": True}, {"convert_datetime": True}]:
+        assert g.nodes.to_df(**kwargs)[1].equals(metadata)
+
+
+def test_nodes_to_df_follows_the_view():
+    g = build_node_update_graph()
+
+    updates, _ = g.window(2, 4).nodes.to_df()
+    assert sorted(zip(updates["rap_node_gid"], updates["rap_time"])) == [
+        ("a", 2),
+        ("b", 3),
+    ]
+    _, metadata = g.window(0, 3).nodes.to_df()
+    assert cells(metadata) == [("a", "server", 3, None)]
+
+    updates, metadata = g.nodes.type_filter(["server"]).to_df()
+    assert set(updates["rap_node_gid"]) == {"a"}
+    assert cells(metadata) == [("a", "server", 3, None)]
+
+
+def load_node_tables(updates, metadata):
+    """A graph built from the node tables returned by `to_df` or `to_arrow`."""
+    g = Graph()
+    g.load_nodes(
+        updates,
+        time="rap_time",
+        id="rap_node_gid",
+        event_id="rap_secondary_index",
+        layer_col="rap_layer",
+        node_type_col="rap_node_type",
+        properties=["x", "y"],
+    )
+    g.load_node_metadata(
+        metadata,
+        id="rap_node_gid",
+        node_type_col="rap_node_type",
+        metadata=["rack", "owner"],
+    )
+    return g
+
+
+def test_nodes_to_df_round_trip():
+    updates, metadata = build_node_update_graph().nodes.to_df()
+
+    loaded = load_node_tables(updates, metadata).nodes
+    loaded_updates, loaded_metadata = loaded.to_df()
+    assert node_rows(loaded_updates) == node_rows(updates)
+    assert sorted(cells(loaded_metadata)) == sorted(cells(metadata))
+
+
+def test_nodes_to_arrow():
+    nodes = build_node_update_graph().nodes
+
+    # the tables of to_df, before the conversion to pandas
+    for kwargs in [{}, {"latest_only": True}, {"convert_datetime": True}]:
+        tables = nodes.to_arrow(**kwargs)
+        dfs = nodes.to_df(**kwargs)
+        assert len(tables) == len(dfs) == 2
+        for table, df in zip(tables, dfs):
+            assert isinstance(table, pa.Table)
+            assert table.to_pandas(types_mapper=pd.ArrowDtype).equals(df)
+
+    updates, metadata = nodes.to_arrow()
+    assert updates.schema.field("rap_time").type == pa.int64()
+    assert updates.schema.field("x").type == pa.int64()
+    assert metadata.schema.field("rack").type == pa.int64()
+
+
+def test_nodes_arrow_streams():
+    g = build_node_update_graph()
+    properties, metadata = g.nodes.properties, g.nodes.metadata
+
+    # the streams are the tables of to_arrow: the latest values, every update and the metadata
+    assert pa.table(properties).equals(g.nodes.to_arrow(latest_only=True)[0])
+    assert pa.table(properties.temporal).equals(g.nodes.to_arrow()[0])
+    assert pa.table(metadata).equals(g.nodes.to_arrow()[1])
+    # the views work as before
+    assert properties.keys() == ["x", "y"]
+    assert properties.temporal.get("x").value() == [1, 7]
+    assert metadata.keys() == ["rack", "owner"]
+    assert metadata.as_dict() == {"rack": [3, None], "owner": [None, "ops"]}
+
+
+def test_nodes_arrow_streams_follow_the_view():
+    g = build_node_update_graph()
+    pg = PersistentGraph()
+    pg.add_node(1, "a", properties={"x": 1})
+    pg.add_node(6, "a", properties={"x": 3})
+
+    for nodes in [
+        g.window(0, 3).nodes,
+        g.nodes.type_filter(["server"]),
+        g.layer("maintenance").nodes,
+        pg.window(4, 10).nodes,
+    ]:
+        updates, metadata = nodes.to_arrow(latest_only=True)
+        assert pa.table(nodes.properties).equals(updates)
+        assert pa.table(nodes.properties.temporal).equals(nodes.to_arrow()[0])
+        assert pa.table(nodes.metadata).equals(metadata)
+
+
+def test_path_arrow_streams():
+    g = build_node_update_graph()
+    g.add_node(5, "c", properties={"x": 5})
+    g.add_edge(5, "a", "b")
+    g.add_edge(5, "a", "c")
+    g.add_edge(5, "b", "c")
+    g.node("c").add_metadata({"rack": 9})
+    path = g.node("a").neighbours.neighbours
+    path_nodes = path.id.collect()
+    assert sorted(path_nodes) == ["a", "a", "b", "c"]
+
+    # the rows of each node on the path, in path order, so a node reached twice has its rows twice
+    for view, table in [
+        (path.properties, g.nodes.to_arrow(latest_only=True)[0]),
+        (path.properties.temporal, g.nodes.to_arrow()[0]),
+        (path.metadata, g.nodes.to_arrow()[1]),
+    ]:
+        expected = [
+            row
+            for node in path_nodes
+            for row in table.to_pylist()
+            if row["rap_node_gid"] == node
+        ]
+        assert pa.table(view).to_pylist() == expected
+
+
+def test_arrow_stream_requested_schema():
+    g = build_node_update_graph()
+
+    # the columns are cast to a requested schema they can be cast to
+    metadata = g.nodes.metadata
+    schema = pa.table(metadata).schema
+    schema = schema.set(schema.get_field_index("rack"), pa.field("rack", pa.float64()))
+    table = pa.RecordBatchReader.from_stream(metadata, schema=schema).read_all()
+    assert table.schema.field("rack").type == pa.float64()
+    assert table.column("rack").to_pylist() == [3.0, None]
+
+    # so the time column can be requested as datetimes
+    temporal = g.nodes.properties.temporal
+    schema = pa.table(temporal).schema
+    time = pa.field("rap_time", pa.timestamp("ms", tz="UTC"))
+    schema = schema.set(schema.get_field_index("rap_time"), time)
+    table = pa.RecordBatchReader.from_stream(temporal, schema=schema).read_all()
+    assert table.schema.field("rap_time").type == pa.timestamp("ms", tz="UTC")
+
+
+def test_property_views_repr():
+    g = Graph()
+    for node in range(12):
+        g.add_node(node, node, properties={"x": node})
+        g.node(node).add_metadata({"m": node})
+    nodes = g.nodes
+
+    for view, start in [
+        (nodes.properties, "Properties({x: PyPropValueList(["),
+        (nodes.properties.temporal, "TemporalProperties({x: PyTemporalPropList(["),
+        (nodes.metadata, "Metadata({m: PyPropValueList(["),
+    ]:
+        text = repr(view)
+        assert text.startswith(start)
+        # only the values of the first 10 nodes are shown
+        assert text.endswith(", ...])})")
+
+
+def build_edge_update_graph():
+    g = Graph()
+    g.add_edge(1, "a", "b", properties={"w": 1})
+    g.add_edge(2, "a", "b", properties={"label": "up"})
+    g.add_edge(3, "b", "c")
+    g.add_edge(4, "b", "c", properties={"w": 7}, layer="maintenance")
+    g.edge("a", "b").add_metadata({"capacity": 3})
+    g.edge("b", "c").add_metadata({"owner": "ops"}, layer="maintenance")
+    return g
+
+
+def edge_rows(df):
+    """The rows of an edge update DataFrame without event ids, sorted by edge and time."""
+    return sorted(
+        cells(df.drop(columns="rap_secondary_index")),
+        key=lambda row: (row[1], row[2], row[0]),
     )
 
-    compare_df(
-        g.edges.to_df(convert_datetime=False),
-        pd.read_json(base_dir / "expected/dataframe_output/edge_df_no_datetime.json"),
+
+EDGE_UPDATE = [
+    "rap_time",
+    "rap_secondary_index",
+    "rap_src_gid",
+    "rap_dst_gid",
+    "rap_layer",
+]
+
+
+def test_edges_to_df_history():
+    df, _ = build_edge_update_graph().edges.to_df()
+
+    assert list(df.columns) == [
+        "rap_time",
+        "rap_secondary_index",
+        "rap_src_gid",
+        "rap_dst_gid",
+        "rap_layer",
+        "w",
+        "label",
+    ]
+    assert edge_rows(df) == [
+        (1, "a", "b", "_default", 1, None),
+        (2, "a", "b", "_default", None, "up"),
+        (3, "b", "c", "_default", None, None),
+        (4, "b", "c", "maintenance", 7, None),
+    ]
+    event_ids = df["rap_secondary_index"]
+    assert event_ids.notna().all() and event_ids.is_unique
+    # an integer property keeps its type even though some updates leave it empty
+    assert str(df["w"].dtype) == "int64[pyarrow]"
+
+
+def test_edges_to_df_latest():
+    g = build_edge_update_graph()
+    g.add_edge(5, "a", "b", properties={"w": 2})  # replaces a->b's w from time 1
+    df, _ = g.edges.to_df(latest_only=True)
+    history, _ = g.edges.to_df()
+
+    assert list(df.columns) == list(history.columns)
+    # only the updates that hold a property's latest value, each with just those properties
+    assert edge_rows(df) == [
+        (2, "a", "b", "_default", None, "up"),
+        (5, "a", "b", "_default", 2, None),
+        (4, "b", "c", "maintenance", 7, None),
+    ]
+    # each row is an update from the history, with the same time, event id and layer
+    assert set(cells(df[EDGE_UPDATE])) <= set(cells(history[EDGE_UPDATE]))
+    # rows are grouped by edge, in edge order
+    edges = list(zip(df["rap_src_gid"], df["rap_dst_gid"]))
+    assert list(dict.fromkeys(edges)) == [edge for edge in g.edges.id if edge in edges]
+    # the values are the latest values the properties API reports
+    for name in ["w", "label"]:
+        values = {
+            edge: value for edge, value in zip(edges, df[name]) if not pd.isna(value)
+        }
+        latest = g.edges.properties.temporal.get(name).value()
+        assert values == {
+            edge: value for edge, value in zip(g.edges.id, latest) if value is not None
+        }
+    # an integer property keeps its type even though some rows leave it empty
+    assert str(df["w"].dtype) == "int64[pyarrow]"
+
+
+def test_edges_to_df_latest_follows_the_view():
+    g = build_edge_update_graph()
+
+    # b->c's update at time 4 is outside the window, and its update at time 3 sets no property
+    df, _ = g.window(0, 4).edges.to_df(latest_only=True)
+    assert edge_rows(df) == [
+        (1, "a", "b", "_default", 1, None),
+        (2, "a", "b", "_default", None, "up"),
+    ]
+
+    # b->c's update on the "other" layer is outside the view
+    g.add_edge(5, "b", "c", properties={"w": 9}, layer="other")
+    view = g.layers(["_default", "maintenance"])
+    df, _ = view.edges.to_df(latest_only=True)
+    assert edge_rows(df) == [
+        (1, "a", "b", "_default", 1, None),
+        (2, "a", "b", "_default", None, "up"),
+        (4, "b", "c", "maintenance", 7, None),
+    ]
+    edges = zip(df["rap_src_gid"], df["rap_dst_gid"])
+    values = {edge: value for edge, value in zip(edges, df["w"]) if not pd.isna(value)}
+    assert values == dict(
+        zip(view.edges.id, view.edges.properties.temporal.get("w").value())
     )
 
-    compare_df(
-        g.edges.to_df(explode=True),
-        pd.read_json(base_dir / "expected/dataframe_output/edge_df_explode.json"),
-    )
+    # with the layers exploded, each layer of an edge has its own latest values
+    df, _ = g.edges.explode_layers().to_df(latest_only=True)
+    assert edge_rows(df) == [
+        (1, "a", "b", "_default", 1, None),
+        (2, "a", "b", "_default", None, "up"),
+        (4, "b", "c", "maintenance", 7, None),
+        (5, "b", "c", "other", 9, None),
+    ]
 
-    compare_df(
-        g.edges.explode().to_df(),
-        pd.read_json(base_dir / "expected/dataframe_output/edge_df_explode.json"),
-    )
 
-    # compare_df(
-    #     g.edges.to_df(explode=True, convert_datetime=True),
-    #     pd.read_json(base_dir / "expected/dataframe_output/edge_df_explode_datetime.json")
-    # )
+def test_edges_to_df_latest_persistent_window():
+    g = PersistentGraph()
+    g.add_edge(1, "a", "b", properties={"w": 1}, layer="x")
+    g.add_edge(2, "a", "b", properties={"w": 2}, layer="y")
+    g.add_edge(3, "a", "b", properties={"label": "up"})
+    g.add_edge(6, "a", "b", properties={"label": "down"})
+    view = g.window(4, 10)
+    df, _ = view.edges.to_df(latest_only=True)
 
-    compare_df(
-        g.edges.to_df(explode=True, include_property_history=True),
-        pd.read_json(
-            base_dir / "expected/dataframe_output/edge_df_explode_no_hist.json"
-        ),
-    )
+    # w was last set on layer "y" before the window, so it is seen at the start of the window
+    assert edge_rows(df) == [
+        (4, "a", "b", "y", 2, None),
+        (6, "a", "b", "_default", None, "down"),
+    ]
+    assert view.edges.properties.temporal.get("w").value() == [2]
+    history, _ = view.edges.to_df()
+    assert set(cells(df[EDGE_UPDATE])) <= set(cells(history[EDGE_UPDATE]))
 
-    compare_df(
-        g.nodes.to_df(include_property_history=False),
-        pd.read_json(base_dir / "expected/dataframe_output/node_df_no_hist.json"),
-    )
 
-    compare_df(
-        g.nodes.to_df(include_property_history=True),
-        pd.read_json(base_dir / "expected/dataframe_output/node_df_no_explode.json"),
-    )
+def test_edges_to_df_metadata():
+    g = build_edge_update_graph()
+    _, metadata = g.edges.to_df()
 
-    compare_df(
-        g.nodes.to_df(convert_datetime=False, include_property_history=True),
-        pd.read_json(base_dir / "expected/dataframe_output/node_df_no_datetime.json"),
+    assert list(metadata.columns) == [
+        "rap_src_gid",
+        "rap_dst_gid",
+        "rap_layer",
+        "capacity",
+        "owner",
+    ]
+    # one row per layer of each edge, in edge order, whether or not the edge has metadata there
+    assert cells(metadata) == [
+        ("a", "b", "_default", 3, None),
+        ("b", "c", "_default", None, None),
+        ("b", "c", "maintenance", None, "ops"),
+    ]
+    # the values are the metadata the properties API reports for each layer of each edge
+    layers = g.edges.explode_layers()
+    for name in ["capacity", "owner"]:
+        values = [None if pd.isna(value) else value for value in metadata[name]]
+        assert values == list(layers.metadata.get(name))
+    # an integer key keeps its type even though some edges have no value for it
+    assert str(metadata["capacity"].dtype) == "int64[pyarrow]"
+    # the metadata does not depend on how the updates are returned
+    for kwargs in [{"latest_only": True}, {"convert_datetime": True}]:
+        assert g.edges.to_df(**kwargs)[1].equals(metadata)
+
+
+def test_edges_to_df_follows_the_view():
+    g = build_edge_update_graph()
+
+    updates, _ = g.window(2, 4).edges.to_df()
+    rows = zip(updates["rap_src_gid"], updates["rap_dst_gid"], updates["rap_time"])
+    assert sorted(rows) == [("a", "b", 2), ("b", "c", 3)]
+    # b->c has no update on the "maintenance" layer in the window
+    _, metadata = g.window(0, 4).edges.to_df()
+    assert cells(metadata) == [
+        ("a", "b", "_default", 3, None),
+        ("b", "c", "_default", None, None),
+    ]
+
+    _, metadata = g.layer("maintenance").edges.to_df()
+    assert cells(metadata) == [("b", "c", "maintenance", None, "ops")]
+
+    updates, metadata = g.node("a").out_edges.to_df()
+    assert set(zip(updates["rap_src_gid"], updates["rap_dst_gid"])) == {("a", "b")}
+    assert cells(metadata) == [("a", "b", "_default", 3, None)]
+
+
+def test_edges_to_df_exploded_edges():
+    edges = build_edge_update_graph().edges
+    history, metadata = edges.to_df()
+
+    # an exploded edge is a single update, so it has the same rows as the edges it came from
+    exploded, exploded_metadata = edges.explode().to_df()
+    assert edge_rows(exploded) == edge_rows(history)
+    layers, layers_metadata = edges.explode_layers().to_df()
+    assert edge_rows(layers) == edge_rows(history)
+
+    # an edge restricted to a layer has the metadata row of that layer
+    assert layers_metadata.equals(metadata)
+    # an exploded edge has the metadata row of its layer, so that row repeats once per update
+    assert cells(exploded_metadata) == [
+        ("a", "b", "_default", 3, None),
+        ("a", "b", "_default", 3, None),
+        ("b", "c", "_default", None, None),
+        ("b", "c", "maintenance", None, "ops"),
+    ]
+
+
+def load_edge_tables(updates, metadata):
+    """A graph built from the edge tables returned by `to_df` or `to_arrow`."""
+    g = Graph()
+    g.load_edges(
+        updates,
+        time="rap_time",
+        src="rap_src_gid",
+        dst="rap_dst_gid",
+        event_id="rap_secondary_index",
+        layer_col="rap_layer",
+        properties=["w", "label"],
     )
+    g.load_edge_metadata(
+        metadata,
+        src="rap_src_gid",
+        dst="rap_dst_gid",
+        layer_col="rap_layer",
+        metadata=["capacity", "owner"],
+    )
+    return g
+
+
+def test_edges_to_df_round_trip():
+    updates, metadata = build_edge_update_graph().edges.to_df()
+
+    loaded = load_edge_tables(updates, metadata).edges
+    loaded_updates, loaded_metadata = loaded.to_df()
+    assert edge_rows(loaded_updates) == edge_rows(updates)
+    assert sorted(cells(loaded_metadata)) == sorted(cells(metadata))
+
+
+def test_edges_to_arrow():
+    edges = build_edge_update_graph().edges
+
+    # the tables of to_df, before the conversion to pandas
+    for kwargs in [{}, {"latest_only": True}, {"convert_datetime": True}]:
+        tables = edges.to_arrow(**kwargs)
+        dfs = edges.to_df(**kwargs)
+        assert len(tables) == len(dfs) == 2
+        for table, df in zip(tables, dfs):
+            assert isinstance(table, pa.Table)
+            assert table.to_pandas(types_mapper=pd.ArrowDtype).equals(df)
+
+    updates, metadata = edges.to_arrow()
+    assert updates.schema.field("rap_time").type == pa.int64()
+    assert updates.schema.field("w").type == pa.int64()
+    assert metadata.schema.field("capacity").type == pa.int64()
+
+
+def test_edges_arrow_streams():
+    edges = build_edge_update_graph().edges
+
+    # the streams are the tables of to_arrow, whichever edges the collection holds
+    for collection in [edges, edges.explode(), edges.explode_layers()]:
+        updates, metadata = collection.to_arrow(latest_only=True)
+        assert pa.table(collection.properties).equals(updates)
+        assert pa.table(collection.properties.temporal).equals(collection.to_arrow()[0])
+        assert pa.table(collection.metadata).equals(metadata)
+    # the views work as before
+    assert edges.properties.keys() == ["w", "label"]
+    assert edges.properties.temporal.get("w").value() == [1, 7]
+
+
+def test_edges_arrow_streams_follow_the_view():
+    g = build_edge_update_graph()
+    pg = PersistentGraph()
+    pg.add_edge(1, "a", "b", properties={"w": 1}, layer="x")
+    pg.add_edge(2, "a", "b", properties={"w": 2}, layer="y")
+    pg.add_edge(6, "a", "b", properties={"label": "down"})
+    pg.edge("a", "b").add_metadata({"capacity": 3}, layer="x")
+
+    for edges in [
+        g.window(0, 3).edges,
+        g.layer("maintenance").edges,
+        g.node("b").out_edges,
+        pg.window(4, 10).edges,
+    ]:
+        updates, metadata = edges.to_arrow(latest_only=True)
+        assert pa.table(edges.properties).equals(updates)
+        assert pa.table(edges.properties.temporal).equals(edges.to_arrow()[0])
+        assert pa.table(edges.metadata).equals(metadata)
+
+
+def test_to_df_convert_datetime():
+    for collection in [
+        build_node_update_graph().nodes,
+        build_edge_update_graph().edges,
+    ]:
+        df, _ = collection.to_df(convert_datetime=True)
+
+        assert str(df["rap_time"].dtype) == "timestamp[ms, tz=UTC][pyarrow]"
+        assert sorted(df["rap_time"]) == [
+            datetime(1970, 1, 1, microsecond=t * 1000, tzinfo=utc) for t in [1, 2, 3, 4]
+        ]
+
+
+def test_text_columns_are_strings():
+    nodes = Graph()
+    nodes.add_node(1, "a", properties={"s": "up", "ls": ["x", "y"], "m": {"k": "v"}})
+    nodes.add_node(2, "b", properties={"s": "down"})
+    nodes.node("a").add_metadata({"owner": "ops"})
+    edges = Graph()
+    edges.add_edge(
+        1, "a", "b", properties={"s": "up", "ls": ["x", "y"], "m": {"k": "v"}}
+    )
+    edges.add_edge(2, "b", "c", properties={"s": "down"})
+    edges.edge("a", "b").add_metadata({"owner": "ops"})
+
+    for collection, id_column in [
+        (nodes.nodes, "rap_node_gid"),
+        (edges.edges, "rap_src_gid"),
+    ]:
+        updates, metadata = collection.to_arrow()
+        # string views are converted, nested ones included, since pandas and pyarrow can't
+        # filter, sort or print them right now
+        assert updates.schema.field("s").type == pa.string()
+        assert updates.schema.field("ls").type == pa.large_list(pa.string())
+        assert updates.schema.field("m").type == pa.struct([("k", pa.string())])
+        assert metadata.schema.field("owner").type == pa.string()
+        assert updates.filter(pa.compute.equal(updates["s"], "up")).num_rows == 1
+
+        updates, metadata = collection.to_df()
+        str(updates), str(metadata)
+        assert list(updates[updates["s"] == "up"][id_column]) == ["a"]
+        assert list(updates.sort_values("s")["s"]) == ["down", "up"]

@@ -5,24 +5,30 @@ use crate::{
             internal::InternalPropertiesOps,
             Properties,
         },
-        view::internal::{DynamicGraph, Static},
+        state::NodeStateOps,
+        view::{
+            internal::{DynamicGraph, Static},
+            NodeViewOps,
+        },
     },
-    prelude::PropertiesOps,
+    prelude::{EdgeViewOps, PropertiesOps},
     python::{
         graph::properties::{
-            MetadataListList, MetadataView, PyMetadata, PyTemporalPropsList,
+            CollectionOf, MetadataListList, MetadataView, PyMetadata, PyTemporalPropsList,
             PyTemporalPropsListList,
         },
         types::{
+            iterable::Iterable,
             repr::{iterator_dict_repr, Repr},
             wrappers::prop::PropValue,
         },
-        utils::PyGenericIterator,
+        utils::{table_stream, PyGenericIterator},
     },
 };
 use pyo3::{
     exceptions::{PyKeyError, PyTypeError},
     prelude::*,
+    types::PyCapsule,
 };
 use raphtory_api::core::{
     entities::properties::prop::{Prop, PropType},
@@ -300,12 +306,51 @@ impl From<&PropertiesView> for PyPropsListCmp {
     }
 }
 
-py_iterable_base!(
-    /// The properties of a collection of nodes or edges, such as `nodes.properties`.
-    PropertiesView,
-    DynProperties,
-    PyProperties
-);
+/// The properties of a collection of nodes or edges.
+///
+/// It can also be read as a table of updates through the Arrow PyCapsule interface, for example
+/// with `pyarrow.table(g.nodes.properties)`, and loaded into a graph with `load_nodes` or
+/// `load_edges`.
+#[pyclass(frozen, module = "raphtory")]
+pub struct PropertiesView {
+    properties: Iterable<DynProperties, PyProperties>,
+    collection: CollectionOf,
+}
+
+impl PropertiesView {
+    pub(crate) fn new(collection: CollectionOf) -> Self {
+        let name = "PropertiesView";
+        let properties = match collection.clone() {
+            CollectionOf::Nodes(nodes) => {
+                Iterable::new(name, move || nodes.properties().into_iter_values())
+            }
+            CollectionOf::Path(path) => Iterable::new(name, move || path.properties()),
+            CollectionOf::Edges(edges) => Iterable::new(name, move || edges.properties()),
+        };
+        Self {
+            properties,
+            collection,
+        }
+    }
+}
+
+impl Deref for PropertiesView {
+    type Target = Iterable<DynProperties, PyProperties>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.properties
+    }
+}
+
+impl Repr for PropertiesView {
+    fn repr(&self) -> String {
+        format!(
+            "Properties({{{}}})",
+            iterator_dict_repr(self.items().into_iter())
+        )
+    }
+}
+
 py_eq!(PropertiesView, PyPropsListCmp);
 
 #[pymethods]
@@ -392,8 +437,7 @@ impl PropertiesView {
     ///     PyTemporalPropsList: The temporal properties.
     #[getter]
     pub fn temporal(&self) -> PyTemporalPropsList {
-        let builder = self.builder.clone();
-        (move || builder().map(|p| p.temporal())).into()
+        PyTemporalPropsList::new(self.collection.clone())
     }
 
     /// Convert properties view to a dict.
@@ -408,10 +452,28 @@ impl PropertiesView {
     }
 
     pub fn __repr__(&self) -> String {
-        format!(
-            "Properties({{{}}})",
-            iterator_dict_repr(self.items().into_iter())
-        )
+        self.repr()
+    }
+
+    /// Export the updates that hold the latest value of a property as an Arrow table through the
+    /// Arrow PyCapsule interface, each with just those properties.
+    ///
+    /// The columns are those of the updates table of `Nodes.to_arrow()` or `Edges.to_arrow()`,
+    /// with "rap_time" in milliseconds since the epoch.
+    ///
+    /// Arguments:
+    ///     requested_schema (object | None): A PyCapsule holding a C ArrowSchema to cast the table to, if the columns can be cast to it.
+    ///
+    /// Returns:
+    ///     object: A PyCapsule holding a C ArrowArrayStream.
+    #[pyo3(signature = (requested_schema = None))]
+    pub fn __arrow_c_stream__<'py>(
+        &self,
+        py: Python<'py>,
+        requested_schema: Option<Bound<'py, PyCapsule>>,
+    ) -> PyResult<Bound<'py, PyCapsule>> {
+        let table = py.detach(|| self.collection.updates_arrow_table(true))?;
+        table_stream(py, table, requested_schema)
     }
 }
 

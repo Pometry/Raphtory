@@ -171,7 +171,7 @@ impl NodeTimeSemanticsOps for BaseTimeSemantics {
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<(EventTime, Prop)> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last(node, view, prop_id))
     }
 }
@@ -313,7 +313,7 @@ impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
         view: G,
         prop_id: usize,
         w: Range<EventTime>,
-    ) -> Option<(EventTime, Prop)> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last_window(node, view, prop_id, w))
     }
 }
@@ -547,7 +547,7 @@ impl EdgeTimeSemanticsOps for BaseTimeSemantics {
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<Prop> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         for_all!(self, semantics => semantics.temporal_edge_prop_last(e, view, prop_id))
     }
 
@@ -838,7 +838,7 @@ impl EdgeTimeSemanticsWindowOps for BaseTimeSemantics {
         view: G,
         prop_id: usize,
         w: Range<EventTime>,
-    ) -> Option<Prop> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         for_all!(self, semantics => semantics.temporal_edge_prop_last_window(e, view, prop_id, w))
     }
 

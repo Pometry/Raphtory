@@ -188,7 +188,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         node.filtered_tprops(view, prop_id)
-            .map(|p| p.iter())
+            .map(|(_, p)| p.iter())
             .fast_merge_by(|(a, _), (b, _)| a <= b)
     }
 
@@ -199,7 +199,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         node.filtered_tprops(view, prop_id)
-            .map(|p| p.iter_rev())
+            .map(|(_, p)| p.iter_rev())
             .fast_merge_by(|(a, _), (b, _)| a >= b)
     }
 
@@ -208,10 +208,10 @@ impl NodeTimeSemanticsOps for EventSemantics {
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<(EventTime, Prop)> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         node.filtered_tprops(view, prop_id)
-            .filter_map(|prop| prop.last())
-            .max_by_key(|(t, _)| *t)
+            .filter_map(|(layer_id, prop)| prop.last().map(|(t, prop)| (t, layer_id, prop)))
+            .max_by_key(|(t, _, _)| *t)
     }
 
     fn node_tprop_last_at<'graph, G: GraphView + 'graph>(
@@ -222,7 +222,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
         t: EventTime,
     ) -> Option<(EventTime, Prop)> {
         node.filtered_tprops(view, prop_id)
-            .filter_map(|prop| prop.last_before(t.next()))
+            .filter_map(|(_, prop)| prop.last_before(t.next()))
             .max_by_key(|(t, _)| *t)
     }
 }
@@ -329,7 +329,7 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         node.filtered_tprops(view, prop_id)
-            .map(move |p| p.iter_window(w.clone()))
+            .map(move |(_, p)| p.iter_window(w.clone()))
             .fast_merge_by(|(a, _), (b, _)| a <= b)
     }
 
@@ -341,7 +341,7 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         node.filtered_tprops(view, prop_id)
-            .map(move |p| p.iter_window_rev(w.clone()))
+            .map(move |(_, p)| p.iter_window_rev(w.clone()))
             .fast_merge_by(|(a, _), (b, _)| a >= b)
     }
 
@@ -351,10 +351,13 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
         view: G,
         prop_id: usize,
         w: Range<EventTime>,
-    ) -> Option<(EventTime, Prop)> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         node.filtered_tprops(view, prop_id)
-            .filter_map(|prop| prop.last_window(w.clone()))
-            .max_by_key(|(t, _)| *t)
+            .filter_map(|(layer_id, prop)| {
+                prop.last_window(w.clone())
+                    .map(|(t, prop)| (t, layer_id, prop))
+            })
+            .max_by_key(|(t, _, _)| *t)
     }
 
     fn node_tprop_last_at_window<'graph, G: GraphView + 'graph>(
@@ -367,7 +370,7 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
     ) -> Option<(EventTime, Prop)> {
         if w.contains(&t) {
             node.filtered_tprops(view, prop_id)
-                .filter_map(|prop| prop.last_window(w.start..t.next()))
+                .filter_map(|(_, prop)| prop.last_window(w.start..t.next()))
                 .max_by_key(|(t, _)| *t)
         } else {
             None
@@ -660,11 +663,10 @@ impl EdgeTimeSemanticsOps for EventSemantics {
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<Prop> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         e.filtered_temporal_prop_iter(prop_id, &view, view.layer_ids())
-            .filter_map(|(_, prop)| prop.last())
-            .max_by(|(t1, _), (t2, _)| t1.cmp(t2))
-            .map(|(_, v)| v)
+            .filter_map(|(layer_id, prop)| prop.last().map(|(t, v)| (t, layer_id, v)))
+            .max_by(|(t1, _, _), (t2, _, _)| t1.cmp(t2))
     }
 
     fn temporal_edge_prop_hist<'graph, G: GraphView + 'graph>(
@@ -1017,11 +1019,12 @@ impl EdgeTimeSemanticsWindowOps for EventSemantics {
         view: G,
         prop_id: usize,
         w: Range<EventTime>,
-    ) -> Option<Prop> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         e.filtered_temporal_prop_iter(prop_id, &view, view.layer_ids())
-            .filter_map(|(_, prop)| prop.last_window(w.clone()))
-            .max_by(|(t1, _), (t2, _)| t1.cmp(t2))
-            .map(|(_, v)| v)
+            .filter_map(|(layer_id, prop)| {
+                prop.last_window(w.clone()).map(|(t, v)| (t, layer_id, v))
+            })
+            .max_by(|(t1, _, _), (t2, _, _)| t1.cmp(t2))
     }
 
     fn temporal_edge_prop_hist_window<'graph, G: GraphView + 'graph>(

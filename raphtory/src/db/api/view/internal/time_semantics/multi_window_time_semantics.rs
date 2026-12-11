@@ -201,7 +201,7 @@ impl NodeTimeSemanticsOps for MultiWindowTimeSemantics {
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<(EventTime, Prop)> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         self.windows.iter().rev().find_map(|w| {
             self.semantics
                 .node_tprop_last_window(node, view.clone(), prop_id, w.clone())
@@ -510,7 +510,7 @@ impl EdgeTimeSemanticsOps for MultiWindowTimeSemantics {
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<Prop> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         self.windows.iter().rev().find_map(|w| {
             self.semantics
                 .temporal_edge_prop_last_window(e, view.clone(), prop_id, w.clone())

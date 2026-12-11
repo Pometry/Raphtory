@@ -153,7 +153,7 @@ impl NodeTimeSemanticsOps for WindowTimeSemantics {
         node: NodeStorageRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<(EventTime, Prop)> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         self.semantics
             .node_tprop_last_window(node, view, prop_id, self.window.clone())
     }
@@ -435,7 +435,7 @@ impl EdgeTimeSemanticsOps for WindowTimeSemantics {
         e: EdgeEntryRef<'graph>,
         view: G,
         prop_id: usize,
-    ) -> Option<Prop> {
+    ) -> Option<(EventTime, LayerId, Prop)> {
         self.semantics
             .temporal_edge_prop_last_window(e, view, prop_id, self.window.clone())
     }
