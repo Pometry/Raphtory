@@ -168,7 +168,6 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         let rows = rows.map(|segment| segment.window_rows(window, layers));
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
-
 }
 
 impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>

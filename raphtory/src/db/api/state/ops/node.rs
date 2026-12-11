@@ -1,5 +1,7 @@
-use crate::db::api::view::internal::IndexListOps;
-use crate::db::api::{state::ops::ArrowNodeOp, view::internal::NodeList};
+use crate::db::api::{
+    state::ops::ArrowNodeOp,
+    view::internal::{IndexListOps, NodeList},
+};
 pub(crate) use crate::db::api::{
     state::{generic_node_state::InputNodeStateValue, ops::IntoDynNodeOp, NodeOp},
     view::internal::{filtered_node::FilteredNodeStorageOps, FilterOps, FilterState, GraphView},
