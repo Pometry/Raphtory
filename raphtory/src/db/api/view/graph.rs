@@ -101,15 +101,16 @@ pub trait GraphViewOps<'graph>: GraphView + 'graph {
 
     fn materialize(&self) -> Result<MaterializedGraph, GraphError>;
 
-    /// Saves the view at `path` as parquet tables without the internal ids: in a zip file if `path`
-    /// ends in `.zip`, otherwise in a folder.
+    /// Saves the view at `path` as parquet tables, with the internal ids only if the view is
+    /// unfiltered: in a zip file if `path` ends in `.zip`, otherwise in a folder.
     #[cfg(feature = "io")]
     fn save(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
         let path = path.as_ref();
         self.save_with_format(path, SaveFormat::from_path(path))
     }
 
-    /// Saves the view at `path` in `format`, as parquet tables without the internal ids.
+    /// Saves the view at `path` in `format`, as parquet tables with the internal ids only if the
+    /// view is unfiltered.
     #[cfg(feature = "io")]
     fn save_with_format(
         &self,

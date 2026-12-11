@@ -1222,6 +1222,12 @@ def test_save_view(tmp_path):
         }
     ]
 
+    # an unfiltered graph has no gaps in its ids, so it keeps them
+    g.save(tmp_path / "unfiltered")
+    data = tmp_path / "unfiltered" / "data0"
+    tables = data / json.loads((data / "meta.json").read_text())["path"]
+    assert "rap_node_vid" in pq.read_table(tables / "nodes_c").column_names
+
 
 def test_save_zip(tmp_path):
     g = Graph()

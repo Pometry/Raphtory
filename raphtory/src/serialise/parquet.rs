@@ -446,9 +446,9 @@ fn decode_graph_storage(
         )?;
     }
 
-    // graphs saved by `save` have no internal ids, so their nodes and edges are found by name. Only
-    // the node table is checked: the edge and layer ids are assumed to be there exactly when the node
-    // ids are, since nothing writes one without the other (currently).
+    // filtered views saved by `save` have no internal ids, so their nodes and edges are found by
+    // name. Only the node table is checked: the edge and layer ids are assumed to be there exactly
+    // when the node ids are, since nothing writes one without the other (currently).
     let resolve_nodes = !has_internal_ids(path.as_ref())?;
     let (node_col, src_col, dst_col) = if resolve_nodes {
         (NODE_GID_COL, SRC_GID_COL, DST_GID_COL)
@@ -621,7 +621,8 @@ fn decode_graph_storage(
     Ok(graph)
 }
 
-/// Whether the node and edge tables in `path` hold the internal ids, which `save` leaves out.
+/// Whether the node and edge tables in `path` hold the internal ids, which `save` leaves out for
+/// filtered views.
 fn has_internal_ids(path: &Path) -> Result<bool, GraphError> {
     let c_node_path = path.join(NODES_C_PATH);
     if !std::fs::exists(&c_node_path)? {

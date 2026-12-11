@@ -2,7 +2,10 @@ use crate::{
     db::api::{
         mutation::AdditionOps,
         storage::storage::PersistenceStrategy,
-        view::{internal::GraphView, StaticGraphViewOps},
+        view::{
+            internal::{FilterOps, GraphView},
+            StaticGraphViewOps,
+        },
     },
     errors::GraphError,
     serialise::{
@@ -114,24 +117,42 @@ impl SaveFormat {
     }
 }
 
-/// Saves `graph`, which can be a filtered view, in a new folder at `path`. The tables leave out the
-/// internal ids, and the metadata marks the folder as a saved graph.
+/// Saves `graph`, which can be a filtered view, in a new folder at `path`. An unfiltered graph is
+/// saved from its (locked) storage with the internal ids; a filtered view is saved without them.
 pub(crate) fn save_to_folder(graph: &impl GraphView, path: &Path) -> Result<(), GraphError> {
     let write_folder = GraphFolder::from(path).init_write()?;
-    let keep_ids = false;
-    encode_graph_to_parquet(
-        graph,
-        write_folder.graph_path()?,
-        graph.graph_type(),
-        keep_ids,
-    )?;
+    let meta = if graph.filtered() {
+        // a filtered view's ids may have gaps, which a loaded graph can't hold
+        let keep_ids = false;
+        encode_graph_to_parquet(
+            graph,
+            write_folder.graph_path()?,
+            graph.graph_type(),
+            keep_ids,
+        )?;
+        build_graph_metadata(graph)
+    } else {
+        // locked, so that writes during the save can't mess with ids
+        let storage = graph.core_graph().lock();
+        let keep_ids = true;
+        encode_graph_to_parquet(
+            &storage,
+            write_folder.graph_path()?,
+            graph.graph_type(),
+            keep_ids,
+        )?;
+        GraphMetadata {
+            graph_type: graph.graph_type(), // the storage has no time semantics of its own
+            ..build_graph_metadata(&storage)
+        }
+    };
 
     let data_folder = write_folder.data_path()?;
     data_folder.write_graph_meta(Metadata {
         path: data_folder.relative_graph_path()?,
         meta: GraphMetadata {
             is_diskgraph: false,
-            ..build_graph_metadata(graph)
+            ..meta
         },
         src_version: None,
         src_event_id: None,
