@@ -129,7 +129,7 @@ def graphql_client(graph=None, path="g", config=None):
     with graphql_server(config=config) as server:
         client = server.get_client()
         if graph is not None:
-            client.send_graph(path=path, graph=graph)
+            client.upload_graph(path=path, graph=graph)
         yield client
 
 

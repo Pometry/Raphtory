@@ -479,7 +479,7 @@ def _run_typed_accessors_cases(graph, cases):
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=graph)
+        client.upload_graph(path="g", graph=graph)
         for query, expected, transform in cases:
             response = client.query(query)
             response_dict = (

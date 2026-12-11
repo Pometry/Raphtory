@@ -16,7 +16,7 @@ def test_server_start_on_default_port():
         tmp_work_dir, config={"tracing": {"enabled": True}}
     ).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query) == {
@@ -30,7 +30,7 @@ def test_server_start_on_default_port():
         tmp_work_dir, config={"tracing": {"enabled": True}}
     ).start() as server:
         client = server.get_client()
-        client.send_graph(path="g2", graph=g)
+        client.upload_graph(path="g2", graph=g)
 
         query = """{graph(path: "g2") {nodes {list {name}}}}"""
         assert client.query(query) == {

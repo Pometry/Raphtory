@@ -492,6 +492,6 @@ def test_upload_graph():
         tmp_dir = tempfile.mkdtemp()
         path = tmp_dir + "/graph"
         g.save_to_zip(path)
-        client.upload_graph(path="uploaded", file_path=path)
+        client.upload_graph(path="uploaded", graph=path)
         g = client.receive_graph("uploaded")
         assert g.node("uploaded-node") is not None

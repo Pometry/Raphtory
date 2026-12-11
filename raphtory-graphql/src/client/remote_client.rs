@@ -3,12 +3,36 @@ use crate::{
     model::graph::GqlGraphType,
     url_encode::url_decode_graph,
 };
-use raphtory::{db::api::view::MaterializedGraph, prelude::Args};
+use raphtory::{
+    db::api::view::{internal::InternalStorageOps, MaterializedGraph},
+    errors::GraphError,
+    prelude::{Args, StableEncode},
+};
 use raphtory_api::core::storage::graph_folder::GraphFolder;
 use reqwest::{multipart, multipart::Part, Client};
 use serde_json::{json, Value as JsonValue};
-use std::{collections::HashMap, io::Cursor};
+use std::{collections::HashMap, path::Path};
+use tempfile::NamedTempFile;
 use url::Url;
+use zip::ZipWriter;
+
+/// What `upload_graph` sends: a loaded graph, or the path of one saved on the client.
+pub enum GraphSource<'a> {
+    Loaded(&'a MaterializedGraph),
+    Saved(&'a Path),
+}
+
+impl<'a> From<&'a MaterializedGraph> for GraphSource<'a> {
+    fn from(graph: &'a MaterializedGraph) -> Self {
+        Self::Loaded(graph)
+    }
+}
+
+impl<'a> From<&'a str> for GraphSource<'a> {
+    fn from(path: &'a str) -> Self {
+        Self::Saved(Path::new(path))
+    }
+}
 
 /// Client for interacting with a Raphtory GraphQL server.
 #[derive(Clone, Debug)]
@@ -136,45 +160,30 @@ impl RemoteClient {
         }
     }
 
-    /// Send a graph (base64-encoded string) to the server.
-    pub async fn send_graph(
+    /// Upload a loaded graph, or one saved at a local path (a graph folder or a zip of one).
+    pub async fn upload_graph<'a>(
         &self,
         path: &str,
-        encoded_graph: &str,
+        graph: impl Into<GraphSource<'a>>,
         overwrite: bool,
     ) -> Result<(), ClientError> {
-        let query = r#"
-            mutation SendGraph($path: String!, $graph: String!, $overwrite: Boolean!) {
-                sendGraph(path: $path, graph: $graph, overwrite: $overwrite)
+        let zip = NamedTempFile::new().map_err(GraphError::from)?;
+        match graph.into() {
+            GraphSource::Saved(saved) if saved.is_file() => {
+                return self.upload_zip(path, saved, overwrite).await
             }
-        "#;
-        let variables = json!({
-            "path": json!(path),
-            "graph": json!(encoded_graph),
-            "overwrite": json!(overwrite),
-        });
-
-        let data = self.query(query, variables).await?;
-        match data.get("sendGraph") {
-            Some(JsonValue::String(_)) => Ok(()),
-            _ => Err(ClientError::InvalidResponse(format!(
-                "Error Sending Graph. Got response {:?}",
-                data
-            ))),
+            GraphSource::Saved(saved) => GraphFolder::from(saved).zip_from_folder(zip.as_file())?,
+            // a disk graph goes as its storage files, an in-memory one as parquet
+            GraphSource::Loaded(graph) if graph.disk_storage_path().is_some() => {
+                graph.encode_native_to_zip(ZipWriter::new(zip.as_file()))?
+            }
+            GraphSource::Loaded(graph) => graph.encode_to_zip(ZipWriter::new(zip.as_file()))?,
         }
+        self.upload_zip(path, zip.path(), overwrite).await
     }
 
-    /// Upload a graph from a local file path (zip) via multipart.
-    pub async fn upload_graph(
-        &self,
-        path: &str,
-        file_path: &str,
-        overwrite: bool,
-    ) -> Result<(), ClientError> {
-        let folder = GraphFolder::from(file_path);
-        let mut buffer = Vec::new();
-        folder.zip_from_folder(Cursor::new(&mut buffer))?;
-
+    /// Stream a graph zip from disk, so it never has to fit in memory.
+    async fn upload_zip(&self, path: &str, zip: &Path, overwrite: bool) -> Result<(), ClientError> {
         // Build the operations object with `json!` so `path` is escaped — a path
         // containing a quote or backslash would otherwise break out of the
         // hand-written JSON string.
@@ -187,7 +196,7 @@ impl RemoteClient {
         let form = multipart::Form::new()
             .text("operations", operations)
             .text("map", r#"{"0": ["variables.graph"]}"#)
-            .part("0", Part::bytes(buffer).file_name(file_path.to_string()));
+            .part("0", Part::file(zip).await.map_err(GraphError::from)?);
 
         let response = self
             .client
@@ -343,5 +352,60 @@ impl RemoteClient {
 
     pub fn remote_graph(&self, path: String) -> RemoteGraph {
         RemoteGraph::new(path, self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::GraphServer;
+    use raphtory::{db::graph::assertions::assert_graph_equal, prelude::*};
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn upload_loaded_and_saved_graphs() {
+        let work_dir = tempdir().unwrap();
+        let server =
+            GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
+        let running = server.start_with_port(0).await.unwrap();
+        let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
+        let client = RemoteClient::new(url, None);
+
+        let graph = Graph::new();
+        graph
+            .add_edge(1, "ben", "hamza", [("weight", 3i64)], None)
+            .unwrap();
+        let loaded: MaterializedGraph = graph.clone().into();
+
+        let saved = tempdir().unwrap();
+        let folder = saved.path().join("folder");
+        let zip = saved.path().join("graph.zip");
+        graph.encode(&folder).unwrap();
+        graph.encode(GraphFolder::new_as_zip(&zip)).unwrap();
+
+        client.upload_graph("loaded", &loaded, false).await.unwrap();
+        client
+            .upload_graph("folder", folder.to_str().unwrap(), false)
+            .await
+            .unwrap();
+        client
+            .upload_graph("zip", zip.to_str().unwrap(), false)
+            .await
+            .unwrap();
+        for path in ["loaded", "folder", "zip"] {
+            let served = client.receive_graph_decoded(path).await.unwrap();
+            assert_graph_equal(&graph, &served.into_events().unwrap());
+        }
+
+        assert!(client.upload_graph("loaded", &loaded, false).await.is_err());
+        graph.add_edge(2, "ben", "shivam", NO_PROPS, None).unwrap();
+        client.upload_graph("loaded", &loaded, true).await.unwrap();
+        let served = client.receive_graph_decoded("loaded").await.unwrap();
+        assert_graph_equal(&graph, &served.into_events().unwrap());
+
+        // the server flushes its graphs on shutdown, so it must go before work_dir
+        drop(client);
+        running.stop().await;
+        running.wait().await.unwrap();
     }
 }

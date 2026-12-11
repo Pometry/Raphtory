@@ -57,7 +57,7 @@ def people():
 @pytest.fixture(scope="module")
 def server():
     with graphql_server() as server:
-        server.get_client().send_graph(path="team/the people", graph=people().graph)
+        server.get_client().upload_graph(path="team/the people", graph=people().graph)
         yield server
 
 
@@ -170,7 +170,7 @@ def test_rdflib_sparqlstore(endpoint):
 
 def test_results_over_the_size_cap_are_too_large():
     with graphql_server({"concurrency": {"max_sparql_result_bytes": 10}}) as server:
-        server.get_client().send_graph(path="g", graph=people().graph)
+        server.get_client().upload_graph(path="g", graph=people().graph)
         url = f"http://localhost:{server.port()}/sparql/g?{urlencode({'query': KNOWS})}"
         with pytest.raises(HTTPError) as error:
             fetch(url)
@@ -184,7 +184,7 @@ def test_queries_over_the_time_limit_are_unavailable():
         g.add_edge(i, str(i), str(i + 1), layer="p")
     query = "SELECT (COUNT(*) AS ?n) { ?a ?p ?b . ?c ?q ?d . ?e ?r ?f }"
     with graphql_server({"concurrency": {"max_sparql_query_ms": 50}}) as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
         url = f"http://localhost:{server.port()}/sparql/g?{urlencode({'query': query})}"
         with pytest.raises(HTTPError) as error:
             fetch(url)

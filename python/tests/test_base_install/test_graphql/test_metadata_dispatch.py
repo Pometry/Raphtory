@@ -89,7 +89,7 @@ def test_metadata_returned_for_both_disk_and_parquet_graphs():
     # needs its writer lock released; the parquet graph is written via
     # `to_parquet`, which produces the format-specific files plus the
     # `meta.json` that drives `MetaGraph.metadata` dispatch. We avoid
-    # `client.send_graph(...)` here because, with the storage feature
+    # `client.upload_graph(...)` here because, with the storage feature
     # compiled in, it would materialize the uploaded graph as a disk
     # graph rather than parquet — which would defeat the point of this
     # test.

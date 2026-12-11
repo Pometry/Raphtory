@@ -9,11 +9,11 @@ from raphtory.graphql import GraphServer
 def make_folder_structure(client):
     g = Graph()
     g.add_node(1, 1)
-    client.send_graph("graph", g, overwrite=True)
-    client.send_graph("test/graph", g, overwrite=True)
-    client.send_graph("test/first/internal/graph", g, overwrite=True)
-    client.send_graph("test/second/internal/graph1", g, overwrite=True)
-    client.send_graph("test/second/internal/graph2", g, overwrite=True)
+    client.upload_graph("graph", g, overwrite=True)
+    client.upload_graph("test/graph", g, overwrite=True)
+    client.upload_graph("test/first/internal/graph", g, overwrite=True)
+    client.upload_graph("test/second/internal/graph1", g, overwrite=True)
+    client.upload_graph("test/second/internal/graph2", g, overwrite=True)
 
 
 def sort_dict(d):
@@ -476,7 +476,7 @@ def test_namespace_listing_does_not_load_each_graph():
         g.add_node(1, "alice", {"role": "engineer"})
         g.add_metadata({"owner": "pometry"})
         for i in range(n_graphs):
-            client.send_graph(f"bulk_{i}", g, overwrite=True)
+            client.upload_graph(f"bulk_{i}", g, overwrite=True)
 
         result = client.query("""{
               root {
@@ -512,7 +512,7 @@ def test_a_claim_in_a_graph_filter_stays_a_claim_whatever_the_case_folding():
     work_dir = tempfile.mkdtemp()
     with GraphServer(work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
         for case_sensitive in ("", ", caseSensitive: true", ", caseSensitive: false"):
             with pytest.raises(Exception) as err:
                 client.query(
