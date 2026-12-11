@@ -754,7 +754,12 @@ pub(crate) fn ensure_clean_folder(base_path: &Path) -> Result<(), InternalPathVa
                 if let Some(path) = path {
                     let full_path = base_path.join(path);
                     warn!("Found dirty path {}, cleaning...", full_path.display());
-                    fs::remove_dir_all(full_path)?;
+                    // a crash can leave the marker after the folder is removed, or before it is made
+                    if let Err(error) = fs::remove_dir_all(full_path) {
+                        if error.kind() != ErrorKind::NotFound {
+                            return Err(error.into());
+                        }
+                    }
                 }
             }
             Err(error) => {
