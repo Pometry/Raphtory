@@ -1,5 +1,6 @@
 from __future__ import unicode_literals
 
+import io
 import json
 import math
 import os
@@ -1236,11 +1237,19 @@ def test_save_zip(tmp_path):
     folder_files = sorted(
         p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()
     )
-    for zip_path in [tmp_path / "inferred.zip", tmp_path / "custom.raphtory"]:
-        with zipfile.ZipFile(zip_path) as zip_file:
+    # without a path, the zip file is returned as bytes
+    zip_bytes = io.BytesIO(g.save())
+    for zip_source in [
+        tmp_path / "inferred.zip",
+        tmp_path / "custom.raphtory",
+        zip_bytes,
+    ]:
+        with zipfile.ZipFile(zip_source) as zip_file:
             zip_files = [name for name in zip_file.namelist() if not name.endswith("/")]
             assert sorted(zip_files) == folder_files
     assert (tmp_path / "folder.zip").is_dir()
+    with pytest.raises(ValueError):
+        g.save(format="folder")
 
 
 def test_save_load(tmp_path):
@@ -1258,6 +1267,7 @@ def test_save_load(tmp_path):
         for path in [tmp_path / f"folder{i}", tmp_path / f"graph{i}.zip"]:
             view.save(path)
             assert PersistentGraph.load(path) == view
+        assert PersistentGraph.load(view.save()) == view
 
 
 def test_graph_at():

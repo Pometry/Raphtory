@@ -117,6 +117,10 @@ pub trait GraphViewOps<'graph>: GraphView + 'graph {
         format: SaveFormat,
     ) -> Result<(), GraphError>;
 
+    /// Returns the encoding of the view as the bytes of the zip file `save` writes.
+    #[cfg(feature = "io")]
+    fn save_to_bytes(&self) -> Result<Vec<u8>, GraphError>;
+
     fn subgraph<I: IntoIterator<Item = V>, V: AsNodeRef>(&self, nodes: I) -> NodeSubgraph<Self>;
 
     fn cache_view(&self) -> CachedView<Self>;
@@ -756,6 +760,11 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
             SaveFormat::Folder => crate::serialise::save_to_folder(self, path.as_ref()),
             SaveFormat::Zip => crate::serialise::save_to_zip(self, path.as_ref()),
         }
+    }
+
+    #[cfg(feature = "io")]
+    fn save_to_bytes(&self) -> Result<Vec<u8>, GraphError> {
+        crate::serialise::save_to_bytes(self)
     }
 
     fn subgraph<I: IntoIterator<Item = V>, V: AsNodeRef>(&self, nodes: I) -> NodeSubgraph<G> {

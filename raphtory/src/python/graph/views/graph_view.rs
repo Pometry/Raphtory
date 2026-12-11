@@ -31,7 +31,7 @@ use crate::{
     },
     serialise::SaveFormat,
 };
-use pyo3::{exceptions::PyValueError, prelude::*, Borrowed};
+use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes, Borrowed};
 use raphtory_api::{core::storage::arc_str::ArcStr, python::timeindex::PyOptionalEventTime};
 use std::path::PathBuf;
 
@@ -411,25 +411,34 @@ impl PyGraphView {
         self.graph.materialize_at(&path)
     }
 
-    /// Saves the graph or view at `path`, as parquet tables. A view saves only what it shows.
+    /// Saves the graph or view at `path`, as parquet tables, or returns them as bytes. A view saves
+    /// only what it shows.
     ///
     /// Arguments:
-    ///     path (str | PathLike): where to save. It must not exist yet, or be an empty folder.
+    ///     path (str | PathLike, optional): where to save. It must not exist yet, or be an empty folder. If not given, the zip file is returned as bytes instead.
     ///     format (Literal["folder", "zip"], optional): "folder" for a folder of files, "zip" for the same files in a single zip file. If not given, a `path` ending in ".zip" is saved as a zip and any other `path` as a folder.
     ///
     /// Returns:
-    ///     None:
-    #[pyo3(signature = (path, format = None))]
-    fn save(
+    ///     Optional[bytes]: the zip file when `path` is not given, None otherwise.
+    #[pyo3(signature = (path = None, format = None))]
+    fn save<'py>(
         &self,
-        py: Python<'_>,
-        path: PathBuf,
+        py: Python<'py>,
+        path: Option<PathBuf>,
         format: Option<SaveFormat>,
-    ) -> Result<(), GraphError> {
+    ) -> Result<Option<Bound<'py, PyBytes>>, GraphError> {
+        let Some(path) = path else {
+            if format == Some(SaveFormat::Folder) {
+                return Err(PyValueError::new_err("saving as a folder needs a `path`").into());
+            }
+            let bytes = py.detach(|| self.graph.save_to_bytes())?;
+            return Ok(Some(PyBytes::new(py, &bytes)));
+        };
         py.detach(|| match format {
             Some(format) => self.graph.save_with_format(&path, format),
             None => self.graph.save(&path),
-        })
+        })?;
+        Ok(None)
     }
 
     /// Displays the graph

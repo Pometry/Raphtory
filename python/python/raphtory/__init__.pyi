@@ -519,17 +519,20 @@ class GraphView(object):
         """
 
     def save(
-        self, path: str | PathLike, format: Optional[Literal["folder", "zip"]] = None
-    ) -> None:
+        self,
+        path: Optional[str | PathLike] = None,
+        format: Optional[Literal["folder", "zip"]] = None,
+    ) -> Optional[bytes]:
         """
-        Saves the graph or view at `path`, as parquet tables. A view saves only what it shows.
+        Saves the graph or view at `path`, as parquet tables, or returns them as bytes. A view saves
+        only what it shows.
 
         Arguments:
-            path (str | PathLike): where to save. It must not exist yet, or be an empty folder.
+            path (str | PathLike, optional): where to save. It must not exist yet, or be an empty folder. If not given, the zip file is returned as bytes instead.
             format (Literal["folder", "zip"], optional): "folder" for a folder of files, "zip" for the same files in a single zip file. If not given, a `path` ending in ".zip" is saved as a zip and any other `path` as a folder.
 
         Returns:
-            None:
+            Optional[bytes]: the zip file when `path` is not given, None otherwise.
         """
 
     def shrink_end(self, end: TimeInput) -> GraphView:
@@ -1192,17 +1195,17 @@ class Graph(GraphView):
 
     @staticmethod
     def load(
-        path: str | PathLike,
+        source: str | PathLike | bytes,
         config: Optional[dict[str, Any]] = None,
         read_only: bool = False,
         at: Optional[str | PathLike] = None,
     ) -> Graph:
         """
-        Load a graph from path: a disk graph or a graph written by `save` (as a folder or a zip
-        file). A saved graph is loaded into memory, or into a new disk graph at `at`.
+        Load a graph: a disk graph or a graph written by `save` (as a folder, a zip file or bytes).
+        A saved graph is loaded into memory, or into a new disk graph at `at`.
 
         Arguments:
-            path (str | PathLike): the path of the graph folder or zip file
+            source (str | PathLike | bytes): the path of the graph folder or zip file, or the bytes returned by `save`
             config (dict[str, Any], optional): the config of the loaded graph. For a disk graph, it overrides the saved values
                                        (note that page sizes cannot be overridden; providing them raises an error)
             read_only (bool): open as a read-only snapshot. Defaults to False.
@@ -1212,7 +1215,7 @@ class Graph(GraphView):
                                            be empty or not exist yet. Requires disk storage.
 
         Returns:
-            Graph: the graph loaded from path
+            Graph: the loaded graph
         """
 
     def load_edge_metadata(
@@ -1940,17 +1943,17 @@ class PersistentGraph(GraphView):
 
     @staticmethod
     def load(
-        path: str | PathLike,
+        source: str | PathLike | bytes,
         config: Optional[dict[str, Any]] = None,
         read_only: bool = False,
         at: Optional[str | PathLike] = None,
     ) -> PersistentGraph:
         """
-        Load a graph from path: a disk graph or a graph written by `save` (as a folder or a zip
-        file). A saved graph is loaded into memory, or into a new disk graph at `at`.
+        Load a graph: a disk graph or a graph written by `save` (as a folder, a zip file or bytes).
+        A saved graph is loaded into memory, or into a new disk graph at `at`.
 
         Arguments:
-            path (str | PathLike): the path of the graph folder or zip file
+            source (str | PathLike | bytes): the path of the graph folder or zip file, or the bytes returned by `save`
             config (dict[str, Any], optional): the config of the loaded graph. For a disk graph, it overrides the saved values
                                        (note that page sizes cannot be overridden; providing them raises an error)
             read_only (bool): open as a read-only snapshot. Defaults to False.
@@ -1960,7 +1963,7 @@ class PersistentGraph(GraphView):
                                            be empty or not exist yet. Requires disk storage.
 
         Returns:
-            PersistentGraph: the graph loaded from path
+            PersistentGraph: the loaded graph
         """
 
     def load_edge_deletions(

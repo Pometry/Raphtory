@@ -149,9 +149,27 @@ pub(crate) fn save_to_zip(graph: &impl GraphView, path: &Path) -> Result<(), Gra
     let zip_file = File::create_new(path)?;
     // next to the zip rather than in the system's temporary folder, which may be too small
     let temp_dir = tempfile::tempdir_in(path.parent().unwrap_or(Path::new(".")))?;
-    let folder = temp_dir.path().join("graph");
+    write_zip(graph, zip_file, temp_dir.path())
+}
+
+/// Saves `graph`, which can be a filtered view, as the bytes of the zip file [`save_to_zip`]
+/// writes. The files are written to the system's temporary folder first.
+pub(crate) fn save_to_bytes(graph: &impl GraphView) -> Result<Vec<u8>, GraphError> {
+    let mut bytes = Vec::new();
+    let temp_dir = tempfile::tempdir()?;
+    write_zip(graph, Cursor::new(&mut bytes), temp_dir.path())?;
+    Ok(bytes)
+}
+
+/// Writes the files [`save_to_folder`] writes to `writer` as a zip, saving them in `temp_dir` first.
+fn write_zip<W: Write + Seek>(
+    graph: &impl GraphView,
+    writer: W,
+    temp_dir: &Path,
+) -> Result<(), GraphError> {
+    let folder = temp_dir.join("graph");
     save_to_folder(graph, &folder)?;
-    GraphFolder::from(&folder).zip_from_folder(zip_file)?;
+    GraphFolder::from(&folder).zip_from_folder(writer)?;
     Ok(())
 }
 

@@ -34,7 +34,13 @@ use crate::{
     serialise::{is_saved_graph, StableDecode, StableEncode},
 };
 use indexmap::IndexMap;
-use pyo3::{exceptions::PyValueError, prelude::*, pybacked::PyBackedStr, types::PyDict, Borrowed};
+use pyo3::{
+    exceptions::PyValueError,
+    prelude::*,
+    pybacked::{PyBackedBytes, PyBackedStr},
+    types::PyDict,
+    Borrowed,
+};
 use raphtory_api::{
     core::{
         entities::GID,
@@ -144,6 +150,22 @@ impl PyGraph {
     }
 }
 
+/// What `load` reads: a path, or the bytes returned by `save`.
+pub enum LoadSource {
+    Path(PathBuf),
+    Bytes(PyBackedBytes),
+}
+
+impl<'py> FromPyObject<'_, 'py> for LoadSource {
+    type Error = PyErr;
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        match ob.extract::<PyBackedBytes>() {
+            Ok(bytes) => Ok(LoadSource::Bytes(bytes)),
+            Err(_) => Ok(LoadSource::Path(ob.extract()?)),
+        }
+    }
+}
+
 #[pyclass(module = "raphtory", name = "_GraphEncoder", frozen)]
 pub struct PyGraphEncoder;
 
@@ -183,11 +205,11 @@ impl PyGraph {
         Ok(PyClassInitializer::from(PyGraphView::from(graph.clone())).add_subclass(Self { graph }))
     }
 
-    /// Load a graph from path: a disk graph or a graph written by `save` (as a folder or a zip
-    /// file). A saved graph is loaded into memory, or into a new disk graph at `at`.
+    /// Load a graph: a disk graph or a graph written by `save` (as a folder, a zip file or bytes).
+    /// A saved graph is loaded into memory, or into a new disk graph at `at`.
     ///
     /// Arguments:
-    ///     path (str | PathLike): the path of the graph folder or zip file
+    ///     source (str | PathLike | bytes): the path of the graph folder or zip file, or the bytes returned by `save`
     ///     config (dict[str, Any], optional): the config of the loaded graph. For a disk graph, it overrides the saved values
     ///                                (note that page sizes cannot be overridden; providing them raises an error)
     ///     read_only (bool): open as a read-only snapshot. Defaults to False.
@@ -197,15 +219,26 @@ impl PyGraph {
     ///                                    be empty or not exist yet. Requires disk storage.
     ///
     /// Returns:
-    ///     Graph: the graph loaded from path
-    #[pyo3(signature = (path, config = None, read_only = false, at = None))]
+    ///     Graph: the loaded graph
+    #[pyo3(signature = (source, config = None, read_only = false, at = None))]
     #[staticmethod]
     pub fn load(
-        path: PathBuf,
+        source: LoadSource,
         config: Option<PyArgs>,
         read_only: bool,
         at: Option<PathBuf>,
     ) -> Result<Graph, GraphError> {
+        let path = match source {
+            LoadSource::Bytes(bytes) => {
+                let args = config.map(|PyArgs(args)| args).unwrap_or_default();
+                let graph = match at {
+                    Some(at) => Graph::decode_from_bytes_at(&bytes, &GraphFolder::from(at), args)?,
+                    None => Graph::decode_from_bytes_with_config(&bytes, args)?,
+                };
+                return Ok(if read_only { graph.read_only() } else { graph });
+            }
+            LoadSource::Path(path) => path,
+        };
         let folder = GraphFolder::from(&path);
         if is_saved_graph(&folder) {
             let args = config.map(|PyArgs(args)| args).unwrap_or_default();

@@ -5,7 +5,7 @@
 //! create windows, and query the graph with a variety of algorithms.
 //! It is a wrapper around a set of shards, which are the actual graph data structures.
 //! In Python, this class wraps around the rust graph.
-use super::graph::{PyGraph, PyGraphEncoder};
+use super::graph::{LoadSource, PyGraph, PyGraphEncoder};
 use crate::{
     arrow_loader::df_loaders::edges::ColumnNames,
     db::{
@@ -142,11 +142,11 @@ impl PyPersistentGraph {
         Ok(PyClassInitializer::from(PyGraphView::from(graph.clone())).add_subclass(Self { graph }))
     }
 
-    /// Load a graph from path: a disk graph or a graph written by `save` (as a folder or a zip
-    /// file). A saved graph is loaded into memory, or into a new disk graph at `at`.
+    /// Load a graph: a disk graph or a graph written by `save` (as a folder, a zip file or bytes).
+    /// A saved graph is loaded into memory, or into a new disk graph at `at`.
     ///
     /// Arguments:
-    ///     path (str | PathLike): the path of the graph folder or zip file
+    ///     source (str | PathLike | bytes): the path of the graph folder or zip file, or the bytes returned by `save`
     ///     config (dict[str, Any], optional): the config of the loaded graph. For a disk graph, it overrides the saved values
     ///                                (note that page sizes cannot be overridden; providing them raises an error)
     ///     read_only (bool): open as a read-only snapshot. Defaults to False.
@@ -156,15 +156,28 @@ impl PyPersistentGraph {
     ///                                    be empty or not exist yet. Requires disk storage.
     ///
     /// Returns:
-    ///     PersistentGraph: the graph loaded from path
-    #[pyo3(signature = (path, config = None, read_only = false, at = None))]
+    ///     PersistentGraph: the loaded graph
+    #[pyo3(signature = (source, config = None, read_only = false, at = None))]
     #[staticmethod]
     pub fn load(
-        path: PathBuf,
+        source: LoadSource,
         config: Option<PyArgs>,
         read_only: bool,
         at: Option<PathBuf>,
     ) -> Result<PersistentGraph, GraphError> {
+        let path = match source {
+            LoadSource::Bytes(bytes) => {
+                let args = config.map(|PyArgs(args)| args).unwrap_or_default();
+                let graph = match at {
+                    Some(at) => {
+                        PersistentGraph::decode_from_bytes_at(&bytes, &GraphFolder::from(at), args)?
+                    }
+                    None => PersistentGraph::decode_from_bytes_with_config(&bytes, args)?,
+                };
+                return Ok(if read_only { graph.read_only() } else { graph });
+            }
+            LoadSource::Path(path) => path,
+        };
         let folder = GraphFolder::from(&path);
         if is_saved_graph(&folder) {
             let args = config.map(|PyArgs(args)| args).unwrap_or_default();
