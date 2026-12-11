@@ -478,8 +478,15 @@ impl Data {
     /// The caller must not hold a handle or [`GraphPin`] to the graph at `path`, or this waits
     /// forever.
     pub(crate) async fn write_work_dir_replacing(&self, path: &str) -> WorkDirWriteGuard {
-        self.inner.cache.invalidate_with(path, flush_graph).await;
-        self.inner.work_dir.write().await
+        loop {
+            self.inner.cache.invalidate_with(path, flush_graph).await;
+            let work_dir = self.inner.work_dir.write().await;
+            // A query can reload the graph before the lock is taken. Waiting for it under the
+            // lock would deadlock if that query then needs the lock, so wait outside it again.
+            if !self.inner.cache.contains_key(path) {
+                return work_dir;
+            }
+        }
     }
 
     pub async fn get_cached_graph(&self, path: &str) -> Option<GraphWithVectors> {

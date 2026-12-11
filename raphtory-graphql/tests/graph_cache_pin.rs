@@ -43,11 +43,21 @@ struct Hold<'a>(&'a GqlGraph);
 impl Hold<'_> {
     /// Waits for the test to release it, then counts the nodes of the view it was resolved on.
     async fn hold(&self, ctx: &async_graphql::Context<'_>) -> usize {
-        let gate = ctx.data_unchecked::<Gate>();
-        gate.entered.add_permits(1);
-        gate.release.acquire().await.unwrap().forget();
+        wait_at(ctx).await;
         self.0.graph().count_nodes()
     }
+
+    /// Waits for the test to release it, then resolves the rest of the query on the same view.
+    async fn held(&self, ctx: &async_graphql::Context<'_>) -> GqlGraph {
+        wait_at(ctx).await;
+        self.0.clone()
+    }
+}
+
+async fn wait_at(ctx: &async_graphql::Context<'_>) {
+    let gate = ctx.data_unchecked::<Gate>();
+    gate.entered.add_permits(1);
+    gate.release.acquire().await.unwrap().forget();
 }
 
 #[derive(Clone)]
@@ -302,4 +312,53 @@ async fn a_refused_read_does_not_tell_a_missing_graph_from_a_hidden_one() {
         receive_errors.push(res.errors[0].message.replace(path, "<path>"));
     }
     assert_eq!(receive_errors[0], receive_errors[1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_reloading_a_graph_being_deleted_does_not_deadlock_the_delete() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    {
+        let (_, schema) = serve(work_dir.path(), &gate);
+        for g in ["g1", "g2"] {
+            run(
+                schema.clone(),
+                format!(r#"mutation {{ newGraph(path: "{g}", graphType: EVENT) }}"#),
+            )
+            .await;
+        }
+    } // dropping the server flushes both graphs, so the next one loads them clean
+
+    let (_, schema) = serve(work_dir.path(), &gate);
+    let first = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { hold } }"#.to_string(),
+    ));
+    gate.entered.acquire().await.unwrap().forget();
+    let deleted = tokio::spawn(run(
+        schema.clone(),
+        r#"mutation { deleteGraph(path: "g1") }"#.to_string(),
+    ));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // waits for the delete to drop g1 from the cache, then loads it again and pins it
+    let reloaded = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { held { exportTo(path: "g2") } } }"#.to_string(),
+    ));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    gate.release.add_permits(1);
+    first.await.unwrap();
+    gate.entered.acquire().await.unwrap().forget();
+    // the delete now holds or waits for the work dir lock, which loading g2 needs
+    gate.release.add_permits(1);
+    let both = async { tokio::join!(reloaded, deleted) };
+    let (reloaded, deleted) = tokio::time::timeout(Duration::from_secs(20), both)
+        .await
+        .expect("the delete waits for the reloading query outside the work dir lock");
+    assert_eq!(
+        reloaded.unwrap(),
+        json!({ "graph": { "held": { "exportTo": true } } })
+    );
+    assert_eq!(deleted.unwrap(), json!({ "deleteGraph": true }));
 }
