@@ -22,7 +22,7 @@ use raphtory_api::core::{
     storage::segmented_bitset::SegmentedBitset,
 };
 use raphtory_storage::core_ops::CoreGraphOps;
-use storage::api::time_index::WindowBitmaps;
+use storage::api::{nodes::NodeEntryOps, time_index::WindowBitmaps};
 
 /// The time index answers a view.
 #[derive(Clone, Copy, Debug)]

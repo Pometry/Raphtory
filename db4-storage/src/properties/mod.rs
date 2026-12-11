@@ -165,7 +165,7 @@ impl Properties {
     /// updates; a no-op otherwise.
     pub fn sort_deferred(&mut self) {
         if std::mem::take(&mut self.unsorted) {
-            for cell in &mut self.additions {
+            for cell in &mut self.node_edge_additions {
                 cell.sort_dedup();
             }
             for cell in &mut self.times_from_props {
@@ -530,6 +530,8 @@ impl<'a> PropMutEntry<'a> {
         let prop_timestamps = &mut self.properties.deletions[self.row];
         prop_timestamps.set(t, ());
         let positions = &mut self.properties.event_positions;
+        // an edge's own deletions: its readers take only the time and position
+        let edge = EDID::default();
         match mode {
             WriteMode::Online => {
                 debug_assert!(!self.properties.unsorted, "online write during a bulk load");
@@ -627,12 +629,10 @@ mod tests {
                 .addition_timestamp(t, eid, WriteMode::Bulk);
         }
         bulk.get_mut_entry(1, pos(1))
-            .deletion_timestamp(EventTime(0, 0), None, WriteMode::Bulk);
-        online.get_mut_entry(1, pos(1)).deletion_timestamp(
-            EventTime(0, 0),
-            None,
-            WriteMode::Online,
-        );
+            .deletion_timestamp(EventTime(0, 0), WriteMode::Bulk);
+        online
+            .get_mut_entry(1, pos(1))
+            .deletion_timestamp(EventTime(0, 0), WriteMode::Online);
 
         assert!(bulk.needs_sort());
         bulk.sort_deferred();
