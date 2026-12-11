@@ -70,7 +70,7 @@ use raphtory_api::core::{
 };
 use raphtory_storage::graph::graph::GraphStorage;
 use std::sync::Arc;
-use storage::EdgeEntryRef;
+use storage::{api::nodes::NodeEntryOps, EdgeEntryRef};
 // ─────────────────────────────────────────────────────────────────────────────
 // NodePropOp<G> — latest property value by pre-resolved column ID
 // ─────────────────────────────────────────────────────────────────────────────

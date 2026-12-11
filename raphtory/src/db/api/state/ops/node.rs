@@ -11,11 +11,9 @@ use raphtory_api::core::{
     storage::arc_str::ArcStr,
     Direction,
 };
-use raphtory_storage::{
-    core_ops::CoreGraphOps,
-    graph::{graph::GraphStorage, nodes::node_storage_ops::NodeStorageOps},
-};
+use raphtory_storage::{core_ops::CoreGraphOps, graph::graph::GraphStorage};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use storage::api::nodes::{NodeEntryOps, NodeRefOps};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Name;
@@ -207,6 +205,7 @@ impl<G: GraphView> NodeOp for Degree<G> {
 
     fn apply(&self, storage: &GraphStorage, node: VID) -> usize {
         let node = storage.core_node(node);
+        let node = node.as_ref();
         if matches!(self.view.filter_state(), FilterState::Neither) {
             node.degree(self.view.layer_ids(), self.dir)
         } else {
@@ -257,7 +256,7 @@ impl<G: GraphView> NodeOp for DegreeBoundsOp<G> {
         let node = storage.core_node(node);
         let layer_ids = self.view.layer_ids();
         let unfiltered = matches!(self.view.filter_state(), FilterState::Neither);
-        let mut bounds = unfiltered_degree_bounds(&node, layer_ids, self.dir);
+        let mut bounds = unfiltered_degree_bounds(node.as_ref(), layer_ids, self.dir);
         if !unfiltered {
             // A window or filter only ever drops neighbours, so the unfiltered upper bound still
             // holds, but without checking the edges any of them may have been dropped.
@@ -267,10 +266,11 @@ impl<G: GraphView> NodeOp for DegreeBoundsOp<G> {
         if bounds.lower == bounds.upper || bounds.upper > self.threshold {
             bounds
         } else if unfiltered {
-            DegreeBounds::exact(node.degree(layer_ids, self.dir))
+            DegreeBounds::exact(node.as_ref().degree(layer_ids, self.dir))
         } else {
             DegreeBounds::exact(
-                node.filtered_neighbours_iter(&self.view, layer_ids, self.dir)
+                node.as_ref()
+                    .filtered_neighbours_iter(&self.view, layer_ids, self.dir)
                     .count(),
             )
         }
@@ -285,7 +285,7 @@ impl<G: GraphView + 'static> IntoDynNodeOp for DegreeBoundsOp<G> {}
 
 /// Bounds on the degree of `node` across `layer_ids`, ignoring any window or filter. Only reads
 /// adjacency sizes, so it costs O(1) per layer.
-fn unfiltered_degree_bounds<'a, N: NodeStorageOps<'a>>(
+fn unfiltered_degree_bounds<'a, N: NodeRefOps<'a>>(
     node: N,
     layer_ids: &LayerIds,
     dir: Direction,
