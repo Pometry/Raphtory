@@ -1,4 +1,4 @@
-from raphtory import Graph
+from raphtory import Graph, NodeSortBy, filter
 
 
 def test_degree_window():
@@ -143,3 +143,62 @@ def test_node_type_ordering_leaves_untyped_nodes_out():
 
     assert g.nodes.node_type.min() == "person"
     assert g.nodes.node_type.bottom_k(1).nodes().name.collect() == ["x"]
+
+
+def test_lookup_agrees_with_iteration():
+    g = Graph()
+    g.add_node(1, "a", node_type="A")
+    g.add_node(10, "b", node_type="B")
+
+    in_window = g.nodes.window(0, 5).degree()
+    assert dict((node.name, value) for node, value in in_window.items()) == {
+        "a": 0,
+        "b": 0,
+    }
+    assert in_window["b"] == 0
+
+    for selected in (g.nodes.type_filter(["A"]), g.nodes[filter.Node.name() == "a"]):
+        degree = selected.degree()
+        assert len(degree) == 1
+        assert degree.get("b") is None
+
+
+def test_computed_values_stay_with_their_nodes_on_a_sorted_collection():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    g.add_edge(2, "a", "c")
+    g.add_edge(3, "c", "d")
+    by_name_reversed = g.nodes.sorted([NodeSortBy.by_name(reverse=True)])
+
+    degree = by_name_reversed.degree().compute()
+    arrow_degree = by_name_reversed.degree().arrow_compute()
+    earliest = by_name_reversed.earliest_time.dt.compute()
+    for node in g.nodes:
+        assert degree[node.name] == node.degree()
+        assert arrow_degree[node.name] == {"degree": node.degree()}
+        assert earliest[node.name] == node.earliest_time.dt
+
+
+def test_computed_nodes_keep_the_window():
+    g = Graph()
+    g.add_edge(1, "a", "b")
+    g.add_edge(10, "a", "c")
+    earliest = g.nodes.window(1, 5).earliest_time.dt
+
+    for computed in (earliest.compute(), earliest.compute_valid()):
+        assert computed.nodes().degree()["a"] == 1
+
+
+def test_arrow_ids_read_back_as_the_node_ids():
+    by_name = Graph()
+    by_name.add_edge(1, "a", "b")
+    by_number = Graph()
+    by_number.add_edge(1, 1, 2)
+
+    for g in (by_name, by_number, Graph()):
+        ids = g.nodes.id.arrow_compute()
+        assert {node.id: row["id"] for node, row in ids.items()} == {
+            node.id: node.id for node in g.nodes
+        }
+        assert [ids.get(node.id)["id"] for node in g.nodes] == list(g.nodes.id)
+        repr(ids)
