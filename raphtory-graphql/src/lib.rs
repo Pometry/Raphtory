@@ -54,6 +54,8 @@ mod routes;
 pub mod server;
 #[cfg(feature = "rdf")]
 mod sparql;
+#[cfg(feature = "rdf")]
+pub use sparql::format::GqlSparqlFormat;
 pub mod url_encode;
 
 #[cfg(all(feature = "python", not(doctest)))]

@@ -1,28 +1,23 @@
 use crate::{
     data::{Data, ParquetPathError},
     graph::GraphWithVectors,
-    model::parse_json_schema,
     paths::ValidGraphPaths,
+    permissions::require_graph_write,
     rayon::{blocking_write, ComputeError},
     GQLError,
 };
 use async_graphql::Context;
-use dynamic_graphql::{ResolvedObject, ResolvedObjectFields, Result};
+use dynamic_graphql::Result;
 use parking_lot::Mutex;
 use raphtory::{
-    arrow_loader::df_loaders::edges::ColumnNames,
     db::api::view::{internal::InternalStorageOps, MaterializedGraph},
     errors::GraphError,
-    io::parquet_loaders::{load_edges_from_parquet, load_nodes_from_parquet},
     prelude::StageOps,
 };
 use raphtory_storage::stage::Stage;
-use std::{
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -41,162 +36,21 @@ pub enum GqlStageError {
     Graph(#[from] GraphError),
 }
 
-/// A graph being staged: loads add to a staged copy, applied together on `finish`.
-#[derive(ResolvedObject, Clone)]
-#[graphql(name = "StagedGraph")]
-pub struct GqlStagedGraph {
+/// A stage in progress on a served graph; a server plugin exposes it over GraphQL.
+#[derive(Clone)]
+pub struct OpenStage {
     graph: Arc<Mutex<Option<StagedGraph>>>,
     load_failed: Arc<AtomicBool>,
     set_active_on_finish: bool,
 }
 
-#[ResolvedObjectFields]
-impl GqlStagedGraph {
+impl OpenStage {
     /// Version number of the staged graph.
-    pub async fn version(&self) -> Result<u32, GQLError> {
+    pub fn version(&self) -> Result<u32, GQLError> {
         let guard = self.graph.lock();
         let graph = guard.as_ref().ok_or(GqlStageError::AlreadyFinished)?;
 
         Ok(graph.version().map_err(GqlStageError::Graph)?)
-    }
-
-    /// Adds nodes from parquet data to the staged graph. Returns true on success;
-    /// after a failed load, every later load in this stage fails too.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn load_nodes(
-        &self,
-        ctx: &Context<'_>,
-        #[graphql(
-            desc = "Path on the server to a parquet file or directory; must be under `parquet.allowed_paths`."
-        )]
-        data_path: String,
-        #[graphql(desc = "The column name for the timestamps.")] time: String,
-        #[graphql(desc = "The column name for the node IDs.")] id: String,
-        #[graphql(
-            desc = "A value to use as the node type for all nodes. Cannot be used in combination with `nodeTypeCol`."
-        )]
-        node_type: Option<String>,
-        #[graphql(
-            desc = "The node type column name. Cannot be used in combination with `nodeType`."
-        )]
-        node_type_col: Option<String>,
-        #[graphql(desc = "List of node property column names.")] properties: Option<Vec<String>>,
-        #[graphql(desc = "List of node metadata column names.")] metadata: Option<Vec<String>>,
-        #[graphql(desc = "A JSON object of `{\"column_name\": column_type}` to cast columns to.")]
-        schema: Option<String>,
-        #[graphql(desc = "The column name for the secondary index.")] event_id: Option<String>,
-        #[graphql(
-            desc = "A value to use as the layer for all nodes. Cannot be used in combination with `layerCol`."
-        )]
-        layer: Option<String>,
-        #[graphql(
-            desc = "The node layer column name. Cannot be used in combination with `layer`."
-        )]
-        layer_col: Option<String>,
-    ) -> Result<bool, GQLError> {
-        let data = ctx.data_unchecked::<Data>().clone();
-
-        self.load(move |graph| {
-            // NOTE: skipping shared metadata for now until we figure out parsing of types
-            let properties = properties.unwrap_or_default();
-            let metadata = metadata.unwrap_or_default();
-            let property_strs: Vec<&str> = properties.iter().map(String::as_str).collect();
-            let metadata_strs: Vec<&str> = metadata.iter().map(String::as_str).collect();
-            let schema = parse_json_schema(schema.as_deref())?.map(Arc::new);
-            let data_path = PathBuf::from(data_path);
-
-            data.is_parquet_path_allowed(&data_path)
-                .map_err(GqlStageError::from)?;
-
-            load_nodes_from_parquet(
-                &graph,
-                &data_path,
-                &time,
-                event_id.as_deref(),
-                &id,
-                node_type.as_deref(),
-                node_type_col.as_deref(),
-                &property_strs,
-                &metadata_strs,
-                None,
-                layer.as_deref(),
-                layer_col.as_deref(),
-                None,
-                None,
-                true,
-                schema,
-            )
-            .map_err(GqlStageError::Graph)?;
-
-            Ok(true)
-        })
-        .await
-    }
-
-    /// Adds edges from parquet data to the staged graph. Returns true on success;
-    /// after a failed load, every later load in this stage fails too.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn load_edges(
-        &self,
-        ctx: &Context<'_>,
-        #[graphql(
-            desc = "Path on the server to a parquet file or directory; must be under `parquet.allowed_paths`."
-        )]
-        data_path: String,
-        #[graphql(desc = "The column name for the update timestamps.")] time: String,
-        #[graphql(desc = "The column name for the source node IDs.")] src: String,
-        #[graphql(desc = "The column name for the destination node IDs.")] dst: String,
-        #[graphql(desc = "List of edge property column names.")] properties: Option<Vec<String>>,
-        #[graphql(desc = "List of edge metadata column names.")] metadata: Option<Vec<String>>,
-        #[graphql(desc = "A JSON object of `{\"column_name\": column_type}` to cast columns to.")]
-        schema: Option<String>,
-        #[graphql(desc = "The column name for the secondary index.")] event_id: Option<String>,
-        #[graphql(
-            desc = "A value to use as the layer for all edges. Cannot be used in combination with `layerCol`."
-        )]
-        layer: Option<String>,
-        #[graphql(
-            desc = "The edge layer column name. Cannot be used in combination with `layer`."
-        )]
-        layer_col: Option<String>,
-    ) -> Result<bool, GQLError> {
-        let data = ctx.data_unchecked::<Data>().clone();
-
-        self.load(move |graph| {
-            // NOTE: skipping shared metadata for now until we figure out parsing of types
-            let properties = properties.unwrap_or_default();
-            let metadata = metadata.unwrap_or_default();
-            let property_strs: Vec<&str> = properties.iter().map(String::as_str).collect();
-            let metadata_strs: Vec<&str> = metadata.iter().map(String::as_str).collect();
-            let schema = parse_json_schema(schema.as_deref())?.map(Arc::new);
-            let data_path = PathBuf::from(data_path);
-
-            data.is_parquet_path_allowed(&data_path)
-                .map_err(GqlStageError::from)?;
-
-            load_edges_from_parquet(
-                &graph,
-                &data_path,
-                ColumnNames::new(
-                    time.as_str(),
-                    event_id.as_deref(),
-                    src.as_str(),
-                    dst.as_str(),
-                    layer_col.as_deref(),
-                ),
-                true,
-                &property_strs,
-                &metadata_strs,
-                None,
-                layer.as_deref(),
-                None,
-                schema,
-            )
-            .map_err(GqlStageError::Graph)?;
-
-            Ok(true)
-        })
-        .await
     }
 
     /// Promote the staged snapshot and reload the graph in the server cache.
@@ -222,12 +76,9 @@ impl GqlStagedGraph {
 
         Ok(true)
     }
-}
 
-impl GqlStagedGraph {
-    /// Runs `load` on the staged graph, on the write pool. If it fails, every later load in
-    /// this stage fails too and `finish` discards the stage.
-    pub(crate) async fn load<T: Send + 'static>(
+    /// Runs `load` on the staged graph; after a failure every later load fails too.
+    pub async fn load<T: Send + 'static>(
         &self,
         load: impl FnOnce(MaterializedGraph) -> Result<T, GQLError> + Send + 'static,
     ) -> Result<T, GQLError> {
@@ -253,7 +104,8 @@ impl GqlStagedGraph {
         result
     }
 
-    pub(crate) async fn new(
+    /// Begins a stage on a disk graph the caller may write to.
+    pub async fn new(
         ctx: &Context<'_>,
         graph_path: String,
         set_active_on_finish: bool,
@@ -281,6 +133,17 @@ impl GqlStagedGraph {
             set_active_on_finish,
         })
     }
+}
+
+/// Sets the version served for a graph the caller may write to.
+pub async fn set_active_version(
+    ctx: &Context<'_>,
+    graph_path: &str,
+    version: u32,
+) -> Result<(), GQLError> {
+    let data = ctx.data_unchecked::<Data>();
+    require_graph_write(ctx, &data.auth_policy, graph_path)?;
+    data.set_active_version(graph_path, version).await
 }
 
 pub(crate) struct StagedGraph {

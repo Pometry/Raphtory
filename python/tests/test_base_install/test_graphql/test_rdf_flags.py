@@ -59,8 +59,6 @@ def test_the_flags_hide_rdf_graph_the_endpoint_and_shacl(config, rdf, endpoint, 
             field["name"] for field in (rdf_graph or {"fields": []})["fields"]
         }
         assert ("validateShacl" in rdf_graph_fields) == shacl
-        staged = client.query('{ __type(name: "StagedRdfGraph") { name } }')
-        assert (staged["__type"] is not None) == rdf
 
         url = f"http://localhost:{server.port()}/sparql/g?query={quote('ASK {}')}"
         try:
