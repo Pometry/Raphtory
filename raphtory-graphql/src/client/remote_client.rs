@@ -402,5 +402,10 @@ mod tests {
         client.upload_graph("loaded", &loaded, true).await.unwrap();
         let served = client.receive_graph_decoded("loaded").await.unwrap();
         assert_graph_equal(&graph, &served.into_events().unwrap());
+
+        // the server flushes its graphs on shutdown, so it must go before work_dir
+        drop(client);
+        running.stop().await;
+        running.wait().await.unwrap();
     }
 }
