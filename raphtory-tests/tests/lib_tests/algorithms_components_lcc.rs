@@ -9,7 +9,7 @@ mod largest_connected_component_test {
     #[test]
     fn test_empty_graph() {
         let graph = Graph::new();
-        let subgraph = graph.largest_connected_component().unwrap();
+        let subgraph = graph.largest_connected_component();
         assert!(
             subgraph.is_empty(),
             "The subgraph of an empty graph should be empty"
@@ -23,7 +23,7 @@ mod largest_connected_component_test {
         for (ts, src, dst) in edges {
             graph.add_edge(ts, src, dst, NO_PROPS, None).unwrap();
         }
-        let subgraph = graph.largest_connected_component().unwrap();
+        let subgraph = graph.largest_connected_component();
 
         let expected_nodes = vec![1, 2, 3];
         for node in expected_nodes {
@@ -51,7 +51,7 @@ mod largest_connected_component_test {
             graph.add_edge(ts, src, dst, NO_PROPS, None).unwrap();
         }
         for _ in 0..1000 {
-            let subgraph = graph.largest_connected_component().unwrap();
+            let subgraph = graph.largest_connected_component();
             let expected_nodes = vec![1, 2, 3];
             for node in expected_nodes {
                 assert!(

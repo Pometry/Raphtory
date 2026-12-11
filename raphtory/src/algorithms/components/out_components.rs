@@ -122,13 +122,13 @@ where
     let mut runner = TaskRunner::new(ctx);
     let index = Index::for_graph(g);
 
-    runner.run_with_index(
+    Ok(runner.run_with_index(
         index,
         vec![Job::new(step1)],
         vec![],
         None,
         |_, _, _, local: Vec<OutState>, index| {
-            Ok(TypedNodeState::new_mapped(
+            TypedNodeState::new_mapped(
                 GenericNodeState::new_from_eval_with_index(
                     g.clone(),
                     local,
@@ -137,15 +137,15 @@ where
                         "out_components".to_string(),
                         (NodeStateOutputType::Nodes, None),
                     )])),
-                )?,
+                ),
                 OutState::node_transform,
-            ))
+            )
         },
         threads,
         1,
         None,
         None,
-    )
+    ))
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Debug, Default)]

@@ -51,7 +51,6 @@ use crate::{
         },
         graph::node::NodeView,
     },
-    errors::GraphError,
     prelude::GraphViewOps,
 };
 use rayon::prelude::*;
@@ -119,7 +118,7 @@ pub fn global_reciprocity<G: StaticGraphViewOps>(g: &G) -> f64 {
 ///
 pub fn all_local_reciprocity<G: StaticGraphViewOps>(
     g: &G,
-) -> Result<TypedNodeState<'static, ReciprocityState, G>, GraphError> {
+) -> TypedNodeState<'static, ReciprocityState, G> {
     let values: Vec<_> = g
         .nodes()
         .par_iter()
@@ -130,5 +129,5 @@ pub fn all_local_reciprocity<G: StaticGraphViewOps>(
             }
         })
         .collect();
-    GenericNodeState::new_from_eval(g.clone(), values, None).map(TypedNodeState::new)
+    TypedNodeState::new(GenericNodeState::new_from_eval(g.clone(), values, None))
 }

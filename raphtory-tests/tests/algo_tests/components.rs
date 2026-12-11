@@ -57,7 +57,7 @@ fn run_loop_simple_connected_components() {
 
     test_storage!(&graph, |graph| {
         for _ in 0..1000 {
-            let results = weakly_connected_components(graph).unwrap();
+            let results = weakly_connected_components(graph);
             assert_same_partition(results, [1..=6, 7..=8]);
         }
     });
@@ -98,7 +98,7 @@ fn simple_connected_components_2() {
     }
 
     test_storage!(&graph, |graph| {
-        let results = weakly_connected_components(graph).unwrap();
+        let results = weakly_connected_components(graph);
         assert_same_partition(results, [1..=11]);
     });
 }
@@ -118,7 +118,7 @@ fn test_multiple_components() {
         graph.add_edge(ts, src, dst, NO_PROPS, None).unwrap();
     }
     for _ in 0..1000 {
-        let result = weakly_connected_components(&graph).unwrap();
+        let result = weakly_connected_components(&graph);
         assert_same_partition(
             result,
             [vec![1, 2, 3], vec![10, 11], vec![20, 21], vec![30, 31]],
@@ -140,7 +140,7 @@ fn simple_connected_components_3() {
     test_storage!(&graph, |graph| {
         for _ in 0..1000 {
             // loop to test for weird non-deterministic behaviour
-            let results = weakly_connected_components(graph).unwrap();
+            let results = weakly_connected_components(graph);
             assert_same_partition(results, [[1]]);
         }
     });
@@ -155,11 +155,11 @@ fn windowed_connected_components() {
     graph.add_edge(9, 4, 3, NO_PROPS, None).expect("add edge");
 
     test_storage!(&graph, |graph| {
-        let results = weakly_connected_components(graph).unwrap();
+        let results = weakly_connected_components(graph);
         assert_same_partition(results, [[1, 2], [3, 4]]);
 
         let wg = graph.window(0, 2);
-        let results = weakly_connected_components(&wg).unwrap();
+        let results = weakly_connected_components(&wg);
         assert_same_partition(results, [[1, 2]]);
     });
 }
@@ -178,7 +178,7 @@ fn layered_connected_components() {
     assert_eq!(g_layer_zero_two.nodes().id(), [1, 2, 3, 4, 5]);
     let g_layer_three_five = g.layers("THREE-FIVE").unwrap();
 
-    let res_zero_two = weakly_connected_components(&g_layer_zero_two).unwrap();
+    let res_zero_two = weakly_connected_components(&g_layer_zero_two);
     let c1 = res_zero_two.get_by_node(1).unwrap();
     let c2 = res_zero_two.get_by_node(4).unwrap();
 
@@ -187,7 +187,7 @@ fn layered_connected_components() {
 
     assert_eq!(res_zero_two, expected_zero_two);
 
-    let res_three_five = weakly_connected_components(&g_layer_three_five).unwrap();
+    let res_three_five = weakly_connected_components(&g_layer_three_five);
 
     let c6 = res_three_five.get_by_node(6).unwrap().component_id;
     let c7 = res_three_five.get_by_node(8).unwrap().component_id;
@@ -247,7 +247,7 @@ fn weakly_connected_components_proptest() {
             g.add_edge(0, src, dst, NO_PROPS, None).unwrap();
         }
         for _ in 0..10 {
-            let result = weakly_connected_components(&g).unwrap();
+            let result = weakly_connected_components(&g);
             assert_same_partition(result, &components);
         }
     })
@@ -822,7 +822,6 @@ mod strongly_connected_components_tests {
 
         test_storage!(&graph, |graph| {
             let scc_nodes: HashSet<Vec<String>> = strongly_connected_components(graph)
-                .unwrap()
                 .groups()
                 .into_iter_groups()
                 .map(|(_, v)| v.name().into_iter_values().sorted().collect())
@@ -864,7 +863,6 @@ mod strongly_connected_components_tests {
 
         test_storage!(&graph, |graph| {
             let scc_nodes: HashSet<Vec<_>> = strongly_connected_components(graph)
-                .unwrap()
                 .groups()
                 .into_iter_groups()
                 .map(|(_, v)| v.name().into_iter_values().sorted().collect())
@@ -889,7 +887,6 @@ mod strongly_connected_components_tests {
 
         test_storage!(&graph, |graph| {
             let scc_nodes: HashSet<Vec<_>> = strongly_connected_components(graph)
-                .unwrap()
                 .groups()
                 .into_iter_groups()
                 .map(|(_, v)| v.name().into_iter_values().sorted().collect())
@@ -922,7 +919,6 @@ mod strongly_connected_components_tests {
 
         test_storage!(&graph, |graph| {
             let scc_nodes: HashSet<Vec<_>> = strongly_connected_components(graph)
-                .unwrap()
                 .groups()
                 .into_iter_groups()
                 .map(|(_, v)| v.name().into_iter_values().sorted().collect())

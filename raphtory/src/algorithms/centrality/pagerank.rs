@@ -11,7 +11,6 @@ use crate::{
             task_runner::TaskRunner,
         },
     },
-    errors::GraphError,
     prelude::{GraphViewOps, PropertiesOps},
 };
 use num_traits::abs;
@@ -64,7 +63,7 @@ pub fn page_rank<G: StaticGraphViewOps>(
     tol: Option<f64>,
     use_l2_norm: bool,
     damping_factor: Option<f64>,
-) -> Result<TypedNodeState<'static, PageRankState, G>, GraphError> {
+) -> TypedNodeState<'static, PageRankState, G> {
     let n = g.count_nodes();
 
     let mut ctx: Context<G, ComputeStateVec> = g.into();
@@ -186,8 +185,12 @@ pub fn page_rank<G: StaticGraphViewOps>(
         vec![Job::new(step2), Job::new(step3), Job::new(step4), step5],
         Some(vec![PageRankState::new(num_nodes); num_nodes]),
         |_, _, _, local, index| {
-            GenericNodeState::new_from_eval_with_index(g.clone(), local, index, None)
-                .map(TypedNodeState::new)
+            TypedNodeState::new(GenericNodeState::new_from_eval_with_index(
+                g.clone(),
+                local,
+                index,
+                None,
+            ))
         },
         threads,
         iter_count,

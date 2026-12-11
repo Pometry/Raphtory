@@ -1,7 +1,6 @@
 use crate::{
     algorithms::layout::NodeVectors,
     db::api::state::{GenericNodeState, TypedNodeState},
-    errors::GraphError,
     prelude::{GraphViewOps, NodeViewOps},
 };
 use glam::DVec2;
@@ -23,7 +22,7 @@ pub fn fruchterman_reingold_unbounded<'graph, G: GraphViewOps<'graph>>(
     node_start_size: f64,
     cooloff_factor: f64,
     dt: f64,
-) -> Result<TypedNodeState<'graph, CoordinateState, G>, GraphError> {
+) -> TypedNodeState<'graph, CoordinateState, G> {
     let mut positions = init_positions(g, node_start_size);
     let mut velocities = init_velocities(g);
 
@@ -37,7 +36,7 @@ pub fn fruchterman_reingold_unbounded<'graph, G: GraphViewOps<'graph>>(
         .map(|node| positions.get(&node.id()).unwrap().to_array())
         .collect();
 
-    GenericNodeState::new_from_eval(g.clone(), res, None).map(TypedNodeState::new)
+    TypedNodeState::new(GenericNodeState::new_from_eval(g.clone(), res, None))
 }
 
 fn update_positions<'graph, G: GraphViewOps<'graph>>(

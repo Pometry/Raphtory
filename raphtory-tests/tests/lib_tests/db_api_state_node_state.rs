@@ -8,7 +8,6 @@ mod test {
         errors::GraphError,
         prelude::*,
     };
-    use raphtory_api::core::entities::properties::prop::PropUntagged;
     use std::collections::HashMap;
 
     #[test]
@@ -83,12 +82,7 @@ mod test {
     }
 
     fn assert_arrow_ids_read_back(g: &Graph) {
-        let ids = g
-            .nodes()
-            .id()
-            .arrow_compute()
-            .unwrap()
-            .to_output_nodestate();
+        let ids = g.nodes().id().arrow_compute().to_output_nodestate();
         assert_eq!(ids.len(), g.count_nodes());
         for node in g.nodes() {
             let row = ids.get_by_node(node.node).unwrap();
@@ -110,19 +104,6 @@ mod test {
         assert_arrow_ids_read_back(&by_number);
 
         assert_arrow_ids_read_back(&Graph::new());
-    }
-
-    #[test]
-    fn values_that_fit_no_arrow_schema_are_refused() {
-        let g = Graph::new();
-        g.add_node(0, 1, NO_PROPS, None, None).unwrap();
-        g.add_node(0, 2, NO_PROPS, None, None).unwrap();
-        let row = |value: Prop| HashMap::from([("p".to_string(), Some(PropUntagged(value)))]);
-        let values = vec![row(Prop::map([("a", 1i64)])), row(Prop::map([("b", "x")]))];
-
-        let state = GenericNodeState::new_from_eval(g, values, None);
-
-        assert!(matches!(state, Err(GraphError::SerdeArrow(_))));
     }
 }
 

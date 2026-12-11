@@ -11,7 +11,6 @@ use crate::{
             internal::{DynamicGraph, Static},
         },
     },
-    errors::GraphError,
     python::{
         graph::{
             history::{HistoryIterable, NestedHistoryIterable, PyHistory},
@@ -1283,23 +1282,17 @@ impl PyPropValueList {
     ///
     /// Returns:
     ///     OutputNodeState: the values as a node state with one column named `col_name`
-    pub fn arrow_compute(
-        &self,
-        graph: DynamicGraph,
-        col_name: String,
-    ) -> Result<PyOutputNodeState, GraphError> {
-        Ok(PyOutputNodeState::new(
-            GenericNodeState::new_from_eval_mapped(
-                graph.clone(),
-                self.collect(),
-                move |v| {
-                    IndexMap::<String, Option<PropUntagged>>::from([(
-                        col_name.clone(),
-                        v.map(Into::<PropUntagged>::into),
-                    )])
-                },
-                None,
-            )?,
+    pub fn arrow_compute(&self, graph: DynamicGraph, col_name: String) -> PyOutputNodeState {
+        PyOutputNodeState::new(GenericNodeState::new_from_eval_mapped(
+            graph.clone(),
+            self.collect(),
+            move |v| {
+                IndexMap::<String, Option<PropUntagged>>::from([(
+                    col_name.clone(),
+                    v.map(Into::<PropUntagged>::into),
+                )])
+            },
+            None,
         ))
     }
 }

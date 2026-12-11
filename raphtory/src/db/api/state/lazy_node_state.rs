@@ -24,7 +24,6 @@ use crate::{
             nodes::{IntoDynNodes, Nodes},
         },
     },
-    errors::GraphError,
     prelude::*,
 };
 use chrono::{DateTime, Utc};
@@ -283,7 +282,7 @@ impl<
 
     // TODO(wyatt): if value is node(s), construct node_cols accordingly
     // Convert LazyNodeState to GenericNodeState
-    pub fn arrow_compute(&self) -> Result<GenericNodeState<'graph, GH>, GraphError> {
+    pub fn arrow_compute(&self) -> GenericNodeState<'graph, GH> {
         let (index, values) =
             self.index_and_values(|storage, vid| self.op.arrow_apply(storage, vid));
         GenericNodeState::new_from_eval_with_index(self.nodes.graph.clone(), values, index, None)

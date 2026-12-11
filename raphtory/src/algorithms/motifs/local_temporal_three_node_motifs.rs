@@ -15,7 +15,6 @@ use crate::{
             task_runner::TaskRunner,
         },
     },
-    errors::GraphError,
 };
 use itertools::Itertools;
 use num_traits::Zero;
@@ -335,7 +334,7 @@ pub fn temporal_three_node_motif<G>(
     g: &G,
     delta: i64,
     threads: Option<usize>,
-) -> Result<TypedNodeState<'static, MotifState, G>, GraphError>
+) -> TypedNodeState<'static, MotifState, G>
 where
     G: StaticGraphViewOps,
 {
@@ -385,7 +384,7 @@ where
                     motif_counter: value,
                 })
                 .collect();
-            GenericNodeState::new_from_eval(g.clone(), values, None).map(TypedNodeState::new)
+            TypedNodeState::new(GenericNodeState::new_from_eval(g.clone(), values, None))
         },
         threads,
         1,

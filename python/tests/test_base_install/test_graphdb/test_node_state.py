@@ -1,4 +1,3 @@
-import pytest
 from raphtory import Graph, NodeSortBy, filter
 
 
@@ -203,12 +202,3 @@ def test_arrow_ids_read_back_as_the_node_ids():
         }
         assert [ids.get(node.id)["id"] for node in g.nodes] == list(g.nodes.id)
         repr(ids)
-
-
-def test_arrow_compute_refuses_values_that_fit_no_schema():
-    g = Graph()
-    g.add_node(1, 1, properties={"p": {"a": 1}})
-    g.add_node(1, 2, properties={"p": {"b": "x"}})
-
-    with pytest.raises(Exception, match="do not fit an arrow schema"):
-        g.nodes.properties.get("p").arrow_compute(g, "p")

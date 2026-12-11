@@ -111,7 +111,11 @@ pub fn balance<G: StaticGraphViewOps>(
             })
             .collect();
 
-        GenericNodeState::new_from_eval(graph.clone(), values, None).map(TypedNodeState::new)
+        Ok(TypedNodeState::new(GenericNodeState::new_from_eval(
+            graph.clone(),
+            values,
+            None,
+        )))
     } else {
         Err(GraphError::InvalidProperty {
             reason: format!("Edge property '{name}' does not exist"),

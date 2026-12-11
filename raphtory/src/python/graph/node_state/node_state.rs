@@ -11,7 +11,6 @@ pub(crate) use crate::{
         },
         graph::{node::NodeView, nodes::Nodes},
     },
-    errors::GraphError,
     prelude::*,
     python::{
         graph::node_state::node_state::ops::NodeFilterOp,
@@ -350,8 +349,8 @@ macro_rules! impl_lazy_node_state {
             ///
             /// Returns:
             ///     OutputNodeState: the computed values
-            fn arrow_compute(&self) -> Result<OutputTypedNodeState<'static, DynamicGraph>, GraphError> {
-                Ok(self.inner.arrow_compute()?.to_output_nodestate())
+            fn arrow_compute(&self) -> OutputTypedNodeState<'static, DynamicGraph> {
+                self.inner.arrow_compute().to_output_nodestate()
             }
 
             /// Compute all values and return the result as a list

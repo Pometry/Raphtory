@@ -3,7 +3,6 @@ use crate::{
         state::{GenericNodeState, Index, TypedNodeState},
         view::{NodeViewOps, StaticGraphViewOps},
     },
-    errors::GraphError,
     prelude::GraphViewOps,
 };
 // use disjoint_sets::AUnionFind;
@@ -97,9 +96,7 @@ impl PartialEq<usize> for ConnectedComponent {
 ///
 /// An [NodeState] containing the mapping from each node to its component ID
 ///
-pub fn weakly_connected_components<G>(
-    g: &G,
-) -> Result<TypedNodeState<'static, ConnectedComponent, G>, GraphError>
+pub fn weakly_connected_components<G>(g: &G) -> TypedNodeState<'static, ConnectedComponent, G>
 where
     G: StaticGraphViewOps,
 {
@@ -111,7 +108,7 @@ where
             dss.union(src_node, index.index(&nbor.node).unwrap());
         })
     });
-    GenericNodeState::new_from_eval_with_index_mapped(
+    let result = TypedNodeState::new(GenericNodeState::new_from_eval_with_index_mapped(
         g.clone(),
         dss.into_vec(),
         index,
@@ -119,6 +116,6 @@ where
             component_id: value,
         },
         None,
-    )
-    .map(TypedNodeState::new)
+    ));
+    result
 }

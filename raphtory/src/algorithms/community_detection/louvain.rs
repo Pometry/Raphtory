@@ -101,13 +101,12 @@ pub fn louvain<'graph, M: ModularityFunction, G: GraphViewOps<'graph>>(
             *c = partition.com(&VID(*c)).index();
         }
     }
-    GenericNodeState::new_from_eval_mapped(
+    Ok(TypedNodeState::new(GenericNodeState::new_from_eval_mapped(
         g.clone(),
         global_partition,
         |value| LouvainState {
             community_id: value,
         },
         None,
-    )
-    .map(TypedNodeState::new)
+    )))
 }

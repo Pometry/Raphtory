@@ -13,7 +13,6 @@ use crate::{
             nodes::{IntoDynNodes, Nodes},
         },
     },
-    errors::GraphError,
     impl_lazy_node_state, impl_lazy_node_state_ord, impl_node_state_group_by_ops,
     impl_node_state_ops, impl_node_state_ord_ops,
     prelude::*,

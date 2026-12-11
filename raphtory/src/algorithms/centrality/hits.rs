@@ -15,7 +15,6 @@ use crate::{
             task_runner::TaskRunner,
         },
     },
-    errors::GraphError,
 };
 use num_traits::abs;
 use serde::{Deserialize, Serialize};
@@ -55,7 +54,7 @@ pub fn hits<G: StaticGraphViewOps>(
     g: &G,
     iter_count: usize,
     threads: Option<usize>,
-) -> Result<TypedNodeState<'static, Hits, G>, GraphError> {
+) -> TypedNodeState<'static, Hits, G> {
     let mut ctx: Context<G, ComputeStateVec> = g.into();
 
     let recv_hub_score = sum::<f64>(2);
@@ -144,8 +143,12 @@ pub fn hits<G: StaticGraphViewOps>(
         vec![Job::new(step2), Job::new(step3), Job::new(step4), step5],
         None,
         |_, _, _, local, index| {
-            GenericNodeState::new_from_eval_with_index(g.clone(), local, index, None)
-                .map(TypedNodeState::new)
+            TypedNodeState::new(GenericNodeState::new_from_eval_with_index(
+                g.clone(),
+                local,
+                index,
+                None,
+            ))
         },
         threads,
         iter_count,

@@ -463,6 +463,7 @@ where
         })
         .collect();
 
-    GenericNodeState::new_from_eval_with_index(g.clone(), values, index, None)
-        .map(TypedNodeState::new)
+    Ok(TypedNodeState::new(
+        GenericNodeState::new_from_eval_with_index(g.clone(), values, index, None),
+    ))
 }
