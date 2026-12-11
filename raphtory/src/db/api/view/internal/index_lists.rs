@@ -36,6 +36,10 @@ pub trait IndexListOps: GraphView {
     /// Whether the time index answers this view, without asking it: the view bounds time, the
     /// index answers its layers, and no filter beneath could add rows to the window.
     fn index_plan(&self) -> Option<IndexPlan> {
+        // a view whose filters already hold the window (a cached view) lists its own rows
+        if self.node_filter_includes_window_filter() && self.edge_filter_includes_window_filter() {
+            return None;
+        }
         let semantics = self.edge_time_semantics();
         if matches!(semantics, TimeSemantics::Base(_))
             || !self.core_graph().time_index_answers(self.layer_ids())

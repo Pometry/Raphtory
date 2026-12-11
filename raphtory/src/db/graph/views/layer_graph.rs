@@ -106,6 +106,11 @@ impl<G: GraphView> InternalNodeFilterOps for LayeredGraph<G> {
     fn internal_filter_node(&self, node: NodeStorageRef, layer_ids: &LayerIds) -> bool {
         self.graph.internal_filter_node(node, layer_ids)
     }
+
+    // a layer subset of a view whose filters hold the window (a cached view) still does
+    fn node_filter_includes_window_filter(&self) -> bool {
+        self.graph.node_filter_includes_window_filter()
+    }
 }
 
 impl<G: GraphView> LayeredGraph<G> {
@@ -179,6 +184,10 @@ impl<G: GraphView> InternalEdgeFilterOps for LayeredGraph<G> {
 
     fn internal_filter_edge_id(&self, eid: EID, layer_ids: &LayerIds) -> Option<bool> {
         self.graph.internal_filter_edge_id(eid, layer_ids)
+    }
+
+    fn edge_filter_includes_window_filter(&self) -> bool {
+        self.graph.edge_filter_includes_window_filter()
     }
 }
 
