@@ -150,7 +150,7 @@ impl ParquetEncoder for Graph {
     fn encode_parquet(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
         let gs = self.core_graph().lock();
         let keep_ids = true;
-        encode_graph_storage_to_parquet(&gs, path, GraphType::EventGraph, keep_ids)
+        encode_graph_to_parquet(&gs, path, GraphType::EventGraph, keep_ids)
     }
 }
 
@@ -158,7 +158,7 @@ impl ParquetEncoder for PersistentGraph {
     fn encode_parquet(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
         let gs = self.core_graph().lock();
         let keep_ids = true;
-        encode_graph_storage_to_parquet(&gs, path, GraphType::PersistentGraph, keep_ids)
+        encode_graph_to_parquet(&gs, path, GraphType::PersistentGraph, keep_ids)
     }
 }
 
@@ -298,7 +298,7 @@ fn create_arrow_writer_sink(
 
 /// Writes the tables of `g` into `path`, one folder per table. Without `keep_ids`, the node and
 /// edge tables leave out the internal ids, since they may have gaps when `g` is a filtered view.
-pub(crate) fn encode_graph_storage_to_parquet<G: GraphView>(
+pub(crate) fn encode_graph_to_parquet<G: GraphView>(
     g: &G,
     path: impl AsRef<Path>,
     graph_type: GraphType,

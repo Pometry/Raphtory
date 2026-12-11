@@ -7,7 +7,7 @@ use crate::{
     errors::GraphError,
     serialise::{
         metadata::build_graph_metadata,
-        parquet::{encode_graph_storage_to_parquet, ParquetDecoder, ParquetEncoder, GRAPH_C_PATH},
+        parquet::{encode_graph_to_parquet, ParquetDecoder, ParquetEncoder, GRAPH_C_PATH},
     },
 };
 use raphtory_api::core::storage::graph_folder::{
@@ -119,7 +119,7 @@ impl SaveFormat {
 pub(crate) fn save_to_folder(graph: &impl GraphView, path: &Path) -> Result<(), GraphError> {
     let write_folder = GraphFolder::from(path).init_write()?;
     let keep_ids = false;
-    encode_graph_storage_to_parquet(
+    encode_graph_to_parquet(
         graph,
         write_folder.graph_path()?,
         graph.graph_type(),
