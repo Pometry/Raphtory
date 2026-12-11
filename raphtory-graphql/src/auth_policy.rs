@@ -1,16 +1,21 @@
 use crate::{
-    graph::{GraphWithVectors, PluginData},
+    graph::{GraphWithVectors, PluginData, WeakGraphWithVectors},
     model::graph::{filtering::GraphAccessFilter, GqlGraphType},
     paths::UnlockedGraphFolder,
     rayon::{blocking_cache, CachingError},
     GQLError,
+};
+use async_graphql::{
+    async_trait,
+    extensions::{Extension, ExtensionContext, ExtensionFactory, NextExecute},
+    Response,
 };
 use futures_util::future::BoxFuture;
 use raphtory::db::{
     api::view::{DynamicGraph, IntoDynamic},
     graph::views::cached_view::CachedView,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Tells the authorization policy that the graph at one path changed. Empty without a policy.
 #[derive(Clone, Default)]
@@ -205,11 +210,64 @@ pub struct GraphPin(GraphWithVectors); // holds GraphWithVectors without exposin
 
 impl GraphPin {
     pub(crate) fn new(graph: GraphWithVectors) -> Self {
+        let _ = REQUEST_PINS.try_with(|pins| lock(pins).push(graph.downgrade()));
         Self(graph)
     }
 
     pub(crate) fn plugin_data(&self) -> &PluginData {
         self.0.plugin_data()
+    }
+
+    /// The pins the running request still holds, for a job it starts to hold until it is done:
+    /// a cancelled request drops its own pins, but not the jobs it already started.
+    pub(crate) fn held_by_request() -> Vec<GraphPin> {
+        REQUEST_PINS
+            .try_with(|pins| {
+                let mut held = Vec::new();
+                lock(pins).retain(|pin| match pin.upgrade() {
+                    Some(graph) => {
+                        held.push(Self(graph));
+                        true
+                    }
+                    None => false,
+                });
+                held
+            })
+            .unwrap_or_default()
+    }
+}
+
+type RequestPinList = Arc<Mutex<Vec<WeakGraphWithVectors>>>;
+
+tokio::task_local! {
+    /// Every pin the running request took, without keeping any of them held.
+    static REQUEST_PINS: RequestPinList;
+}
+
+fn lock(pins: &RequestPinList) -> MutexGuard<'_, Vec<WeakGraphWithVectors>> {
+    pins.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Lists the pins each request takes, see [`GraphPin::held_by_request`].
+pub(crate) struct RequestPins;
+
+impl ExtensionFactory for RequestPins {
+    fn create(&self) -> Arc<dyn Extension> {
+        Arc::new(RequestPins)
+    }
+}
+
+#[async_trait::async_trait]
+impl Extension for RequestPins {
+    async fn execute(
+        &self,
+        ctx: &ExtensionContext<'_>,
+        operation_name: Option<&str>,
+        next: NextExecute<'_>,
+    ) -> Response {
+        REQUEST_PINS
+            .scope(RequestPinList::default(), next.run(ctx, operation_name))
+            .await
     }
 }
 

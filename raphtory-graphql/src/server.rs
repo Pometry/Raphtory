@@ -1,6 +1,6 @@
 use crate::{
     auth::{AuthenticatedGraphQL, KeyResolver, MutationAuth},
-    auth_policy::AuthorizationPolicy,
+    auth_policy::{AuthorizationPolicy, RequestPins},
     cli::ServerArgs,
     config::{
         app_config::{AppConfig, AppConfigBuilder},
@@ -450,7 +450,9 @@ impl GraphServer {
         for inject in &self.schema_data {
             schema_builder = inject(schema_builder);
         }
-        schema_builder = schema_builder.extension(MutationAuth);
+        schema_builder = schema_builder
+            .extension(MutationAuth)
+            .extension(RequestPins);
         if let Some(depth) = schema_cfg.max_query_depth {
             schema_builder = schema_builder.limit_depth(depth);
         }

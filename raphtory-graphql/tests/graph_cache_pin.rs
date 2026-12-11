@@ -14,6 +14,7 @@ use raphtory_graphql::{
     data::Data,
     model::graph::{graph::GqlGraph, GqlGraphType},
     plugin::schema::RegisterPlugin,
+    rayon::blocking_compute,
     server::GraphServer,
 };
 use serde_json::{json, Value};
@@ -25,7 +26,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::Semaphore;
+use tokio::{runtime::Handle, sync::Semaphore};
 
 /// Holds a query open at its `hold` field until the test releases it.
 #[derive(Clone)]
@@ -58,6 +59,21 @@ impl Hold<'_> {
     async fn held(&self, ctx: &async_graphql::Context<'_>) -> GqlGraph {
         wait_at(ctx).await;
         self.0.clone()
+    }
+
+    /// Like `hold`, but waits in a compute job that has the bare view and no pin, as the jobs of
+    /// nodes and edges do.
+    async fn job(&self, ctx: &async_graphql::Context<'_>) -> usize {
+        let gate = ctx.data_unchecked::<Gate>().clone();
+        let graph = self.0.graph().clone();
+        let runtime = Handle::current();
+        blocking_compute(move || {
+            gate.entered.add_permits(1);
+            runtime.block_on(gate.release.acquire()).unwrap().forget();
+            graph.count_nodes()
+        })
+        .await
+        .unwrap()
     }
 
     /// How many times `bump` was called before on views of the same served graph.
@@ -433,4 +449,40 @@ async fn the_graph_of_an_update_shares_the_plugin_data_of_its_graph() {
         .await,
         json!({ "updateGraph": { "graph": { "bump": 1 } } })
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_query_keeps_its_graph_cached_until_its_jobs_are_done() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    {
+        let (_, schema) = serve(work_dir.path(), &gate);
+        for g in ["g1", "g2"] {
+            run(
+                schema.clone(),
+                format!(r#"mutation {{ newGraph(path: "{g}", graphType: EVENT) }}"#),
+            )
+            .await;
+        }
+    } // dropping the server flushes both graphs, so the next one loads them clean
+
+    let (data, schema) = serve(work_dir.path(), &gate);
+    let cancelled = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { job } }"#.to_string(),
+    ));
+    gate.entered.acquire().await.unwrap().forget();
+    cancelled.abort();
+    assert!(cancelled.await.unwrap_err().is_cancelled());
+
+    run(
+        schema.clone(),
+        r#"{ graph(path: "g2") { countNodes } }"#.to_string(),
+    )
+    .await;
+    assert!(
+        data.get_cached_graph("g1").await.is_some(),
+        "g1 was evicted while the job of a cancelled query was reading it"
+    );
+    gate.release.add_permits(1);
 }
