@@ -358,6 +358,8 @@ impl<'a, T: NodeEntryOps + Send + Sync + 'a> IntoEdges<'a> for T {}
 pub trait NodeRefOps<'a>: Copy + Clone + Send + Sync + 'a {
     type Additions: TimeIndexOps<'a, IndexType = EventTime>;
     type EdgeAdditions: TimeIndexOps<'a, IndexType = EventTime>;
+
+    type Deletions: TimeIndexOps<'a, IndexType = EventTime>;
     type TProps: TPropOps<'a>;
 
     fn out_edges(self, layer_id: LayerId) -> impl Iterator<Item = (VID, EID)> + Send + Sync + 'a;
@@ -504,12 +506,19 @@ pub trait NodeRefOps<'a>: Copy + Clone + Send + Sync + 'a {
 
     fn node_additions<L: Into<LayerIter<'a>>>(self, layer_id: L) -> Self::Additions;
 
+    fn node_deletions<L: Into<LayerIter<'a>>>(self, layer_id: L) -> Self::Deletions;
+
     fn node_updates_iter<L: Into<LayerIter<'a>>>(
         self,
         layer_ids: L,
-    ) -> impl Iterator<Item = (LayerId, Self::Additions)> + 'a {
-        self.layer_ids_iter(layer_ids)
-            .map(move |layer_id| (layer_id, self.node_additions(layer_id)))
+    ) -> impl Iterator<Item = (LayerId, Self::Additions, Self::Deletions)> + 'a {
+        self.layer_ids_iter(layer_ids).map(move |layer_id| {
+            (
+                layer_id,
+                self.node_additions(layer_id),
+                self.node_deletions(layer_id),
+            )
+        })
     }
 
     fn c_prop(self, layer_id: LayerId, prop_id: usize) -> Option<Prop>;
