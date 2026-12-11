@@ -102,11 +102,8 @@ fn generation_of(table: &str) -> Option<u64> {
     }
 }
 
-/// Deletes the collections of generations older than the live one. Readers of them will fail.
-async fn drop_retired_generations(path: &Path) -> VectorResult<()> {
-    let live = VectorMeta::read_from_path(&meta_path(path))
-        .await?
-        .generation;
+/// Deletes the collections of generations older than `live`. Readers of them will fail.
+async fn drop_retired_generations(path: &Path, live: u64) -> VectorResult<()> {
     LanceDb::drop_tables(&db_path(path), |table| {
         generation_of(table).is_some_and(|generation| generation < live)
     })
@@ -162,7 +159,7 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
     ) -> VectorResult<Self> {
         let meta = VectorMeta::read_from_path(&meta_path(path)).await?;
         // generations leaked by a crash or by versions that never deleted them
-        drop_retired_generations(path).await?;
+        drop_retired_generations(path, meta.generation).await?;
 
         let factory = LanceDb;
         let db_path = Arc::new(db_path(path));

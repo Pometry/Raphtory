@@ -1108,7 +1108,16 @@ pub(crate) mod data_tests {
     use raphtory_vectors::{
         custom::serve_custom_embedding, storage::OpenAIEmbeddings, template::DocumentTemplate,
     };
-    use std::{collections::HashMap, fs, path::Path, time::Duration};
+    use std::{
+        collections::HashMap,
+        fs,
+        path::Path,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
     use tokio::time::sleep;
 
     fn create_graph_folder(path: &Path) {
@@ -1586,6 +1595,99 @@ pub(crate) mod data_tests {
             .collect();
         tables.sort();
         assert_eq!(tables, ["edges_2.lance", "nodes_2.lance"]);
+        assert_eq!(search_hits(&data, name, "alice").await, 2);
+    }
+
+    #[cfg(feature = "vectors")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_searches_survive_concurrent_revectorise_and_reload() {
+        fn fake_embedding(text: &str) -> Vec<f32> {
+            vec![text.len() as f32, 1.0]
+        }
+
+        let tmp_work_dir = tempfile::tempdir().unwrap();
+        let port = 1747;
+        let name = "raced_vg";
+        let other = "evictor";
+
+        let graph = Graph::new();
+        for node in ["alice", "bob"] {
+            graph
+                .add_node(0, node, [("doc", node.to_string())], None, None)
+                .unwrap();
+        }
+        graph.encode(tmp_work_dir.path().join(name)).unwrap();
+        create_graph_folder(&tmp_work_dir.path().join(other));
+
+        // capacity 1: reading `other` evicts the vectorised graph, so its next read reloads it
+        let configs = AppConfigBuilder::new().with_cache_capacity(1).build();
+        let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
+        let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
+        let model = data
+            .inner
+            .vector_cache
+            .resolve()
+            .await
+            .unwrap()
+            .openai(OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into())
+            .await
+            .unwrap();
+        let template = DocumentTemplate {
+            node_template: Some("{{ properties.doc }}".to_owned()),
+            edge_template: None,
+        };
+        data.vectorise_folder(name, &template, model.clone())
+            .await
+            .unwrap();
+
+        let done = Arc::new(AtomicBool::new(false));
+        let readers: Vec<_> = (0..4)
+            .map(|reader| {
+                let (data, done) = (data.clone(), done.clone());
+                tokio::spawn(async move {
+                    let mut searches = 0;
+                    while !done.load(Ordering::Relaxed) {
+                        assert_eq!(search_hits(&data, name, "alice").await, 2);
+                        if reader == 0 {
+                            data.get_graph_unchecked(other).await.unwrap();
+                        }
+                        searches += 1;
+                    }
+                    searches
+                })
+            })
+            .collect();
+
+        let rounds = 10;
+        for _ in 0..rounds {
+            data.vectorise_folder(name, &template, model.clone())
+                .await
+                .unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        for reader in readers {
+            assert!(reader.await.unwrap() > 0);
+        }
+
+        let graph = data.get_graph_unchecked(name).await.unwrap();
+        let db = graph
+            .folder()
+            .graph_folder()
+            .vectors_path()
+            .unwrap()
+            .join("db");
+        let mut tables: Vec<_> = fs::read_dir(db)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        tables.sort();
+        assert_eq!(
+            tables,
+            [
+                format!("edges_{rounds}.lance"),
+                format!("nodes_{rounds}.lance")
+            ]
+        );
         assert_eq!(search_hits(&data, name, "alice").await, 2);
     }
 
