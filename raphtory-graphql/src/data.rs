@@ -3,8 +3,8 @@
 
 use crate::{
     auth_policy::{
-        AuthorizationPolicy, DynGraphWithFolder, GraphPermission, GraphPin,
-        MaybeCachedFilteredRead, MutationNotifier, PermissionLevel,
+        AuthorizationPolicy, DynGraphWithFolder, GraphPin, MaybeCachedFilteredRead,
+        MutationNotifier, PermissionLevel,
     },
     cache::GraphCache,
     config::{app_config::AppConfig, cache_config::CacheConfig},
@@ -55,7 +55,10 @@ use walkdir::WalkDir;
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
 #[cfg(feature = "vectors")]
 use {
-    crate::{error_chain, model::graph::vectorised_graph::GqlVectorisedGraph},
+    crate::{
+        auth_policy::GraphPermission, error_chain,
+        model::graph::vectorised_graph::GqlVectorisedGraph,
+    },
     raphtory_vectors::{
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
