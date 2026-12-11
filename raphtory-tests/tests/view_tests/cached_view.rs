@@ -322,6 +322,16 @@ fn assert_caching_changes_nothing_in_any_layer<'a, G: GraphViewOps<'a> + Clone>(
         assert_eq!(edges(&after), edges(&direct), "edges in {layer} for {what}");
         assert_times_agree(&after, &direct, &format!("{what}, in {layer}"));
         assert_eq!(
+            after.count_nodes(),
+            direct.count_nodes(),
+            "node count in {layer} for {what}"
+        );
+        assert_eq!(
+            after.count_edges(),
+            direct.count_edges(),
+            "edge count in {layer} for {what}"
+        );
+        assert_eq!(
             after.count_temporal_edges(),
             direct.count_temporal_edges(),
             "exploded edges in {layer} for {what}"
@@ -379,7 +389,8 @@ fn caching_agrees_with_node_window_and_exploded_filters() {
 }
 
 /// A view over a cached view that hides some of what it shows (only valid edges, an `or` of
-/// node filters, a group's subgraph) finds its own times rather than take the cached ones.
+/// a node and an edge filter, an edge or exploded edge filter, a group's subgraph) finds its
+/// own times rather than take the cached ones.
 #[test]
 fn views_hiding_part_of_a_cached_view_find_their_own_times() {
     let graph = PersistentGraph::new();
@@ -399,6 +410,18 @@ fn views_hiding_part_of_a_cached_view_find_their_own_times() {
         &cached.filter(a_or_heavy.clone()).unwrap(),
         &window.filter(a_or_heavy).unwrap(),
         "a node or an edge filter",
+    );
+    let heavy = EdgeFilter.property("w").gt(1i64);
+    assert_times_agree(
+        &cached.filter(heavy.clone()).unwrap(),
+        &window.filter(heavy).unwrap(),
+        "an edge filter",
+    );
+    let heavy_events = ExplodedEdgeFilter.property("w").gt(1i64);
+    assert_times_agree(
+        &cached.filter(heavy_events.clone()).unwrap(),
+        &window.filter(heavy_events).unwrap(),
+        "an exploded edge filter",
     );
     let groups = cached.nodes().out_degree().groups();
     let expected = window.nodes().out_degree().groups();

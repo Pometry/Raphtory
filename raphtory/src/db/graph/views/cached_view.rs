@@ -8,7 +8,7 @@ use crate::{
             state::Index,
             view::internal::{
                 EdgeList, EdgeTimeSemanticsOps, FilterOps, GraphTimeSemanticsOps, GraphView,
-                Immutable, IndexListOps, InheritEdgeHistoryFilter, InheritLayerOps,
+                Immutable, IndexIds, IndexListOps, InheritEdgeHistoryFilter, InheritLayerOps,
                 InheritMaterialize, InheritNodeHistoryFilter, InheritStorageOps,
                 InheritTimeSemantics, InternalEdgeFilterOps, InternalEdgeLayerFilterOps,
                 InternalExplodedEdgeFilterOps, InternalLayerOps, InternalNodeFilterOps, ListOps,
@@ -508,6 +508,33 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for CachedView<G> {
             LayerIds::Multiple(ids) => Box::new(ids.iter().filter_map(|id| layer(id.0))),
         };
         Some(bounds.fold((None, None), widest))
+    }
+
+    /// The layers' rows, chosen as the node and edge filters choose them.
+    fn cached_rows(&self, layer_ids: &LayerIds, ids: IndexIds) -> Option<SegmentedBitset> {
+        let (all, stride) = match ids {
+            IndexIds::Nodes => (&self.global_nodes_mask, self.global_nodes_mask.stride()),
+            IndexIds::Edges => (&self.global_edges_mask, self.global_edges_mask.stride()),
+        };
+        let layer = |id: usize| {
+            self.layered_mask
+                .get(id)
+                .map(|(nodes, edges, _)| match ids {
+                    IndexIds::Nodes => nodes.clone(),
+                    IndexIds::Edges => edges.clone(),
+                })
+                .unwrap_or_else(|| SegmentedBitset::empty(stride))
+        };
+        Some(match layer_ids {
+            LayerIds::None => layer(STATIC_GRAPH_LAYER_ID.0),
+            LayerIds::All => all.clone(),
+            LayerIds::One(id) => layer(id.0),
+            LayerIds::Multiple(ids) => {
+                ids.iter().fold(SegmentedBitset::empty(stride), |rows, id| {
+                    rows.union(&layer(id.0))
+                })
+            }
+        })
     }
 }
 

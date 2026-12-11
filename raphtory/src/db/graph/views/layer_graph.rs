@@ -5,15 +5,19 @@ use crate::{
             InheritEdgePropertySchemaOps, InheritNodePropertySchemaOps, InheritPropertiesOps,
         },
         view::internal::{
-            EdgeList, GraphView, Immutable, InheritEdgeHistoryFilter, InheritExplodedEdgeFilterOps,
-            InheritMaterialize, InheritNodeHistoryFilter, InheritStorageOps, InheritTimeSemantics,
-            InternalEdgeFilterOps, InternalEdgeLayerFilterOps, InternalLayerOps,
-            InternalNodeFilterOps, ListOps, NodeList, Static, TimeBounds,
+            EdgeList, GraphView, Immutable, IndexIds, InheritEdgeHistoryFilter,
+            InheritExplodedEdgeFilterOps, InheritMaterialize, InheritNodeHistoryFilter,
+            InheritStorageOps, InheritTimeSemantics, InternalEdgeFilterOps,
+            InternalEdgeLayerFilterOps, InternalLayerOps, InternalNodeFilterOps, ListOps, NodeList,
+            Static, TimeBounds,
         },
     },
 };
 use raphtory_api::{
-    core::entities::{LayerId, EID},
+    core::{
+        entities::{LayerId, EID},
+        storage::segmented_bitset::SegmentedBitset,
+    },
     inherit::Base,
 };
 use raphtory_storage::{core_ops::InheritCoreGraphOps, graph::nodes::node_ref::NodeStorageRef};
@@ -64,6 +68,10 @@ impl<G: GraphView> ListOps for LayeredGraph<G> {
     /// Fewer layers of the same view: the view beneath answers for them.
     fn cached_time_bounds(&self, layer_ids: &LayerIds) -> Option<TimeBounds> {
         self.graph.cached_time_bounds(layer_ids)
+    }
+
+    fn cached_rows(&self, layer_ids: &LayerIds, ids: IndexIds) -> Option<SegmentedBitset> {
+        self.graph.cached_rows(layer_ids, ids)
     }
 }
 

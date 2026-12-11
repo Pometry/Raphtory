@@ -61,7 +61,7 @@ pub trait IndexListOps: GraphView {
     /// The view's nodes from the time index, narrowed by its own list, and whether they are
     /// exactly its nodes; `None` when the index does not answer.
     fn index_node_list(&self) -> Option<(NodeList, bool)> {
-        let (ids, exact) = verified_rows(self, IndexIds::Nodes)?;
+        let (ids, exact) = rows(self, IndexIds::Nodes)?;
         let list = NodeList::List {
             elems: Index::from_segmented(ids, exact),
         };
@@ -73,7 +73,7 @@ pub trait IndexListOps: GraphView {
 
     /// As [`Self::index_node_list`], for edges.
     fn index_edge_list(&self) -> Option<(EdgeList, bool)> {
-        let (ids, exact) = verified_rows(self, IndexIds::Edges)?;
+        let (ids, exact) = rows(self, IndexIds::Edges)?;
         let list = EdgeList::List {
             elems: Index::from_segmented(ids, exact),
         };
@@ -101,6 +101,14 @@ pub trait IndexListOps: GraphView {
 }
 
 impl<G: GraphView> IndexListOps for G {}
+
+/// The rows a cached view keeps, exactly the view's; else [`verified_rows`].
+fn rows<G: GraphView>(view: &G, ids: IndexIds) -> Option<(SegmentedBitset, bool)> {
+    match view.cached_rows(view.layer_ids(), ids) {
+        Some(rows) => Some((rows, true)),
+        None => verified_rows(view, ids),
+    }
+}
 
 /// The view's rows from the time index, `maybe` rows checked against the unfiltered graph in
 /// the same time and layers, and whether they are exactly the view's.

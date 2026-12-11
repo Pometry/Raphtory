@@ -1,3 +1,4 @@
+use super::IndexIds;
 use crate::{
     core::entities::{EID, VID},
     db::api::{
@@ -29,9 +30,21 @@ pub trait ListOps {
     fn cached_time_bounds(&self, _layer_ids: &LayerIds) -> Option<TimeBounds> {
         None
     }
+
+    /// Exactly this view's nodes or edges in `layer_ids`, when the view keeps them (a cached
+    /// view does); passed on as [`Self::cached_time_bounds`] is.
+    fn cached_rows(&self, _layer_ids: &LayerIds, _ids: IndexIds) -> Option<SegmentedBitset> {
+        None
+    }
 }
 
-pub trait InheritListOps: Base {}
+pub trait InheritListOps: Base {
+    /// Whether this view shows exactly what its base shows, so what the base keeps of its
+    /// rows ([`ListOps::cached_time_bounds`], [`ListOps::cached_rows`]) holds for it too: true
+    /// for wrappers such as `DynamicGraph` or `Arc`. A view that hides any node, edge or update
+    /// leaves it false, and finds its own.
+    const SHOWS_ITS_BASE: bool = false;
+}
 
 impl<G: InheritListOps> ListOps for G
 where
@@ -46,7 +59,17 @@ where
     }
 
     fn cached_time_bounds(&self, layer_ids: &LayerIds) -> Option<TimeBounds> {
-        self.base().cached_time_bounds(layer_ids)
+        match G::SHOWS_ITS_BASE {
+            true => self.base().cached_time_bounds(layer_ids),
+            false => None,
+        }
+    }
+
+    fn cached_rows(&self, layer_ids: &LayerIds, ids: IndexIds) -> Option<SegmentedBitset> {
+        match G::SHOWS_ITS_BASE {
+            true => self.base().cached_rows(layer_ids, ids),
+            false => None,
+        }
     }
 }
 

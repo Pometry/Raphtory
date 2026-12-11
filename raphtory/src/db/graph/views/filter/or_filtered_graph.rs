@@ -5,10 +5,10 @@ use crate::{
                 InheritEdgePropertySchemaOps, InheritNodePropertySchemaOps, InheritPropertiesOps,
             },
             view::internal::{
-                DynGraphArc, EdgeList, Immutable, InheritLayerOps, InheritMaterialize,
+                DynGraphArc, Immutable, InheritLayerOps, InheritListOps, InheritMaterialize,
                 InheritStorageOps, InheritTimeSemantics, InternalEdgeFilterOps,
                 InternalEdgeLayerFilterOps, InternalExplodedEdgeFilterOps, InternalNodeFilterOps,
-                ListOps, NodeList, Static,
+                Static,
             },
         },
         graph::views::filter::operand::{
@@ -64,16 +64,7 @@ impl<G> Immutable for OrFilteredGraph<'_, G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritCoreGraphOps for OrFilteredGraph<'graph, G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritStorageOps for OrFilteredGraph<'graph, G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritLayerOps for OrFilteredGraph<'graph, G> {}
-// the lists of the view beneath, but not its time bounds: this view hides some of what it shows
-impl<'graph, G: GraphViewOps<'graph>> ListOps for OrFilteredGraph<'graph, G> {
-    fn node_list(&self) -> NodeList {
-        self.base().node_list()
-    }
-
-    fn edge_list(&self) -> EdgeList {
-        self.base().edge_list()
-    }
-}
+impl<'graph, G: GraphViewOps<'graph>> InheritListOps for OrFilteredGraph<'graph, G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritMaterialize for OrFilteredGraph<'graph, G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritPropertiesOps for OrFilteredGraph<'graph, G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritNodePropertySchemaOps for OrFilteredGraph<'graph, G> {}

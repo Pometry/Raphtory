@@ -8,9 +8,9 @@ use crate::{
         view::internal::{
             EdgeList, FilterOps, Immutable, InheritEdgeFilterOps, InheritEdgeHistoryFilter,
             InheritEdgeLayerFilterOps, InheritExplodedEdgeFilterOps, InheritLayerOps,
-            InheritMaterialize, InheritNodeHistoryFilter, InheritStorageOps, InheritTimeSemantics,
-            InternalEdgeFilterOps, InternalEdgeLayerFilterOps, InternalExplodedEdgeFilterOps,
-            InternalNodeFilterOps, ListOps, NodeList, Static,
+            InheritListOps, InheritMaterialize, InheritNodeHistoryFilter, InheritStorageOps,
+            InheritTimeSemantics, InternalEdgeFilterOps, InternalEdgeLayerFilterOps,
+            InternalExplodedEdgeFilterOps, InternalNodeFilterOps, ListOps, NodeList, Static,
         },
     },
     prelude::GraphViewOps,
@@ -94,16 +94,7 @@ impl<G: InternalNodeFilterOps> InternalNodeFilterOps for UnfilteredSubgraph<G> {
         self.nodes.contains(&node.vid()) && self.graph.internal_filter_node(node, layer_ids)
     }
 }
-// the lists of the view beneath, but not its time bounds: this view hides some of what it shows
-impl<G: GraphView> ListOps for UnfilteredSubgraph<G> {
-    fn node_list(&self) -> NodeList {
-        self.base().node_list()
-    }
-
-    fn edge_list(&self) -> EdgeList {
-        self.base().edge_list()
-    }
-}
+impl<G: GraphView> InheritListOps for UnfilteredSubgraph<G> {}
 
 #[derive(Clone)]
 pub struct NodeSubgraph<G> {

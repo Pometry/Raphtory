@@ -94,7 +94,9 @@ impl<T: BoxableGraphView + Sized + Clone + IntoDynGraphArc> GraphView for T {}
 
 impl<G: InheritViewOps> InheritNodeFilterOps for G {}
 
-impl<G: InheritViewOps> InheritListOps for G {}
+impl<G: InheritViewOps> InheritListOps for G {
+    const SHOWS_ITS_BASE: bool = true;
+}
 
 impl<G: InheritViewOps> InheritAllEdgeFilterOps for G {}
 
