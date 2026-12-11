@@ -1,6 +1,6 @@
 use crate::{
     db::api::view::internal::{
-        EdgeTimeSemanticsOps, FilterOps, FilterState, FilterVariants, GraphView, InnerFilterOps,
+        EdgeTimeSemanticsOps, FilterOps, FilterState, FilterVariants, GraphView,
     },
     prelude::GraphViewOps,
 };
