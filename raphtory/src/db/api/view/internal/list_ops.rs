@@ -7,6 +7,7 @@ use crate::{
 };
 use itertools::Itertools;
 use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
+use raphtory_api::core::{entities::LayerIds, storage::timeindex::EventTime};
 use raphtory_storage::{
     core_ops::CoreGraphOps,
     graph::{graph::GraphStorage, nodes::node_entry::NodeStorageEntry},
@@ -14,10 +15,20 @@ use raphtory_storage::{
 use std::{hash::Hash, sync::Arc};
 use storage::{api::node_type_index::NodeTypeIndexOps, utils::Iter3};
 
+/// The earliest and latest times of a view's nodes.
+pub type TimeBounds = (Option<EventTime>, Option<EventTime>);
+
 pub trait ListOps {
     fn node_list(&self) -> NodeList;
 
     fn edge_list(&self) -> EdgeList;
+
+    /// The earliest and latest times of this view's nodes in `layer_ids`, when the view keeps
+    /// them (a cached view does); `None` means they have to be found node by node. A view that
+    /// changes which nodes or updates are seen must not pass on the answer of the view it wraps.
+    fn cached_time_bounds(&self, _layer_ids: &LayerIds) -> Option<TimeBounds> {
+        None
+    }
 }
 
 pub trait InheritListOps: Base {}
@@ -32,6 +43,10 @@ where
 
     fn edge_list(&self) -> EdgeList {
         self.base().edge_list()
+    }
+
+    fn cached_time_bounds(&self, layer_ids: &LayerIds) -> Option<TimeBounds> {
+        self.base().cached_time_bounds(layer_ids)
     }
 }
 

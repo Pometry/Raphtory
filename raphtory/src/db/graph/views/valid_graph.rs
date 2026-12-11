@@ -5,10 +5,11 @@ use crate::{
                 InheritEdgePropertySchemaOps, InheritNodePropertySchemaOps, InheritPropertiesOps,
             },
             view::internal::{
-                EdgeTimeSemanticsOps, Immutable, InheritEdgeFilterOps, InheritEdgeHistoryFilter,
-                InheritExplodedEdgeFilterOps, InheritLayerOps, InheritListOps, InheritMaterialize,
-                InheritNodeFilterOps, InheritNodeHistoryFilter, InheritStorageOps,
-                InheritTimeSemantics, InternalEdgeLayerFilterOps, Static,
+                EdgeList, EdgeTimeSemanticsOps, Immutable, InheritEdgeFilterOps,
+                InheritEdgeHistoryFilter, InheritExplodedEdgeFilterOps, InheritLayerOps,
+                InheritMaterialize, InheritNodeFilterOps, InheritNodeHistoryFilter,
+                InheritStorageOps, InheritTimeSemantics, InternalEdgeLayerFilterOps, ListOps,
+                NodeList, Static,
             },
         },
         graph::views::layer_graph::LayeredGraph,
@@ -47,7 +48,16 @@ impl<'graph, G: GraphViewOps<'graph>> InheritEdgeHistoryFilter for ValidGraph<G>
 impl<'graph, G: GraphViewOps<'graph>> InheritStorageOps for ValidGraph<G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritCoreGraphOps for ValidGraph<G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritLayerOps for ValidGraph<G> {}
-impl<'graph, G: GraphViewOps<'graph>> InheritListOps for ValidGraph<G> {}
+// the lists of the view beneath, but not its time bounds: this view hides some of what it shows
+impl<'graph, G: GraphViewOps<'graph>> ListOps for ValidGraph<G> {
+    fn node_list(&self) -> NodeList {
+        self.base().node_list()
+    }
+
+    fn edge_list(&self) -> EdgeList {
+        self.base().edge_list()
+    }
+}
 impl<'graph, G: GraphViewOps<'graph>> InheritMaterialize for ValidGraph<G> {}
 impl<'graph, G: GraphViewOps<'graph>> InheritPropertiesOps for ValidGraph<G> {}
 

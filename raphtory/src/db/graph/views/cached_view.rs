@@ -7,11 +7,12 @@ use crate::{
             },
             state::Index,
             view::internal::{
-                EdgeList, EdgeTimeSemanticsOps, FilterOps, GraphView, Immutable, IndexListOps,
-                InheritEdgeHistoryFilter, InheritLayerOps, InheritMaterialize,
-                InheritNodeHistoryFilter, InheritStorageOps, InheritTimeSemantics,
-                InternalEdgeFilterOps, InternalEdgeLayerFilterOps, InternalExplodedEdgeFilterOps,
-                InternalLayerOps, InternalNodeFilterOps, ListOps, NodeList, Static,
+                EdgeList, EdgeTimeSemanticsOps, FilterOps, GraphTimeSemanticsOps, GraphView,
+                Immutable, IndexListOps, InheritEdgeHistoryFilter, InheritLayerOps,
+                InheritMaterialize, InheritNodeHistoryFilter, InheritStorageOps,
+                InheritTimeSemantics, InternalEdgeFilterOps, InternalEdgeLayerFilterOps,
+                InternalExplodedEdgeFilterOps, InternalLayerOps, InternalNodeFilterOps, ListOps,
+                NodeList, NodeTimeSemanticsOps, Static, TimeBounds,
             },
         },
         graph::views::layer_graph::LayeredGraph,
@@ -53,6 +54,8 @@ pub struct CachedView<G> {
     /// Every layer's edges.
     pub(crate) global_edges_mask: SegmentedBitset,
     pub(crate) layered_mask: Arc<[LayerMasks]>,
+    /// Each layer's earliest and latest node times, by layer id like `layered_mask`.
+    pub(crate) layer_bounds: Arc<[TimeBounds]>,
 }
 
 /// One layer's nodes and edges, and its exploded edges by event id when they are filtered.
@@ -160,7 +163,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
         layered_edge_masks
             .iter()
             .for_each(|edges| global_edges_mask.union_with(edges));
-        let layered_mask = layered_node_masks
+        let layered_mask: Arc<[LayerMasks]> = layered_node_masks
             .into_par_iter()
             .zip(layered_edge_masks)
             .zip(exploded_masks)
@@ -175,14 +178,15 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
                 });
                 (optimized(nodes), optimized(edges), exploded_filter)
             })
-            .collect::<Vec<_>>()
-            .into();
+            .collect();
+        let layer_bounds = build.layer_bounds(&layered_mask)?;
 
         Some(Self {
             graph,
             global_nodes_mask,
             global_edges_mask: optimized(global_edges_mask),
             layered_mask,
+            layer_bounds,
         })
     }
 }
@@ -403,6 +407,46 @@ impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
     }
 }
 
+impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
+    /// Each layer's earliest and latest node times, over the nodes it shows: what
+    /// `earliest_time` and `latest_time` would find node by node in that layer.
+    fn layer_bounds(&self, masks: &[LayerMasks]) -> Option<Arc<[TimeBounds]>> {
+        let bounds = masks
+            .iter()
+            .zip(self.layered_graphs)
+            .map(|((nodes, _, _), layer)| {
+                let Some(layer) = layer else {
+                    return Some((None, None));
+                };
+                let semantics = layer.node_time_semantics();
+                Index::from_segmented(nodes.clone(), true)
+                    .into_par_iter()
+                    .map(|vid| {
+                        if (self.cancel)() {
+                            return None;
+                        }
+                        let node = self.storage.core_node(vid);
+                        Some((
+                            semantics.node_earliest_time(node.as_ref(), layer),
+                            semantics.node_latest_time(node.as_ref(), layer),
+                        ))
+                    })
+                    .try_reduce(|| (None, None), |a, b| Some(widest(a, b)))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(bounds.into())
+    }
+}
+
+/// The bounds that hold both `a` and `b`.
+fn widest(a: TimeBounds, b: TimeBounds) -> TimeBounds {
+    let earliest = match (a.0, b.0) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    };
+    (earliest, a.1.max(b.1))
+}
+
 /// Per layer, its edges and its exploded edges' event ids.
 type EdgeMasks = (Vec<SegmentedBitsetMut>, Vec<RoaringTreemap>);
 
@@ -451,6 +495,19 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for CachedView<G> {
         EdgeList::List {
             elems: Index::from_segmented(self.global_edges_mask.clone(), true),
         }
+    }
+
+    /// The widest bounds of the layers, chosen as the node filter chooses them: a node is seen
+    /// in some layers iff it is seen in one of them, at the times of each.
+    fn cached_time_bounds(&self, layer_ids: &LayerIds) -> Option<TimeBounds> {
+        let layer = |id: usize| self.layer_bounds.get(id).copied();
+        let bounds: Box<dyn Iterator<Item = TimeBounds>> = match layer_ids {
+            LayerIds::None => Box::new(layer(STATIC_GRAPH_LAYER_ID.0).into_iter()),
+            LayerIds::All => Box::new(self.layer_bounds.iter().copied()),
+            LayerIds::One(id) => Box::new(layer(id.0).into_iter()),
+            LayerIds::Multiple(ids) => Box::new(ids.iter().filter_map(|id| layer(id.0))),
+        };
+        Some(bounds.fold((None, None), widest))
     }
 }
 

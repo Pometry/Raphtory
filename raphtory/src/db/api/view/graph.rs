@@ -825,19 +825,22 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         if self.layer_ids().is_all() && !self.filtered() {
             self.earliest_time_global().map(EventTime::start)
         } else {
+            let nodes = match self.cached_time_bounds(self.layer_ids()) {
+                Some((earliest, _)) => earliest,
+                None => self
+                    .nodes()
+                    .earliest_time()
+                    .par_iter_values()
+                    .flatten()
+                    .min(),
+            };
             self.properties()
                 .temporal()
                 .values()
                 .flat_map(|prop| prop.history().earliest_time())
                 .min()
                 .into_iter()
-                .chain(
-                    self.nodes()
-                        .earliest_time()
-                        .par_iter_values()
-                        .flatten()
-                        .min(),
-                )
+                .chain(nodes)
                 .min()
         }
     }
@@ -856,7 +859,10 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
                 .flat_map(|prop| prop.history().latest_time())
                 .max()
                 .into_iter()
-                .chain(self.nodes().latest_time().par_iter_values().flatten().max())
+                .chain(match self.cached_time_bounds(self.layer_ids()) {
+                    Some((_, latest)) => latest,
+                    None => self.nodes().latest_time().par_iter_values().flatten().max(),
+                })
                 .max()
         }
     }

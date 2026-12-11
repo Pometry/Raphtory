@@ -8,7 +8,7 @@ use raphtory::{
             assertions::assert_graph_equal,
             views::{
                 cached_view::CachedView,
-                filter::model::{ExplodedEdgeFilter, PropertyExprFactory},
+                filter::model::{ComposableFilter, ExplodedEdgeFilter, PropertyExprFactory},
             },
         },
     },
@@ -181,6 +181,17 @@ fn assert_caching_doesnt_change_graph<'a, G: GraphViewOps<'a> + Clone>(view: &G,
         view.count_edges(),
         "edge count disagrees for {what}"
     );
+    assert_times_agree(&cached, view, what);
+}
+
+/// Earliest and latest times, which a cached view keeps rather than finds.
+fn assert_times_agree<'a, G: GraphViewOps<'a>, H: GraphViewOps<'a>>(got: &G, want: &H, what: &str) {
+    assert_eq!(
+        got.earliest_time(),
+        want.earliest_time(),
+        "earliest for {what}"
+    );
+    assert_eq!(got.latest_time(), want.latest_time(), "latest for {what}");
 }
 
 #[test]
@@ -309,6 +320,7 @@ fn assert_caching_changes_nothing_in_any_layer<'a, G: GraphViewOps<'a> + Clone>(
         let after = cached.layers(layer).unwrap();
         assert_eq!(names(&after), names(&direct), "nodes in {layer} for {what}");
         assert_eq!(edges(&after), edges(&direct), "edges in {layer} for {what}");
+        assert_times_agree(&after, &direct, &format!("{what}, in {layer}"));
         assert_eq!(
             after.count_temporal_edges(),
             direct.count_temporal_edges(),
@@ -319,6 +331,17 @@ fn assert_caching_changes_nothing_in_any_layer<'a, G: GraphViewOps<'a> + Clone>(
     assert_caching_doesnt_change_graph(
         &view.exclude_layers("layer_a").unwrap(),
         &format!("{what}, without layer_a"),
+    );
+    assert_times_agree(
+        &cached.exclude_layers("layer_a").unwrap(),
+        &view.exclude_layers("layer_a").unwrap(),
+        &format!("{what}, cached then without layer_a"),
+    );
+    let every = ["layer_a", "layer_b", "_default"];
+    assert_times_agree(
+        &cached.exclude_layers(every).unwrap(),
+        &view.exclude_layers(every).unwrap(),
+        &format!("{what}, cached then no layers"),
     );
 }
 
@@ -332,6 +355,15 @@ fn caching_agrees_with_node_window_and_exploded_filters() {
     );
     assert_caching_changes_nothing_in_any_layer(&nodes, "a node filter");
     assert_caching_changes_nothing_in_any_layer(&graph.window(0, 6), "a window");
+    let persistent = graph.persistent_graph();
+    assert_caching_changes_nothing_in_any_layer(&persistent.window(2, 6), "a persistent window");
+    assert_caching_changes_nothing_in_any_layer(
+        &persistent
+            .filter(NodeFilter.property("x").lt(3i64))
+            .unwrap()
+            .window(2, 6),
+        "a node filter inside a persistent window",
+    );
     let exploded = graph
         .filter(ExplodedEdgeFilter.property("w").gt(2i64))
         .unwrap();
@@ -344,6 +376,43 @@ fn caching_agrees_with_node_window_and_exploded_filters() {
         &nodes.window(0, 6),
         "a node filter inside a window",
     );
+}
+
+/// A view over a cached view that hides some of what it shows (only valid edges, an `or` of
+/// node filters, a group's subgraph) finds its own times rather than take the cached ones.
+#[test]
+fn views_hiding_part_of_a_cached_view_find_their_own_times() {
+    let graph = PersistentGraph::new();
+    graph.add_edge(1, "a", "b", NO_PROPS, None).unwrap();
+    graph.add_edge(5, "c", "d", [("w", 2i64)], None).unwrap();
+    graph.add_edge(7, "c", "e", NO_PROPS, None).unwrap();
+    graph.delete_edge(8, "c", "e", None).unwrap();
+    let window = graph.window(0, 10);
+    let cached = window.cache_view();
+    assert_times_agree(&cached.valid(), &window.valid(), "only valid edges");
+    // an `or` of two kinds of filter; one of node filters alone is a node filter
+    let a_or_heavy = NodeFilter
+        .name()
+        .eq("a")
+        .or(EdgeFilter.property("w").gt(1i64));
+    assert_times_agree(
+        &cached.filter(a_or_heavy.clone()).unwrap(),
+        &window.filter(a_or_heavy).unwrap(),
+        "a node or an edge filter",
+    );
+    let groups = cached.nodes().out_degree().groups();
+    let expected = window.nodes().out_degree().groups();
+    for (degree, group) in groups.iter_subgraphs() {
+        let (_, expected) = expected
+            .iter_subgraphs()
+            .find(|(d, _)| *d == degree)
+            .expect("the same groups");
+        assert_times_agree(
+            &group,
+            &expected,
+            &format!("the out degree {degree} subgraph"),
+        );
+    }
 }
 
 #[test]

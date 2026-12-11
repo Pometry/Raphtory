@@ -8,7 +8,7 @@ use crate::{
             EdgeList, GraphView, Immutable, InheritEdgeHistoryFilter, InheritExplodedEdgeFilterOps,
             InheritMaterialize, InheritNodeHistoryFilter, InheritStorageOps, InheritTimeSemantics,
             InternalEdgeFilterOps, InternalEdgeLayerFilterOps, InternalLayerOps,
-            InternalNodeFilterOps, ListOps, NodeList, Static,
+            InternalNodeFilterOps, ListOps, NodeList, Static, TimeBounds,
         },
     },
 };
@@ -59,6 +59,11 @@ impl<G: GraphView> ListOps for LayeredGraph<G> {
 
     fn edge_list(&self) -> EdgeList {
         self.graph.edge_list()
+    }
+
+    /// Fewer layers of the same view: the view beneath answers for them.
+    fn cached_time_bounds(&self, layer_ids: &LayerIds) -> Option<TimeBounds> {
+        self.graph.cached_time_bounds(layer_ids)
     }
 }
 
