@@ -138,7 +138,7 @@ impl NodeTimeSemanticsOps for BaseTimeSemantics {
     fn node_tprop_iter<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         for_all_iter!(self, semantics => semantics.node_tprop_iter(node, view, prop_id))
@@ -148,7 +148,7 @@ impl NodeTimeSemanticsOps for BaseTimeSemantics {
     fn node_tprop_iter_rev<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         for_all_iter!(self, semantics => semantics.node_tprop_iter_rev(node, view, prop_id))
@@ -158,7 +158,7 @@ impl NodeTimeSemanticsOps for BaseTimeSemantics {
     fn node_tprop_last_at<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
     ) -> Option<(EventTime, Prop)> {
@@ -169,7 +169,7 @@ impl NodeTimeSemanticsOps for BaseTimeSemantics {
     fn node_tprop_last<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> Option<(EventTime, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last(node, view, prop_id))
@@ -276,7 +276,7 @@ impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
     fn node_tprop_iter_window<'graph, G: GraphView + 'graph>(
         self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
@@ -287,7 +287,7 @@ impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
     fn node_tprop_iter_window_rev<'graph, G: GraphView + 'graph>(
         self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
@@ -298,7 +298,7 @@ impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
     fn node_tprop_last_at_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
         w: Range<EventTime>,
@@ -310,7 +310,7 @@ impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
     fn node_tprop_last_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)> {
