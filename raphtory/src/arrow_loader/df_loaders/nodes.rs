@@ -274,17 +274,18 @@ pub fn load_nodes_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
                 extract_secondary_index_col::<G>(secondary_index_index, graph, &df)?;
             node_col_resolved.resize_with(df.len(), Default::default);
 
-            let (src_vids, gid_str_cache, new_segment_guards) = get_or_resolve_node_vids(
-                graph,
-                &write_locked_graph.nodes,
-                node_id_index,
-                &mut node_resolve_cache,
-                &mut node_col_resolved,
-                &node_type_col_resolved,
-                resolve_nodes,
-                &df,
-                &node_col,
-            )?;
+            let (src_vids, gid_str_cache, new_segment_guards, resolve_error) =
+                get_or_resolve_node_vids(
+                    graph,
+                    &write_locked_graph.nodes,
+                    node_id_index,
+                    &mut node_resolve_cache,
+                    &mut node_col_resolved,
+                    &node_type_col_resolved,
+                    resolve_nodes,
+                    &df,
+                    &node_col,
+                )?;
 
             if resolve_nodes && !gid_str_cache.is_empty() {
                 let index = &mut write_locked_graph.node_type_index;
@@ -300,6 +301,16 @@ pub fn load_nodes_from_df<G: StaticGraphViewOps + PropertyAdditionOps + Addition
 
             // node resolution may have created new node segments
             write_locked_graph.extend_nodes(new_segment_guards);
+
+            if let Some(error) = resolve_error {
+                // The ids resolved before the failure are already mapped to rows: store them, or
+                // those rows are left with no id.
+                write_locked_graph
+                    .nodes
+                    .par_iter_mut()
+                    .for_each(|shard| store_node_ids_and_type(&gid_str_cache, shard));
+                return Err(error);
+            }
 
             let rows_by_segment = group_rows_by_vid_segment(
                 src_vids,
@@ -578,6 +589,7 @@ fn get_or_resolve_node_vids<'a: 'c, 'b: 'c, 'c>(
         &'c [VID],
         Vec<Resolved<'a>>,
         Vec<ArcRwLockWriteGuard<MemNodeSegment>>,
+        Option<GraphError>,
     ),
     GraphError,
 > {
@@ -601,7 +613,7 @@ fn get_or_resolve_node_vids<'a: 'c, 'b: 'c, 'c>(
             .values()
             .as_ref();
 
-        Ok((bytemuck::cast_slice(srcs), vec![], vec![]))
+        Ok((bytemuck::cast_slice(srcs), vec![], vec![], None))
     }
 }
 
@@ -611,7 +623,9 @@ fn get_or_resolve_node_vids<'a: 'c, 'b: 'c, 'c>(
 /// newly created GID -> VID mappings, or existing nodes that do not yet have a stored type.
 ///
 /// Cache hits and existing nodes that already have a matching type are skipped.
-/// A GID that reappears with a different node type is rejected.
+/// A GID that reappears with a different node type is rejected. The error is returned last,
+/// alongside the GIDs resolved before it, as those already hold rows that need their ids stored.
+#[allow(clippy::type_complexity)]
 fn resolve_node_vids_and_types_with_cache<'a>(
     graph: &TemporalGraph,
     locked_nodes: &WriteLockedNodeSegments<'_, NS<Extension>>,
@@ -625,17 +639,19 @@ fn resolve_node_vids_and_types_with_cache<'a>(
         &'a [VID],
         Vec<Resolved<'a>>,
         Vec<ArcRwLockWriteGuard<MemNodeSegment>>,
+        Option<GraphError>,
     ),
     GraphError,
 > {
     node_col_resolved.resize_with(len, Default::default);
     let atomic_node_col = atomic_vid_from_mut_slice(node_col_resolved);
 
-    let new_gids_by_shard = cache
+    let by_shard: Vec<_> = cache
         .par_iter_mut()
         .map(|mut shard| {
             let mut new_gids = vec![];
             let mut new_segment_guards = vec![];
+            let mut error = None;
 
             for (row, (gid, vid_slot)) in node_col.iter().zip(atomic_node_col.iter()).enumerate() {
                 if !shard.is_in_shard(gid) {
@@ -645,7 +661,7 @@ fn resolve_node_vids_and_types_with_cache<'a>(
                 let node_type = node_types[row];
                 let mut should_store = false;
 
-                let resolved = shard.resolve_with(gid, || {
+                let resolved = match shard.resolve_with(gid, || {
                     let (vid, new_seg_guard) =
                         unsafe { graph.bulk_load_resolve_node(gid).map_err(into_graph_err)? };
 
@@ -673,18 +689,25 @@ fn resolve_node_vids_and_types_with_cache<'a>(
                             }
                         }
                     }
-                })?;
+                }) {
+                    Ok(resolved) => resolved,
+                    Err(e) => {
+                        error = Some(e);
+                        break;
+                    }
+                };
 
                 let (vid, cached_node_type) = resolved.inner();
 
                 if cached_node_type != node_type {
-                    return Err(GraphError::LoadError {
+                    error = Some(GraphError::LoadError {
                         source: LoadError::ConflictingNodeType {
                             gid: gid.into(),
                             existing: node_type_name(graph, cached_node_type),
                             new: node_type_name(graph, node_type),
                         },
                     });
+                    break;
                 }
 
                 if should_store {
@@ -694,26 +717,25 @@ fn resolve_node_vids_and_types_with_cache<'a>(
                 vid_slot.store(vid.0, Ordering::Relaxed);
             }
 
-            Ok((new_gids, new_segment_guards))
+            (new_gids, new_segment_guards, error)
         })
-        .collect::<Result<Vec<_>, GraphError>>()?;
+        .collect();
 
-    let (new_gids_by_shard, new_segment_guards): (Vec<_>, Vec<_>) =
-        new_gids_by_shard.into_iter().unzip();
-
-    let new_segment_guards = new_segment_guards
-        .into_iter()
-        .reduce(|mut a, b| {
-            a.extend(b);
-            a
-        })
-        .unwrap_or_default();
-
+    let mut new_gids = vec![];
+    let mut new_segment_guards = vec![];
+    let mut error = None;
     // Shards own disjoint gids, so concatenating is already deduplicated.
+    for (gids, guards, shard_error) in by_shard {
+        new_gids.extend(gids);
+        new_segment_guards.extend(guards);
+        error = error.or(shard_error);
+    }
+
     Ok((
         node_col_resolved.as_slice(),
-        new_gids_by_shard.concat(),
+        new_gids,
         new_segment_guards,
+        error,
     ))
 }
 
