@@ -924,10 +924,14 @@ impl Data {
     ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph, GraphPin)>, GQLError> {
         match require_at_least_read(ctx, &self.auth_policy, path) {
             Ok(perm) => {
-                // Loaded before refining: a view the policy has cached is over the graph we pin.
-                let gwv = self.get_graph_unchecked(path).await?;
+                // Loaded before refining, so a view the policy has cached is over the graph we
+                // pin. A load error waits for the refinement, so a caller it denies cannot tell
+                // a missing graph from a hidden one.
+                let loaded = self.get_graph_unchecked(path).await;
                 match refine(ctx, &self.auth_policy, path, graph_type, perm).await {
-                    Ok(refined) => Self::load_refined(gwv, refined, graph_type).await.map(Some),
+                    Ok(refined) => Self::load_refined(loaded?, refined, graph_type)
+                        .await
+                        .map(Some),
                     // Refinement denied access — hide the graph, as with any other read denial.
                     Err(GQLError::Permission(_)) => Ok(None),
                     // The read was allowed but could not be prepared, as `load_refined` reports it.
@@ -949,9 +953,9 @@ impl Data {
         graph_type: Option<GqlGraphType>,
     ) -> Result<(UnlockedGraphFolder, DynamicGraph, GraphPin), GQLError> {
         let perm = require_at_least_read(ctx, &self.auth_policy, path)?;
-        let gwv = self.get_graph_unchecked(path).await?;
+        let loaded = self.get_graph_unchecked(path).await;
         let refined = refine(ctx, &self.auth_policy, path, graph_type, perm).await?;
-        Self::load_refined(gwv, refined, graph_type).await
+        Self::load_refined(loaded?, refined, graph_type).await
     }
 
     /// Checks read permission then returns the raw `GraphWithVectors` (unfiltered).

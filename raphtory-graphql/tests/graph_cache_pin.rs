@@ -2,10 +2,19 @@
 
 use async_graphql::{dynamic::Schema, Request};
 use dynamic_graphql::{internal::Registry, ExpandObject, ExpandObjectFields};
+use futures_util::future::BoxFuture;
 use raphtory::{db::api::storage::storage::Args, prelude::GraphViewOps};
 use raphtory_graphql::{
-    auth::Access, config::app_config::AppConfigBuilder, data::Data, model::graph::graph::GqlGraph,
-    plugin::schema::RegisterPlugin, server::GraphServer,
+    auth::Access,
+    auth_policy::{
+        AuthPolicyError, AuthorizationPolicy, GraphPermission, MaybeCachedFilteredRead,
+        NamespacePermission,
+    },
+    config::app_config::AppConfigBuilder,
+    data::Data,
+    model::graph::{graph::GqlGraph, GqlGraphType},
+    plugin::schema::RegisterPlugin,
+    server::GraphServer,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -222,4 +231,75 @@ async fn crossed_subgraph_replacements_both_return() {
             .await
             .expect("each replacement waits only for the graph it replaces");
     }
+}
+
+/// Grants read on every graph, then denies it when the read is refined.
+struct DenyOnRefine;
+
+impl AuthorizationPolicy for DenyOnRefine {
+    fn graph_permissions(
+        &self,
+        _ctx: &async_graphql::Context<'_>,
+        _path: &str,
+    ) -> Result<Option<GraphPermission>, AuthPolicyError> {
+        Ok(Some(GraphPermission::Read { filter: None }))
+    }
+
+    fn namespace_permissions(
+        &self,
+        _ctx: &async_graphql::Context<'_>,
+        _path: &str,
+    ) -> Result<Option<NamespacePermission>, AuthPolicyError> {
+        Ok(Some(NamespacePermission::Read))
+    }
+
+    fn refine_permission<'a>(
+        &'a self,
+        _ctx: &'a async_graphql::Context<'_>,
+        _path: &'a str,
+        _graph_type: Option<GqlGraphType>,
+        _perm: GraphPermission,
+    ) -> BoxFuture<'a, Result<MaybeCachedFilteredRead, AuthPolicyError>> {
+        Box::pin(std::future::ready(Err(AuthPolicyError::new("denied"))))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_read_does_not_tell_a_missing_graph_from_a_hidden_one() {
+    let work_dir = tempfile::tempdir().unwrap();
+    {
+        let (_, schema) = serve(work_dir.path(), &Gate::default());
+        run(
+            schema,
+            r#"mutation { newGraph(path: "g1", graphType: EVENT) }"#.to_string(),
+        )
+        .await;
+    }
+    let config = AppConfigBuilder::new().build();
+    let schema = GraphServer::new(work_dir.path().to_path_buf(), Some(config), Args::default())
+        .unwrap()
+        .with_auth_policy(Arc::new(DenyOnRefine))
+        .build_schema(None)
+        .unwrap();
+    let mut receive_errors = vec![];
+    for path in ["g1", "missing"] {
+        let res = schema
+            .execute(Request::new(format!(
+                r#"{{ graph(path: "{path}") {{ countNodes }} }}"#
+            )))
+            .await;
+        assert_eq!(res.errors, [], "{path}");
+        assert_eq!(
+            res.data.into_json().unwrap(),
+            json!({ "graph": null }),
+            "{path}"
+        );
+        let res = schema
+            .execute(Request::new(format!(
+                r#"{{ receiveGraph(path: "{path}") }}"#
+            )))
+            .await;
+        receive_errors.push(res.errors[0].message.replace(path, "<path>"));
+    }
+    assert_eq!(receive_errors[0], receive_errors[1]);
 }
