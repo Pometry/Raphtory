@@ -30,7 +30,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
 };
 use tokio::sync::Notify;
@@ -66,6 +66,23 @@ struct Released(Arc<Notify>);
 impl Drop for Released {
     fn drop(&mut self) {
         self.0.notify_waiters();
+    }
+}
+
+/// See [`GraphWithVectors::downgrade`].
+#[derive(Clone)]
+pub(crate) struct WeakGraphWithVectors {
+    inner: Weak<GraphWithVectorsInner>,
+    released: Released,
+}
+
+impl WeakGraphWithVectors {
+    /// The graph, if some other handle still holds it.
+    pub(crate) fn upgrade(&self) -> Option<GraphWithVectors> {
+        Some(GraphWithVectors {
+            inner: self.inner.upgrade()?,
+            released: self.released.clone(),
+        })
     }
 }
 
@@ -188,6 +205,14 @@ impl GraphWithVectors {
 
     pub fn ref_count(&self) -> usize {
         Arc::strong_count(&self.inner)
+    }
+
+    /// A handle that does not keep the graph alive.
+    pub(crate) fn downgrade(&self) -> WeakGraphWithVectors {
+        WeakGraphWithVectors {
+            inner: Arc::downgrade(&self.inner),
+            released: self.released.clone(),
+        }
     }
 
     /// Flush in-memory writes to the storage engine and rewrite the on-disk
