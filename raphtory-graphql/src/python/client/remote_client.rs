@@ -15,7 +15,7 @@ use url::Url;
 
 /// What `upload_graph` takes: a loaded graph, or the path of one saved on the client.
 #[derive(FromPyObject)]
-pub enum GraphSource {
+pub enum PyGraphSource {
     Loaded(MaterializedGraph),
     Saved(PathBuf),
 }
@@ -142,15 +142,13 @@ impl PyRaphtoryClient {
     /// Returns:
     ///     None:
     #[pyo3(signature = (path, graph, overwrite = false))]
-    fn upload_graph(&self, path: String, graph: GraphSource, overwrite: bool) -> PyResult<()> {
+    fn upload_graph(&self, path: String, graph: PyGraphSource, overwrite: bool) -> PyResult<()> {
         self.run_async(move |client| async move {
-            match graph {
-                GraphSource::Loaded(graph) => {
-                    client.upload_loaded_graph(&path, &graph, overwrite).await
-                }
-                GraphSource::Saved(file_path) => {
-                    let file_path = file_path.to_string_lossy();
-                    client.upload_graph(&path, &file_path, overwrite).await
+            match &graph {
+                PyGraphSource::Loaded(graph) => client.upload_graph(&path, graph, overwrite).await,
+                PyGraphSource::Saved(saved) => {
+                    let saved = saved.to_string_lossy();
+                    client.upload_graph(&path, saved.as_ref(), overwrite).await
                 }
             }
         })

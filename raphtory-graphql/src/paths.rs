@@ -14,14 +14,13 @@ use raphtory::{
     errors::{GraphError, InvalidPathReason},
     prelude::{AdditionOps, GraphViewOps},
     serialise::{
-        is_native_zip,
         metadata::{build_graph_metadata, replace_graph_in_folder},
         StableDecode,
     },
 };
 use raphtory_api::core::storage::graph_folder::{
-    GraphFolder, GraphFolderError, GraphMetadata, GraphPaths, Metadata, RelativePath,
-    WriteableGraphFolder, ROOT_RAPH_PATH,
+    read_zip_graph_meta, GraphFolder, GraphFolderError, GraphMetadata, GraphPaths, Metadata,
+    RelativePath, WriteableGraphFolder, ROOT_RAPH_PATH,
 };
 
 /// Crash-recovery marker for an in-progress directory operation.
@@ -564,7 +563,7 @@ impl ValidWriteableGraphFolder {
         self.with_internal_errors(|| {
             let mut zip = ZipArchive::new(bytes)?;
             let disk = Extension::disk_storage_enabled();
-            let native = is_native_zip(&mut zip)?;
+            let native = read_zip_graph_meta(&mut zip)?.meta.is_diskgraph;
             if native && !disk {
                 return Err(GraphError::DiskGraphNotEnabled);
             }

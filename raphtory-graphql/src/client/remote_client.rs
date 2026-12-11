@@ -8,13 +8,31 @@ use raphtory::{
     errors::GraphError,
     prelude::{Args, StableEncode},
 };
-use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphPaths};
+use raphtory_api::core::storage::graph_folder::GraphFolder;
 use reqwest::{multipart, multipart::Part, Client};
 use serde_json::{json, Value as JsonValue};
 use std::{collections::HashMap, path::Path};
 use tempfile::NamedTempFile;
 use url::Url;
 use zip::ZipWriter;
+
+/// What `upload_graph` sends: a loaded graph, or the path of one saved on the client.
+pub enum GraphSource<'a> {
+    Loaded(&'a MaterializedGraph),
+    Saved(&'a Path),
+}
+
+impl<'a> From<&'a MaterializedGraph> for GraphSource<'a> {
+    fn from(graph: &'a MaterializedGraph) -> Self {
+        Self::Loaded(graph)
+    }
+}
+
+impl<'a> From<&'a str> for GraphSource<'a> {
+    fn from(path: &'a str) -> Self {
+        Self::Saved(Path::new(path))
+    }
+}
 
 /// Client for interacting with a Raphtory GraphQL server.
 #[derive(Clone, Debug)]
@@ -142,35 +160,24 @@ impl RemoteClient {
         }
     }
 
-    /// Upload a graph from a local path (a graph folder, or a zip of one) via multipart.
-    pub async fn upload_graph(
+    /// Upload a loaded graph, or one saved at a local path (a graph folder or a zip of one).
+    pub async fn upload_graph<'a>(
         &self,
         path: &str,
-        file_path: &str,
-        overwrite: bool,
-    ) -> Result<(), ClientError> {
-        let folder = GraphFolder::from(file_path);
-        if folder.is_zip() {
-            return self.upload_zip(path, Path::new(file_path), overwrite).await;
-        }
-        let zip = NamedTempFile::new().map_err(GraphError::from)?;
-        folder.zip_from_folder(zip.as_file())?;
-        self.upload_zip(path, zip.path(), overwrite).await
-    }
-
-    /// Upload a loaded graph: a disk graph as its storage files, an in-memory one as parquet.
-    pub async fn upload_loaded_graph(
-        &self,
-        path: &str,
-        graph: &MaterializedGraph,
+        graph: impl Into<GraphSource<'a>>,
         overwrite: bool,
     ) -> Result<(), ClientError> {
         let zip = NamedTempFile::new().map_err(GraphError::from)?;
-        let writer = ZipWriter::new(zip.as_file());
-        if graph.disk_storage_path().is_some() {
-            graph.encode_native_to_zip(writer)?;
-        } else {
-            graph.encode_to_zip(writer)?;
+        match graph.into() {
+            GraphSource::Saved(saved) if saved.is_file() => {
+                return self.upload_zip(path, saved, overwrite).await
+            }
+            GraphSource::Saved(saved) => GraphFolder::from(saved).zip_from_folder(zip.as_file())?,
+            // a disk graph goes as its storage files, an in-memory one as parquet
+            GraphSource::Loaded(graph) if graph.disk_storage_path().is_some() => {
+                graph.encode_native_to_zip(ZipWriter::new(zip.as_file()))?
+            }
+            GraphSource::Loaded(graph) => graph.encode_to_zip(ZipWriter::new(zip.as_file()))?,
         }
         self.upload_zip(path, zip.path(), overwrite).await
     }
@@ -376,10 +383,7 @@ mod tests {
         graph.encode(&folder).unwrap();
         graph.encode(GraphFolder::new_as_zip(&zip)).unwrap();
 
-        client
-            .upload_loaded_graph("loaded", &loaded, false)
-            .await
-            .unwrap();
+        client.upload_graph("loaded", &loaded, false).await.unwrap();
         client
             .upload_graph("folder", folder.to_str().unwrap(), false)
             .await
@@ -393,15 +397,9 @@ mod tests {
             assert_graph_equal(&graph, &served.into_events().unwrap());
         }
 
-        assert!(client
-            .upload_loaded_graph("loaded", &loaded, false)
-            .await
-            .is_err());
+        assert!(client.upload_graph("loaded", &loaded, false).await.is_err());
         graph.add_edge(2, "ben", "shivam", NO_PROPS, None).unwrap();
-        client
-            .upload_loaded_graph("loaded", &loaded, true)
-            .await
-            .unwrap();
+        client.upload_graph("loaded", &loaded, true).await.unwrap();
         let served = client.receive_graph_decoded("loaded").await.unwrap();
         assert_graph_equal(&graph, &served.into_events().unwrap());
     }

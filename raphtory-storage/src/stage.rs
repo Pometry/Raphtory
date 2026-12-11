@@ -4,7 +4,7 @@ use crate::{
         graph::{GraphStorage, Immutable},
         locked::ReadLockedGraph,
     },
-    mutation::MutationError,
+    mutation::{addition_ops::InternalAdditionOps, MutationError},
     recovery_ops::RecoveryOps,
 };
 use db4_graph::{TemporalGraph, WriteLockedGraph};
@@ -127,7 +127,39 @@ impl<G: Stageable> Stage<G> {
     }
 }
 
+/// Flush pending writes and log a checkpoint, keeping the guard that blocks further writes.
+fn flush_and_checkpoint(
+    graph: &TemporalGraph,
+    bulk_load: ArcRwLockWriteGuard<GraphState>,
+) -> Result<ArcRwLockWriteGuard<GraphState>, StageError> {
+    let mut write_locked_graph = WriteLockedGraph::new(graph, bulk_load);
+    write_locked_graph.flush()?;
+
+    // Since the graph is fully flushed to disk, we can safely log a checkpoint.
+    // Nothing to redo prior to this checkpoint since everything is on disk.
+    let redo_lsn = None;
+    let wal = graph.extension().wal();
+    let checkpoint_lsn = wal.log_checkpoint(redo_lsn)?;
+    wal.flush(checkpoint_lsn)?;
+
+    let control_file = graph.extension().control_file();
+    control_file.set_checkpoint(checkpoint_lsn);
+    control_file.save()?;
+
+    Ok(write_locked_graph.into_bulk_load_guard())
+}
+
 impl GraphStorage {
+    /// Flush and checkpoint the graph, blocking writes to it until the guard is dropped.
+    pub fn block_writes(&self) -> Result<ArcRwLockWriteGuard<GraphState>, StageError> {
+        let graph = self.mutable()?;
+        let bulk_load = graph.storage().bulk_load_exclusive_arc();
+        if bulk_load.outdated {
+            return Err(StageError::Outdated);
+        }
+        flush_and_checkpoint(graph, bulk_load)
+    }
+
     pub(crate) fn stage<G: Stageable>(self: &Self, src: &G) -> Result<Stage<G>, StageError> {
         let (src_graph, guard, bulk_load) = match self {
             GraphStorage::Unlocked(graph) => {
@@ -139,22 +171,7 @@ impl GraphStorage {
                     return Err(StageError::Outdated);
                 }
 
-                // Unlocked graphs may have pending writes that need to be flushed to disk.
-                let mut write_locked_graph = WriteLockedGraph::new(graph, bulk_load);
-                write_locked_graph.flush()?;
-
-                // Since the graph is fully flushed to disk, we can safely log a checkpoint.
-                // Nothing to redo prior to this checkpoint since everything is on disk.
-                let redo_lsn = None;
-                let wal = graph.extension().wal();
-                let checkpoint_lsn = wal.log_checkpoint(redo_lsn)?;
-                wal.flush(checkpoint_lsn)?;
-
-                let control_file = graph.extension().control_file();
-                control_file.set_checkpoint(checkpoint_lsn);
-                control_file.save()?;
-
-                let bulk_load = write_locked_graph.into_bulk_load_guard();
+                let bulk_load = flush_and_checkpoint(graph, bulk_load)?;
 
                 (ReadLockedGraph::new(graph.clone()), guard, bulk_load)
             }

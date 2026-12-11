@@ -300,6 +300,13 @@ pub fn get_zip_graph_path_name<R: Read + Seek>(
     Ok(graph_path)
 }
 
+pub fn read_zip_graph_meta<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+) -> Result<Metadata, GraphFolderError> {
+    let path = get_zip_meta_path(zip)?;
+    Ok(serde_json::from_reader(zip.by_name(&path)?)?)
+}
+
 pub fn get_zip_meta_path<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
 ) -> Result<String, GraphFolderError> {
@@ -381,21 +388,12 @@ pub trait GraphPaths {
     }
 
     fn read_graph_meta(&self) -> Result<Metadata, GraphFolderError> {
-        let mut json = String::new();
-
         if self.is_zip() {
-            let mut zip = self.read_zip()?;
-            let path = get_zip_meta_path(&mut zip)?;
-            let mut zip_file = zip.by_name(&path)?;
-            zip_file.read_to_string(&mut json)?;
-        } else {
-            let mut file = File::open(self.graph_meta_path()?)?;
-            file.read_to_string(&mut json)?;
+            return read_zip_graph_meta(&mut self.read_zip()?);
         }
-
-        let graph_meta: Metadata = serde_json::from_str(&json)?;
-
-        Ok(graph_meta)
+        let mut json = String::new();
+        File::open(self.graph_meta_path()?)?.read_to_string(&mut json)?;
+        Ok(serde_json::from_str(&json)?)
     }
 
     fn write_graph_meta(&self, graph_meta: Metadata) -> Result<(), GraphFolderError> {

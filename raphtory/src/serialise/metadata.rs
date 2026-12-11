@@ -18,6 +18,14 @@ pub fn build_graph_metadata(graph: impl GraphView) -> GraphMetadata {
     }
 }
 
+/// Metadata for a parquet export, which is never a disk graph whatever it was exported from.
+pub fn build_parquet_metadata(graph: impl GraphView) -> GraphMetadata {
+    GraphMetadata {
+        is_diskgraph: false,
+        ..build_graph_metadata(graph)
+    }
+}
+
 /// Encode `graph`'s data into a fresh directory inside `folder` and atomically point the folder's
 /// metadata at it, deleting any previously-stored graph data.
 pub fn replace_graph_in_folder(
@@ -31,7 +39,7 @@ pub fn replace_graph_in_folder(
 
     let graph_meta = Metadata {
         path: new_relative_graph_path,
-        meta: build_graph_metadata(&graph),
+        meta: build_parquet_metadata(&graph),
         src_version: None,
         src_event_id: None,
     };
