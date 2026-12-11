@@ -31,6 +31,7 @@ use raphtory_api::core::{
     entities::VID,
     storage::timeindex::{AsTime, EventTime, TimeError},
 };
+use raphtory_storage::graph::graph::GraphStorage;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
@@ -227,50 +228,46 @@ impl<
         self.collect()
     }
 
-    pub fn compute(&self) -> NodeState<'graph, O::Output, GH> {
-        if self.nodes.is_filtered() {
-            let (keys, values): (IndexSet<_, ahash::RandomState>, Vec<_>) = self
-                .par_iter()
-                .map(|(node, value)| (node.node, value))
-                .unzip();
-            NodeState::new(
-                self.nodes.graph.clone(),
-                values.into(),
-                Index::Partial(keys.into()),
-            )
+    /// The members' values with their keys, in iteration order. The node list is the index
+    /// when it alone decides membership; otherwise the keys are recorded as the values are.
+    fn index_and_values<V: Send>(
+        &self,
+        apply: impl Fn(&GraphStorage, VID) -> V + Send + Sync,
+    ) -> (Index<VID>, Vec<V>) {
+        let storage = self.graph().core_graph().lock();
+        let members = self.nodes.par_iter_refs(storage.clone());
+        if self.nodes.is_list_filtered() {
+            let (keys, values): (IndexSet<_, ahash::RandomState>, Vec<_>) =
+                members.map(|vid| (vid, apply(&storage, vid))).unzip();
+            (Index::new(keys), values)
         } else {
-            let values = self.collect_vec();
-            NodeState::new_from_eval(self.nodes.graph.clone(), values)
+            let values = members.map(|vid| apply(&storage, vid)).collect();
+            (self.nodes.node_list().into_index(&storage), values)
         }
+    }
+
+    pub fn compute(&self) -> NodeState<'graph, O::Output, GH> {
+        let (index, values) = self.index_and_values(|storage, vid| self.op.apply(storage, vid));
+        NodeState::new(self.nodes.graph.clone(), values.into(), index)
     }
 
     /// Computes a NodeState where the output values are results. Instead of keeping error values,
     /// the function fails if an error is encountered, and only Ok values are kept in the NodeState
-    pub fn compute_result_type<T: Send, E: Send>(&self) -> Result<NodeState<'graph, T, G>, E>
+    pub fn compute_result_type<T: Send, E: Send>(&self) -> Result<NodeState<'graph, T, GH>, E>
     where
         O: NodeOp<Output = Result<T, E>>,
     {
-        if self.nodes.is_filtered() {
-            let (keys, values): (IndexSet<_, ahash::RandomState>, Result<Vec<T>, E>) = self
-                .par_iter()
-                .map(|(node, value)| (node.node, value))
-                .collect();
-            Ok(NodeState::new(
-                self.nodes.base_graph.clone(),
-                values?.into(),
-                Index::new(keys),
-            ))
-        } else {
-            let values: Result<Vec<T>, E> = self.collect::<Result<Vec<T>, E>>();
-            Ok(NodeState::new_from_eval(
-                self.nodes.base_graph.clone(),
-                values?,
-            ))
-        }
+        let (index, values) = self.index_and_values(|storage, vid| self.op.apply(storage, vid));
+        let values: Vec<T> = values.into_iter().collect::<Result<_, E>>()?;
+        Ok(NodeState::new(
+            self.nodes.graph.clone(),
+            values.into(),
+            index,
+        ))
     }
 
     /// Computes a NodeState where only the Ok values of the Results are kept. Errors are discarded.
-    pub fn compute_valid_results<T: Send, E: Send>(&self) -> NodeState<'graph, T, G>
+    pub fn compute_valid_results<T: Send, E: Send>(&self) -> NodeState<'graph, T, GH>
     where
         O: NodeOp<Output = Result<T, E>>,
     {
@@ -278,44 +275,15 @@ impl<
             .par_iter()
             .filter_map(|(node, value)| value.ok().map(|value| (node.node, value)))
             .unzip();
-        NodeState::new(
-            self.nodes.base_graph.clone(),
-            values.into(),
-            Index::new(keys),
-        )
+        NodeState::new(self.nodes.graph.clone(), values.into(), Index::new(keys))
     }
 
     // TODO(wyatt): if value is node(s), construct node_cols accordingly
     // Convert LazyNodeState to GenericNodeState
-    pub fn arrow_compute(&self) -> GenericNodeState<'graph, G> {
-        if self.nodes.is_filtered() {
-            let storage = self.graph().core_graph().lock();
-            let (keys, values): (IndexSet<_, ahash::RandomState>, Vec<_>) = self
-                .nodes
-                .par_iter()
-                .map(move |node| (node.node, self.op.arrow_apply(&storage, node.node)))
-                .unzip();
-            GenericNodeState::new_from_eval_with_index(
-                self.nodes.base_graph.clone(),
-                values,
-                Index::new(keys),
-                None,
-            )
-        } else {
-            let storage = self.graph().core_graph().lock();
-            let values = self
-                .nodes
-                .par_iter_refs(storage.clone())
-                .map(move |vid| self.op.arrow_apply(&storage, vid))
-                .collect();
-            let index = Index::for_graph(self.graph());
-            GenericNodeState::new_from_eval_with_index(
-                self.nodes.base_graph.clone(),
-                values,
-                index,
-                None,
-            )
-        }
+    pub fn arrow_compute(&self) -> GenericNodeState<'graph, GH> {
+        let (index, values) =
+            self.index_and_values(|storage, vid| self.op.arrow_apply(storage, vid));
+        GenericNodeState::new_from_eval_with_index(self.nodes.graph.clone(), values, index, None)
     }
 }
 
@@ -658,8 +626,10 @@ impl<
     }
 
     fn get_by_node<N: AsNodeRef>(&'a self, node: N) -> Option<Self::Value> {
-        let node = (&self.graph()).node(node);
-        node.map(|node| self.op.apply(self.graph().core_graph(), node.node))
+        let vid = self.graph().internalise_node(node.as_node_ref())?;
+        self.nodes
+            .contains(vid)
+            .then(|| self.op.apply(self.graph().core_graph(), vid))
     }
 
     fn len(&self) -> usize {

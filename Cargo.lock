@@ -2368,7 +2368,7 @@ dependencies = [
 
 [[package]]
 name = "db4-graph"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "db4-storage",
  "parking_lot",
@@ -2379,7 +2379,7 @@ dependencies = [
 
 [[package]]
 name = "db4-storage"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "ahash",
  "arrow-array",
@@ -2596,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "drop-logging"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "tracing",
 ]
@@ -6688,6 +6688,8 @@ dependencies = [
  "indexmap 2.14.2",
  "inventory",
  "libc",
+ "num-bigint 0.4.8",
+ "num-traits",
  "once_cell",
  "portable-atomic",
  "pyo3-build-config",
@@ -7058,7 +7060,7 @@ checksum = "f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08"
 
 [[package]]
 name = "raphtory"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "ahash",
  "arrow",
@@ -7128,7 +7130,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-api"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -7145,7 +7147,7 @@ dependencies = [
  "itertools 0.15.0",
  "lock_api",
  "minijinja",
- "num-bigint 0.5.1",
+ "num-bigint 0.4.8",
  "num-rational",
  "num-traits",
  "numpy",
@@ -7173,7 +7175,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-api-macros"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "proc-macro2 1.0.107",
  "quote 1.0.47",
@@ -7182,7 +7184,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-benchmark"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "criterion",
  "rand 0.10.4",
@@ -7198,7 +7200,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-core"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -7223,7 +7225,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-graphql"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "ahash",
  "async-graphql",
@@ -7285,7 +7287,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-graphql-tests"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "clap",
  "dynamic-graphql",
@@ -7304,7 +7306,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-itertools"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "criterion",
  "itertools 0.15.0",
@@ -7314,7 +7316,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-pymodule"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "pyo3",
  "pyo3-build-config",
@@ -7327,7 +7329,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-rdf"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "chrono",
  "indexmap 2.14.2",
@@ -7353,7 +7355,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-rdf-tests"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "bzip2",
  "criterion",
@@ -7375,7 +7377,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-server"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "raphtory-graphql",
  "serde",
@@ -7386,7 +7388,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-storage"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "db4-graph",
  "db4-storage",
@@ -7403,7 +7405,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-tests"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "ahash",
  "arrow",
@@ -7439,7 +7441,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory-vectors"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -7491,7 +7493,7 @@ dependencies = [
 
 [[package]]
 name = "raphtory_netflow"
-version = "0.18.0"
+version = "0.19.8"
 dependencies = [
  "pyo3",
  "pyo3-build-config",

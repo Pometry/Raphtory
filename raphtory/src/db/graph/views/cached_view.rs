@@ -35,9 +35,8 @@ use raphtory_api::{
     inherit::Base,
 };
 use raphtory_storage::graph::{
-    edges::edge_storage_ops::EdgeStorageOps,
     graph::GraphStorage,
-    nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
+    edges::edge_storage_ops::EdgeStorageOps, nodes::node_ref::NodeStorageRef,
 };
 use rayon::prelude::*;
 use roaring::RoaringTreemap;
@@ -45,7 +44,10 @@ use std::{
     fmt::{Debug, Formatter},
     sync::Arc,
 };
-use storage::EdgeEntryRef;
+use storage::{
+    api::nodes::{NodeEntryOps, NodeRefOps},
+    EdgeEntryRef,
+};
 
 #[derive(Clone)]
 pub struct CachedView<G> {

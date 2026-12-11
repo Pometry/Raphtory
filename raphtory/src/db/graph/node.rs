@@ -53,7 +53,10 @@ use std::{
     marker::PhantomData,
     sync::Arc,
 };
-use storage::wal::{GraphWalOps, WalOps};
+use storage::{
+    api::nodes::NodeEntryOps,
+    wal::{GraphWalOps, WalOps},
+};
 
 /// View of a Node in a Graph
 #[derive(Copy, Clone)]
@@ -449,7 +452,8 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
 
         let validated_props =
             mutable_graph.validate_props(true, self.graph.node_meta(), properties)?;
-        let mut writer = mutable_graph.atomic_add_node(NodeRef::Internal(self.node), None)?;
+        let mut writer =
+            mutable_graph.atomic_add_node(NodeRef::Internal(self.node), None, false)?;
         if !is_update {
             // check no existing property values have changed
             writer.check_metadata(STATIC_GRAPH_LAYER_ID, validated_props.resolved())?;
@@ -485,7 +489,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
         let mutable_graph = self.graph.mutable()?;
         let transaction_manager = mutable_graph.transaction_manager()?;
         let vid = self.node;
-        let mut writer = mutable_graph.atomic_add_node(NodeRef::Internal(vid), None)?;
+        let mut writer = mutable_graph.atomic_add_node(NodeRef::Internal(vid), None, false)?;
         if !writer.can_set_type() {
             // Ignore if the new type is the same as the existing type, else return an error.
             self.graph
@@ -541,7 +545,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
 
         let vid = self.node;
         let mut writer = mutable_graph
-            .atomic_add_node(NodeRef::Internal(vid), None)
+            .atomic_add_node(NodeRef::Internal(vid), None, false)
             .map_err(into_graph_err)?;
 
         let layer_id = match layer {

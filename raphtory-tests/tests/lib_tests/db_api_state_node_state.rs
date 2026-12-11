@@ -62,6 +62,49 @@ mod test {
         assert_eq!(min_float, &0.0);
         assert_eq!(min_int, &1);
     }
+
+    #[test]
+    fn mean_does_not_wrap_on_a_large_total() {
+        let g = Graph::new();
+        for node in 0..3 {
+            g.add_node(0, node, NO_PROPS, None, None).unwrap();
+        }
+        let state = NodeState::new_from_values(g.clone(), [i64::MAX; 3]);
+
+        assert_eq!(state.mean(), i64::MAX as f64);
+    }
+
+    #[test]
+    fn mean_of_an_empty_state_is_nan() {
+        let state: NodeState<i64, _> = NodeState::new_empty(Graph::new());
+
+        assert!(state.mean().is_nan());
+    }
+
+    fn assert_arrow_ids_read_back(g: &Graph) {
+        let ids = g.nodes().id().arrow_compute().to_output_nodestate();
+        assert_eq!(ids.len(), g.count_nodes());
+        for node in g.nodes() {
+            let row = ids.get_by_node(node.node).unwrap();
+            assert_eq!(
+                row["id"].as_ref().map(|id| &id.0),
+                Some(&Prop::from(node.id()))
+            );
+        }
+    }
+
+    #[test]
+    fn arrow_ids_read_back_as_the_node_ids() {
+        let by_name = Graph::new();
+        by_name.add_edge(1, "a", "b", NO_PROPS, None).unwrap();
+        assert_arrow_ids_read_back(&by_name);
+
+        let by_number = Graph::new();
+        by_number.add_edge(1, 1, 2, NO_PROPS, None).unwrap();
+        assert_arrow_ids_read_back(&by_number);
+
+        assert_arrow_ids_read_back(&Graph::new());
+    }
 }
 
 #[cfg(test)]

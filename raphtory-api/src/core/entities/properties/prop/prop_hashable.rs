@@ -3,7 +3,6 @@ use bigdecimal::BigDecimal;
 use derive_more::From;
 use num_bigint::BigInt;
 use num_rational::Ratio;
-use num_traits::ToPrimitive;
 use ordered_float::OrderedFloat;
 use std::{
     fmt::{Display, Formatter},
@@ -15,8 +14,8 @@ use std::{
 /// A wrapper around `Prop` that implements relaxed PartialEq and Eq that is consistent
 /// with hashing, used for defining `HashSet`s of `Prop` values.
 ///
-/// `F32` and `F64` are equivalent as are all integer variants but floats and integers are always
-/// considered distinct, even if they represent the same numeric value.
+/// Numeric variants holding the same value are equal, whatever their type (`1i64 == 1.0f64 ==
+/// Decimal(1)`), as in [`Prop::equals`], and hash alike.
 #[derive(Debug, Clone, From)]
 #[repr(transparent)]
 pub struct HashableProp(pub Prop);
@@ -63,11 +62,18 @@ fn hash_float<T: Into<f64>, H: Hasher>(v: T, state: &mut H) {
 }
 
 fn hash_decimal<H: Hasher>(v: &BigDecimal, state: &mut H) {
-    // probably not the best hash but it is consistent
-    match v.to_f64() {
-        None => v.hash(state),
-        Some(f) => hash_float(f, state),
-    }
+    // exact, as `Prop::compare` is: through `f64`, a decimal above 2^53 would hash apart from the
+    // integer it equals
+    let (digits, scale) = v.as_bigint_and_scale();
+    // bigdecimal is on another num-bigint version than num-rational
+    let digits = BigInt::from_signed_bytes_le(&digits.to_signed_bytes_le());
+    let power = BigInt::from(10).pow(scale.unsigned_abs() as u32);
+    let ratio = if scale >= 0 {
+        Ratio::new_raw(digits, power)
+    } else {
+        Ratio::from_integer(digits * power)
+    };
+    ratio.hash(state)
 }
 
 impl Hash for HashableProp {

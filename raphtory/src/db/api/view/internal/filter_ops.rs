@@ -7,13 +7,14 @@ use iter_enum::{
     ParallelIterator,
 };
 use raphtory_api::core::{
-    entities::{LayerId, LayerIds, ELID},
+    entities::{properties::meta::STATIC_GRAPH_LAYER_ID, LayerId, LayerIds, ELID},
     storage::timeindex::{EventTime, TimeIndexOps},
 };
 use raphtory_storage::graph::{
     edges::{edge_ref::EdgeEntryRef, edge_storage_ops::EdgeStorageOps},
-    nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
+    nodes::node_ref::NodeStorageRef,
 };
+use storage::api::nodes::{NodeEntryOps, NodeRefOps};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FilterState {
@@ -149,7 +150,9 @@ impl<G: GraphView> FilterOps for G {
     fn filter_node(&self, node: NodeStorageRef) -> bool {
         if self.is_layer_filtered() {
             // layers need filtering
-            if !node.has_layers(self.layer_ids()) {
+            if node.node_additions(STATIC_GRAPH_LAYER_ID).is_empty()
+                && !node.has_any_layer(self.layer_ids())
+            {
                 return false;
             }
         }

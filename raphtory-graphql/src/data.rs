@@ -3,8 +3,8 @@
 
 use crate::{
     auth_policy::{
-        AuthorizationPolicy, DynGraphWithFolder, GraphPermission, GraphPin,
-        MaybeCachedFilteredRead, MutationNotifier, PermissionLevel,
+        AuthorizationPolicy, DynGraphWithFolder, GraphPin, MaybeCachedFilteredRead,
+        MutationNotifier, PermissionLevel,
     },
     cache::GraphCache,
     config::{app_config::AppConfig, cache_config::CacheConfig},
@@ -55,7 +55,10 @@ use walkdir::WalkDir;
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
 #[cfg(feature = "vectors")]
 use {
-    crate::model::graph::vectorised_graph::GqlVectorisedGraph,
+    crate::{
+        auth_policy::GraphPermission, error_chain,
+        model::graph::vectorised_graph::GqlVectorisedGraph,
+    },
     raphtory_vectors::{
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
@@ -688,8 +691,9 @@ impl Data {
             .await
             .map_err(|error| {
                 error!(
-                    "An error occurred when trying to vectorise graph {}: {error}",
-                    path
+                    "An error occurred when trying to vectorise graph {}: {}",
+                    path,
+                    error_chain(&error)
                 );
                 error
             })?;
@@ -1173,6 +1177,49 @@ pub(crate) mod data_tests {
                 "graph {name}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_other_spellings_of_a_graph_path_are_rejected() {
+        let tmp_work_dir = tempfile::tempdir().unwrap();
+        for name in ["locked", "ns/locked"] {
+            let graph = Graph::new();
+            graph.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
+            let path = tmp_work_dir.path().join(name);
+            fs::create_dir_all(&path).unwrap();
+            graph.encode(&path).unwrap();
+        }
+
+        let config = AppConfigBuilder::new()
+            .with_cache_read_only_graphs(Some(vec!["locked".into(), "ns/locked".into()]))
+            .build();
+        let data = Data::new(tmp_work_dir.path(), &config, Default::default());
+
+        // Each of these would otherwise load the graph a second time, as writable.
+        for (path, reason) in [
+            ("locked/", "Trailing forward slash"),
+            ("ns/locked/", "Trailing forward slash"),
+            ("locked/.", "current dir"),
+            ("locked/./", "Trailing forward slash"),
+            ("ns/./locked", "current dir"),
+        ] {
+            let error = data.get_graph_for_test(path).await.err();
+            let error = error.map(|error| error.to_string()).unwrap_or_default();
+            assert!(error.contains(reason), "path {path}: {error:?}");
+        }
+        for name in ["locked", "ns/locked"] {
+            let served = data.get_graph_for_test(name).await.unwrap();
+            let served = served.graph().clone().into_events().unwrap();
+            assert!(served.add_node(1, 3, NO_PROPS, None, None).is_err());
+        }
+
+        // Nothing is created for a rejected new path either.
+        for path in ["new/", "new/.", "ns/./new"] {
+            let work_dir = data.work_dir().write().await;
+            assert!(work_dir.validate_path_for_insert(path, false).is_err());
+        }
+        assert!(!tmp_work_dir.path().join("new").exists());
+        assert!(!tmp_work_dir.path().join("ns/new").exists());
     }
 
     #[tokio::test]

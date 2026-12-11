@@ -7911,8 +7911,9 @@ class Prop(object):
 
         Arguments:
             value (Decimal | str | int | float): the value to wrap. Strings must
-                parse as a decimal. Note that floats only have ~15-17 digits of
-                precision — pass a string or `decimal.Decimal` for higher precision.
+                parse as a decimal. A float is read through its shortest repr, as
+                `Decimal(str(value))`, so `0.1` gives `Decimal("0.1")`; pass a string or
+                `decimal.Decimal` for more digits than a float holds.
 
         Returns:
             Prop: The typed property value.

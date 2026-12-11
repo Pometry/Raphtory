@@ -26,12 +26,15 @@ mod io_tests {
         entities::{LayerIds, EID, VID},
         storage::arc_str::ArcStr,
     };
-    use raphtory_storage::{core_ops::CoreGraphOps, mutation::addition_ops::InternalAdditionOps};
+    use raphtory_storage::{
+        core_ops::CoreGraphOps,
+        mutation::{addition_ops::InternalAdditionOps, MutationError},
+    };
     use raphtory_tests::utils::{
         build_edge_list, build_edge_list_str, build_edge_list_with_secondary_index,
     };
     use std::sync::Arc;
-    use storage::api::nodes::NodeSegmentOps;
+    use storage::{api::nodes::NodeSegmentOps, error::StorageError};
 
     fn build_df(
         chunk_size: usize,
@@ -666,7 +669,7 @@ mod io_tests {
 
         assert_eq!(
             g.read_event_id(),
-            10 // max secondary index in edges
+            11 // one above the max secondary index in edges
         );
     }
 
@@ -731,7 +734,7 @@ mod io_tests {
 
             assert_eq!(
                 g.read_event_id(),
-                max_secondary_index
+                max_secondary_index + 1
             );
         })
     }
@@ -829,7 +832,7 @@ mod io_tests {
 
         assert_eq!(
             g.read_event_id(),
-            10 // max secondary index in nodes
+            11 // one above the max secondary index in nodes
         );
 
         let mut act_node_types = g
@@ -1324,48 +1327,45 @@ mod io_tests {
         assert_graph_equal(&g, &g2);
     }
 
-    /// Runs `f` on another thread and asserts it is still blocked after a short wait.
-    /// Returns a receiver that yields once `f` finishes.
-    fn assert_blocked(f: impl FnOnce() + Send + 'static) -> std::sync::mpsc::Receiver<()> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            f();
-            tx.send(()).unwrap();
-        });
-        assert!(
-            rx.recv_timeout(std::time::Duration::from_millis(200))
-                .is_err(),
-            "ran while the graph was write locked for a bulk load"
-        );
-        rx
+    /// True if `err` is a regular update refused because a bulk load holds the graph.
+    fn is_bulk_load_in_progress(err: &GraphError) -> bool {
+        matches!(
+            err,
+            GraphError::MutationError(MutationError::StorageError(
+                StorageError::BulkLoadInProgress
+            )) | GraphError::StorageError(StorageError::BulkLoadInProgress)
+        )
+    }
+
+    /// Retries `f` while a bulk load refuses it.
+    fn retry_during_bulk_load<T>(mut f: impl FnMut() -> Result<T, GraphError>) -> T {
+        loop {
+            match f() {
+                Err(err) if is_bulk_load_in_progress(&err) => std::thread::yield_now(),
+                result => return result.unwrap(),
+            }
+        }
     }
 
     #[test]
-    fn test_write_locked_graph_excludes_regular_updates_and_vacuum() {
+    fn test_write_locked_graph_refuses_regular_updates_and_vacuum() {
         let g = small_pages_graph();
         g.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
 
         let wlg = g.write_lock().unwrap();
 
-        // gids far beyond the held segments, so only the bulk load lock can block these
-        let g_update = g.clone();
-        let update_done = assert_blocked(move || {
-            g_update.add_edge(1, 100, 101, NO_PROPS, None).unwrap();
-        });
-        let g_node = g.clone();
-        let node_done = assert_blocked(move || {
-            g_node.add_node(1, 200, NO_PROPS, None, None).unwrap();
-        });
-        let g_vacuum = g.clone();
-        let vacuum_done = assert_blocked(move || {
-            g_vacuum.vacuum().unwrap();
-        });
+        // gids far beyond the held segments, so only the bulk load lock can refuse these
+        let err = g.add_edge(1, 100, 101, NO_PROPS, None).unwrap_err();
+        assert!(is_bulk_load_in_progress(&err), "{err:?}");
+        let err = g.add_node(1, 200, NO_PROPS, None, None).unwrap_err();
+        assert!(is_bulk_load_in_progress(&err), "{err:?}");
+        let err = g.vacuum().unwrap_err();
+        assert!(is_bulk_load_in_progress(&err), "{err:?}");
 
         drop(wlg);
-        let timeout = std::time::Duration::from_secs(60);
-        update_done.recv_timeout(timeout).unwrap();
-        node_done.recv_timeout(timeout).unwrap();
-        vacuum_done.recv_timeout(timeout).unwrap();
+        g.vacuum().unwrap();
+        g.add_edge(1, 100, 101, NO_PROPS, None).unwrap();
+        g.add_node(1, 200, NO_PROPS, None, None).unwrap();
         assert!(g.has_edge(100, 101));
         assert!(g.has_node(200));
     }
@@ -1406,13 +1406,18 @@ mod io_tests {
                             let t = (thread * UPDATES + j) as i64;
                             // new nodes and a new edge, disjoint from the bulk load
                             let base = 1_000_000 + 2 * (thread * UPDATES + j);
-                            g.add_edge(t, base, base + 1, NO_PROPS, None).unwrap();
-                            g.add_node(t, base, NO_PROPS, Some("regular"), None)
-                                .unwrap();
-                            g.node(base + 1).unwrap().set_node_type("regular").unwrap();
+                            retry_during_bulk_load(|| {
+                                g.add_edge(t, base, base + 1, NO_PROPS, None)
+                            });
+                            retry_during_bulk_load(|| {
+                                g.add_node(t, base, NO_PROPS, Some("regular"), None)
+                            });
+                            retry_during_bulk_load(|| {
+                                g.node(base + 1).unwrap().set_node_type("regular")
+                            });
                             // a new edge between nodes the bulk load also writes
                             let k = thread * UPDATES + j;
-                            g.add_edge(t, k, k + 3, NO_PROPS, None).unwrap();
+                            retry_during_bulk_load(|| g.add_edge(t, k, k + 3, NO_PROPS, None));
                         }
                     });
                 }
