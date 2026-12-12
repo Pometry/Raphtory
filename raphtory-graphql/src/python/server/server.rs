@@ -280,9 +280,14 @@ impl PyGraphServer {
     #[pyo3(
         signature = (port = None, timeout_ms = 5000)
     )]
-    pub fn start(&mut self, port: Option<u16>, timeout_ms: u64) -> PyResult<PyRunningGraphServer> {
+    pub fn start(
+        &mut self,
+        py: Python,
+        port: Option<u16>,
+        timeout_ms: u64,
+    ) -> PyResult<PyRunningGraphServer> {
         let (sender, receiver) = crossbeam_channel::bounded::<BridgeCommand>(1);
-        let (start_sender, start_receiver) = crossbeam_channel::bounded::<ServerStarted>(1);
+        let (start_sender, start_receiver) = crossbeam_channel::bounded::<ServerStarted>(0);
         let cloned_sender = sender.clone();
         let server = self.take_inner()?;
 
@@ -318,7 +323,9 @@ impl PyGraphServer {
             })
         });
 
-        let port = match start_receiver.recv_timeout(Duration::from_millis(timeout_ms)) {
+        // the GIL is released, as a start hook may wait on something served by this interpreter
+        let started = py.detach(|| start_receiver.recv_timeout(Duration::from_millis(timeout_ms)));
+        let port = match started {
             Ok(msg) => msg.port,
             Err(err) => {
                 match err {
@@ -361,7 +368,7 @@ impl PyGraphServer {
         signature = (port = None, timeout_ms = 180000)
     )]
     pub fn run(&mut self, py: Python, port: Option<u16>, timeout_ms: u64) -> PyResult<()> {
-        let mut server = self.start(port, timeout_ms)?.server_handler;
+        let mut server = self.start(py, port, timeout_ms)?.server_handler;
         py.detach(|| wait_server(&mut server))
     }
 }
