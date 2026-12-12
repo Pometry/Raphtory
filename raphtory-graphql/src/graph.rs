@@ -154,6 +154,14 @@ impl GraphWithVectors {
         }
     }
 
+    /// [`Self::into_inner`], given back as the only handle.
+    pub(crate) async fn into_sole(self) -> Self {
+        Self {
+            inner: Arc::new(self.into_inner().await),
+            released: Released::default(),
+        }
+    }
+
     /// Swap in a read-only handle for the graph. No-op with a warning if the inner
     /// state is unexpectedly shared (only call right after construction).
     pub(crate) fn into_read_only(self) -> Self {
