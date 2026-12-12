@@ -40,6 +40,7 @@ use poem::{
     Endpoint, EndpointExt, Route, Server,
 };
 use raphtory::db::api::storage::storage::Args;
+use raphtory_api::core::utils::logging::{install_global_logger, GlobalLogger};
 use serde_json::json;
 use std::{
     any::{Any, TypeId},
@@ -73,7 +74,6 @@ use tracing::{debug, error, info, warn};
 use tracing_subscriber::{
     fmt::{self, format::FmtSpan},
     layer::SubscriberExt,
-    util::SubscriberInitExt,
     Registry,
 };
 use url::ParseError;
@@ -346,21 +346,30 @@ impl GraphServer {
             .with(filter)
             .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
 
-        match tp.clone() {
-            Some((span, log)) => {
+        let log_level = &config.logging.log_level;
+        let logger = match tp.clone() {
+            Some((span, log)) => install_global_logger(
+                log_level,
                 registry
                     .with(
                         tracing_opentelemetry::layer()
                             .with_tracer(span.tracer(tracer_name.clone())),
                     )
-                    .with(OpenTelemetryTracingBridge::new(&log))
-                    .try_init()
-                    .unwrap_or_else(|err| warn!("Failed to initialise tracing subscriber: {err}"));
-            }
-            None => {
-                registry.try_init().ok();
-            }
+                    .with(OpenTelemetryTracingBridge::new(&log)),
+            ),
+            None => install_global_logger(log_level, registry),
         };
+        match logger {
+            GlobalLogger::Installed => {}
+            GlobalLogger::Raphtory { log_level: in_force }
+                if in_force.eq_ignore_ascii_case(log_level) && tp.is_none() => {}
+            GlobalLogger::Raphtory { log_level: in_force } => warn!(
+                "Logging was set up by an earlier Raphtory start in this process, at log level {in_force}, and that setup stays in force: this server's log level {log_level}, and the log export and span layer of its tracing config, are not applied (its GraphQL request spans are still exported)"
+            ),
+            GlobalLogger::Foreign => warn!(
+                "This process already has a log subscriber that Raphtory did not install: this server's log level {log_level}, and the log export and span layer of its tracing config, are not applied (its GraphQL request spans are still exported)"
+            ),
+        }
 
         let work_dir = self.work_dir().to_path_buf();
         let work_dir_lock = self.lock_work_dir()?;
