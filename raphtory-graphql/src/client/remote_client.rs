@@ -42,6 +42,13 @@ const RESEND_PAUSE_MAX: Duration = Duration::from_secs(2);
 /// How long a numbered write or a version-status poll waits for its answer before it counts
 /// as lost, so one silent connection cannot hold the client's writes forever.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a connection may take to open; one that does not was never sent anything.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn http_client() -> Client {
+    let client = Client::builder().connect_timeout(CONNECT_TIMEOUT).build();
+    client.unwrap_or_default()
+}
 
 /// How long a client waits on a server before it gives up.
 #[derive(Debug, Clone, Copy)]
@@ -78,6 +85,8 @@ struct Producer {
 enum Failure {
     /// It may not have run, or no server took it just then: sending it again may succeed.
     Again,
+    /// The connection broke after it was sent: it may have run.
+    Lost,
     /// GraphQL errors with no code, as a server gives for a field it does not have.
     Uncoded,
     /// A graph is older on the server than a `minVersion` it was asked for.
@@ -128,7 +137,7 @@ impl RemoteClient {
         Self {
             url,
             token: token.unwrap_or_default(),
-            client: Client::new(),
+            client: http_client(),
             producer: Arc::default(),
             versions: Arc::default(),
             limits: Limits::default(),
@@ -139,7 +148,7 @@ impl RemoteClient {
     /// Returns an error if the server is not reachable.
     pub async fn connect(url: Url, token: Option<String>) -> Result<Self, ClientError> {
         let token = token.unwrap_or_default();
-        let client = Client::new();
+        let client = http_client();
 
         let response = client
             .get(url.clone())
@@ -183,6 +192,19 @@ impl RemoteClient {
         }
     }
 
+    /// Return a copy of this client that numbers its writes under producer `id`, the next one
+    /// as `next_sequence` (counted from 1): a client started again can carry on where it left off.
+    pub fn with_producer(&self, id: impl Into<String>, next_sequence: u64) -> Self {
+        let producer = Producer {
+            id: OnceCell::new_with(Some(Some(id.into()))),
+            last: AsyncMutex::new(next_sequence.saturating_sub(1)),
+        };
+        Self {
+            producer: Arc::new(producer),
+            ..self.clone()
+        }
+    }
+
     /// Returns true if the server could be reached and returns a healthy response.
     pub async fn is_healthy(&self) -> bool {
         // `join` fails for cannot-be-a-base URLs (`mailto:` and friends); such a
@@ -215,14 +237,18 @@ impl RemoteClient {
     /// Returns the `data` object as a map; errors if the response contains GraphQL `errors`.
     /// Reads of a graph ask for at least the highest version of it this client was served
     /// (`minVersion`), and are sent again without that when the server holds an older one.
+    /// An answer the server marks as possibly out of date has `extensions.stale` set to true.
     pub async fn query(
         &self,
         query: &str,
         variables: JsonValue,
     ) -> Result<HashMap<String, JsonValue>, ClientError> {
         let sent = self.send(query, &variables, None, true).await;
-        let (data, extensions) = sent.map_err(|(error, _)| error)?;
+        let (mut data, extensions) = sent.map_err(|(error, _)| error)?;
         self.settle(&extensions).await?;
+        if extensions.get("stale") == Some(&JsonValue::Bool(true)) {
+            data.insert("extensions".into(), json!({ "stale": true }));
+        }
         Ok(data)
     }
 
@@ -230,7 +256,9 @@ impl RemoteClient {
     /// write is numbered and, when it may not have arrived (the connection was lost, or no
     /// server took writes just then), sent again for up to 30 seconds: the server applies it
     /// once and answers a repeat with [`ClientError::Duplicate`]. Writes of one client, and of
-    /// its copies, are then sent one at a time. On any other server this is [`Self::query`].
+    /// its copies, are then sent one at a time. A write that is not all `updateGraph` is not sent
+    /// again once it may have run: its lost answer is [`ClientError::AnswerLost`]. On any other
+    /// server this is [`Self::query`].
     /// A client's first write asks the server for its producer, and that ask is sent again the
     /// same way: against any server that cannot be reached it fails only after those 30 seconds.
     pub async fn write(
@@ -246,25 +274,35 @@ impl RemoteClient {
         };
         let mut last = self.producer.last.lock().await;
         *last += 1;
-        let sent = self.send_again(query, &variables, Some((producer, *last)));
+        let sequenced = Some((producer, *last));
+        let sent = self.send_again(query, &variables, sequenced, only_updates(query));
         let (data, extensions) = sent.await.map_err(|(error, _)| error)?;
         drop(last);
         self.settle(&extensions).await?;
         Ok(data)
     }
 
-    /// Sends one request that is safe to repeat, and sends it again for up to 30 seconds while
-    /// it may not have arrived.
+    /// Sends one request, and sends it again for up to 30 seconds while it may not have
+    /// arrived. One that may have run is sent again only if `repeatable`; otherwise its lost
+    /// answer is [`ClientError::AnswerLost`].
     async fn send_again(
         &self,
         query: &str,
         variables: &JsonValue,
         sequenced: Option<(&str, u64)>,
+        repeatable: bool,
     ) -> Result<Answer, Failed> {
         let (started, mut pause) = (Instant::now(), RESEND_PAUSE);
         loop {
-            match self.send(query, variables, sequenced, false).await {
-                Err((_, Failure::Again)) if started.elapsed() < self.limits.resend_for => {}
+            let sent = self.send(query, variables, sequenced, false).await;
+            let within = started.elapsed() < self.limits.resend_for;
+            match sent {
+                Err((_, Failure::Again)) if within => {}
+                Err((_, Failure::Lost)) if within && repeatable => {}
+                Err((error, Failure::Lost)) if !repeatable => {
+                    let lost = ClientError::AnswerLost(error.to_string());
+                    return Err((lost, Failure::Refused));
+                }
                 answer => return answer,
             }
             tokio::time::sleep(pause).await;
@@ -279,7 +317,7 @@ impl RemoteClient {
         let ask = || async {
             let none = json!({});
             // Sent again like a write: one issued and never used costs nothing.
-            match self.send_again(NEW_PRODUCER, &none, None).await {
+            match self.send_again(NEW_PRODUCER, &none, None, true).await {
                 Ok((data, _)) => {
                     let id = data.get("newProducer").and_then(|id| id.as_str());
                     Ok(id.map(str::to_owned))
@@ -387,24 +425,24 @@ impl RemoteClient {
             request = request.timeout(self.limits.request);
         }
         // Lost on the way there or back: the request may or may not have run.
-        let lost = |error: reqwest::Error| (ClientError::from(error), Failure::Again);
+        let lost = |error: reqwest::Error| match error.is_connect() {
+            true => (ClientError::from(error), Failure::Again),
+            false => (ClientError::from(error), Failure::Lost),
+        };
         let response = request.send().await.map_err(lost)?;
 
         let status = response.status();
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
-            let unavailable = [
-                StatusCode::BAD_GATEWAY,
-                StatusCode::SERVICE_UNAVAILABLE,
-                StatusCode::GATEWAY_TIMEOUT,
-            ];
             let error = ClientError::HttpError(format!(
                 "HTTP error: status {}, body: {text}",
                 status.as_u16()
             ));
-            let failure = match unavailable.contains(&status) {
-                true => Failure::Again,
-                false => Failure::Refused,
+            // A gateway that gave up after passing the request on: it may have run.
+            let failure = match status {
+                StatusCode::SERVICE_UNAVAILABLE => Failure::Again,
+                StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT => Failure::Lost,
+                _ => Failure::Refused,
             };
             return Err((error, failure));
         }
@@ -470,8 +508,9 @@ impl RemoteClient {
                             }
                         }
                     }
-                    Err((_, Failure::Again)) if answered.elapsed() < self.limits.resend_for => {}
-                    Err((error, Failure::Again)) => {
+                    Err((_, Failure::Again | Failure::Lost))
+                        if answered.elapsed() < self.limits.resend_for => {}
+                    Err((error, Failure::Again | Failure::Lost)) => {
                         return Err(ClientError::VersionPending {
                             path: path.clone(),
                             version: version.as_u64().unwrap_or_default(),
@@ -795,6 +834,18 @@ fn with_min_versions(query: &str, variables: &JsonValue, seen: &HashMap<String, 
     annotated
 }
 
+/// True if every root field of `query` is `updateGraph`, which is safe to send again.
+fn only_updates(query: &str) -> bool {
+    let Ok(document) = parse_query(query) else {
+        return false;
+    };
+    document.operations.iter().all(|(_, operation)| {
+        let mut fields = Vec::new();
+        root_fields(&operation.node.selection_set.node, &mut fields)
+            && fields.iter().all(|field| field.name.node == "updateGraph")
+    })
+}
+
 /// The fields of a selection set and of the inline fragments in it; false if it spreads a
 /// named fragment, whose fields are not looked up.
 fn root_fields<'a>(set: &'a SelectionSet, fields: &mut Vec<&'a Field>) -> bool {
@@ -831,6 +882,8 @@ fn offset(query: &str, pos: Pos) -> Option<usize> {
 mod answer_tests;
 #[cfg(test)]
 mod elsewhere_tests;
+#[cfg(test)]
+mod lost_tests;
 
 #[cfg(test)]
 mod tests {

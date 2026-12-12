@@ -92,6 +92,25 @@ impl PyRaphtoryClient {
         }
     }
 
+    /// Return a new client identical to this one but numbering its writes under the producer
+    /// `id`, the next write as `next_sequence`, counted from 1.
+    ///
+    /// Purely client-side: no server round-trip is made. A client started again with the
+    /// producer and next number it kept sends a write it cannot tell was applied again, and
+    /// the server applies it once.
+    ///
+    /// Arguments:
+    ///     id (str): the producer id the server issued.
+    ///     next_sequence (int): the number of the next write.
+    ///
+    /// Returns:
+    ///     RaphtoryClient: a new client numbering its writes under that producer.
+    fn with_producer(&self, id: String, next_sequence: u64) -> Self {
+        Self {
+            client: self.client.with_producer(id, next_sequence),
+        }
+    }
+
     /// Check if the server is online.
     ///
     /// Returns:

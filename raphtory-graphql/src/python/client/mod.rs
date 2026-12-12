@@ -3,7 +3,7 @@ use crate::{
         op::{EdgeAddition, NodeAddition, TemporalUpdate},
         ClientError,
     },
-    python::pymodule::RemotePermissionError,
+    python::pymodule::{RemotePermissionError, VersionLostError},
 };
 use indexmap::IndexMap;
 use pyo3::{exceptions::PyValueError, prelude::*, pyclass, pymethods};
@@ -168,6 +168,14 @@ impl From<ClientError> for PyErr {
     fn from(err: ClientError) -> Self {
         match &err {
             ClientError::PermissionDenied(msg) => RemotePermissionError::new_err(msg.clone()),
+            ClientError::VersionLost { path, version, .. } => Python::attach(|py| {
+                let lost = VersionLostError::new_err(err.to_string());
+                let value = lost.value(py);
+                match (value.setattr("path", path), value.setattr("version", version)) {
+                    (Ok(()), Ok(())) => lost,
+                    (Err(error), _) | (_, Err(error)) => error,
+                }
+            }),
             ClientError::Graph(GraphError::InvalidFilter(msg)) => {
                 PyValueError::new_err(msg.clone())
             }

@@ -42,6 +42,14 @@ create_exception!(
      reported as not found, never as this error."
 );
 
+create_exception!(
+    raphtory.graphql,
+    VersionLostError,
+    PyException,
+    "Raised when the server built a version of a graph for a request and will not commit it: \
+     the request has to be sent again. Its `path` and `version` name the version."
+);
+
 /// Returns True if a server extension with this name is compiled into the build.
 ///
 /// Which extensions exist depends on how the build was assembled; this library has no opinion
@@ -94,6 +102,7 @@ pub fn base_graphql_module(py: Python<'_>) -> Result<Bound<'_, PyModule>, PyErr>
         "RemotePermissionError",
         py.get_type::<RemotePermissionError>(),
     )?;
+    graphql_module.add("VersionLostError", py.get_type::<VersionLostError>())?;
 
     graphql_module.add_function(wrap_pyfunction!(encode_graph, &graphql_module)?)?;
     graphql_module.add_function(wrap_pyfunction!(decode_graph, &graphql_module)?)?;

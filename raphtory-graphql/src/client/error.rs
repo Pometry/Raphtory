@@ -65,6 +65,11 @@ pub enum ClientError {
     #[error("The write was already applied")]
     Duplicate,
 
+    /// The connection broke after the write was sent, so it may have run; it was not sent
+    /// again, as running it twice would not be the same as running it once.
+    #[error("the answer to the write was lost and the write may have run: {0}")]
+    AnswerLost(String),
+
     /// The server built `version` of the graph at `path` and will not commit it, as its
     /// message says: the request has to be sent again.
     #[error("{message}")]

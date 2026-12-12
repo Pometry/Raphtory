@@ -106,17 +106,17 @@ async fn a_server_that_reports_no_versions_gets_plain_requests() {
 }
 
 /// A server that may be cut off from the others marks its answers as possibly out of date: the
-/// caller can tell, by an error or by the mark in what it is given.
-// Fails today: the client keeps only the answer's data and drops the mark.
+/// caller is given the answer with the mark, as `extensions.stale`.
 #[tokio::test]
 async fn an_answer_marked_as_possibly_out_of_date_shows_the_mark_to_the_caller() {
     let (url, _) = fake_server(Some(json!({ "stale": true }))).await;
     let client = RemoteClient::new(url, None);
-    match client.query(READ, json!({})).await {
-        Err(error) => assert!(error.to_string().contains("out of date"), "{error}"),
-        Ok(data) => assert!(
-            data.contains_key("stale") || data.contains_key("extensions"),
-            "the mark was dropped: {data:?}"
-        ),
-    }
+    let data = client.query(READ, json!({})).await.unwrap();
+    assert_eq!(data["graph"]["countNodes"], 1);
+    assert_eq!(data["extensions"]["stale"], true, "{data:?}");
+
+    // the control: an unmarked answer has no extensions
+    let (url, _) = fake_server(None).await;
+    let data = RemoteClient::new(url, None).query(READ, json!({})).await.unwrap();
+    assert!(!data.contains_key("extensions"), "{data:?}");
 }

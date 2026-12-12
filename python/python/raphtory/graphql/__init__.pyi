@@ -61,6 +61,7 @@ __all__ = [
     "RemoteUpdate",
     "RemoteEdgeAddition",
     "RemotePermissionError",
+    "VersionLostError",
     "encode_graph",
     "decode_graph",
     "schema",
@@ -458,6 +459,23 @@ class RaphtoryClient(object):
 
         Returns:
             None:
+        """
+
+    def with_producer(self, id: str, next_sequence: int) -> RaphtoryClient:
+        """
+        Return a new client identical to this one but numbering its writes under the producer
+        `id`, the next write as `next_sequence`, counted from 1.
+
+        Purely client-side: no server round-trip is made. A client started again with the
+        producer and next number it kept sends a write it cannot tell was applied again, and
+        the server applies it once.
+
+        Arguments:
+            id (str): the producer id the server issued.
+            next_sequence (int): the number of the next write.
+
+        Returns:
+            RaphtoryClient: a new client numbering its writes under that producer.
         """
 
     def with_token(self, token: str) -> RaphtoryClient:
@@ -5857,6 +5875,13 @@ class RemoteEdgeAddition(object):
 
 class RemotePermissionError(Exception):
     """Raised when the server denies a request for lack of permission. A denied request is distinct from a missing graph: a forbidden-but-hidden graph is reported as not found, never as this error."""
+
+    @property
+    def __weakref__(self):
+        """list of weak references to the object"""
+
+class VersionLostError(Exception):
+    """Raised when the server built a version of a graph for a request and will not commit it: the request has to be sent again. Its `path` and `version` name the version."""
 
     @property
     def __weakref__(self):
