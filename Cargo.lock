@@ -7165,6 +7165,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
+ "tracing-log",
  "tracing-subscriber",
  "twox-hash",
  "walkdir",
