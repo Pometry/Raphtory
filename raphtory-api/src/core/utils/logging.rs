@@ -17,8 +17,7 @@ pub enum GlobalLogger {
 /// The log level of the subscriber Raphtory installed, once it has.
 static RAPHTORY_LOGGER: Mutex<Option<String>> = Mutex::new(None);
 
-/// Install `subscriber`, built for `log_level`, as the process-wide log subscriber, unless the
-/// process already has one; a process has one, set once. Says who holds it after the call.
+/// Installs `subscriber`, built for `log_level`, as the process-wide log subscriber unless one exists.
 pub fn install_global_logger(
     log_level: &str,
     subscriber: impl Subscriber + Send + Sync + 'static,
@@ -82,5 +81,5 @@ pub fn sysout_debug() {
         .with_target(false)
         .with_span_events(FmtSpan::ENTER | FmtSpan::CLOSE)
         .finish();
-    install_global_logger("sysout_debug", subscriber);
+    install_global_logger("DEBUG for every target", subscriber);
 }
