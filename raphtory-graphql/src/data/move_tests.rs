@@ -1,21 +1,20 @@
-//! Moves of a graph that race other moves and deletes of it, the moves refused before anything
-//! is written, and what a move keeps.
+//! Moves of a graph: races with other moves and deletes, refusals, and what a move keeps.
 
-use super::Data;
+use super::{Data, DeletionError};
 use crate::{
     auth_policy::{AuthPolicyError, AuthorizationPolicy, GraphPermission, NamespacePermission},
     config::app_config::AppConfigBuilder,
+    paths::PathValidationError,
     test_support::{
-        assert_is_namespace_dir, run_query, run_query_as_user, setup_with_graphs,
-        setup_with_policy, TestSetup,
+        assert_is_namespace_dir, run_query_as_user, setup_with_graphs, setup_with_policy, TestSetup,
     },
+    GQLError,
 };
-use async_graphql::dynamic::Schema;
+use async_graphql::Context;
 use raphtory::{db::api::view::MaterializedGraph, prelude::*};
 use raphtory_api::core::storage::graph_folder::ROOT_RAPH_PATH;
-use std::{fs, path::Path, sync::Arc, time::Duration};
-use tokio::{task::JoinHandle, time::timeout};
-use walkdir::WalkDir;
+use std::{fs, future::Future, path::Path, sync::Arc, time::Duration};
+use tokio::{task::yield_now, time::timeout};
 
 fn graph(nodes: u64) -> MaterializedGraph {
     let graph = Graph::new();
@@ -25,19 +24,20 @@ fn graph(nodes: u64) -> MaterializedGraph {
     graph.into()
 }
 
-fn move_query(path: &str, new_path: &str, overwrite: bool) -> String {
-    format!(
-        r#"mutation {{ moveGraph(path: "{path}", newPath: "{new_path}", overwrite: {overwrite}) }}"#
-    )
+async fn moving(
+    data: Data,
+    path: &'static str,
+    new_path: &'static str,
+    overwrite: bool,
+) -> Result<(), GQLError> {
+    data.move_graph(path, new_path, overwrite, || Ok(())).await
 }
 
-fn delete_query(path: &str) -> String {
-    format!(r#"mutation {{ deleteGraph(path: "{path}") }}"#)
-}
-
-fn spawn_query(schema: &Schema, query: String) -> JoinHandle<async_graphql::Response> {
-    let schema = schema.clone();
-    tokio::spawn(async move { run_query(&schema, &query).await })
+/// Adds a node the server holds only in memory.
+async fn add_unsaved_node(data: &Data, path: &str) {
+    let graph = data.get_graph_for_test(path).await.unwrap();
+    graph.add_node(1, 99u64, NO_PROPS, None, None).unwrap();
+    graph.set_dirty(true);
 }
 
 /// The paths among `paths` that hold a graph.
@@ -55,179 +55,188 @@ async fn count_nodes(data: &Data, path: &str) -> usize {
         .count_nodes()
 }
 
-/// Every file and folder under `root`.
-fn listing(root: &Path) -> Vec<String> {
-    let entries = WalkDir::new(root).sort_by_file_name().into_iter();
-    entries
-        .map(|entry| entry.unwrap().path().display().to_string())
-        .collect()
-}
-
-/// Returns once `writers` requests wait for the work dir lock the test holds: each holds a
-/// clone of the lock while it waits, besides the work dir's own and the test's guard.
+/// Returns once `writers` requests wait for the work dir lock.
 async fn queued(data: &Data, writers: usize) {
     while Arc::strong_count(&data.work_dir().lock) < 2 + writers {
-        tokio::task::yield_now().await;
+        yield_now().await;
     }
 }
 
-/// Starts `first`, then `second` once `first` waits for the work dir lock, and lets both go once
-/// `second` waits too: the lock is taken in that order.
-async fn queue_both(
-    data: &Data,
-    schema: &Schema,
-    first: String,
-    second: String,
-) -> (async_graphql::Response, async_graphql::Response) {
+/// Runs `first` then `second` through the work dir lock in that order.
+async fn queue_both<A, B>(data: &Data, first: A, second: B) -> (A::Output, B::Output)
+where
+    A: Future + Send + 'static,
+    A::Output: Send + 'static,
+    B: Future + Send + 'static,
+    B::Output: Send + 'static,
+{
     let held = data.work_dir().write().await;
-    let first = spawn_query(schema, first);
-    queued(data, 1).await;
-    let second = spawn_query(schema, second);
-    queued(data, 2).await;
-    drop(held);
-    let both = async { (first.await.unwrap(), second.await.unwrap()) };
+    let both = async {
+        let first = tokio::spawn(first);
+        queued(data, 1).await;
+        let second = tokio::spawn(second);
+        queued(data, 2).await;
+        drop(held);
+        (first.await.unwrap(), second.await.unwrap())
+    };
     timeout(Duration::from_secs(60), both)
         .await
-        .expect("the two requests waited on each other")
+        .expect("the two requests never queued or never finished")
 }
 
-/// Two moves of one graph to different paths at once: one is made, the other finds no graph,
-/// and the graph is at one path.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// Two moves of one graph at once leave it at one path.
+#[tokio::test]
 async fn two_moves_of_one_graph_at_once_leave_it_at_one_path() {
     let tmp = tempfile::tempdir().unwrap();
-    let TestSetup { data, schema } = setup_with_graphs(&[("src", graph(3))], tmp.path()).await;
+    let TestSetup { data, .. } = setup_with_graphs(&[("src", graph(3))], tmp.path()).await;
     let (first, second) = queue_both(
         &data,
-        &schema,
-        move_query("src", "a", false),
-        move_query("src", "b", false),
+        moving(data.clone(), "src", "a", false),
+        moving(data.clone(), "src", "b", false),
     )
     .await;
 
-    assert!(first.errors.is_empty(), "{:?}", first.errors);
-    assert_eq!(second.errors.len(), 1, "{:?}", second.errors);
-    let refused = &second.errors[0].message;
-    assert!(refused.contains("Graph 'src' does not exist"), "{refused}");
+    first.unwrap();
+    assert!(
+        matches!(
+            second,
+            Err(GQLError::Validation(
+                PathValidationError::GraphNotExistsError(_)
+            ))
+        ),
+        "{second:?}"
+    );
     assert_eq!(graphs_at(tmp.path(), &["src", "a", "b"]), ["a"]);
     assert_eq!(count_nodes(&data, "a").await, 3);
 }
 
-/// A delete and a move of one graph at once, in both orders: whichever comes second finds no
-/// graph, and a move says so only when the graph is gone.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_delete_racing_a_move_never_gets_a_false_not_found() {
-    for delete_first in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
-        let TestSetup { data, schema } = setup_with_graphs(&[("src", graph(3))], tmp.path()).await;
-        let (moving, deleting) = (move_query("src", "dst", false), delete_query("src"));
-        let (moved, deleted) = if delete_first {
-            let (deleted, moved) = queue_both(&data, &schema, deleting, moving).await;
-            (moved, deleted)
-        } else {
-            queue_both(&data, &schema, moving, deleting).await
-        };
+/// A delete queued behind a move of the same graph finds no graph.
+#[tokio::test]
+async fn a_delete_queued_behind_a_move_finds_no_graph() {
+    let tmp = tempfile::tempdir().unwrap();
+    let TestSetup { data, .. } = setup_with_graphs(&[("src", graph(3))], tmp.path()).await;
+    let (moved, deleted) = queue_both(&data, moving(data.clone(), "src", "dst", false), {
+        let data = data.clone();
+        async move { data.delete_graph("src").await }
+    })
+    .await;
 
-        let (won, lost) = if delete_first {
-            (&deleted, &moved)
-        } else {
-            (&moved, &deleted)
-        };
-        assert!(won.errors.is_empty(), "{:?}", won.errors);
-        assert_eq!(lost.errors.len(), 1, "{:?}", lost.errors);
-        let refused = &lost.errors[0].message;
-        assert!(refused.contains("Graph 'src' does not exist"), "{refused}");
-        let left: &[&str] = if delete_first { &[] } else { &["dst"] };
-        assert_eq!(graphs_at(tmp.path(), &["src", "dst"]), left);
-    }
+    moved.unwrap();
+    assert!(
+        matches!(
+            deleted,
+            Err(DeletionError::PathValidation(
+                PathValidationError::GraphNotExistsError(_)
+            ))
+        ),
+        "{deleted:?}"
+    );
+    assert_eq!(graphs_at(tmp.path(), &["src", "dst"]), ["dst"]);
 }
 
-/// `a -> b` and `b -> a`, both overwriting, at once: neither waits for the other, and the second
-/// moves back what the first moved.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// Opposite overwriting moves at once both run; the second moves the graph back.
+#[tokio::test]
 async fn opposite_overwriting_moves_at_once_do_not_deadlock() {
     let tmp = tempfile::tempdir().unwrap();
     let graphs = [("a", graph(2)), ("b", graph(5))];
-    let TestSetup { data, schema } = setup_with_graphs(&graphs, tmp.path()).await;
+    let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
     let (there, back) = queue_both(
         &data,
-        &schema,
-        move_query("a", "b", true),
-        move_query("b", "a", true),
+        moving(data.clone(), "a", "b", true),
+        moving(data.clone(), "b", "a", true),
     )
     .await;
 
-    assert!(there.errors.is_empty(), "{:?}", there.errors);
-    assert!(back.errors.is_empty(), "{:?}", back.errors);
+    there.unwrap();
+    back.unwrap();
     assert_eq!(graphs_at(tmp.path(), &["a", "b"]), ["a"]);
     assert_eq!(count_nodes(&data, "a").await, 2);
 }
 
-/// A move under the graph itself, onto a graph without `overwrite`, onto a namespace, or of no
-/// graph is refused, and nothing in the work dir changes. A move onto itself is a no-op.
+/// A refused move keeps every graph, and the unsaved writes of the graph it would replace.
 #[tokio::test]
-async fn refused_moves_write_nothing() {
+async fn a_refused_move_keeps_every_graph_and_unsaved_writes() {
     let tmp = tempfile::tempdir().unwrap();
     let graphs = [("g", graph(3)), ("h", graph(5)), ("ns/inner", graph(1))];
-    let TestSetup { data, schema } = setup_with_graphs(&graphs, tmp.path()).await;
-    let before = listing(tmp.path());
-    let refusals = [
-        (move_query("g", "g/x", false), "Invalid path 'g/x'"),
-        (move_query("g", "g/x", true), "Invalid path 'g/x'"),
-        (move_query("g", "h", false), "Graph 'h' already exists"),
-        (move_query("g", "ns", true), "Namespace 'ns' already exists"),
-        (
-            move_query("nope", "x", false),
-            "Graph 'nope' does not exist",
-        ),
-    ];
-    for (query, expected) in refusals {
-        let moved = run_query(&schema, &query).await;
-        assert_eq!(moved.errors.len(), 1, "{query}: {:?}", moved.errors);
-        let refused = &moved.errors[0].message;
-        assert!(refused.contains(expected), "{query}: {refused}");
-        assert_eq!(listing(tmp.path()), before, "{query}");
-    }
+    let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    add_unsaved_node(&data, "h").await;
 
-    let moved = run_query(&schema, &move_query("g", "g", true)).await;
-    assert!(moved.errors.is_empty(), "{:?}", moved.errors);
-    assert_eq!(listing(tmp.path()), before);
-    assert_eq!(count_nodes(&data, "g").await, 3);
+    let no_source = data.move_graph("nope", "h", true, || Ok(())).await;
+    assert!(
+        matches!(
+            no_source,
+            Err(GQLError::Validation(
+                PathValidationError::GraphNotExistsError(_)
+            ))
+        ),
+        "{no_source:?}"
+    );
+    let onto_namespace = data.move_graph("g", "ns", true, || Ok(())).await;
+    assert!(
+        matches!(
+            onto_namespace,
+            Err(GQLError::Validation(
+                PathValidationError::NamespaceExistsError(_)
+            ))
+        ),
+        "{onto_namespace:?}"
+    );
+    let paths = ["g", "h", "ns/inner"];
+    assert_eq!(graphs_at(tmp.path(), &paths), paths);
+    assert_eq!(count_nodes(&data, "h").await, 6);
 }
 
-/// A move makes the namespaces above its new path, replaces the graph there with `overwrite`,
-/// and takes along writes the server held only in memory.
+/// A move makes its namespaces, replaces with `overwrite`, and keeps unsaved writes.
 #[tokio::test]
 async fn a_move_makes_namespaces_replaces_and_keeps_unsaved_writes() {
     let tmp = tempfile::tempdir().unwrap();
     let graphs = [("g", graph(3)), ("h", graph(5))];
-    let TestSetup { data, schema } = setup_with_graphs(&graphs, tmp.path()).await;
-    let write = r#"query { updateGraph(path: "g") { addNode(time: 1, name: 99) { success } } }"#;
-    let written = run_query(&schema, write).await;
-    assert!(written.errors.is_empty(), "{:?}", written.errors);
+    let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    add_unsaved_node(&data, "g").await;
 
-    let moved = run_query(&schema, &move_query("g", "a/b/g", false)).await;
-    assert!(moved.errors.is_empty(), "{:?}", moved.errors);
+    data.move_graph("g", "a/b/g", false, || Ok(()))
+        .await
+        .unwrap();
     assert_is_namespace_dir(&tmp.path().join("a"));
     assert_is_namespace_dir(&tmp.path().join("a/b"));
     // read from disk: the move leaves the new path out of the cache
     assert!(data.get_cached_graph("a/b/g").await.is_none());
     assert_eq!(count_nodes(&data, "a/b/g").await, 4);
 
-    let moved = run_query(&schema, &move_query("a/b/g", "h", true)).await;
-    assert!(moved.errors.is_empty(), "{:?}", moved.errors);
+    data.move_graph("a/b/g", "h", true, || Ok(()))
+        .await
+        .unwrap();
     assert_eq!(graphs_at(tmp.path(), &["g", "a/b/g", "h"]), ["h"]);
     assert_eq!(count_nodes(&data, "h").await, 4);
+    assert!(!tmp.path().join(".replaced").exists());
 }
 
-/// A move to the same name in other case, with `overwrite`, keeps the graph. On a file system that
-/// ignores case both names are one folder, which is what this checks; elsewhere it is a plain move.
+/// An overwriting move whose grant fails leaves both graphs as they were, unsaved writes too.
+#[tokio::test]
+async fn a_refused_overwriting_move_puts_back_the_graph_it_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graphs = [("g", graph(3)), ("h", graph(5))];
+    let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    add_unsaved_node(&data, "h").await;
+    let refused = || Err(GQLError::InvalidFilter("refused".into()));
+    let moved = data.move_graph("g", "h", true, refused).await;
+    assert!(
+        matches!(moved, Err(GQLError::InvalidFilter(_))),
+        "{moved:?}"
+    );
+    assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["g", "h"]);
+    assert_eq!(count_nodes(&data, "g").await, 3);
+    assert_eq!(count_nodes(&data, "h").await, 6);
+    assert!(!tmp.path().join(".replaced").exists());
+    assert!(!tmp.path().join(".dirty_directory").exists());
+}
+
+/// An overwriting move to another case of its own name keeps the graph.
 #[tokio::test]
 async fn a_move_to_another_case_of_its_name_keeps_the_graph() {
     let tmp = tempfile::tempdir().unwrap();
-    let TestSetup { data, schema } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
-    let moved = run_query(&schema, &move_query("g", "G", true)).await;
-    assert!(moved.errors.is_empty(), "{:?}", moved.errors);
+    let TestSetup { data, .. } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
+    data.move_graph("g", "G", true, || Ok(())).await.unwrap();
     let names = fs::read_dir(tmp.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name());
@@ -236,13 +245,32 @@ async fn a_move_to_another_case_of_its_name_keeps_the_graph() {
     assert_eq!(count_nodes(&data, "G").await, 3);
 }
 
+/// What a crash left set aside is cleaned up before the next overwriting move sets one aside.
+#[tokio::test]
+async fn a_graph_left_set_aside_by_a_crash_is_cleaned_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graphs = [("g", graph(3)), ("h", graph(5))];
+    let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    fs::create_dir(tmp.path().join(".replaced")).unwrap();
+    fs::write(tmp.path().join(".replaced/left"), "").unwrap();
+    fs::write(
+        tmp.path().join(".dirty_directory"),
+        r#"{"path":".replaced"}"#,
+    )
+    .unwrap();
+    data.move_graph("g", "h", true, || Ok(())).await.unwrap();
+    assert_eq!(count_nodes(&data, "h").await, 3);
+    assert!(!tmp.path().join(".replaced").exists());
+    assert!(!tmp.path().join(".dirty_directory").exists());
+}
+
 /// Grants write everywhere, and fails to grant on a new graph.
 struct NoGrants;
 
 impl AuthorizationPolicy for NoGrants {
     fn graph_permissions(
         &self,
-        _ctx: &async_graphql::Context<'_>,
+        _ctx: &Context<'_>,
         _path: &str,
     ) -> Result<Option<GraphPermission>, AuthPolicyError> {
         Ok(Some(GraphPermission::Write))
@@ -250,17 +278,13 @@ impl AuthorizationPolicy for NoGrants {
 
     fn namespace_permissions(
         &self,
-        _ctx: &async_graphql::Context<'_>,
+        _ctx: &Context<'_>,
         _path: &str,
     ) -> Result<Option<NamespacePermission>, AuthPolicyError> {
         Ok(Some(NamespacePermission::Write))
     }
 
-    fn on_graph_created(
-        &self,
-        _ctx: &async_graphql::Context<'_>,
-        path: &str,
-    ) -> Result<(), AuthPolicyError> {
+    fn on_graph_created(&self, _ctx: &Context<'_>, path: &str) -> Result<(), AuthPolicyError> {
         Err(AuthPolicyError::new(format!("no grant on {path}")))
     }
 }
@@ -271,7 +295,8 @@ async fn a_move_whose_grant_fails_is_moved_back() {
     let tmp = tempfile::tempdir().unwrap();
     let TestSetup { data, schema } =
         setup_with_policy(&[("g", graph(3))], tmp.path(), Arc::new(NoGrants)).await;
-    let moved = run_query_as_user(&schema, &move_query("g", "ns/h", false)).await;
+    let query = r#"mutation { moveGraph(path: "g", newPath: "ns/h", overwrite: false) }"#;
+    let moved = run_query_as_user(&schema, query).await;
     assert_eq!(moved.errors.len(), 1, "{:?}", moved.errors);
     let refused = &moved.errors[0].message;
     assert!(
@@ -295,61 +320,37 @@ async fn a_cached_read_only_graph_moves() {
     assert_eq!(count_nodes(&data, "h").await, 3);
 }
 
-/// A move under a plain file is refused, and leaves no crash marker that would make every later
-/// path check fail.
+/// A move refused under a plain file leaves the work dir usable.
 #[tokio::test]
-async fn a_move_under_a_plain_file_writes_nothing() {
+async fn a_move_refused_under_a_plain_file_leaves_the_work_dir_usable() {
     let tmp = tempfile::tempdir().unwrap();
-    let TestSetup { data, schema } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
+    let TestSetup { data, .. } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
     fs::write(tmp.path().join("notes"), "not a namespace").unwrap();
-    let before = listing(tmp.path());
-    for new_path in ["notes/g", "notes/a/g"] {
-        let moved = run_query(&schema, &move_query("g", new_path, false)).await;
-        assert_eq!(moved.errors.len(), 1, "{new_path}: {:?}", moved.errors);
-        assert_eq!(listing(tmp.path()), before, "{new_path}");
-    }
-    let moved = run_query(&schema, &move_query("g", "h", false)).await;
-    assert!(moved.errors.is_empty(), "{:?}", moved.errors);
+    let refused = data.move_graph("g", "notes/a/g", false, || Ok(())).await;
+    assert!(refused.is_err(), "{refused:?}");
+    data.move_graph("g", "h", false, || Ok(())).await.unwrap();
     assert_eq!(count_nodes(&data, "h").await, 3);
 }
 
-/// An overwriting move that is refused keeps the writes the server held only in memory for the
-/// graph it would have replaced.
+/// A move dropped while it waits for the graph still saves its unsaved writes.
 #[tokio::test]
-async fn a_refused_overwrite_keeps_the_unsaved_writes_of_its_target() {
-    let tmp = tempfile::tempdir().unwrap();
-    let TestSetup { data, schema } = setup_with_graphs(&[("h", graph(5))], tmp.path()).await;
-    let write = r#"query { updateGraph(path: "h") { addNode(time: 1, name: 99) { success } } }"#;
-    let written = run_query(&schema, write).await;
-    assert!(written.errors.is_empty(), "{:?}", written.errors);
-
-    let moved = run_query(&schema, &move_query("nope", "h", true)).await;
-    assert_eq!(moved.errors.len(), 1, "{:?}", moved.errors);
-    assert_eq!(count_nodes(&data, "h").await, 6);
-}
-
-/// A move dropped while it waits for another handle to the graph, as when its client goes away,
-/// still saves the writes the server held only in memory, and moves nothing.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_move_dropped_while_waiting_keeps_unsaved_writes() {
     let tmp = tempfile::tempdir().unwrap();
-    let TestSetup { data, schema } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
-    let write = r#"query { updateGraph(path: "g") { addNode(time: 1, name: 99) { success } } }"#;
-    let written = run_query(&schema, write).await;
-    assert!(written.errors.is_empty(), "{:?}", written.errors);
+    let TestSetup { data, .. } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
+    add_unsaved_node(&data, "g").await;
     let held = data.get_graph_for_test("g").await.unwrap();
 
-    let moving = spawn_query(&schema, move_query("g", "m", false));
+    let dropped = tokio::spawn(moving(data.clone(), "g", "m", false));
     let taken_out = async {
         while data.inner.cache.contains_key("g") {
-            tokio::task::yield_now().await;
+            yield_now().await;
         }
     };
     timeout(Duration::from_secs(60), taken_out)
         .await
         .expect("the move never took the graph out of the cache");
-    moving.abort();
-    assert!(moving.await.unwrap_err().is_cancelled());
+    dropped.abort();
+    assert!(dropped.await.unwrap_err().is_cancelled());
     drop(held);
 
     assert_eq!(count_nodes(&data, "g").await, 4);

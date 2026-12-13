@@ -161,8 +161,7 @@ impl GraphCache {
         Ok(())
     }
 
-    /// Takes the graph at `key` out of the cache if `with` succeeds on it. When `with` fails, the
-    /// graph it gives back is put back under the same guard, so no load of the key runs between.
+    /// Takes the graph at `key` out unless `with` fails; it is then put back under the same guard.
     pub(crate) async fn remove_with<E, F>(
         &self,
         key: &str,
@@ -182,7 +181,9 @@ impl GraphCache {
             Ok(()) => return Ok(()),
             Err(failed) => failed,
         };
-        let _ = guard.insert(graph);
+        if guard.insert(graph).is_err() {
+            error!("Failed to put graph {key} back in the cache");
+        }
         Err(error)
     }
 
