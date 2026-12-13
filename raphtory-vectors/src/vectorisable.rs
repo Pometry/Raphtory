@@ -203,8 +203,7 @@ impl<G: StaticGraphViewOps + IntoDynamic + Send> IndexEntities<G> for G {
             .await?;
         edge_db.create_or_update_index().await?;
 
-        // last: until this lands, readers and reloads still use the previous generation. Retired
-        // generations stay on disk for the admin cleanup API to remove.
+        // last: until this lands, readers and reloads still use the previous generation
         if let Some(path) = path {
             let meta = VectorMeta {
                 template: template.clone(),
