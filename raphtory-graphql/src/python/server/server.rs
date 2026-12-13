@@ -372,3 +372,6 @@ impl PyGraphServer {
         py.detach(|| wait_server(&mut server))
     }
 }
+
+#[cfg(test)]
+mod start_tests;
