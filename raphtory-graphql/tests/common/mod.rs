@@ -47,10 +47,13 @@ impl<S: Subscriber> Layer<S> for Warnings {
 
 /// Starts a server with `log_level` in a new working directory, kept alive with it.
 pub async fn start_server(log_level: &str) -> (RunningGraphServer, TempDir) {
+    start_server_with(AppConfigBuilder::new().with_log_level(log_level.to_owned())).await
+}
+
+/// Starts a server with `config` in a new working directory, kept alive with it.
+pub async fn start_server_with(config: &mut AppConfigBuilder) -> (RunningGraphServer, TempDir) {
     let work_dir = tempfile::tempdir().unwrap();
-    let config = AppConfigBuilder::new()
-        .with_log_level(log_level.to_owned())
-        .build();
+    let config = config.build();
     let server = GraphServer::new(work_dir.path().to_path_buf(), Some(config), Args::default())
         .unwrap()
         .start_with_port(0)

@@ -363,16 +363,35 @@ impl GraphServer {
             ),
             None => install_global_logger(log_level, registry),
         };
-        match logger {
-            GlobalLogger::Installed => {}
-            GlobalLogger::Raphtory { log_level: in_force }
-                if in_force.eq_ignore_ascii_case(log_level) && tp.is_none() => {}
-            GlobalLogger::Raphtory { log_level: in_force } => warn!(
-                "Logging was set up by an earlier Raphtory start in this process, at log level {in_force}, and that setup stays in force: this server's log level {log_level}, and the log export and span layer of its tracing config, are not applied (its GraphQL request spans are still exported)"
+        let (in_force, level_applied) = match &logger {
+            GlobalLogger::Installed => (None, true),
+            GlobalLogger::Raphtory { log_level: in_force } => (
+                Some(format!("Logging was set up earlier in this process by Raphtory, at log level {in_force}, and stays in force")),
+                in_force.eq_ignore_ascii_case(log_level),
             ),
-            GlobalLogger::Foreign => warn!(
-                "This process already has a log subscriber that Raphtory did not install: this server's log level {log_level}, and the log export and span layer of its tracing config, are not applied (its GraphQL request spans are still exported)"
+            GlobalLogger::Foreign => (
+                Some("This process already has a log subscriber that Raphtory did not install".to_owned()),
+                false,
             ),
+        };
+        let mut lost = Vec::new();
+        if !level_applied {
+            lost.push(format!("its log level {log_level}"));
+        }
+        if in_force.is_some() && tp.is_some() {
+            lost.push("the log export and span layer of its tracing config (its GraphQL request spans are still exported)".to_owned());
+        }
+        if let Some(in_force) = in_force.filter(|_| !lost.is_empty()) {
+            let message = format!(
+                "{in_force}; not applied for this server: {}",
+                lost.join(", ")
+            );
+            // the logging in force may filter out warnings
+            if tracing::enabled!(tracing::Level::WARN) {
+                warn!("{message}");
+            } else {
+                eprintln!("{message}");
+            }
         }
 
         let work_dir = self.work_dir().to_path_buf();
