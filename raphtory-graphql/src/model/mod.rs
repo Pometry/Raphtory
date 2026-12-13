@@ -326,7 +326,7 @@ impl Mut {
         let src_ns = parent_namespace(path);
         require_namespace_write(ctx, &data.auth_policy, src_ns, path, "move")?;
 
-        // moving with the same path should be a no-op, not delete the graph
+        // same path: nothing to do
         if path != new_path {
             let dst_ns = parent_namespace(new_path);
             require_namespace_write(ctx, &data.auth_policy, dst_ns, new_path, "create")?;
