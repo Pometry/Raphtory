@@ -7,7 +7,6 @@ use raphtory_api::core::{
     storage::timeindex::EventTime,
     utils::time::{InputTime, TryIntoInputTime},
 };
-use raphtory_storage::mutation::addition_ops::GraphMutationOps;
 
 pub use addition_ops::AdditionOps;
 use db4_graph::TemporalGraph;
@@ -24,7 +23,7 @@ impl IntoEvent for InputTime {
         match self {
             InputTime::Simple(t) => EventTime::new(t, graph.next_event_id()),
             InputTime::Indexed(t, secondary_index) => {
-                graph.set_max_event_id(secondary_index);
+                graph.set_max_or_increment_event_id(secondary_index);
                 EventTime::new(t, secondary_index)
             }
         }

@@ -232,6 +232,7 @@ where
         eid: EID,
         layer_id: LayerId,
         props: Vec<(String, usize, Prop)>,
+        event_id: usize,
     ) -> Result<(), StorageError> {
         let (edge_segment_id, edge_pos) = self.graph().storage().edges().resolve_pos(eid);
         self.resize_segments_to_eid(eid);
@@ -273,6 +274,7 @@ where
             // No need to check metadata since the operation was logged after validation.
             edge_writer.update_c_props(edge_pos, src, dst, layer_id, props);
             edge_writer.set_lsn(lsn);
+            self.graph.set_max_event_id(event_id);
         }
 
         Ok(())
@@ -548,6 +550,7 @@ where
         _transaction_id: TransactionID,
         vid: VID,
         props: Vec<(String, usize, Prop)>,
+        event_id: usize,
     ) -> Result<(), StorageError> {
         let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(vid);
         self.resize_segments_to_vid(vid);
@@ -578,6 +581,7 @@ where
             // No need to check metadata since the operation was logged after validation.
             node_writer.update_c_props(pos, STATIC_GRAPH_LAYER_ID, props);
             node_writer.set_lsn(lsn);
+            self.graph.set_max_event_id(event_id);
         }
 
         Ok(())
@@ -590,6 +594,7 @@ where
         vid: VID,
         node_type: String,
         node_type_id: usize,
+        event_id: usize,
     ) -> Result<(), StorageError> {
         let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(vid);
         self.resize_segments_to_vid(vid);
@@ -620,6 +625,7 @@ where
             let mut node_writer = node_writer.writer();
             node_writer.store_node_type(pos, node_type_id);
             node_writer.set_lsn(lsn);
+            self.graph.set_max_event_id(event_id);
         }
 
         Ok(())
@@ -660,6 +666,7 @@ where
         lsn: LSN,
         _transaction_id: TransactionID,
         props: Vec<(String, usize, Prop)>,
+        event_id: usize,
     ) -> Result<(), StorageError> {
         let segment = self.graph().storage().graph_props().segment();
         let immut_lsn = segment.immut_lsn();
@@ -679,6 +686,7 @@ where
 
             graph_props.update_metadata(props);
             graph_props.set_lsn(lsn);
+            self.graph.set_max_event_id(event_id);
         }
 
         Ok(())

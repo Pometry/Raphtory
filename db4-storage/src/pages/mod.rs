@@ -322,8 +322,8 @@ impl<
         self.event_id.fetch_add(num_ids, atomic::Ordering::Relaxed)
     }
 
+    /// set the maximum used event id (no-op if it is smaller than the current event id)
     pub fn set_max_event_id(&self, value: usize) {
-        self.event_id.fetch_add(1, atomic::Ordering::Relaxed);
         self.event_id
             .fetch_max(value.saturating_add(1), atomic::Ordering::Relaxed);
     }

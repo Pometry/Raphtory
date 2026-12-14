@@ -66,22 +66,6 @@ pub trait GraphMutationOps: Send + Sync {
     ) -> Result<(MaybeNew<VID>, Option<ArcRwLockWriteGuard<MemNodeSegment>>), MutationError>;
     fn resolve_layer(&self, layer: Option<&str>) -> MaybeNew<LayerId>;
 
-    fn read_event_id(&self) -> usize;
-
-    /// Sets the event_id to the provided event_id.
-    fn set_event_id(&self, event_id: usize) -> ();
-
-    /// get the sequence id for the next event
-    fn next_event_id(&self) -> usize;
-
-    /// Reserve a consecutive block of event_ids with length num_ids.
-    /// Returns the starting event_id of the reserved block.
-    fn reserve_event_ids(&self, num_ids: usize) -> usize;
-
-    /// Sets the event_id to the maximum of the current event_id and the provided event_id
-    /// and increments it.
-    fn set_max_event_id(&self, event_id: usize);
-
     fn set_node(&self, gid: GidRef, vid: VID) -> Result<(), MutationError>;
 
     fn id_type(&self) -> Option<GidType>;

@@ -133,7 +133,7 @@ where
             validated_props.resolved(),
         )?;
     }
-    mutable_graph.next_event_id();
+    let event_id = mutable_graph.next_event_id();
     // we are modifying the graph at this point, no failure allowed!
     let (prop_names, props) = validated_props.into_props_and_names();
     mutable_graph
@@ -149,7 +149,7 @@ where
         .map(|(prop_name, (prop_id, prop))| (prop_name.as_ref(), *prop_id, prop.clone()))
         .collect::<Vec<_>>();
     let lsn = wal
-        .log_add_graph_metadata(transaction_id, props_for_wal)
+        .log_add_graph_metadata(transaction_id, props_for_wal, event_id)
         .map_err(into_graph_err)?;
 
     writer.update_metadata(MemGraphPropSegment::DEFAULT_LAYER, props);

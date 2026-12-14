@@ -406,7 +406,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
             writer.check_metadata(input_layer_id, validated_props.resolved())?;
         }
         // we are modifying the graph at this point, no failure allowed!
-        mutable_graph.next_event_id();
+        let event_id = mutable_graph.next_event_id();
 
         let (prop_names, props) = validated_props.into_props_and_names();
         mutable_graph
@@ -420,7 +420,13 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
             .collect::<Vec<_>>();
 
         let eid = self.edge.pid();
-        let lsn = wal.log_add_edge_metadata(transaction_id, eid, input_layer_id, props_for_wal)?;
+        let lsn = wal.log_add_edge_metadata(
+            transaction_id,
+            eid,
+            input_layer_id,
+            props_for_wal,
+            event_id,
+        )?;
         writer.update_metadata(input_layer_id, props);
 
         writer.set_lsn(lsn);
