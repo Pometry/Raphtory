@@ -173,14 +173,21 @@ pub trait HasRow: Default + Send + Sync + Sized {
 }
 
 impl<T: HasRow> SegmentContainer<T> {
-    pub fn new(segment_id: usize, max_page_len: u32, meta: Arc<Meta>) -> Self {
+    /// `earliest`/`latest` cover times held outside this container (see `Properties::new`).
+    pub fn new(
+        segment_id: usize,
+        max_page_len: u32,
+        meta: Arc<Meta>,
+        earliest: Option<EventTime>,
+        latest: Option<EventTime>,
+    ) -> Self {
         assert!(max_page_len > 0, "max_page_len must be greater than 0");
 
         Self {
             segment_id,
             data: Default::default(),
             max_page_len,
-            properties: Default::default(),
+            properties: Properties::new(earliest, latest),
             meta,
             out_count: 0,
             inb_count: 0,
@@ -193,10 +200,13 @@ impl<T: HasRow> SegmentContainer<T> {
     /// The empty instance keeps the old earliest and latest times, so a segment's head still
     /// covers the updates it hands over to be flushed.
     pub fn take(&mut self) -> Self {
-        let mut empty = Self::new(self.segment_id, self.max_page_len, self.meta.clone());
-        empty
-            .properties
-            .include_time_bounds(self.properties.earliest(), self.properties.latest());
+        let empty = Self::new(
+            self.segment_id,
+            self.max_page_len,
+            self.meta.clone(),
+            self.properties.earliest(),
+            self.properties.latest(),
+        );
         std::mem::replace(self, empty)
     }
 

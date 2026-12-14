@@ -129,7 +129,7 @@ impl MemNodeSegment {
             let meta = self.layers[0].meta().clone();
 
             self.layers.resize_with(layer_id + 1, || {
-                SegmentContainer::new(segment_id, max_page_len, meta.clone())
+                SegmentContainer::new(segment_id, max_page_len, meta.clone(), None, None)
             });
         }
 
@@ -226,16 +226,34 @@ impl MemNodeSegment {
             .flat_map(|adj| adj.inb_iter())
     }
 
+    /// `layer_bounds` gives each layer's earliest/latest times held outside this segment, such
+    /// as on disk (see `Properties::new`); layer 0 always exists.
     pub fn new(
         segment_id: usize,
         max_page_len: u32,
         meta: Arc<Meta>,
         global_memory_tracker: Arc<AtomicUsize>,
+        layer_bounds: impl IntoIterator<Item = (Option<EventTime>, Option<EventTime>)>,
     ) -> Self {
+        let mut layers: Vec<_> = layer_bounds
+            .into_iter()
+            .map(|(earliest, latest)| {
+                SegmentContainer::new(segment_id, max_page_len, meta.clone(), earliest, latest)
+            })
+            .collect();
+        if layers.is_empty() {
+            layers.push(SegmentContainer::new(
+                segment_id,
+                max_page_len,
+                meta,
+                None,
+                None,
+            ));
+        }
         Self {
             segment_id,
             max_page_len,
-            layers: vec![SegmentContainer::new(segment_id, max_page_len, meta)],
+            layers,
             global_memory_tracker,
             est_size: 0,
             lsn: 0,
@@ -493,6 +511,7 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
             max_page_len,
             meta,
             ext.memory_tracker().clone(),
+            [(None, None)],
         ));
         let inner = Arc::new(inner);
 

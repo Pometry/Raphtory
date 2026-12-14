@@ -24,7 +24,7 @@ use std::sync::Arc;
 pub mod props_meta_writer;
 
 /// Contains the properties of a `SegmentContainer` (which corresponds to one layer in a Mem(Edge/Node)Segment)
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Properties {
     c_properties: Vec<PropColumn>,
 
@@ -57,6 +57,26 @@ pub struct PropEntry<'a> {
 }
 
 impl Properties {
+    /// `earliest`/`latest` cover times held outside this container, such as updates already
+    /// on disk or handed over to a flush; pass `None` when there are none.
+    pub fn new(earliest: Option<EventTime>, latest: Option<EventTime>) -> Self {
+        Self {
+            c_properties: Vec::new(),
+            node_edge_additions: Vec::new(),
+            deletions: Vec::new(),
+            times_from_props: Vec::new(),
+            t_properties: TColumns::default(),
+            earliest,
+            latest,
+            has_additions: false,
+            has_properties: false,
+            has_deletions: false,
+            additions_count: 0,
+            deletions_count: 0,
+            t_additions_count: 0,
+        }
+    }
+
     pub fn est_size(&self) -> usize {
         self.t_properties.len() + self.c_properties.len()
     }
@@ -269,13 +289,6 @@ impl Properties {
         };
 
         self.column_as_array(column, col_id, meta, indices)
-    }
-
-    /// Widens `earliest`/`latest` to cover times held outside this container, such as updates
-    /// already flushed to disk, without counting an update.
-    pub fn include_time_bounds(&mut self, earliest: Option<EventTime>, latest: Option<EventTime>) {
-        self.earliest = self.earliest.into_iter().chain(earliest).min();
-        self.latest = self.latest.max(latest);
     }
 
     fn update_earliest_latest(&mut self, t: EventTime) {

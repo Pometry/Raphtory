@@ -55,7 +55,13 @@ impl MemGraphPropSegment {
         let max_page_len = 1;
 
         Self {
-            layers: vec![SegmentContainer::new(segment_id, max_page_len, meta)],
+            layers: vec![SegmentContainer::new(
+                segment_id,
+                max_page_len,
+                meta,
+                None,
+                None,
+            )],
             lsn: 0,
         }
     }
@@ -67,7 +73,7 @@ impl MemGraphPropSegment {
             let segment_id = self.layers[0].segment_id();
             let meta = self.layers[0].meta().clone();
             self.layers.resize_with(layer_id + 1, || {
-                SegmentContainer::new(segment_id, max_page_len, meta.clone())
+                SegmentContainer::new(segment_id, max_page_len, meta.clone(), None, None)
             });
         }
         &mut self.layers[layer_id]

@@ -78,14 +78,32 @@ impl AsMut<[SegmentContainer<EdgeEntry>]> for MemEdgeSegment {
 }
 
 impl MemEdgeSegment {
+    /// `layer_bounds` gives each layer's earliest/latest times held outside this segment, such
+    /// as on disk (see `Properties::new`); layer 0 always exists.
     pub fn new(
         segment_id: usize,
         max_page_len: u32,
         meta: Arc<Meta>,
         global_memory_tracker: Arc<AtomicUsize>,
+        layer_bounds: impl IntoIterator<Item = (Option<EventTime>, Option<EventTime>)>,
     ) -> Self {
+        let mut layers: Vec<_> = layer_bounds
+            .into_iter()
+            .map(|(earliest, latest)| {
+                SegmentContainer::new(segment_id, max_page_len, meta.clone(), earliest, latest)
+            })
+            .collect();
+        if layers.is_empty() {
+            layers.push(SegmentContainer::new(
+                segment_id,
+                max_page_len,
+                meta,
+                None,
+                None,
+            ));
+        }
         Self {
-            layers: vec![SegmentContainer::new(segment_id, max_page_len, meta)],
+            layers,
             est_size: 0,
             global_memory_tracker,
             lsn: 0,
@@ -116,7 +134,7 @@ impl MemEdgeSegment {
             let segment_id = self.layers[0].segment_id();
             let meta = self.layers[0].meta().clone();
             self.layers.resize_with(layer_id + 1, || {
-                SegmentContainer::new(segment_id, max_page_len, meta.clone())
+                SegmentContainer::new(segment_id, max_page_len, meta.clone(), None, None)
             });
         }
         &mut self.layers[layer_id]
@@ -265,6 +283,8 @@ impl MemEdgeSegment {
                         segment_id,
                         max_page_len,
                         meta.clone(),
+                        None,
+                        None,
                     ));
                 }
             }
@@ -501,6 +521,7 @@ impl<P: PersistenceStrategy<ES = EdgeSegmentView<P>>> EdgeSegmentOps for EdgeSeg
                 max_page_len,
                 meta,
                 ext.memory_tracker().clone(),
+                [(None, None)],
             ))
             .into(),
             segment_id,
@@ -656,7 +677,7 @@ mod test {
 
     fn create_test_segment() -> MemEdgeSegment {
         let meta = Arc::new(Meta::default());
-        MemEdgeSegment::new(1, 100, meta, Arc::new(AtomicUsize::new(0)))
+        MemEdgeSegment::new(1, 100, meta, Arc::new(AtomicUsize::new(0)), [(None, None)])
     }
 
     #[test]
