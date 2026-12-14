@@ -28,13 +28,31 @@ fn flush_graph(val: GraphWithVectors) {
     }
 }
 
+impl ArcPinned {
+    /// Has the policy drop the views it cached over the graph at `key`, which would otherwise
+    /// keep its storage in memory.
+    fn release_policy_views(&self, key: &str) {
+        if let Some(policy) = self.policy.get().and_then(Weak::upgrade) {
+            policy.on_graph_evicted(key);
+        }
+    }
+}
+
 impl Lifecycle<String, GraphWithVectors> for ArcPinned {
     type RequestState = ();
 
     #[inline]
-    fn is_pinned(&self, _key: &String, val: &GraphWithVectors) -> bool {
+    fn is_pinned(&self, key: &String, val: &GraphWithVectors) -> bool {
+        // Writes go through the handle and reads through views of the graph, so both are checked.
         if val.ref_count() > 1 {
             return true;
+        }
+        if val.has_readers() {
+            // Views the policy cached are not readers: without them the graph may be free.
+            self.release_policy_views(key);
+            if val.has_readers() {
+                return true;
+            }
         }
 
         if val.is_dirty() {
@@ -63,10 +81,11 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
             !graph.is_flushing(),
             "Graph should be already flushed on eviction"
         );
-        // Views the policy cached over this graph would otherwise keep its storage in memory.
-        if let Some(policy) = self.policy.get().and_then(Weak::upgrade) {
-            policy.on_graph_evicted(&key);
-        }
+        debug_assert!(
+            !graph.has_readers(),
+            "No view of the graph should be left on eviction"
+        );
+        self.release_policy_views(&key);
 
         debug!(
             "Graph {} removed from cache (clean)",
@@ -98,6 +117,11 @@ impl GraphCache {
         if self.evictions.policy.set(Arc::downgrade(policy)).is_err() {
             warn!("an authorization policy is already receiving graph evictions; ignoring another");
         }
+    }
+
+    /// Has the policy drop the views it cached over the graph at `key`.
+    pub(crate) fn release_policy_views(&self, key: &str) {
+        self.evictions.release_policy_views(key)
     }
 
     /// Get item for key if it is cached

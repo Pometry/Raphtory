@@ -1,5 +1,4 @@
 use crate::{
-    auth_policy::GraphPin,
     data::Data,
     graph::{GraphWithVectors, PluginData},
     model::{
@@ -55,13 +54,12 @@ pub struct GqlGraph {
     path: UnlockedGraphFolder,
     pub(crate) graph: DynamicGraph,
     plugin_data: PluginData,
-    /// Keeps the served graph cached while this view, or one derived from it, is in use.
-    pin: Option<GraphPin>,
 }
 
 impl From<GraphWithVectors> for GqlGraph {
     fn from(value: GraphWithVectors) -> Self {
-        GqlGraph::new(value.folder().clone(), value.graph().clone()).pinned(GraphPin::new(value))
+        GqlGraph::new(value.folder().clone(), value.graph().clone())
+            .with_plugin_data(value.plugin_data().clone())
     }
 }
 
@@ -71,15 +69,13 @@ impl GqlGraph {
             path,
             graph: graph.into_dynamic(),
             plugin_data: PluginData::default(),
-            pin: None,
         }
     }
 
-    /// This view of the served graph `pin` holds, with that graph's plugin data.
-    pub(crate) fn pinned(self, pin: GraphPin) -> Self {
+    /// This view with the plugin data of the served graph it was made from.
+    pub fn with_plugin_data(self, plugin_data: PluginData) -> Self {
         Self {
-            plugin_data: pin.plugin_data().clone(),
-            pin: Some(pin),
+            plugin_data,
             ..self
         }
     }
@@ -112,7 +108,6 @@ impl GqlGraph {
             path: self.path.clone(),
             graph: graph_operation(&self.graph).into_dynamic(),
             plugin_data: self.plugin_data.clone(),
-            pin: self.pin.clone(),
         }
     }
 }

@@ -1,4 +1,3 @@
-use crate::auth_policy::GraphPin;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 #[cfg(test)]
 use std::sync::Mutex;
@@ -137,18 +136,16 @@ pub enum ComputeError {
 }
 
 /// Query work on the compute pool. Waits for a compute permit first, see [`COMPUTE_PERMITS`].
-/// Holds the pins of the request that starts it, see [`GraphPin::held_by_request`].
 /// A panic in `closure` comes back as [`ComputeError::Panicked`], and is logged.
 pub async fn blocking_compute<R: Send + 'static, F: FnOnce() -> R + Send + 'static>(
     closure: F,
 ) -> Result<R, ComputeError> {
-    let pins = GraphPin::held_by_request();
     let permit = COMPUTE_PERMITS
         .acquire()
         .await
         .map_err(|_| ComputeError::Closed)?;
     spawn_compute(move || {
-        let _held = (permit, pins);
+        let _permit = permit;
         closure()
     })
     .await
@@ -266,17 +263,11 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 
 /// Use a separate rayon threadpool to execute write tasks to avoid potential deadlocks. A panic
 /// in `closure` comes back as [`ComputeError::Panicked`], and is logged. Locks the closure held
-/// are released, but whatever it had written by then stays written. Holds the pins of the
-/// request that starts it, as [`blocking_compute`] does.
+/// are released, but whatever it had written by then stays written.
 pub async fn blocking_write<R: Send + 'static, F: FnOnce() -> R + Send + 'static>(
     closure: F,
 ) -> Result<R, ComputeError> {
-    let pins = GraphPin::held_by_request();
-    spawn_caught(&WRITE_POOL, "a write", move || {
-        let _pins = pins;
-        closure()
-    })
-    .await
+    spawn_caught(&WRITE_POOL, "a write", closure).await
 }
 
 /// Graphs are flushed here. A flush waits for queries still reading the graph, so it gets threads

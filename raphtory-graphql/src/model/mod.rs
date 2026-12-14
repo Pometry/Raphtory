@@ -29,7 +29,7 @@ use dynamic_graphql::{
     internal::Registry, App, Mutation, MutationFields, MutationRoot, OneOfInput, ResolvedObject,
     ResolvedObjectFields, Result, Upload,
 };
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 use raphtory::{
     db::{
         api::{
@@ -144,13 +144,15 @@ impl QueryRoot {
     ) -> Result<Option<GqlGraph>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         // Ok(None) = permission denied (hides existence/access level); Err = load failed.
-        let Some((folder, graph, pin)) = data
+        let Some((folder, graph, plugin_data)) = data
             .get_graph_with_read_permission(ctx, path, graph_type)
             .await?
         else {
             return Ok(None);
         };
-        Ok(Some(GqlGraph::new(folder, graph).pinned(pin)))
+        Ok(Some(
+            GqlGraph::new(folder, graph).with_plugin_data(plugin_data),
+        ))
     }
 
     /// Returns lightweight metadata for a graph (node/edge counts, timestamps) without loading it.
@@ -258,7 +260,7 @@ impl QueryRoot {
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
     ) -> Result<String, GQLError> {
         let data = ctx.data_unchecked::<Data>();
-        let (_, graph, _pin) = data.get_graph_requiring_read(ctx, &path, None).await?;
+        let (_, graph) = data.get_graph_requiring_read(ctx, &path, None).await?;
         let materialized = blocking_compute(move || graph.materialize()).await??;
         Ok(url_encode_graph(materialized)?)
     }
@@ -381,6 +383,13 @@ impl Mut {
         let src = data.get_raw_graph_with_read_permission(ctx, path).await?;
         let graph = src.graph().clone();
         drop(src);
+        // The copy must hold nothing of its source: replacing a graph waits for every view of
+        // it, and a graph kept in memory is served as the very graph inserted.
+        let graph = if overwrite || !Extension::disk_storage_enabled() {
+            blocking_compute(move || graph.materialize()).await??
+        } else {
+            graph
+        };
         let work_dir = if overwrite {
             data.write_work_dir_replacing(new_path).await
         } else {
@@ -525,26 +534,47 @@ impl Mut {
         require_namespace_write(ctx, &data.auth_policy, parent_ns, path, "delete")?;
         require_namespace_write(ctx, &data.auth_policy, path, path, "delete")?;
 
-        let namespace = Namespace::try_new(data.work_dir().write().await.into(), path.to_string())?;
-        let ns_clone = namespace.clone();
-        let descendants: Vec<NamespacedItem> =
-            blocking_compute(move || ns_clone.get_all_children().collect()).await?;
-        for item in &descendants {
-            match item {
-                NamespacedItem::Namespace(n) => {
-                    require_namespace_write(
-                        ctx,
-                        &data.auth_policy,
-                        n.relative_path(),
-                        path,
-                        "delete",
-                    )?;
-                }
-                NamespacedItem::MetaGraph(g) => {
-                    require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+        // Graphs still cached are released with the lock let go, as a query reading one may
+        // need the lock to finish.
+        let (namespace, descendants) = loop {
+            let namespace =
+                Namespace::try_new(data.work_dir().write().await.into(), path.to_string())?;
+            let ns_clone = namespace.clone();
+            let descendants: Vec<NamespacedItem> =
+                blocking_compute(move || ns_clone.get_all_children().collect()).await?;
+            for item in &descendants {
+                match item {
+                    NamespacedItem::Namespace(n) => {
+                        require_namespace_write(
+                            ctx,
+                            &data.auth_policy,
+                            n.relative_path(),
+                            path,
+                            "delete",
+                        )?;
+                    }
+                    NamespacedItem::MetaGraph(g) => {
+                        require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+                    }
                 }
             }
-        }
+            let cached: Vec<String> = descendants
+                .iter()
+                .filter_map(|item| match item {
+                    NamespacedItem::MetaGraph(g) if data.is_cached(g.local_path()) => {
+                        Some(g.local_path().to_string())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if cached.is_empty() {
+                break (namespace, descendants);
+            }
+            drop((namespace, descendants));
+            for graph in cached {
+                data.release_graph(&graph).await;
+            }
+        };
 
         data.delete_namespace(namespace, &descendants).await?;
         Ok(true)
@@ -564,27 +594,31 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let dst_ns = parent_namespace(&new_path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &new_path, "create")?;
-        // Unpinned: a replace or delete waits for every pin on its graph, and may hold the work
-        // dir lock while it does, so taking that lock while pinned can deadlock.
-        let (_, parent_graph, _) = data
+        let (_, parent_graph) = data
             .get_graph_requiring_read(ctx, parent_path, None)
             .await?;
+        // Replacing a graph waits for every view of it, so the subgraph is built first and the
+        // view of its parent dropped. On disk with nothing to replace, it is built in its folder.
+        let subgraph = if overwrite || !Extension::disk_storage_enabled() {
+            Either::Left(
+                blocking_compute(move || parent_graph.subgraph(nodes).materialize()).await??,
+            )
+        } else {
+            Either::Right(parent_graph.subgraph(nodes))
+        };
         let work_dir = if overwrite {
             data.write_work_dir_replacing(&new_path).await
         } else {
             data.work_dir().write().await
         };
         let folder = work_dir.validate_path_for_insert(&new_path, overwrite)?;
-        let folder_clone = folder.clone();
-        let new_subgraph = blocking_compute(move || {
-            let subgraph = parent_graph.subgraph(nodes);
-            if Extension::disk_storage_enabled() {
-                subgraph.materialize_at(folder_clone.graph_folder())
-            } else {
-                subgraph.materialize()
+        let new_subgraph = match subgraph {
+            Either::Left(built) => built,
+            Either::Right(view) => {
+                let folder_clone = folder.clone();
+                blocking_compute(move || view.materialize_at(folder_clone.graph_folder())).await??
             }
-        })
-        .await??;
+        };
         new_subgraph.flush()?;
 
         data.insert_graph(folder, new_subgraph).await?;

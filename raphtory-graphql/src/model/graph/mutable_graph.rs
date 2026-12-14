@@ -1,5 +1,5 @@
 use crate::{
-    auth_policy::{GraphPin, MutationNotifier},
+    auth_policy::MutationNotifier,
     error_chain,
     graph::{GraphWithVectors, UpdateEmbeddings},
     model::graph::{
@@ -188,7 +188,7 @@ impl GqlMutableGraph {
             },
             None => GqlGraph::new(folder, self.graph.graph().clone()),
         };
-        view.pinned(GraphPin::new(self.graph.clone()))
+        view.with_plugin_data(self.graph.plugin_data().clone())
     }
 
     /// Look up an existing node for mutation. Returns null if the node doesn't
