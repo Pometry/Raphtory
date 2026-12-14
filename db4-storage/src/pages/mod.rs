@@ -322,8 +322,9 @@ impl<
         self.event_id.fetch_add(num_ids, atomic::Ordering::Relaxed)
     }
 
-    pub fn set_max_event_id(&self, value: usize) -> usize {
-        self.event_id.fetch_max(value, atomic::Ordering::Relaxed)
+    pub fn set_max_event_id(&self, value: usize) {
+        self.event_id.fetch_max(value, atomic::Ordering::Relaxed);
+        self.event_id.fetch_add(1, atomic::Ordering::Relaxed);
     }
 
     /// Read guard held by regular updates.

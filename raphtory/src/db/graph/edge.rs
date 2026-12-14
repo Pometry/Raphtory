@@ -11,7 +11,7 @@ use crate::{
     },
     db::{
         api::{
-            mutation::{time_from_input, time_from_input_session},
+            mutation::IntoEvent,
             properties::{
                 internal::{
                     EdgePropertySchemaOps, InternalMetadataOps, InternalTemporalPropertiesOps,
@@ -168,12 +168,14 @@ impl<G: StaticGraphViewOps + InternalAdditionOps> EdgeView<G> {
         let dst = self.dst();
         let edge_id = self.edge.pid();
 
-        let t = time_from_input(&self.graph, t)?;
+        let ti = t.try_into_input_time()?;
 
         let mut writer = mutable_graph
             .atomic_add_edge(src.as_node_ref(), dst.as_node_ref(), None)
             .map_err(into_graph_err)?;
+
         let layer_id = self.resolve_layer(layer, true)?;
+        let t = ti.into_event(mutable_graph);
 
         let src_name = None;
         let dst_name = None;
@@ -404,6 +406,8 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
             writer.check_metadata(input_layer_id, validated_props.resolved())?;
         }
         // we are modifying the graph at this point, no failure allowed!
+        mutable_graph.next_event_id();
+
         let (prop_names, props) = validated_props.into_props_and_names();
         mutable_graph
             .edge_meta()
@@ -445,7 +449,8 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
         let transaction_manager = mutable_graph.transaction_manager()?;
         let wal = mutable_graph.wal()?;
         let transaction_id = transaction_manager.begin_transaction();
-        let t = time_from_input_session(&mutable_graph, time)?;
+        let t = time.try_into_input_time()?;
+
         let validated_props =
             mutable_graph.validate_props(false, mutable_graph.edge_meta(), props)?;
 
@@ -461,6 +466,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
             Some(edge_id),
         )?;
         let layer_id = self.resolve_layer(layer, true)?;
+        let t = t.into_event(mutable_graph);
 
         let (prop_names, props) = validated_props.into_props_and_names();
         mutable_graph

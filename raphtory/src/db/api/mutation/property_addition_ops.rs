@@ -1,5 +1,5 @@
 use crate::{
-    db::api::mutation::{time_from_input_session, TryIntoInputTime},
+    db::api::mutation::{IntoEvent, TryIntoInputTime},
     errors::{into_graph_err, GraphError},
 };
 use raphtory_api::core::entities::properties::prop::Prop;
@@ -52,7 +52,7 @@ impl<G: InternalAdditionOps> PropertyAdditionOps for G {
         let transaction_manager = mutable_graph.transaction_manager()?;
         let wal = mutable_graph.wal()?;
         let transaction_id = transaction_manager.begin_transaction();
-        let t = time_from_input_session(&mutable_graph, t)?;
+        let t = t.try_into_input_time()?;
 
         let validated_props = mutable_graph
             .validate_props(false, mutable_graph.graph_props_meta(), props)
@@ -60,6 +60,7 @@ impl<G: InternalAdditionOps> PropertyAdditionOps for G {
         let mut writer = mutable_graph.atomic_update_graph_props();
 
         // We are modifying the graph from this point, no failures allowed!
+        let t = t.into_event(mutable_graph);
         let (prop_names, props) = validated_props.into_props_and_names();
         mutable_graph
             .graph_props_meta()
@@ -132,6 +133,7 @@ where
             validated_props.resolved(),
         )?;
     }
+    mutable_graph.next_event_id();
     // we are modifying the graph at this point, no failure allowed!
     let (prop_names, props) = validated_props.into_props_and_names();
     mutable_graph

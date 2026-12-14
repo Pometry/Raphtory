@@ -235,7 +235,7 @@ pub(crate) fn load_graph_props_from_df<
             Some(col_index) => {
                 // Move the event_id one above the ingested secondary indices.
                 let col = df.secondary_index_col(col_index)?;
-                graph.set_max_event_id(col.max().saturating_add(1));
+                graph.set_max_event_id(col.max());
                 col
             }
             None => {
@@ -284,7 +284,7 @@ pub(crate) fn extract_secondary_index_col<G: InternalAdditionOps + AdditionOps>(
         Some(col_index) => {
             // Move the event_id one above the ingested secondary indices.
             let col = df.secondary_index_col(col_index)?;
-            session.set_max_event_id(col.max().saturating_add(1));
+            session.set_max_event_id(col.max());
             col
         }
         None => {

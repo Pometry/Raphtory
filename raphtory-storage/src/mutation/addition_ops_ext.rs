@@ -961,7 +961,7 @@ impl GraphMutationOps for TemporalGraph {
         self.storage().reserve_event_ids(num_ids)
     }
 
-    fn set_max_event_id(&self, value: usize) -> usize {
+    fn set_max_event_id(&self, value: usize) {
         self.storage().set_max_event_id(value)
     }
 
