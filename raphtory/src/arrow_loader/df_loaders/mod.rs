@@ -229,6 +229,7 @@ pub(crate) fn load_graph_props_from_df<
             &[],
         );
         let time_col = df.time_col(time_index)?;
+        let mut writer = graph.atomic_update_graph_props();
 
         // Load the secondary index column if it exists, otherwise generate from start_id.
         let secondary_index_col = match secondary_index_index {
@@ -244,7 +245,6 @@ pub(crate) fn load_graph_props_from_df<
             }
         };
 
-        let mut writer = graph.atomic_update_graph_props();
         time_col
             .iter()
             .zip(secondary_index_col.iter())
