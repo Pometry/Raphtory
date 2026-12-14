@@ -35,8 +35,7 @@ use raphtory_api::{
     inherit::Base,
 };
 use raphtory_storage::graph::{
-    graph::GraphStorage,
-    edges::edge_storage_ops::EdgeStorageOps, nodes::node_ref::NodeStorageRef,
+    edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage, nodes::node_ref::NodeStorageRef,
 };
 use rayon::prelude::*;
 use roaring::RoaringTreemap;

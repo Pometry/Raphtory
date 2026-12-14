@@ -1,9 +1,8 @@
-use crate::db::api::view::internal::IndexListOps;
 use crate::{
     db::{
         api::{
             state::ops::{Const, IntoDynNodeOp, NodeOp},
-            view::internal::{GraphView, NodeList},
+            view::internal::{GraphView, IndexListOps, NodeList},
         },
         graph::create_node_type_filter,
     },

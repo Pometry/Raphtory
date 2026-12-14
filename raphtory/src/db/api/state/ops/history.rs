@@ -1,10 +1,9 @@
-use crate::db::api::view::internal::IndexListOps;
 use crate::db::{
     api::{
         state::ops::{ArrowNodeOp, IntoDynNodeOp, NodeOp},
         view::{
             history::History,
-            internal::{GraphView, NodeList, NodeTimeSemanticsOps},
+            internal::{GraphView, IndexListOps, NodeList, NodeTimeSemanticsOps},
         },
     },
     graph::node::NodeView,

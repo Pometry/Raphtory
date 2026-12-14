@@ -7,8 +7,10 @@ use crate::{
     },
 };
 use itertools::Itertools;
-use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
-use raphtory_api::core::{entities::LayerIds, storage::timeindex::EventTime};
+use raphtory_api::core::{
+    entities::LayerIds,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
+};
 use raphtory_storage::{
     core_ops::CoreGraphOps,
     graph::{graph::GraphStorage, nodes::node_entry::NodeStorageEntry},

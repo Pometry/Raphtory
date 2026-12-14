@@ -1,10 +1,9 @@
-use crate::db::api::view::internal::IndexListOps;
 use crate::{
     db::{
         api::{
             properties::{Metadata, Properties},
             state::ops::{ArrowNodeOp, GraphView, NodeOp},
-            view::internal::NodeList,
+            view::internal::{IndexListOps, NodeList},
         },
         graph::node::NodeView,
     },
