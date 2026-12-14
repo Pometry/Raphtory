@@ -271,6 +271,13 @@ impl Properties {
         self.column_as_array(column, col_id, meta, indices)
     }
 
+    /// Widens `earliest`/`latest` to cover times held outside this container, such as updates
+    /// already flushed to disk, without counting an update.
+    pub fn include_time_bounds(&mut self, earliest: Option<EventTime>, latest: Option<EventTime>) {
+        self.earliest = self.earliest.into_iter().chain(earliest).min();
+        self.latest = self.latest.max(latest);
+    }
+
     fn update_earliest_latest(&mut self, t: EventTime) {
         self.additions_count += 1;
         let earliest = self.earliest.get_or_insert(t);
