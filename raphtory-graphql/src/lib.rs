@@ -1079,21 +1079,21 @@ mod graphql_test {
                         {
                           "time": {
                             "timestamp": 2,
-                            "eventId": 1
+                            "eventId": 2
                           },
                           "value": "abc"
                         },
                         {
                           "time": {
                             "timestamp": 3,
-                            "eventId": 2
+                            "eventId": 3
                           },
                           "value": "xyz"
                         },
                         {
                           "time": {
                             "timestamp": 4,
-                            "eventId": 3
+                            "eventId": 4
                           },
                           "value": "abc"
                         }
@@ -1102,21 +1102,21 @@ mod graphql_test {
                         {
                           "time": {
                             "timestamp": 1,
-                            "eventId": 0
+                            "eventId": 1
                           },
                           "value": "abc"
                         },
                         {
                           "time": {
                             "timestamp": 3,
-                            "eventId": 2
+                            "eventId": 3
                           },
                           "value": "xyz"
                         },
                         {
                           "time": {
                             "timestamp": 4,
-                            "eventId": 3
+                            "eventId": 4
                           },
                           "value": "abc"
                         }
@@ -1134,14 +1134,14 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 11,
-                              "eventId": 13
+                              "eventId": 14
                             },
                             "value": "phone"
                           },
                           {
                             "time": {
                               "timestamp": 13,
-                              "eventId": 15
+                              "eventId": 16
                             },
                             "value": "fax"
                           }
@@ -1150,14 +1150,14 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 11,
-                              "eventId": 13
+                              "eventId": 14
                             },
                             "value": "phone"
                           },
                           {
                             "time": {
                               "timestamp": 12,
-                              "eventId": 14
+                              "eventId": 15
                             },
                             "value": "fax"
                           }
@@ -1176,28 +1176,28 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 2,
-                              "eventId": 5
+                              "eventId": 6
                             },
                             "value": "open"
                           },
                           {
                             "time": {
                               "timestamp": 3,
-                              "eventId": 6
+                              "eventId": 7
                             },
                             "value": "review"
                           },
                           {
                             "time": {
                               "timestamp": 4,
-                              "eventId": 7
+                              "eventId": 8
                             },
                             "value": "open"
                           },
                           {
                             "time": {
                               "timestamp": 10,
-                              "eventId": 9
+                              "eventId": 10
                             },
                             "value": "in-progress"
                           }
@@ -1206,28 +1206,28 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 1,
-                              "eventId": 4
+                              "eventId": 5
                             },
                             "value": "open"
                           },
                           {
                             "time": {
                               "timestamp": 3,
-                              "eventId": 6
+                              "eventId": 7
                             },
                             "value": "review"
                           },
                           {
                             "time": {
                               "timestamp": 4,
-                              "eventId": 7
+                              "eventId": 8
                             },
                             "value": "open"
                           },
                           {
                             "time": {
                               "timestamp": 5,
-                              "eventId": 8
+                              "eventId": 9
                             },
                             "value": "in-progress"
                           }
@@ -1238,14 +1238,14 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 9,
-                              "eventId": 10
+                              "eventId": 11
                             },
                             "value": true
                           },
                           {
                             "time": {
                               "timestamp": 10,
-                              "eventId": 11
+                              "eventId": 12
                             },
                             "value": false
                           }
@@ -1254,14 +1254,14 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 9,
-                              "eventId": 10
+                              "eventId": 11
                             },
                             "value": true
                           },
                           {
                             "time": {
                               "timestamp": 10,
-                              "eventId": 11
+                              "eventId": 12
                             },
                             "value": false
                           }

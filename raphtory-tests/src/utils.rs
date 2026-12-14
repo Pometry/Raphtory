@@ -1142,14 +1142,14 @@ pub fn apply_graph_fixture<
         for (t, props) in updates.props.t_props.iter() {
             g.add_edge(*t, src, dst, props.clone(), layer).unwrap();
         }
+        for t in updates.deletions.iter() {
+            g.delete_edge(*t, src, dst, layer).unwrap();
+        }
         if let Some(e) = g.edge(src, dst) {
             if !updates.props.c_props.is_empty() {
                 e.add_metadata(updates.props.c_props.clone(), layer)
                     .unwrap();
             }
-        }
-        for t in updates.deletions.iter() {
-            g.delete_edge(*t, src, dst, layer).unwrap();
         }
     }
 
@@ -1198,7 +1198,6 @@ pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Stora
     }
 
     let layers = g.edge_meta().layer_meta();
-
     for ((src, dst, layer), updates) in graph_fix.edges() {
         // properties always exist in the graph
         for (_, props) in updates.props.t_props.iter() {
@@ -1214,24 +1213,30 @@ pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Stora
                 .unwrap();
         }
 
+        // `counter` tracks the event id `build_graph` assigns, which also advances for
+        // metadata updates on nodes and edges that exist in the unfiltered graph
         if layers.contains(layer.unwrap_or("_default")) {
             for (t, props) in updates.props.t_props.iter() {
                 g.add_edge((*t, counter), src, dst, props.clone(), layer)
                     .unwrap();
                 counter += 1;
             }
-            if let Some(e) = g.edge(src, dst) {
-                if !updates.props.c_props.is_empty() {
-                    e.add_metadata(updates.props.c_props.clone(), layer)
-                        .unwrap();
-                }
-            }
             for t in updates.deletions.iter() {
                 g.delete_edge((*t, counter), src, dst, layer).unwrap();
                 counter += 1;
             }
+            if let Some(e) = g.edge(src, dst) {
+                if !updates.props.c_props.is_empty() {
+                    e.add_metadata(updates.props.c_props.clone(), layer)
+                        .unwrap();
+                    counter += 1;
+                }
+            }
         } else {
             counter += updates.props.t_props.len() + updates.deletions.len();
+            if !updates.props.c_props.is_empty() {
+                counter += 1;
+            }
         }
     }
 
@@ -1273,6 +1278,10 @@ pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Stora
             if let Some(node_type) = updates.node_type.as_str() {
                 node.set_node_type(node_type).unwrap();
             }
+        }
+        // `build_graph` adds metadata and sets the type of every node in the unfiltered graph
+        if !updates.props.t_props.is_empty() {
+            counter += 1 + usize::from(updates.node_type.is_some());
         }
     }
     g
