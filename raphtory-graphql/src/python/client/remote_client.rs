@@ -1,5 +1,9 @@
 use crate::{
-    client::{is_online, remote_client::RemoteClient, ClientError},
+    client::{
+        is_online,
+        remote_client::{GraphSource, RemoteClient},
+        ClientError,
+    },
     model::graph::GqlGraphType,
     python::{client::remote_graph::PyRemoteGraph, translate_from_python, translate_map_to_python},
 };
@@ -144,13 +148,11 @@ impl PyRaphtoryClient {
     #[pyo3(signature = (path, graph, overwrite = false))]
     fn upload_graph(&self, path: String, graph: PyGraphSource, overwrite: bool) -> PyResult<()> {
         self.run_async(move |client| async move {
-            match &graph {
-                PyGraphSource::Loaded(graph) => client.upload_graph(&path, graph, overwrite).await,
-                PyGraphSource::Saved(saved) => {
-                    let saved = saved.to_string_lossy();
-                    client.upload_graph(&path, saved.as_ref(), overwrite).await
-                }
-            }
+            let graph = match &graph {
+                PyGraphSource::Loaded(graph) => GraphSource::Loaded(graph),
+                PyGraphSource::Saved(saved) => GraphSource::Saved(saved),
+            };
+            client.upload_graph(&path, graph, overwrite).await
         })
     }
 
