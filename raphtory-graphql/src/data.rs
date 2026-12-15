@@ -734,7 +734,7 @@ impl Data {
     }
 
     /// Swaps the served graph: `prepare`, flush the old one, `commit` on its folder, serve the new.
-    pub async fn replace_graph_with_write_permission(
+    pub async fn replace_graph(
         &self,
         ctx: &Context<'_>,
         path: &str,
