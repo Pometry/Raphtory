@@ -446,6 +446,10 @@ impl GraphServer {
         let mut schema_builder = App::create_schema_with_plugins(&self.schema_plugins)
             .data(self.data)
             .data(self.config.concurrency);
+        #[cfg(feature = "rdf")]
+        {
+            schema_builder = schema_builder.data(self.config.rdf);
+        }
 
         for inject in &self.schema_data {
             schema_builder = inject(schema_builder);

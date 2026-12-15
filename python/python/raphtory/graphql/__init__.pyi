@@ -143,6 +143,8 @@ class GraphServer(object):
                                    `disable_shacl` (bool, leave `validateShacl` out of the schema)
                                  * `parquet`: `allowed_paths` (list[str | PathLike]) - the paths
                                    parquet loading is restricted to
+                                 * `rdf`: `chunk_rows` (int, triples per chunk an RDF document
+                                   is loaded in; default 65536)
                                  * `public_dir` (str | PathLike): directory served as static
                                    files
                                  * `base_path` (str): the path prefix the server is reached

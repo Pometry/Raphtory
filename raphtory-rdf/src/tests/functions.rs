@@ -117,7 +117,7 @@ fn time_graph_argument() {
     let rg = RdfGraph::new();
     let doc = |who: &str, org: &str| format!("<{who}> <{WORKS_FOR}> <{org}> .");
     let load = |t: &str, who, org| {
-        rg.load_rdf(t, doc(who, org).as_bytes(), RdfFormat::NTriples, None)
+        rg.load_rdf(t, doc(who, org).as_bytes(), RdfFormat::NTriples, None, None)
             .unwrap()
     };
     load("2021-06-01", ALICE, ACME);
@@ -126,6 +126,7 @@ fn time_graph_argument() {
         "2023-06-01",
         doc(ALICE, ACME).as_bytes(),
         RdfFormat::NTriples,
+        None,
         None,
     )
     .unwrap();
@@ -176,7 +177,7 @@ fn hidden_by_the_view() {
 fn literal_objects() {
     let rg = RdfGraph::new();
     let load = |t: i64, doc: &str| {
-        rg.load_rdf(t, doc.as_bytes(), RdfFormat::Turtle, None)
+        rg.load_rdf(t, doc.as_bytes(), RdfFormat::Turtle, None, None)
             .unwrap()
     };
     let integer =
@@ -186,7 +187,7 @@ fn literal_objects() {
         3,
         "<http://ex/s> <http://ex/age> \"42\"^^<http://www.w3.org/2001/XMLSchema#int> .",
     );
-    rg.retract_rdf(5, integer.as_bytes(), RdfFormat::Turtle, None)
+    rg.retract_rdf(5, integer.as_bytes(), RdfFormat::Turtle, None, None)
         .unwrap();
     load(
         1,

@@ -5,6 +5,8 @@ pub mod concurrency_config;
 pub mod log_config;
 pub mod otlp_config;
 pub mod parquet_config;
+#[cfg(feature = "rdf")]
+pub mod rdf_config;
 pub mod schema_config;
 
 #[cfg(test)]
@@ -50,5 +52,19 @@ mod tests {
             .build();
 
         assert_eq!(result, expected_config);
+    }
+
+    #[cfg(feature = "rdf")]
+    #[test]
+    fn test_load_rdf_config_from_toml() {
+        let config_file = NamedTempFile::with_suffix(".toml").unwrap();
+        fs::write(config_file.path(), "[rdf]\nchunk_rows = 1000\n").unwrap();
+
+        let result = AppConfigBuilder::new()
+            .load_from_path(config_file.path())
+            .unwrap()
+            .build();
+
+        assert_eq!(result.rdf.chunk_rows, Some(1000));
     }
 }
