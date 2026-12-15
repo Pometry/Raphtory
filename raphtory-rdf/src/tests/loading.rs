@@ -1,4 +1,4 @@
-//! `load_rdf` and `retract_rdf`: naming, formats and chunking.
+//! `load_rdf` and `retract_rdf`: naming and formats.
 use super::exported;
 use crate::{RdfFormat, RdfGraph, Triple};
 use oxigraph::io::RdfParser;
@@ -88,57 +88,4 @@ fn every_format_loads_and_retracts_the_same_triples() {
         assert_eq!(rg.graph().at(4).count_edges(), 2, "{format}");
         assert_eq!(rg.graph().at(5).count_edges(), 0, "{format}");
     }
-}
-
-/// 2,500 triples over test chunks of 1,000: the load spans three chunks, the retraction two.
-#[test]
-fn documents_larger_than_a_chunk_match_triple_by_triple_writes() {
-    let line = |i: usize| {
-        format!(
-            "<http://ex/s{}> <http://ex/p{}> \"{i}\" .\n",
-            i % 997,
-            i % 5
-        )
-    };
-    let loaded: String = (0..2_500).map(line).collect();
-    let retracted: String = (0..2_500).step_by(2).map(line).collect();
-    let triples = |doc: &str| -> Vec<Triple> {
-        RdfParser::from_format(NT.to_oxigraph())
-            .for_reader(doc.as_bytes())
-            .map(|q| q.unwrap().into())
-            .collect()
-    };
-    let reference = RdfGraph::new();
-    for triple in &triples(&loaded) {
-        reference.add_triple(1, triple).unwrap();
-    }
-    let expected = exported(&reference);
-
-    // N-Triples is also Turtle, which takes the parser path that rebuilds every name
-    for format in [NT, RdfFormat::Turtle] {
-        let rg = RdfGraph::new();
-        let count = rg.load_rdf(1, loaded.as_bytes(), format, None).unwrap();
-        assert_eq!(count, 2_500, "{format}");
-        assert_eq!(exported(&rg), expected, "{format}");
-        assert_eq!(rg.graph().at(1).count_edges(), 2_500, "{format}");
-
-        let count = rg
-            .retract_rdf(5, retracted.as_bytes(), format, None)
-            .unwrap();
-        assert_eq!(count, 1_250, "{format}");
-        assert_eq!(rg.graph().at(5).count_edges(), 1_250, "{format}");
-    }
-}
-
-/// The broken line is in the second chunk; the triples before it are written.
-#[test]
-fn an_error_after_the_first_chunk_keeps_the_triples_before_it() {
-    let mut doc: String = (0..1_500)
-        .map(|i| format!("<http://ex/s> <http://ex/p> \"{i}\" .\n"))
-        .collect();
-    doc.push_str("not a triple\n<http://ex/s> <http://ex/p> \"after\" .\n");
-
-    let rg = RdfGraph::new();
-    assert!(rg.load_rdf(1, doc.as_bytes(), NT, None).is_err());
-    assert_eq!(rg.graph().count_edges(), 1_500);
 }

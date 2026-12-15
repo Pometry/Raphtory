@@ -46,11 +46,17 @@ use std::{
     io::{Read, Write},
     iter,
     path::Path,
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
-/// Triples per chunk of a document handed to the bulk loader.
-const CHUNK_ROWS: usize = if cfg!(test) { 1000 } else { 1 << 16 };
+/// Triples per chunk of a document handed to the bulk loader, set by `RAPHTORY_RDF_CHUNK_ROWS`.
+static CHUNK_ROWS: LazyLock<usize> = LazyLock::new(|| {
+    std::env::var("RAPHTORY_RDF_CHUNK_ROWS")
+        .ok()
+        .and_then(|rows| rows.parse().ok())
+        .filter(|&rows| rows > 0)
+        .unwrap_or(1 << 16)
+});
 
 /// A whole graph viewed as RDF with persistent semantics: the place to load and retract triples.
 /// `RdfGraph::from(graph)` shares an event graph's storage; its event views still show retractions.
@@ -400,7 +406,7 @@ fn read_document<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps>(
             return None;
         }
         let [mut src, mut dst, mut layers] = [(); 3].map(|_| StringBuilder::new());
-        for quad in quads.by_ref().take(CHUNK_ROWS) {
+        for quad in quads.by_ref().take(*CHUNK_ROWS) {
             let names = quad.map_err(RdfError::from).and_then(|quad| {
                 let triple: TripleRef<'_> = quad.as_ref().into();
                 // every name is checked before any is appended, to keep the columns aligned
