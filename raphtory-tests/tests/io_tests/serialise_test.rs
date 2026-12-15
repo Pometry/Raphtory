@@ -465,4 +465,30 @@ mod serialise_test {
             Prop::from_arr::<UInt8Type>(vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
         ));
     }
+
+    #[test]
+    fn save_leaves_out_redacted_properties() {
+        let g = Graph::new();
+        g.add_node(0, 1, [("public", 1), ("secret", 2)], None, None)
+            .unwrap();
+        g.add_edge(1, 1, 2, [("public", 1), ("secret", 2)], None)
+            .unwrap();
+        let redaction = PropertyRedaction::default()
+            .with_node_props(["secret"])
+            .with_edge_props(["secret"]);
+        let view = g.exclude_properties(&redaction);
+
+        let temp = TempDir::new().unwrap();
+        view.save(temp.path()).unwrap();
+        let loaded = Graph::decode(temp.path()).unwrap();
+
+        assert_graph_equal(&loaded, &view);
+        assert!(loaded.node(1).unwrap().properties().get("secret").is_none());
+        assert!(loaded
+            .edge(1, 2)
+            .unwrap()
+            .properties()
+            .get("secret")
+            .is_none());
+    }
 }

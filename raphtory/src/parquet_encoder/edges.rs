@@ -20,6 +20,7 @@ use raphtory_api::core::{
 use raphtory_core::entities::VID;
 use raphtory_storage::graph::{
     edges::{edge_storage_ops::EdgeStorageOps, edges::EdgesStorageRef},
+    graph::GraphStorage,
     nodes::nodes_ref::NodesStorageEntry,
 };
 use std::ops::Deref;
@@ -165,11 +166,12 @@ where
     )
 }
 
+/// `graph_locked` is the caller's lock of `g`'s storage, so that every table sees the same state.
 pub(crate) fn encode_edge_tprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
+    graph_locked: &GraphStorage,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError> {
-    let graph_locked = g.core_graph().lock();
     let edges_locked = graph_locked.edges();
     let nodes_locked = graph_locked.nodes();
     let (node_list, node_list_trusted) = g.trusted_node_list();
@@ -243,11 +245,12 @@ where
     encode_edge_update_rows(g, schema, rows, sink_factory_fn)
 }
 
+/// `graph_locked` is the caller's lock of `g`'s storage, so that every table sees the same state.
 pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
     g: &G,
+    graph_locked: &GraphStorage,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError> {
-    let graph_locked = g.core_graph().lock();
     let edges_locked = graph_locked.edges();
     let nodes_locked = graph_locked.nodes();
     let (node_list, node_list_trusted) = g.trusted_node_list();
@@ -386,11 +389,12 @@ where
     )
 }
 
+/// `graph_locked` is the caller's lock of `g`'s storage, so that every table sees the same state.
 pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
+    graph_locked: &GraphStorage,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError> {
-    let graph_locked = g.core_graph().lock();
     let edges_locked = graph_locked.edges();
     let nodes_locked = graph_locked.nodes();
     let (node_list, node_list_trusted) = g.trusted_node_list();

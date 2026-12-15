@@ -32,7 +32,7 @@ use raphtory_api::{
     },
     GraphType,
 };
-use raphtory_storage::core_ops::CoreGraphOps;
+use raphtory_storage::{core_ops::CoreGraphOps, graph::graph::GraphStorage};
 use std::{
     fs::File,
     io::{Read, Seek, Write},
@@ -150,7 +150,8 @@ impl ParquetEncoder for Graph {
     fn encode_parquet(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
         let gs = self.core_graph().lock();
         let keep_ids = true;
-        encode_graph_to_parquet(&gs, path, GraphType::EventGraph, keep_ids)
+        // unfiltered, so the locked storage can stand in for `self`, and reading through it is faster
+        encode_graph_to_parquet(&gs, &gs, path, GraphType::EventGraph, keep_ids)
     }
 }
 
@@ -158,7 +159,8 @@ impl ParquetEncoder for PersistentGraph {
     fn encode_parquet(&self, path: impl AsRef<Path>) -> Result<(), GraphError> {
         let gs = self.core_graph().lock();
         let keep_ids = true;
-        encode_graph_to_parquet(&gs, path, GraphType::PersistentGraph, keep_ids)
+        // unfiltered, so the locked storage can stand in for `self`, and reading through it is faster
+        encode_graph_to_parquet(&gs, &gs, path, GraphType::PersistentGraph, keep_ids)
     }
 }
 
@@ -296,10 +298,13 @@ fn create_arrow_writer_sink(
     Ok(ParquetFileSink { writer, columns })
 }
 
-/// Writes the tables of `g` into `path`, one folder per table. Without `keep_ids`, the node and
-/// edge tables leave out the internal ids, since they may have gaps when `g` is a filtered view.
+/// Writes the tables of `g` into `path`, one folder per table. `graph_locked` is the caller's lock of
+/// `g`'s storage, held for the whole encoding so that every table sees the same state. Without
+/// `keep_ids`, the node and edge tables leave out the internal ids, since they may have gaps when `g`
+/// is a filtered view.
 pub(crate) fn encode_graph_to_parquet<G: GraphView>(
     g: &G,
+    graph_locked: &GraphStorage,
     path: impl AsRef<Path>,
     graph_type: GraphType,
     keep_ids: bool,
@@ -314,7 +319,7 @@ pub(crate) fn encode_graph_to_parquet<G: GraphView>(
         (&NODE_INTERNAL_COLS, &EDGE_INTERNAL_COLS)
     };
 
-    encode_edge_tprop(g, |schema, _chunk, num_digits| {
+    encode_edge_tprop(g, graph_locked, |schema, _chunk, num_digits| {
         create_arrow_writer_sink(
             &base_dir.join(EDGES_T_PATH),
             schema.clone(),
@@ -324,7 +329,7 @@ pub(crate) fn encode_graph_to_parquet<G: GraphView>(
             excluded_edge_cols,
         )
     })?;
-    encode_edge_cprop(g, |schema, _chunk, num_digits| {
+    encode_edge_cprop(g, graph_locked, |schema, _chunk, num_digits| {
         create_arrow_writer_sink(
             &base_dir.join(EDGES_C_PATH),
             schema.clone(),
@@ -334,7 +339,7 @@ pub(crate) fn encode_graph_to_parquet<G: GraphView>(
             excluded_edge_cols,
         )
     })?;
-    encode_edge_deletions(g, |schema, _chunk, num_digits| {
+    encode_edge_deletions(g, graph_locked, |schema, _chunk, num_digits| {
         create_arrow_writer_sink(
             &base_dir.join(EDGES_D_PATH),
             schema.clone(),
@@ -344,7 +349,7 @@ pub(crate) fn encode_graph_to_parquet<G: GraphView>(
             excluded_edge_cols,
         )
     })?;
-    encode_nodes_tprop(g, |schema, chunk, num_digits| {
+    encode_nodes_tprop(g, graph_locked, |schema, chunk, num_digits| {
         create_arrow_writer_sink(
             &base_dir.join(NODES_T_PATH),
             schema.clone(),
@@ -354,7 +359,7 @@ pub(crate) fn encode_graph_to_parquet<G: GraphView>(
             excluded_node_cols,
         )
     })?;
-    encode_nodes_cprop(g, |schema, chunk, num_digits| {
+    encode_nodes_cprop(g, graph_locked, |schema, chunk, num_digits| {
         create_arrow_writer_sink(
             &base_dir.join(NODES_C_PATH),
             schema.clone(),

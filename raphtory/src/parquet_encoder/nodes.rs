@@ -27,7 +27,7 @@ use raphtory_api::{
     iter::IntoDynBoxed,
 };
 use raphtory_core::entities::VID;
-use raphtory_storage::graph::nodes::nodes_ref::NodesStorageEntry;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::nodes_ref::NodesStorageEntry};
 use rayon::prelude::*;
 use std::ops::Deref;
 
@@ -116,11 +116,12 @@ pub(crate) fn node_tprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphE
     )
 }
 
+/// `graph_locked` is the caller's lock of `g`'s storage, so that every table sees the same state.
 pub(crate) fn encode_nodes_tprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
+    graph_locked: &GraphStorage,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError> {
-    let graph_locked = g.core_graph().lock();
     let nodes_locked = graph_locked.nodes();
     let (node_list, list_trusted) = g.trusted_node_list();
     encode_node_rows(
@@ -228,11 +229,12 @@ pub(crate) fn node_cprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphE
     )
 }
 
+/// `graph_locked` is the caller's lock of `g`'s storage, so that every table sees the same state.
 pub(crate) fn encode_nodes_cprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
+    graph_locked: &GraphStorage,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
 ) -> Result<(), GraphError> {
-    let graph_locked = g.core_graph().lock();
     let nodes_locked = graph_locked.nodes();
     let (node_list, list_trusted) = g.trusted_node_list();
     encode_node_metadata(

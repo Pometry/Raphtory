@@ -449,9 +449,11 @@ pub fn materialize_impl(
         temporal_graph.update_time(latest);
     }
 
+    // held for the whole encoding, so that every table sees the same state
+    let graph_locked = graph.core_graph().lock();
     temporal_graph
         .storage()
-        .set_event_id(graph.core_graph().lock().read_event_id());
+        .set_event_id(graph_locked.read_event_id());
 
     let graph_storage = GraphStorage::from(Arc::new(temporal_graph));
     let materialized = graph.new_base_graph(graph_storage);
@@ -463,6 +465,7 @@ pub fn materialize_impl(
     // With rayon::scope on a single-thread pool, the main thread blocking on rx.recv() would starve the spawned producer.
     std::thread::scope(|scope| {
         let producer_tx = tx.clone();
+        let graph_locked = &graph_locked;
         let producer_handle: std::thread::ScopedJoinHandle<'_, Result<(), GraphError>> = scope
             .spawn(move || {
                 let make_sink_factory = |kind| {
@@ -477,11 +480,31 @@ pub fn materialize_impl(
                 // every layer-edge it sees to already exist.
                 // NodesC must run before NodesT as well.
                 ENCODE_POOL.install(|| -> Result<(), GraphError> {
-                    encode_nodes_cprop(graph, make_sink_factory(RecordBatchKind::NodesC))?;
-                    encode_nodes_tprop(graph, make_sink_factory(RecordBatchKind::NodesT))?;
-                    encode_edge_tprop(graph, make_sink_factory(RecordBatchKind::EdgesT))?;
-                    encode_edge_deletions(graph, make_sink_factory(RecordBatchKind::EdgesD))?;
-                    encode_edge_cprop(graph, make_sink_factory(RecordBatchKind::EdgesC))?;
+                    encode_nodes_cprop(
+                        graph,
+                        graph_locked,
+                        make_sink_factory(RecordBatchKind::NodesC),
+                    )?;
+                    encode_nodes_tprop(
+                        graph,
+                        graph_locked,
+                        make_sink_factory(RecordBatchKind::NodesT),
+                    )?;
+                    encode_edge_tprop(
+                        graph,
+                        graph_locked,
+                        make_sink_factory(RecordBatchKind::EdgesT),
+                    )?;
+                    encode_edge_deletions(
+                        graph,
+                        graph_locked,
+                        make_sink_factory(RecordBatchKind::EdgesD),
+                    )?;
+                    encode_edge_cprop(
+                        graph,
+                        graph_locked,
+                        make_sink_factory(RecordBatchKind::EdgesC),
+                    )?;
                     encode_graph_tprop(graph, make_sink_factory(RecordBatchKind::GraphT))?;
                     encode_graph_cprop(graph, make_sink_factory(RecordBatchKind::GraphC))?;
                     Ok(())
