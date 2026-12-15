@@ -222,4 +222,5 @@ prefixmap = { package = "pometry-prefixmap", version = "0.3.36" }
 
 [workspace.dependencies.storage]
 package = "db4-storage"
+version = "0.19.8"
 path = "db4-storage"
