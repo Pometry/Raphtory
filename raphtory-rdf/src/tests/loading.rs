@@ -42,11 +42,11 @@ fn n_triples_names_match_the_full_mapping() {
     let rg = RdfGraph::new();
     // one load per line, in the same order as the `add_triple` calls above
     for line in doc.lines() {
-        rg.load_rdf(1, line.as_bytes(), NT, None).unwrap();
+        rg.load_rdf(1, line.as_bytes(), NT, None, None).unwrap();
     }
     assert_graph_equal(rg.graph(), reference.graph());
     let rg = RdfGraph::new();
-    assert_eq!(rg.load_rdf(1, doc.as_bytes(), NT, None).unwrap(), 16);
+    assert_eq!(rg.load_rdf(1, doc.as_bytes(), NT, None, None).unwrap(), 16);
     assert_eq!(exported(&rg), exported(&reference));
 }
 
@@ -79,11 +79,13 @@ fn every_format_loads_and_retracts_the_same_triples() {
         (json_ld, RdfFormat::JsonLd),
     ] {
         let rg = RdfGraph::new();
-        let loaded = rg.load_rdf(1, doc.as_bytes(), format, None).unwrap();
+        let loaded = rg.load_rdf(1, doc.as_bytes(), format, None, None).unwrap();
         assert_eq!(loaded, 2, "{format}");
         assert_eq!(exported(&rg), expected, "{format}");
 
-        let retracted = rg.retract_rdf(5, doc.as_bytes(), format, None).unwrap();
+        let retracted = rg
+            .retract_rdf(5, doc.as_bytes(), format, None, None)
+            .unwrap();
         assert_eq!(retracted, 2, "{format}");
         assert_eq!(rg.graph().at(4).count_edges(), 2, "{format}");
         assert_eq!(rg.graph().at(5).count_edges(), 0, "{format}");
@@ -111,14 +113,16 @@ fn documents_larger_than_a_chunk_match_triple_by_triple_writes() {
 
     // N-Triples is also Turtle, which takes the parser path that rebuilds every name
     for format in [NT, RdfFormat::Turtle] {
-        let rg = RdfGraph::new().with_chunk_rows(1000);
-        let count = rg.load_rdf(1, loaded.as_bytes(), format, None).unwrap();
+        let rg = RdfGraph::new();
+        let count = rg
+            .load_rdf(1, loaded.as_bytes(), format, None, Some(1000))
+            .unwrap();
         assert_eq!(count, 2_500, "{format}");
         assert_eq!(exported(&rg), expected, "{format}");
         assert_eq!(rg.graph().at(1).count_edges(), 2_500, "{format}");
 
         let count = rg
-            .retract_rdf(5, retracted.as_bytes(), format, None)
+            .retract_rdf(5, retracted.as_bytes(), format, None, Some(1000))
             .unwrap();
         assert_eq!(count, 1_250, "{format}");
         assert_eq!(rg.graph().at(5).count_edges(), 1_250, "{format}");
@@ -133,7 +137,9 @@ fn an_error_after_the_first_chunk_keeps_the_triples_before_it() {
         .collect();
     doc.push_str("not a triple\n<http://ex/s> <http://ex/p> \"after\" .\n");
 
-    let rg = RdfGraph::new().with_chunk_rows(1000);
-    assert!(rg.load_rdf(1, doc.as_bytes(), NT, None).is_err());
+    let rg = RdfGraph::new();
+    assert!(rg
+        .load_rdf(1, doc.as_bytes(), NT, None, Some(1000))
+        .is_err());
     assert_eq!(rg.graph().count_edges(), 1_500);
 }

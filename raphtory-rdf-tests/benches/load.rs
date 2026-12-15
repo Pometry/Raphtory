@@ -83,7 +83,7 @@ fn rdf(c: &mut Criterion) {
             b.iter_batched(
                 RdfGraph::new,
                 |g| {
-                    g.load_rdf(1, doc.as_bytes(), format, None).unwrap();
+                    g.load_rdf(1, doc.as_bytes(), format, None, None).unwrap();
                     g
                 },
                 BatchSize::PerIteration,

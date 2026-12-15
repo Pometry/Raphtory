@@ -49,7 +49,7 @@ use std::{
     sync::Arc,
 };
 
-/// Triples per chunk of a document handed to the bulk loader, unless set on the graph.
+/// Triples per chunk of a document handed to the bulk loader, unless the caller sets it.
 const DEFAULT_CHUNK_ROWS: usize = 1 << 16;
 
 /// A whole graph viewed as RDF with persistent semantics: the place to load and retract triples.
@@ -58,21 +58,16 @@ pub type RdfGraph = RdfView<PersistentGraph>;
 
 /// A persistent graph view seen as RDF: one triple per `(edge, layer)` pair visible in it.
 #[derive(Clone, Debug)]
-pub struct RdfView<G = DynamicGraph>(pub(crate) G, usize);
+pub struct RdfView<G = DynamicGraph>(pub(crate) G);
 
 impl RdfGraph {
     /// A new empty graph in memory.
     pub fn new() -> Self {
-        Self(PersistentGraph::new(), DEFAULT_CHUNK_ROWS)
+        Self(PersistentGraph::new())
     }
 
-    /// Loads and retracts documents `chunk_rows` triples at a time; `None` is the default.
-    pub fn with_chunk_rows(mut self, chunk_rows: impl Into<Option<usize>>) -> Self {
-        self.1 = chunk_rows.into().unwrap_or(DEFAULT_CHUNK_ROWS).max(1);
-        self
-    }
-
-    /// Asserts every triple of the document at `time` (Turtle if `format` is `None`).
+    /// Asserts every triple of the document at `time` (Turtle if `format` is `None`), handing
+    /// the bulk loader `chunk_rows` triples at a time (65,536 if `None`).
     /// Blank nodes get fresh labels and named graphs are rejected; not atomic.
     /// A bulk load, as `load_edges`: the graph is locked for the whole load and the load is
     /// not written to the WAL.
@@ -82,10 +77,11 @@ impl RdfGraph {
         data: impl Read + Send,
         format: impl Into<Option<RdfFormat>>,
         base_iri: Option<&str>,
+        chunk_rows: Option<usize>,
     ) -> Result<usize, RdfError> {
         let time = time.try_into_input_time()?;
         let format = format.into().unwrap_or(RdfFormat::Turtle);
-        read_document(&self.0, time, data, format, base_iri, false, self.1)
+        read_document(&self.0, time, data, format, base_iri, false, chunk_rows)
     }
 
     /// [`load_rdf`](Self::load_rdf) of a file, in `format` or the one its extension names.
@@ -95,9 +91,10 @@ impl RdfGraph {
         path: impl AsRef<Path>,
         format: impl Into<Option<RdfFormat>>,
         base_iri: Option<&str>,
+        chunk_rows: Option<usize>,
     ) -> Result<usize, RdfError> {
         let (file, format) = open_document(path.as_ref(), format.into())?;
-        self.load_rdf(time, file, format, base_iri)
+        self.load_rdf(time, file, format, base_iri, chunk_rows)
     }
 
     /// Retracts every triple of the document at `time`.
@@ -109,10 +106,11 @@ impl RdfGraph {
         data: impl Read + Send,
         format: impl Into<Option<RdfFormat>>,
         base_iri: Option<&str>,
+        chunk_rows: Option<usize>,
     ) -> Result<usize, RdfError> {
         let time = time.try_into_input_time()?;
         let format = format.into().unwrap_or(RdfFormat::Turtle);
-        read_document(&self.0, time, data, format, base_iri, true, self.1)
+        read_document(&self.0, time, data, format, base_iri, true, chunk_rows)
     }
 
     /// [`retract_rdf`](Self::retract_rdf) of a file, as [`load_rdf_path`](Self::load_rdf_path).
@@ -122,9 +120,10 @@ impl RdfGraph {
         path: impl AsRef<Path>,
         format: impl Into<Option<RdfFormat>>,
         base_iri: Option<&str>,
+        chunk_rows: Option<usize>,
     ) -> Result<usize, RdfError> {
         let (file, format) = open_document(path.as_ref(), format.into())?;
-        self.retract_rdf(time, file, format, base_iri)
+        self.retract_rdf(time, file, format, base_iri, chunk_rows)
     }
 
     /// Asserts one triple at `time`. Blank-node labels are used as written.
@@ -156,13 +155,13 @@ impl Default for RdfGraph {
 
 impl From<Graph> for RdfGraph {
     fn from(graph: Graph) -> Self {
-        Self(graph.persistent_graph(), DEFAULT_CHUNK_ROWS)
+        Self(graph.persistent_graph())
     }
 }
 
 impl From<PersistentGraph> for RdfGraph {
     fn from(graph: PersistentGraph) -> Self {
-        Self(graph, DEFAULT_CHUNK_ROWS)
+        Self(graph)
     }
 }
 
@@ -179,7 +178,7 @@ impl<G: GraphView> RdfView<G> {
     /// The RDF view of a persistent graph view; fails on an event graph view.
     pub fn from_view(view: G) -> Result<Self, RdfError> {
         match view.graph_type() {
-            GraphType::PersistentGraph => Ok(Self(view, DEFAULT_CHUNK_ROWS)),
+            GraphType::PersistentGraph => Ok(Self(view)),
             GraphType::EventGraph => Err(RdfError::NotPersistent),
         }
     }
@@ -193,7 +192,7 @@ impl<G: GraphView> RdfView<G> {
 impl<G: StaticGraphViewOps> RdfView<G> {
     /// The triples valid at the end of this view ([`GraphViewOps::valid`]).
     pub fn valid(&self) -> RdfView<ValidGraph<G>> {
-        RdfView(self.0.valid(), self.1)
+        RdfView(self.0.valid())
     }
 
     /// The view restricted to `nodes` ([`GraphViewOps::subgraph`]).
@@ -201,7 +200,7 @@ impl<G: StaticGraphViewOps> RdfView<G> {
         &self,
         nodes: I,
     ) -> RdfView<NodeSubgraph<G>> {
-        RdfView(self.0.subgraph(nodes), self.1)
+        RdfView(self.0.subgraph(nodes))
     }
 
     /// The view restricted to nodes of `node_types` ([`GraphViewOps::subgraph_node_types`]).
@@ -209,7 +208,7 @@ impl<G: StaticGraphViewOps> RdfView<G> {
         &self,
         node_types: I,
     ) -> RdfView<NodeFilteredGraph<G, NodeTypeFilterOp>> {
-        RdfView(self.0.subgraph_node_types(node_types), self.1)
+        RdfView(self.0.subgraph_node_types(node_types))
     }
 
     /// The view without `nodes` ([`GraphViewOps::exclude_nodes`]).
@@ -217,12 +216,12 @@ impl<G: StaticGraphViewOps> RdfView<G> {
         &self,
         nodes: I,
     ) -> RdfView<NodeSubgraph<G>> {
-        RdfView(self.0.exclude_nodes(nodes), self.1)
+        RdfView(self.0.exclude_nodes(nodes))
     }
 
     /// The view with its visible nodes and edges precomputed ([`GraphViewOps::cache_view`]).
     pub fn cache_view(&self) -> RdfView<CachedView<G>> {
-        RdfView(self.0.cache_view(), self.1)
+        RdfView(self.0.cache_view())
     }
 }
 
@@ -238,7 +237,7 @@ impl<'graph, G: GraphView + 'graph> InternalFilter<'graph> for RdfView<G> {
         &self,
         filtered_graph: FilteredGraph,
     ) -> Self::Filtered<FilteredGraph> {
-        RdfView(filtered_graph, self.1)
+        RdfView(filtered_graph)
     }
 }
 
@@ -383,8 +382,9 @@ fn read_document<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps>(
     format: RdfFormat,
     base_iri: Option<&str>,
     retract: bool,
-    chunk_rows: usize,
+    chunk_rows: Option<usize>,
 ) -> Result<usize, RdfError> {
+    let chunk_rows = chunk_rows.unwrap_or(DEFAULT_CHUNK_ROWS).max(1);
     let mut parser = RdfParser::from_format(format.to_oxigraph()).without_named_graphs();
     if !retract {
         parser = parser.rename_blank_nodes();

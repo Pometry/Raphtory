@@ -6,8 +6,8 @@
 //!
 //! let rg = RdfGraph::new();
 //! let doc = "<http://ex/alice> <http://ex/worksFor> <http://ex/acme> .";
-//! rg.load_rdf("2021-06-01", doc.as_bytes(), RdfFormat::NTriples, None).unwrap();
-//! rg.retract_rdf("2023-06-01", doc.as_bytes(), RdfFormat::NTriples, None).unwrap();
+//! rg.load_rdf("2021-06-01", doc.as_bytes(), RdfFormat::NTriples, None, None).unwrap();
+//! rg.retract_rdf("2023-06-01", doc.as_bytes(), RdfFormat::NTriples, None, None).unwrap();
 //! assert_eq!(rg.valid().to_rdf_string(RdfFormat::NTriples).unwrap(), "");
 //!
 //! let query = "SELECT ?who ?until {

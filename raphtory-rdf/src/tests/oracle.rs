@@ -213,12 +213,13 @@ fn views_decide_what_queries_see() {
 <http://ex/c> <http://ex/knows> <http://ex/a> .
 <http://ex/c> <http://ex/name> \"C\" .
 <http://ex/knows> <http://ex/label> \"knows\" .";
-    rg.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None)
+    rg.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap();
     rg.retract_rdf(
         5,
         "<http://ex/b> <http://ex/knows> <http://ex/c> .".as_bytes(),
         RdfFormat::NTriples,
+        None,
         None,
     )
     .unwrap();
@@ -278,7 +279,7 @@ fn internal_terms_are_canonical() {
     let rg = RdfGraph::new();
     let doc = "<http://ex/a> <http://ex/knows> <http://ex/b> .
 <http://ex/knows> <http://ex/label> \"knows\" .";
-    rg.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None)
+    rg.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap();
     let view = rg.graph().clone().into_dynamic();
     let dataset = RaphtoryDataset::new(view.clone());
