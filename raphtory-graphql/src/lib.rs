@@ -5,6 +5,7 @@ pub use crate::{
         Access, KeyResolver, ReadOnly, Roles, RolesMissing, StaticKeyResolver, TokenClaimValues,
     },
     auth_policy::{DynGraphWithFolder, GraphPin, MaybeCachedFilteredRead},
+    graph::GraphWithVectors,
     model::graph::{filter_expr_input::GqlFilter, filtering::GraphAccessFilter, property::Value},
     server::GraphServer,
 };
@@ -15,7 +16,7 @@ use crate::{
     auth::AuthError,
     auth_policy::AuthPolicyError,
     data::{DeletionError, InsertionError, ParquetPathError},
-    model::{graph::mutable_graph::BatchFailures, stage::GqlStageError},
+    model::graph::mutable_graph::BatchFailures,
     paths::PathValidationError,
     permissions::{gql_error_with_code, PermissionError, CODE_ACCESS_DENIED},
 };
@@ -81,8 +82,6 @@ pub enum GQLError {
     #[error(transparent)]
     BatchFailures(#[from] BatchFailures),
     #[error(transparent)]
-    Stage(#[from] GqlStageError),
-    #[error(transparent)]
     Permission(#[from] PermissionError),
     #[error(transparent)]
     Auth(#[from] AuthError),
@@ -118,7 +117,6 @@ impl GQLError {
             | GQLError::Deletion(_)
             | GQLError::ParquetPath(_)
             | GQLError::BatchFailures(_)
-            | GQLError::Stage(_)
             | GQLError::Permission(_)
             | GQLError::Auth(_)
             | GQLError::InvalidFilter(_)

@@ -35,12 +35,10 @@ use raphtory::{
         },
         graph::views::deletion_graph::PersistentGraph,
     },
-    errors::GraphError,
     prelude::*,
     version,
 };
-use raphtory_api::core::entities::properties::prop::PropType;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 use tracing::{error, warn};
 
 #[cfg(feature = "vectors")]
@@ -55,33 +53,6 @@ pub mod graph;
 pub mod plugins;
 pub(crate) mod schema;
 pub(crate) mod sorting;
-pub mod stage;
-
-/// Column types from a JSON object of `{"column_name": column_type}`.
-pub fn parse_json_schema(
-    json: Option<&str>,
-) -> Result<Option<HashMap<String, PropType>>, GraphError> {
-    let json = match json {
-        None | Some("") => return Ok(None),
-        Some(s) => s,
-    };
-    let map: HashMap<String, String> =
-        serde_json::from_str(json).map_err(|e| GraphError::InvalidProperty {
-            reason: format!("Invalid JSON schema: {e}"),
-        })?;
-    map.into_iter()
-        .map(|(col, type_str)| {
-            let prop_type =
-                type_str
-                    .parse::<PropType>()
-                    .map_err(|e| GraphError::InvalidProperty {
-                        reason: format!("Column '{col}': {e}"),
-                    })?;
-            Ok((col, prop_type))
-        })
-        .collect::<Result<HashMap<_, _>, _>>()
-        .map(Some)
-}
 
 /// Auto-grants Write on `path` for the creator's role after a graph is created.
 /// Returns an error if the grant fails so the caller can roll back the graph.
