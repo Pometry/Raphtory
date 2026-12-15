@@ -2,6 +2,7 @@ use crate::core::entities::properties::prop::Prop;
 use arrow_schema::{ArrowError, DataType};
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDateTime, Utc};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -50,7 +51,7 @@ pub enum PropType {
     F64,
     Bool,
     List(Box<PropType>),
-    Map(Arc<HashMap<String, PropType>>),
+    Map(Arc<IndexMap<String, PropType>>),
     NDTime,
     DTime,
     Decimal {
@@ -173,8 +174,8 @@ impl PropType {
     }
 
     pub fn map(fields: impl IntoIterator<Item = (impl Into<String>, PropType)>) -> Self {
-        let map: HashMap<_, _> = fields.into_iter().map(|(k, v)| (k.into(), v)).collect();
-        PropType::Map(Arc::from(map))
+        let map = fields.into_iter().map(|(k, v)| (k.into(), v)).collect();
+        PropType::Map(Arc::new(map))
     }
 
     /// Minimum possible value for a numeric property

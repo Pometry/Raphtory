@@ -26,10 +26,6 @@ impl<GS: GraphPropSegmentOps<Extension = EXT>, EXT: PersistenceStrategy>
     GraphPropStorageInner<GS, EXT>
 {
     pub fn new(path: Option<&Path>, meta: Arc<Meta>, ext: EXT) -> Result<Self, StorageError> {
-        if let Some(path) = path {
-            std::fs::create_dir_all(path)?;
-        }
-
         let segment = Arc::new(GS::new(meta.clone(), path, ext.clone()));
 
         Ok(Self {

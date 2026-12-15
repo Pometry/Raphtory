@@ -25,7 +25,7 @@ use std::{
     ops::DerefMut,
     path::Path,
     sync::{
-        Arc, atomic,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -113,9 +113,8 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
     }
 
     fn set_max_event_id(&self, value: usize) {
-        self.event_id().fetch_add(1, Ordering::Relaxed);
-        self.event_id
-            .fetch_max(value.saturating_add(1), atomic::Ordering::Relaxed);
+        self.event_id()
+            .fetch_max(value.saturating_add(1), Ordering::Relaxed);
     }
 
     /// The current memory usage of the graph in bytes.

@@ -17,11 +17,7 @@ where
 
     fn new(meta: Arc<Meta>, path: Option<&Path>, ext: Self::Extension) -> Self;
 
-    fn load(
-        meta: Arc<Meta>,
-        path: impl AsRef<Path>,
-        ext: Self::Extension,
-    ) -> Result<Self, StorageError>;
+    fn load(meta: Arc<Meta>, path: &Path, ext: Self::Extension) -> Result<Self, StorageError>;
 
     fn head(&self) -> RwLockReadGuard<'_, MemGraphPropSegment>;
 

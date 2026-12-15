@@ -21,10 +21,7 @@ use raphtory_api::core::{entities::properties::meta::Meta, storage::graph_folder
 use rayon::prelude::*;
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{self, AtomicUsize},
-    },
+    sync::Arc,
 };
 use tinyvec::TinyVec;
 
@@ -53,7 +50,6 @@ pub struct GraphStore<
     edges: Arc<EdgeStorageInner<ES, EXT>>,
     graph_props: Arc<GraphPropStorageInner<GS, EXT>>,
     graph_dir: Option<PathBuf>,
-    event_id: AtomicUsize,
     ext: EXT,
     /// Write-held during a bulk load or stage; regular updates and vacuum hold a read guard.
     bulk_load_lock: Arc<RwLock<GraphState>>,
@@ -194,7 +190,6 @@ impl<
             nodes: node_storage,
             edges: edge_storage,
             graph_props: graph_prop_storage,
-            event_id: AtomicUsize::new(0),
             graph_dir: graph_dir.map(|dir| dir.path().to_path_buf()),
             ext,
             bulk_load_lock,
@@ -227,17 +222,12 @@ impl<
             node_meta.get_or_create_node_type_id(node_type);
         }
 
-        let t_len = edge_storage.num_updates()
-            + node_storage.t_len()
-            + graph_prop_storage.segment().num_updates();
-
         let bulk_load_lock = Arc::new(RwLock::new(GraphState::default()));
 
         Ok(Self {
             nodes: node_storage,
             edges: edge_storage,
             graph_props: graph_prop_storage,
-            event_id: AtomicUsize::new(t_len),
             graph_dir: Some(graph_dir.path().to_path_buf()),
             ext,
             bulk_load_lock,
@@ -304,28 +294,6 @@ impl<
 
     pub fn edge_segment_counts(&self) -> SegmentCounts<EID> {
         self.edges.segment_counts()
-    }
-
-    pub fn read_event_id(&self) -> usize {
-        self.event_id.load(atomic::Ordering::Relaxed)
-    }
-
-    pub fn set_event_id(&self, event_id: usize) {
-        self.event_id.store(event_id, atomic::Ordering::Relaxed);
-    }
-
-    pub fn next_event_id(&self) -> usize {
-        self.event_id.fetch_add(1, atomic::Ordering::Relaxed)
-    }
-
-    pub fn reserve_event_ids(&self, num_ids: usize) -> usize {
-        self.event_id.fetch_add(num_ids, atomic::Ordering::Relaxed)
-    }
-
-    /// set the maximum used event id (no-op if it is smaller than the current event id)
-    pub fn set_max_event_id(&self, value: usize) {
-        self.event_id
-            .fetch_max(value.saturating_add(1), atomic::Ordering::Relaxed);
     }
 
     /// Read guard held by regular updates.
