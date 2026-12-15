@@ -50,7 +50,7 @@ use std::{
 };
 
 /// Triples per chunk of a document handed to the bulk loader.
-const CHUNK_ROWS: usize = 1 << 16;
+const CHUNK_ROWS: usize = if cfg!(test) { 1000 } else { 1 << 16 };
 
 /// A whole graph viewed as RDF with persistent semantics: the place to load and retract triples.
 /// `RdfGraph::from(graph)` shares an event graph's storage; its event views still show retractions.
