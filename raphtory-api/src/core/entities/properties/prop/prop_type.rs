@@ -5,7 +5,6 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     fmt::{self, Display, Formatter},
     str::FromStr,
     sync::{Arc, LazyLock},
@@ -553,7 +552,7 @@ pub fn unify_types(
         (PropType::Map(l_map), PropType::Map(r_map)) => {
             // maps need to be merged and only overlapping keys need to be unified
 
-            let mut merged = HashMap::new();
+            let mut merged = IndexMap::new();
             for (k, v) in l_map.iter() {
                 if let Some(r_v) = r_map.get(k) {
                     let merged_prop = unify_types(v, r_v, unified)?;
@@ -869,7 +868,7 @@ mod test {
     fn size_of_proptype() {
         let size = size_of::<PropType>();
         println!("PropType = {size}");
-        let size = size_of::<HashMap<String, PropType>>();
+        let size = size_of::<IndexMap<String, PropType>>();
         println!("Map = {size}");
         let size = size_of::<PropError>();
         println!("PropError = {size}")
