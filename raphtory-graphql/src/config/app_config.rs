@@ -1,4 +1,6 @@
 use super::auth_config::{AuthConfig, AuthConfigFieldName, PublicKeyError};
+#[cfg(feature = "rdf")]
+use crate::config::rdf_config::{RdfConfig, RdfConfigFieldName};
 use crate::{
     cli::ConfigArgs,
     config::{
@@ -33,6 +35,8 @@ pub struct AppConfig {
     pub concurrency: ConcurrencyConfig,
     pub schema: SchemaConfig,
     pub parquet: ParquetConfig,
+    #[cfg(feature = "rdf")]
+    pub rdf: RdfConfig,
     pub public_dir: Option<PathBuf>,
     /// The path prefix the server is reached under behind a reverse proxy, e.g. `/proxy/1736`.
     pub base_path: Option<String>,
@@ -214,6 +218,10 @@ impl AppConfigBuilder {
         #[cfg(feature = "rdf")]
         if let Some(disable_shacl) = server_args.disable_shacl {
             builder.with_disable_shacl(disable_shacl);
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(rdf_chunk_rows) = server_args.rdf_chunk_rows {
+            builder.with_rdf_chunk_rows(Some(rdf_chunk_rows));
         }
         Ok(builder)
     }
@@ -582,6 +590,24 @@ impl AppConfigBuilder {
                         }
                     }
                 }
+                #[cfg(feature = "rdf")]
+                AppConfigFieldName::Rdf => {
+                    let map = value.as_object().ok_or_else(|| {
+                        ConfigError::Message(format!("Invalid rdf config: {value}"))
+                    })?;
+                    for (sub_path, value) in map {
+                        match RdfConfigFieldName::by_name(sub_path)
+                            .ok_or_else(|| invalid_path([path, sub_path]))?
+                        {
+                            RdfConfigFieldName::ChunkRows => {
+                                self.with_rdf_chunk_rows(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                        }
+                    }
+                }
                 AppConfigFieldName::PublicDir => {
                     self.with_public_dir(
                         Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
@@ -863,6 +889,12 @@ impl AppConfigBuilder {
 
     pub fn with_allowed_parquet_paths(&mut self, allowed_paths: Vec<PathBuf>) -> &mut Self {
         self.config.parquet.allowed_paths = allowed_paths;
+        self
+    }
+
+    #[cfg(feature = "rdf")]
+    pub fn with_rdf_chunk_rows(&mut self, chunk_rows: Option<usize>) -> &mut Self {
+        self.config.rdf.chunk_rows = chunk_rows;
         self
     }
 

@@ -65,7 +65,7 @@ impl GqlSparqlFormat {
         SparqlFormat::parse(self.name())
     }
 
-    pub(crate) fn rdf_format(self) -> Result<RdfFormat, RdfError> {
+    pub fn rdf_format(self) -> Result<RdfFormat, RdfError> {
         RdfFormat::parse(self.name())
     }
 

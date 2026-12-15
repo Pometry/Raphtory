@@ -5,18 +5,15 @@ use crate::{
     auth::Roles,
     auth_policy::AuthorizationPolicy,
     data::Data,
-    model::{
-        graph::{
-            collection::GqlCollection,
-            graph::GqlGraph,
-            meta_graph::MetaGraph,
-            mutable_graph::GqlMutableGraph,
-            namespace::{is_namespace_visible, Namespace},
-            namespaced_item::NamespacedItem,
-            node_id::GqlNodeId,
-            GqlGraphType,
-        },
-        stage::GqlStagedGraph,
+    model::graph::{
+        collection::GqlCollection,
+        graph::GqlGraph,
+        meta_graph::MetaGraph,
+        mutable_graph::GqlMutableGraph,
+        namespace::{is_namespace_visible, Namespace},
+        namespaced_item::NamespacedItem,
+        node_id::GqlNodeId,
+        GqlGraphType,
     },
     paths::{ExistingGraphFolder, ValidGraphPaths, ValidWriteableGraphFolder},
     permissions::{parent_namespace, require_graph_write, require_namespace_write},
@@ -38,12 +35,10 @@ use raphtory::{
         },
         graph::views::deletion_graph::PersistentGraph,
     },
-    errors::GraphError,
     prelude::*,
     version,
 };
-use raphtory_api::core::entities::properties::prop::PropType;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 use tracing::{error, warn};
 
 #[cfg(feature = "vectors")]
@@ -58,32 +53,6 @@ pub mod graph;
 pub mod plugins;
 pub(crate) mod schema;
 pub(crate) mod sorting;
-pub mod stage;
-
-pub(crate) fn parse_json_schema(
-    json: Option<&str>,
-) -> Result<Option<HashMap<String, PropType>>, GraphError> {
-    let json = match json {
-        None | Some("") => return Ok(None),
-        Some(s) => s,
-    };
-    let map: HashMap<String, String> =
-        serde_json::from_str(json).map_err(|e| GraphError::InvalidProperty {
-            reason: format!("Invalid JSON schema: {e}"),
-        })?;
-    map.into_iter()
-        .map(|(col, type_str)| {
-            let prop_type =
-                type_str
-                    .parse::<PropType>()
-                    .map_err(|e| GraphError::InvalidProperty {
-                        reason: format!("Column '{col}': {e}"),
-                    })?;
-            Ok((col, prop_type))
-        })
-        .collect::<Result<HashMap<_, _>, _>>()
-        .map(Some)
-}
 
 /// Auto-grants Write on `path` for the creator's role after a graph is created.
 /// Returns an error if the grant fails so the caller can roll back the graph.
@@ -462,35 +431,6 @@ impl Mut {
             return Err(e);
         }
         Ok(path.to_owned())
-    }
-
-    /// Begins staging writes to the graph at `graphPath`; the returned `StagedGraph`
-    /// collects loads and applies them together on `finish`. Fails with an error
-    /// unless the graph is stored on disk.
-    pub async fn stage<'a>(
-        ctx: &Context<'a>,
-        #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
-        #[graphql(
-            desc = "When true, promotes the staged version as the active graph after the stage \
-                    is complete. When false, the staged version is saved to disk as an \
-                    inactive version. While a stage is in progress, other writes to the graph \
-                    fail and should be retried once it finishes."
-        )]
-        set_active: bool,
-    ) -> Result<GqlStagedGraph, GQLError> {
-        GqlStagedGraph::new(ctx, graph_path, set_active).await
-    }
-
-    /// Set the active version and start serving it immediately.
-    pub async fn set_active_version<'a>(
-        ctx: &Context<'a>,
-        #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
-        #[graphql(desc = "Version id to serve.")] version: u32,
-    ) -> Result<bool, GQLError> {
-        let data = ctx.data_unchecked::<Data>();
-        require_graph_write(ctx, &data.auth_policy, &graph_path)?;
-        data.set_active_version(&graph_path, version).await?;
-        Ok(true)
     }
 
     /// Create an empty namespace at `path`.

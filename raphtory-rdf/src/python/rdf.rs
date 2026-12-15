@@ -354,8 +354,11 @@ impl PyRdfGraph {
         let time = input_time(timestamp, event_id)?;
         let format = format.map(RdfFormat::parse).transpose()?;
         py.detach(|| match source {
-            RdfSource::Bytes(bytes) => self.graph.load_rdf(time, bytes.as_ref(), format, base_iri),
-            RdfSource::Path(path) => self.graph.load_rdf_path(time, path, format, base_iri),
+            RdfSource::Bytes(bytes) => {
+                self.graph
+                    .load_rdf(time, bytes.as_ref(), format, base_iri, None)
+            }
+            RdfSource::Path(path) => self.graph.load_rdf_path(time, path, format, base_iri, None),
         })
     }
 
@@ -392,9 +395,11 @@ impl PyRdfGraph {
         py.detach(|| match source {
             RdfSource::Bytes(bytes) => {
                 self.graph
-                    .retract_rdf(time, bytes.as_ref(), format, base_iri)
+                    .retract_rdf(time, bytes.as_ref(), format, base_iri, None)
             }
-            RdfSource::Path(path) => self.graph.retract_rdf_path(time, path, format, base_iri),
+            RdfSource::Path(path) => self
+                .graph
+                .retract_rdf_path(time, path, format, base_iri, None),
         })
     }
 

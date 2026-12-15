@@ -9,15 +9,12 @@ use crate::{
     cache::GraphCache,
     config::{app_config::AppConfig, cache_config::CacheConfig},
     graph::{GraphWithVectors, PluginData},
-    model::{
-        graph::{
-            filter_expr_input::GqlFilter,
-            filtering::{GraphAccessFilter, HiddenKeys},
-            namespace::Namespace,
-            namespaced_item::NamespacedItem,
-            GqlGraphType,
-        },
-        stage::StagedGraph,
+    model::graph::{
+        filter_expr_input::GqlFilter,
+        filtering::{GraphAccessFilter, HiddenKeys},
+        namespace::Namespace,
+        namespaced_item::NamespacedItem,
+        GqlGraphType,
     },
     paths::{
         get_relative_path, mark_dirty, validate_path_for_namespace_create, ExistingGraphFolder,
@@ -736,90 +733,49 @@ impl Data {
             })
     }
 
-    pub(crate) async fn stage_finish(
+    /// Swaps the served graph: `prepare`, flush the old one, `commit` on its folder, serve the new.
+    pub async fn replace_graph(
         &self,
-        graph: StagedGraph,
-        set_active: bool,
-    ) -> Result<(), GQLError> {
-        let graph_path = graph.graph_path().to_string();
-        let new_version = graph.version()?;
-
-        if set_active {
-            let work_dir = self.inner.work_dir.read().await.into();
-            let folder = ExistingGraphFolder::try_from(work_dir, &graph_path)?;
-            let read_only = self.inner.read_only.is_read_only(&graph_path);
-            let data = self.clone();
-
-            self.inner
-                .cache
-                .insert_or_replace_with(&graph_path.clone(), |old_graph| async move {
-                    // The old graph needs to stay pinned and read-locked until it is swapped out
-                    // from the cache, which means `finish` has to happen under the cache guard.
-                    let new_graph = graph
-                        .finish()
-                        .await?
-                        .map_err(|e| InsertionError::from_graph_err(&graph_path, e))?;
-
-                    // The active version should only be changed when there are no other
-                    // references to the old graph and it is fully flushed to disk.
-                    flush_graph(old_graph).await;
-
-                    let folder_clone = folder.clone();
-                    blocking_io(move || -> Result<(), GraphError> {
-                        Ok(folder_clone
-                            .graph_folder()
-                            .set_active_version(new_version)?)
-                    })
-                    .await
-                    .map_err(|e| InsertionError::from_graph_err(&graph_path, e))?;
-
-                    let graph = GraphWithVectors::new(new_graph, None, folder);
-                    graph.set_dirty(false);
-                    data.notify_graph_mutated(&graph_path);
-
-                    Ok::<_, InsertionError>(if read_only {
-                        graph.into_read_only()
-                    } else {
-                        graph
-                    })
-                })
-                .await?;
-        } else {
-            graph.finish().await??;
-        }
-
-        Ok(())
-    }
-
-    pub(crate) async fn set_active_version(
-        &self,
+        ctx: &Context<'_>,
         path: &str,
-        version: u32,
+        prepare: impl std::future::Future<Output = Result<Option<MaterializedGraph>, GQLError>>,
+        commit: impl FnOnce(&Path) -> Result<(), GraphError> + Send + 'static,
     ) -> Result<(), GQLError> {
+        require_graph_write(ctx, &self.auth_policy, path)?;
         let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, path)?;
-        let path_owned = path.to_string();
-        let data = self.clone();
+        let read_only = self.inner.read_only.is_read_only(path);
 
         self.inner
             .cache
             .insert_or_replace_with(path, |old_graph| async move {
+                let new_graph = prepare.await?;
+
+                // the folder changes only once the old graph is unreferenced and flushed
                 flush_graph(old_graph).await;
 
-                let folder_clone = folder.clone();
-                blocking_io(move || -> Result<(), GraphError> {
-                    Ok(folder_clone.graph_folder().set_active_version(version)?)
-                })
-                .await
-                .map_err(|e| InsertionError::from_graph_err(&path_owned, e))?;
-                data.notify_graph_mutated(&path_owned);
-                self.read_graph_from_disk(folder)
+                let root = folder.root().to_path_buf();
+                blocking_io(move || commit(&root))
                     .await
-                    .map_err(|e| InsertionError::from_graph_err(&path_owned, e))
-            })
-            .await?;
+                    .map_err(|e| InsertionError::from_graph_err(path, e))?;
+                self.notify_graph_mutated(path);
 
-        Ok(())
+                match new_graph {
+                    Some(graph) => {
+                        let graph = GraphWithVectors::new(graph, None, folder);
+                        Ok::<_, GQLError>(if read_only {
+                            graph.into_read_only()
+                        } else {
+                            graph
+                        })
+                    }
+                    None => Ok(self
+                        .read_graph_from_disk(folder)
+                        .await
+                        .map_err(|e| InsertionError::from_graph_err(path, e))?),
+                }
+            })
+            .await
     }
 
     async fn read_graph_from_disk(
@@ -970,7 +926,7 @@ impl Data {
     }
 
     /// Checks write permission then returns the raw `GraphWithVectors` for mutation operations.
-    pub(crate) async fn get_graph_with_write_permission(
+    pub async fn get_graph_with_write_permission(
         &self,
         ctx: &Context<'_>,
         path: &str,
