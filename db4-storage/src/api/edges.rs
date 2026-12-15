@@ -21,7 +21,10 @@ use std::{
     fmt::Debug,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
-    sync::{Arc, atomic::AtomicU32},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, AtomicUsize},
+    },
 };
 
 pub trait EdgeSegmentOps: Send + Sync + Debug + 'static {
