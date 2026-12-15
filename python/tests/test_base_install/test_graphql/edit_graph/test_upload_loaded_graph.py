@@ -6,7 +6,7 @@ from raphtory.graphql import GraphServer
 import pytest
 
 
-def test_send_graph_succeeds_if_no_graph_found_with_same_name():
+def test_upload_loaded_graph_succeeds_if_no_graph_found_with_same_name():
     g = Graph()
     g.add_edge(1, "ben", "hamza")
     g.add_edge(2, "haaroon", "hamza")
@@ -15,10 +15,10 @@ def test_send_graph_succeeds_if_no_graph_found_with_same_name():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
 
-def test_send_graph_fails_if_graph_already_exists():
+def test_upload_loaded_graph_fails_if_graph_already_exists():
     tmp_work_dir = tempfile.mkdtemp()
 
     g = Graph()
@@ -30,11 +30,11 @@ def test_send_graph_fails_if_graph_already_exists():
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path="g", graph=g)
+            client.upload_graph(path="g", graph=g)
         assert "Graph 'g' already exists" in str(excinfo.value)
 
 
-def test_send_graph_succeeds_if_graph_already_exists_with_overwrite_enabled():
+def test_upload_loaded_graph_succeeds_if_graph_already_exists_with_overwrite_enabled():
     tmp_work_dir = tempfile.mkdtemp()
 
     g = Graph()
@@ -45,14 +45,14 @@ def test_send_graph_succeeds_if_graph_already_exists_with_overwrite_enabled():
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
 
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         g = Graph()
         g.add_edge(1, "ben", "hamza")
         g.add_edge(2, "haaroon", "hamza")
         g.add_edge(3, "ben", "haaroon")
         g.add_edge(4, "ben", "shivam")
-        client.send_graph(path="g", graph=g, overwrite=True)
+        client.upload_graph(path="g", graph=g, overwrite=True)
 
         query = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query) == {
@@ -69,7 +69,7 @@ def test_send_graph_succeeds_if_graph_already_exists_with_overwrite_enabled():
         }
 
 
-def test_send_graph_succeeds_if_no_graph_found_with_same_name_at_namespace():
+def test_upload_loaded_graph_succeeds_if_no_graph_found_with_same_name_at_namespace():
     g = Graph()
     g.add_edge(1, "ben", "hamza")
     g.add_edge(2, "haaroon", "hamza")
@@ -78,10 +78,10 @@ def test_send_graph_succeeds_if_no_graph_found_with_same_name_at_namespace():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="shivam/g", graph=g)
+        client.upload_graph(path="shivam/g", graph=g)
 
 
-def test_send_graph_fails_if_graph_already_exists_at_namespace():
+def test_upload_loaded_graph_fails_if_graph_already_exists_at_namespace():
     tmp_work_dir = tempfile.mkdtemp()
 
     g = Graph()
@@ -94,11 +94,11 @@ def test_send_graph_fails_if_graph_already_exists_at_namespace():
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path="shivam/g", graph=g)
+            client.upload_graph(path="shivam/g", graph=g)
         assert "Graph 'shivam/g' already exists" in str(excinfo.value)
 
 
-def test_send_graph_succeeds_if_graph_already_exists_at_namespace_with_overwrite_enabled():
+def test_upload_loaded_graph_succeeds_if_graph_already_exists_at_namespace_with_overwrite_enabled():
     tmp_work_dir = tempfile.mkdtemp()
 
     g = Graph()
@@ -116,7 +116,7 @@ def test_send_graph_succeeds_if_graph_already_exists_at_namespace_with_overwrite
         g.add_edge(2, "haaroon", "hamza")
         g.add_edge(3, "ben", "haaroon")
         g.add_edge(4, "ben", "shivam")
-        client.send_graph(path="shivam/g", graph=g, overwrite=True)
+        client.upload_graph(path="shivam/g", graph=g, overwrite=True)
 
         query = """{graph(path: "shivam/g") {nodes {list {name}}}}"""
         assert client.query(query) == {

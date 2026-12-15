@@ -231,7 +231,7 @@ mod graphql_test {
             assert_is_namespace_dir, run_query, run_query_as_user, setup_with_graphs,
             setup_with_policy,
         },
-        url_encode::{url_decode_graph_at, url_encode_graph},
+        url_encode::url_decode_graph_at,
     };
     use async_graphql::{dynamic::Schema, UploadValue};
     use dynamic_graphql::{Request, Variables};
@@ -1408,32 +1408,14 @@ mod graphql_test {
     }
 
     #[tokio::test]
-    async fn test_graph_send_receive_base64() {
+    async fn test_graph_receive_base64() {
         let g = PersistentGraph::new();
         g.add_node(0, 1, NO_PROPS, None, None).unwrap();
 
-        let graph_str = url_encode_graph(g.clone()).unwrap();
-
         let tmp_dir = tempdir().unwrap();
+        g.encode(tmp_dir.path().join("test")).unwrap();
         let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
         let schema = App::create_schema().data(data).finish().unwrap();
-
-        let query = r#"
-        mutation($graph: String!, $overwrite: Boolean!) {
-            sendGraph(path: "test", graph: $graph, overwrite: $overwrite)
-        }
-        "#;
-
-        let req = Request::new(query)
-            .variables(Variables::from_json(
-                json!({ "graph": graph_str, "overwrite": false }),
-            ))
-            .data(Access::Rw);
-
-        let res = schema.execute(req).await;
-        assert_eq!(res.errors, []);
-        let res_json = res.data.into_json().unwrap();
-        assert_eq!(res_json, json!({"sendGraph": "test"}));
 
         let list_nodes = r#"
         query {
