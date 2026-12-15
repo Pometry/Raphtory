@@ -1157,6 +1157,13 @@ impl<
         self.state.len()
     }
 
+    /// Builds a new state from rows read out of this one (`sort_by*`, `top_k`, `bottom_k`).
+    ///
+    /// # Panics
+    ///
+    /// If the rows no longer convert to arrow. They were read out of a state of the same type, so
+    /// this is rare: it needs a schema traced from the rows, and a selection that leaves too little
+    /// to trace it from, such as a column that is `None` in every selected row.
     fn construct(
         &self,
         base_graph: Self::BaseGraph,
@@ -1202,18 +1209,26 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
     ) -> Self {
         let values: Vec<V> = values.into_iter().map(map).collect();
         //let fields = Vec::<Field>::from_type::<V>(TracingOptions::default()).unwrap();
-        let fields: Vec<Field> = Vec::<FieldRef>::from_type::<V>(TracingOptions::default())
-            .unwrap_or_else(|_| {
-                Vec::<FieldRef>::from_samples(&values, TracingOptions::default()).unwrap()
-            })
-            .into_iter()
-            .map(Arc::unwrap_or_clone)
-            .collect();
+        let fields = match Vec::<FieldRef>::from_type::<V>(TracingOptions::default()) {
+            Ok(fields) => fields,
+            // a type traced only from samples has no schema without rows
+            Err(_) if values.is_empty() => {
+                return Self::new(
+                    graph,
+                    RecordBatch::new_empty(Schema::empty().into()),
+                    index,
+                    node_cols,
+                )
+            }
+            Err(_) => Vec::<FieldRef>::from_samples(&values, TracingOptions::default())
+                .expect("node state values give no arrow schema to trace"),
+        };
         let fields: Vec<_> = fields
             .into_iter()
-            .map(|field| FieldRef::new(field.with_nullable(true)))
+            .map(|field| FieldRef::new(Arc::unwrap_or_clone(field).with_nullable(true)))
             .collect();
-        let values = to_record_batch(&fields, &values).unwrap();
+        let values = to_record_batch(&fields, &values)
+            .expect("node state values do not fit the arrow schema traced from them");
         Self::new(graph, values, index, node_cols)
     }
 
@@ -1266,7 +1281,8 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         let index = Index::for_graph(&graph);
         Self::new(
             graph.clone(),
-            Self::convert_recordbatch(values.into()).unwrap(),
+            Self::convert_recordbatch(values.into())
+                .expect("node state values do not convert to an arrow record batch"),
             index,
             node_cols,
         )
@@ -1281,7 +1297,8 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
         map: impl Fn(R) -> V,
         node_cols: Option<NodeCols<'graph>>,
     ) -> Result<Self, GraphError> {
-        let fields = Vec::<FieldRef>::from_type::<V>(TracingOptions::default()).unwrap();
+        let fields = Vec::<FieldRef>::from_type::<V>(TracingOptions::default())
+            .expect("node state value type gives no arrow schema");
         Self::new_from_map_with_schema(graph, values, map, node_cols, fields)
     }
 
@@ -1305,7 +1322,8 @@ impl<'graph, G: GraphViewOps<'graph>> GenericNodeState<'graph, G> {
             mapped.push(map(value));
         }
 
-        let values = to_record_batch(&fields, &mapped).unwrap();
+        let values = to_record_batch(&fields, &mapped)
+            .expect("node state values do not fit the given arrow schema");
         Ok(Self::new(
             graph.clone(),
             values,

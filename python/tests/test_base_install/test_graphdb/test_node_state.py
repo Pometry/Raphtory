@@ -187,3 +187,18 @@ def test_computed_nodes_keep_the_window():
 
     for computed in (earliest.compute(), earliest.compute_valid()):
         assert computed.nodes().degree()["a"] == 1
+
+
+def test_arrow_ids_read_back_as_the_node_ids():
+    by_name = Graph()
+    by_name.add_edge(1, "a", "b")
+    by_number = Graph()
+    by_number.add_edge(1, 1, 2)
+
+    for g in (by_name, by_number, Graph()):
+        ids = g.nodes.id.arrow_compute()
+        assert {node.id: row["id"] for node, row in ids.items()} == {
+            node.id: node.id for node in g.nodes
+        }
+        assert [ids.get(node.id)["id"] for node in g.nodes] == list(g.nodes.id)
+        repr(ids)

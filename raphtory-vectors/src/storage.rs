@@ -91,6 +91,25 @@ pub(super) fn collection_names(generation: u64) -> (String, String) {
     }
 }
 
+/// Inverse of [`collection_names`].
+fn generation_of(table: &str) -> Option<u64> {
+    let suffix = table
+        .strip_prefix("nodes")
+        .or_else(|| table.strip_prefix("edges"))?;
+    match suffix.strip_prefix('_') {
+        Some(generation) => generation.parse().ok(),
+        None => suffix.is_empty().then_some(0),
+    }
+}
+
+/// Deletes the collections of generations older than `live`. Readers of them will fail.
+async fn drop_retired_generations(path: &Path, live: u64) -> VectorResult<()> {
+    LanceDb::drop_tables(&db_path(path), |table| {
+        generation_of(table).is_some_and(|generation| generation < live)
+    })
+    .await
+}
+
 impl VectorMeta {
     /// Atomically writes the new meta file
     pub(super) fn write_to_path(&self, path: &Path) -> Result<(), VectorError> {
@@ -139,6 +158,8 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
         cache: &LazyDiskVectorCache,
     ) -> VectorResult<Self> {
         let meta = VectorMeta::read_from_path(&meta_path(path)).await?;
+        // generations leaked by a crash or by versions that never deleted them
+        drop_retired_generations(path, meta.generation).await?;
 
         let factory = LanceDb;
         let db_path = Arc::new(db_path(path));

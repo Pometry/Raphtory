@@ -23,11 +23,14 @@ use raphtory_api::core::{
     storage::timeindex::{AsTime, EventTime, MergedTimeIndex, TimeIndexOps},
 };
 use raphtory_storage::graph::{
-    edges::edge_storage_ops::EdgeStorageOps,
-    nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
+    edges::edge_storage_ops::EdgeStorageOps, nodes::node_ref::NodeStorageRef,
 };
 use std::{iter, ops::Range};
-use storage::{EdgeAdditions, EdgeDeletions, EdgeEntryRef};
+use storage::{
+    api::nodes::{NodeEntryOps, NodeRefOps},
+    generic_time_ops::LayerIter::WithStatic,
+    EdgeAdditions, EdgeDeletions, EdgeEntryRef,
+};
 
 fn alive_before<
     'a,
@@ -311,9 +314,9 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
         layer_ids: &'graph LayerIds,
         prop_ids: &'graph [usize],
     ) -> impl Iterator<Item = (EventTime, LayerId, Vec<(usize, Prop)>)> + Send + Sync + 'graph {
-        node.layer_ids_iter_with_static(layer_ids)
+        node.layer_ids_iter(WithStatic(layer_ids))
             .flat_map(move |layer_id| {
-                node.temp_prop_rows(prop_ids, layer_id)
+                node.t_prop_rows(None, prop_ids, layer_id)
                     .map(move |(t, row)| (t, layer_id, row))
             })
     }
@@ -329,7 +332,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
     fn node_tprop_iter<'graph, G: GraphViewOps<'graph>>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         node.filtered_tprops(view, prop_id)
@@ -340,7 +343,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
     fn node_tprop_iter_rev<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         node.filtered_tprops(view, prop_id)
@@ -351,7 +354,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
     fn node_tprop_last<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> Option<(EventTime, Prop)> {
         node.filtered_tprops(view, prop_id)
@@ -362,7 +365,7 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
     fn node_tprop_last_at<'graph, G: GraphViewOps<'graph>>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
     ) -> Option<(EventTime, Prop)> {
@@ -474,18 +477,18 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
         layer_ids: &'graph LayerIds,
         prop_ids: &'graph [usize],
     ) -> impl Iterator<Item = (EventTime, LayerId, Vec<(usize, Prop)>)> + Send + Sync + 'graph {
-        let layers_iter = node.layer_ids_iter_with_static(layer_ids);
+        let layers_iter = node.layer_ids_iter(WithStatic(layer_ids));
         layers_iter.flat_map(move |layer_id| {
             let rows_inside = node
-                .temp_prop_rows_range(Some(w.clone()), &prop_ids, layer_id)
+                .t_prop_rows(Some(w.clone()), &prop_ids, layer_id)
                 .map(move |(t, row)| (t, layer_id, row));
             let needs_first_row = node
-                .node_prop_additions(layer_id)
+                .node_additions(layer_id)
                 .active(EventTime::MIN..w.start);
             let first_row = if needs_first_row {
                 let mut first_row = Vec::new();
                 for prop_id in prop_ids.iter() {
-                    let prop = node.temporal_prop_layer(layer_id, *prop_id);
+                    let prop = node.t_prop(layer_id, *prop_id);
                     if !prop.active(w.start..w.start.next_t()) {
                         if let Some((_t, v)) = prop.last_before(w.start) {
                             first_row.push((*prop_id, v));
@@ -494,7 +497,7 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
                 }
                 if first_row.is_empty()
                     && node
-                        .node_prop_additions(layer_id)
+                        .node_additions(layer_id)
                         .active(w.start..w.start.next_t())
                 {
                     // No persisted property values and the node already has an update at start, do not duplicate
@@ -531,7 +534,7 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
     fn node_tprop_iter_window<'graph, G: GraphViewOps<'graph>>(
         self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
@@ -557,7 +560,7 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
     fn node_tprop_iter_window_rev<'graph, G: GraphView + 'graph>(
         self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
@@ -583,7 +586,7 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
     fn node_tprop_last_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)> {
@@ -595,7 +598,7 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
     fn node_tprop_last_at_window<'graph, G: GraphViewOps<'graph>>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
         w: Range<EventTime>,
