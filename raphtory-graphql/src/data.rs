@@ -308,8 +308,13 @@ pub struct DataInner {
     /// filesystem should always acquire the guards from this struct.
     ///
     /// Note that lock acquisition order should always be `work_dir` -> `cache` guards
-    /// to prevent deadlocks. A graph's readers are waited for before the write guard is taken,
-    /// never under it: a reader may need the guard to finish.
+    /// to prevent deadlocks.
+    ///
+    /// A graph's readers are waited for before the write guard is taken, never under it. A
+    /// request that holds one graph can need this lock to finish, and would then wait for the
+    /// guard while the guard's holder waits for the request. Such requests are:
+    /// - a query over two graphs, and `exportTo`: loading the second graph takes the read guard;
+    /// - `copyGraph` and `createSubgraph`: inserting the new graph takes the write guard.
     pub(crate) work_dir: Arc<WorkDir>,
     /// Cache holding graphs loaded from disk.
     pub(crate) cache: GraphCache,
