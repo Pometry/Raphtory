@@ -526,9 +526,9 @@ impl Data {
             let scratch = tempfile::Builder::new()
                 .prefix(".copy-")
                 .tempdir_in(self.inner.work_dir.path())?;
-            let graph_dir = scratch.path().join("graph");
+            let scratch_dir = scratch.path().to_path_buf();
             let args = self.inner.graph_args.clone();
-            blocking_compute(move || view.materialize_at_with_config(&graph_dir, args)?.flush())
+            blocking_compute(move || view.materialize_at_with_config(&scratch_dir, args)?.flush())
                 .await??;
             Either::Right(scratch)
         } else {
@@ -543,10 +543,8 @@ impl Data {
         match copy {
             Either::Left(graph) => self.insert_graph(folder, graph).await?,
             Either::Right(scratch) => {
-                self.insert_graph_written_by(folder, move |folder| {
-                    folder.move_graph_from(&scratch.path().join("graph"))
-                })
-                .await?
+                self.insert_graph_written_by(folder, move |folder| folder.move_graph_from(&scratch))
+                    .await?
             }
         }
         Ok(())
