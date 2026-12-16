@@ -2,7 +2,7 @@ use ahash::HashSet;
 use proptest::proptest;
 use raphtory::prelude::*;
 use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
-use raphtory_tests::utils::{assert_valid_graph, generate_mutations, GraphMutation, TestInput};
+use raphtory_tests::utils::{assert_valid_graph, generate_mutations, handle_update, TestInput};
 use rayon::{prelude::*, ThreadPoolBuilder};
 use storage::{
     api::{edges::EdgeSegmentOps, nodes::NodeSegmentOps},
@@ -12,7 +12,7 @@ use storage::{
 #[test]
 fn test_concurrent_additions() {
     proptest!(|(
-        graph_f in generate_mutations(0..=10, 0..=10, 0..=10, 0..=10, 0),
+        graph_f in generate_mutations(0..=10, 0..=10, 0..=10, 0..=10, 0..=0, true, true),
         num_threads in 1..=10usize,
         num_free_segments in 1..=10usize,
         node_segment_size in 2..=10u32,
@@ -38,44 +38,7 @@ fn test_concurrent_additions() {
             .unwrap()
             .install(|| {
                 updates.0.into_par_iter().for_each(|mutation| {
-                    match mutation {
-                        GraphMutation::AddNode {
-                            node,
-                            time,
-                            props,
-                            node_type,
-                            metadata,
-                            layer,
-                        } => {
-                            g.add_node(
-                                time,
-                                node,
-                                props,
-                                node_type.as_deref(),
-                                layer.as_deref(),
-                            )
-                            .unwrap()
-                            .add_metadata(metadata)
-                            .unwrap();
-                        }
-                        GraphMutation::AddEdge {
-                            src,
-                            dst,
-                            time,
-                            props,
-                            metadata,
-                            layer,
-                        } => {
-                            g.add_edge(time, src, dst, props, layer.as_deref())
-                                .unwrap()
-                                .add_metadata(metadata, None)
-                                .unwrap();
-                        }
-                        GraphMutation::DeleteEdge { src, dst, time, layer } => {
-                            g.delete_edge(time, src, dst, layer.as_deref()).unwrap();
-                        }
-                        GraphMutation::DropAndLoad => {}
-                    }
+                    handle_update(&g, mutation);
                 });
             });
 
