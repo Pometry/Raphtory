@@ -5,10 +5,7 @@ use super::{
 use crate::{
     core::entities::VID,
     db::{
-        api::{
-            state::{ops::NodeFilterOp, Index},
-            view::internal::FilterOps,
-        },
+        api::{state::ops::NodeFilterOp, view::internal::FilterOps},
         graph::{node::NodeView, nodes::Nodes, path::PathFromNode},
     },
     errors::GraphError,
@@ -45,10 +42,9 @@ where
     F: NodeFilterOp + Clone + 'graph,
 {
     let storage = nodes.base_graph.core_graph().lock();
-    let index = nodes.node_list().into_index(&storage);
     updates_table(
         &nodes.graph,
-        node_chunks(nodes, &storage, &index),
+        node_chunks(nodes, &storage),
         latest_only,
         convert_datetime,
     )
@@ -117,8 +113,7 @@ where
     F: NodeFilterOp + Clone + 'graph,
 {
     let storage = nodes.base_graph.core_graph().lock();
-    let index = nodes.node_list().into_index(&storage);
-    metadata_table(&nodes.graph, node_chunks(nodes, &storage, &index))
+    metadata_table(&nodes.graph, node_chunks(nodes, &storage))
 }
 
 /// Builds the node metadata table of the nodes on `path`: one row per node, in the order of the
@@ -161,12 +156,11 @@ where
     select_columns(&encoded_schema, batches, &columns)
 }
 
-/// Splits `nodes`, whose positions are given by `index`, into chunks for parallel encoding.
-/// Chunks are numbered in the order of the collection, so rows come out in that order.
+/// Splits `nodes` into chunks for parallel encoding. Chunks are numbered in the order of the
+/// collection, so rows come out in that order.
 fn node_chunks<'a, 'graph, G, GH, F>(
     nodes: &'a Nodes<'graph, G, GH, F>,
     storage: &'a GraphStorage,
-    index: &'a Index<VID>,
 ) -> impl ParallelIterator<Item = (usize, impl Iterator<Item = NodeView<'a, &'a GH>> + 'a)> + 'a
 where
     G: GraphViewOps<'graph>,
@@ -174,22 +168,21 @@ where
     F: NodeFilterOp + Clone + 'graph,
 {
     let graph = &nodes.graph;
-    let chunk_size = (index.len() / rayon::current_num_threads().max(1)).max(1);
+    let vids = nodes.node_list().nodes_par_iter(storage);
+    let chunk_size = (vids.len() / rayon::current_num_threads().max(1)).max(1);
     let keep = move |vid: &VID| {
         storage.try_core_node(*vid).is_some_and(|node| {
             nodes.base_graph.filter_node(node.as_ref()) && nodes.predicate.apply(storage, *vid)
         })
     };
-    (0..index.len().div_ceil(chunk_size))
-        .into_par_iter()
-        .map(move |chunk| {
-            let positions = chunk * chunk_size..((chunk + 1) * chunk_size).min(index.len());
-            let vids = positions
-                .filter_map(move |pos| index.value(pos))
-                .filter(keep);
-            (
-                chunk,
-                vids.map(move |vid| NodeView::new_internal(graph, vid)),
-            )
+    // chunk before filtering, so the chunks can be numbered in collection order
+    vids.chunks(chunk_size)
+        .enumerate()
+        .map(move |(chunk, vids)| {
+            let views = vids
+                .into_iter()
+                .filter(keep)
+                .map(move |vid| NodeView::new_internal(graph, vid));
+            (chunk, views)
         })
 }
