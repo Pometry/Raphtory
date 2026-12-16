@@ -38,7 +38,8 @@ pub trait StableEncode: StaticGraphViewOps + AdditionOps {
 
 impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
     fn encode_to_zip<W: Write + Seek>(&self, mut writer: ZipWriter<W>) -> Result<(), GraphError> {
-        let graph_prefix = start_graph_zip(&mut writer, self, false)?;
+        let is_diskgraph = false;
+        let graph_prefix = start_graph_zip(&mut writer, self, is_diskgraph)?;
         self.encode_parquet_to_zip(&mut writer, graph_prefix)?;
         writer.finish()?;
 
@@ -51,7 +52,8 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
     ) -> Result<(), GraphError> {
         let graph_path = self.disk_storage_path().ok_or(GraphError::NotADiskGraph)?;
         let _no_writes = self.core_graph().block_writes()?;
-        let graph_prefix = start_graph_zip(&mut writer, self, true)?;
+        let is_diskgraph = true;
+        let graph_prefix = start_graph_zip(&mut writer, self, is_diskgraph)?;
         let options = SimpleFileOptions::default().large_file(true);
 
         for entry in WalkDir::new(graph_path) {
@@ -69,6 +71,7 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
                 std::io::copy(&mut File::open(entry.path())?, &mut writer)?;
             }
         }
+
         writer.finish()?;
 
         Ok(())

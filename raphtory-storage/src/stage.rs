@@ -223,7 +223,6 @@ impl GraphStorage {
         // Load a fresh extension so that the staged graph has its own WAL, control file, etc.
         let config = Config::load_from_dir(&staged_graph_path)?;
         let extension = Extension::load(&staged_graph_path, config)?;
-
         let temporal_graph = TemporalGraph::load(staged_graph_path, extension)?;
 
         // There is nothing to recover because of the checkpoint, but the new WAL needs to point
