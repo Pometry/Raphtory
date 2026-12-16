@@ -24,7 +24,7 @@ pub trait StableEncode: StaticGraphViewOps + AdditionOps {
     fn encode_to_zip<W: Write + Seek>(&self, writer: ZipWriter<W>) -> Result<(), GraphError>;
 
     /// Archive a disk graph's own storage files, with no parquet conversion.
-    fn encode_native_to_zip<W: Write + Seek>(&self, writer: ZipWriter<W>)
+    fn encode_diskgraph_to_zip<W: Write + Seek>(&self, writer: ZipWriter<W>)
         -> Result<(), GraphError>;
 
     /// Encode the graph into bytes.
@@ -43,7 +43,7 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
         Ok(())
     }
 
-    fn encode_native_to_zip<W: Write + Seek>(
+    fn encode_diskgraph_to_zip<W: Write + Seek>(
         &self,
         mut writer: ZipWriter<W>,
     ) -> Result<(), GraphError> {
@@ -110,7 +110,7 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
 fn start_graph_zip<W: Write + Seek>(
     writer: &mut ZipWriter<W>,
     graph: &(impl StaticGraphViewOps + AdditionOps),
-    native: bool,
+    is_diskgraph: bool,
 ) -> Result<String, GraphError> {
     writer.start_file(ROOT_RAPH_PATH, SimpleFileOptions::default())?;
     writer.write_all(&serde_json::to_vec(&Raph::new(DEFAULT_DATA_PATH))?)?;
@@ -119,9 +119,10 @@ fn start_graph_zip<W: Write + Seek>(
         [DEFAULT_DATA_PATH, GRAPH_META_PATH].join("/"),
         SimpleFileOptions::default(),
     )?;
+
     writer.write_all(&serde_json::to_vec(&Metadata {
         path: DEFAULT_GRAPH_PATH.to_string(),
-        meta: if native {
+        meta: if is_diskgraph {
             build_graph_metadata(graph)
         } else {
             build_parquet_metadata(graph)

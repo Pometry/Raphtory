@@ -163,7 +163,7 @@ impl RemoteClient {
             GraphSource::Path(saved) => GraphFolder::from(saved).zip_from_folder(zip.as_file())?,
             // a disk graph goes as its storage files, an in-memory one as parquet
             GraphSource::Graph(graph) if graph.disk_storage_path().is_some() => {
-                graph.encode_native_to_zip(ZipWriter::new(zip.as_file()))?
+                graph.encode_diskgraph_to_zip(ZipWriter::new(zip.as_file()))?
             }
             GraphSource::Graph(graph) => graph.encode_to_zip(ZipWriter::new(zip.as_file()))?,
         }
