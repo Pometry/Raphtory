@@ -362,17 +362,21 @@ mod tests {
 
     #[tokio::test]
     async fn upload_graph_with_graph() {
-        let work_dir = tempdir().unwrap();
-        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
+        let work_dir = tempdir().unwrap().path().to_path_buf();
+        let server = GraphServer::new(work_dir, None, Args::default()).unwrap();
         let data = server.data().clone();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
         let graph = Graph::new();
 
-        graph.add_edge(1, "ben", "hamza", [("weight", 3i64)], None).unwrap();
+        graph
+            .add_edge(1, "ben", "hamza", [("weight", 3i64)], None)
+            .unwrap();
         graph.add_edge(2, "ben", "shivam", NO_PROPS, None).unwrap();
-        graph.add_node(5, "london", [("population", 30)], None, None).unwrap();
+        graph
+            .add_node(5, "london", [("population", 30)], None, None)
+            .unwrap();
         let materialized: MaterializedGraph = graph.clone().into();
 
         client
@@ -389,17 +393,21 @@ mod tests {
 
     #[tokio::test]
     async fn upload_graph_with_path() {
-        let work_dir = tempdir().unwrap();
-        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
+        let work_dir = tempdir().unwrap().path().to_path_buf();
+        let server = GraphServer::new(work_dir, None, Args::default()).unwrap();
         let data = server.data().clone();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
         let graph = Graph::new();
 
-        graph.add_edge(1, "ben", "hamza", [("weight", 3i64)], None).unwrap();
+        graph
+            .add_edge(1, "ben", "hamza", [("weight", 3i64)], None)
+            .unwrap();
         graph.add_edge(2, "ben", "shivam", NO_PROPS, None).unwrap();
-        graph.add_node(5, "london", [("population", 30)], None, None).unwrap();
+        graph
+            .add_node(5, "london", [("population", 30)], None, None)
+            .unwrap();
         let tempdir = tempdir().unwrap();
         let path = tempdir.path().join("path");
         graph.encode(&path).unwrap();
@@ -418,17 +426,21 @@ mod tests {
 
     #[tokio::test]
     async fn upload_graph_with_zip() {
-        let work_dir = tempdir().unwrap();
-        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
+        let work_dir = tempdir().unwrap().path().to_path_buf();
+        let server = GraphServer::new(work_dir, None, Args::default()).unwrap();
         let data = server.data().clone();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
         let graph = Graph::new();
 
-        graph.add_edge(1, "ben", "hamza", [("weight", 3i64)], None).unwrap();
+        graph
+            .add_edge(1, "ben", "hamza", [("weight", 3i64)], None)
+            .unwrap();
         graph.add_edge(2, "ben", "shivam", NO_PROPS, None).unwrap();
-        graph.add_node(5, "london", [("population", 30)], None, None).unwrap();
+        graph
+            .add_node(5, "london", [("population", 30)], None, None)
+            .unwrap();
         let tempdir = tempdir().unwrap();
         let zip = tempdir.path().join("graph.zip");
         graph.encode(GraphFolder::new_as_zip(&zip)).unwrap();
