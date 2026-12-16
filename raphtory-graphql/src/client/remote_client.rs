@@ -172,12 +172,22 @@ impl RemoteClient {
 
     /// Stream a graph zip from disk, so it never has to fit in memory.
     async fn upload_zip(&self, path: &str, zip: &Path, overwrite: bool) -> Result<(), ClientError> {
+        let query = r#"
+            mutation UploadGraph($path: String!, $graph: Upload!, $overwrite: Boolean!) {
+              uploadGraph(path: $path, graph: $graph, overwrite: $overwrite)
+            }
+        "#;
+
         // Build the operations object with `json!` so `path` is escaped — a path
         // containing a quote or backslash would otherwise break out of the
         // hand-written JSON string.
         let operations = json!({
-            "query": "mutation UploadGraph($path: String!, $graph: Upload!, $overwrite: Boolean!) { uploadGraph(path: $path, graph: $graph, overwrite: $overwrite) }",
-            "variables": { "path": path, "overwrite": overwrite, "graph": null },
+            "query": query,
+            "variables": {
+                "path": path,
+                "overwrite": overwrite,
+                "graph": null,
+            },
         })
         .to_string();
 
@@ -351,55 +361,85 @@ mod tests {
     use tempfile::tempdir;
 
     #[tokio::test]
-    async fn upload_loaded_and_saved_graphs() {
-        let work_dir = tempdir().unwrap().path().to_path_buf();
-        let server = GraphServer::new(work_dir, None, Args::default()).unwrap();
+    async fn upload_graph_with_graph() {
+        let work_dir = tempdir().unwrap();
+        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let data = server.data().clone();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
         let graph = Graph::new();
 
-        graph
-            .add_edge(1, "ben", "hamza", [("weight", 3i64)], None)
-            .unwrap();
+        graph.add_edge(1, "ben", "hamza", [("weight", 3i64)], None).unwrap();
         graph.add_edge(2, "ben", "shivam", NO_PROPS, None).unwrap();
-        graph
-            .add_node(5, "london", [("population", 30)], None, None)
-            .unwrap();
-
+        graph.add_node(5, "london", [("population", 30)], None, None).unwrap();
         let materialized: MaterializedGraph = graph.clone().into();
+
+        client
+            .upload_graph("g", GraphSource::Graph(&materialized), false)
+            .await
+            .unwrap();
+        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        assert_graph_equal(&graph, &server_graph);
+
+        drop(client);
+        running.stop().await;
+        running.wait().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn upload_graph_with_path() {
+        let work_dir = tempdir().unwrap();
+        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
+        let data = server.data().clone();
+        let running = server.start_with_port(0).await.unwrap();
+        let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
+        let client = RemoteClient::new(url, None);
+        let graph = Graph::new();
+
+        graph.add_edge(1, "ben", "hamza", [("weight", 3i64)], None).unwrap();
+        graph.add_edge(2, "ben", "shivam", NO_PROPS, None).unwrap();
+        graph.add_node(5, "london", [("population", 30)], None, None).unwrap();
         let tempdir = tempdir().unwrap();
         let path = tempdir.path().join("path");
-        let zip = tempdir.path().join("graph.zip");
-
         graph.encode(&path).unwrap();
+
+        client
+            .upload_graph("g", GraphSource::Path(&path), false)
+            .await
+            .unwrap();
+        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        assert_graph_equal(&graph, &server_graph);
+
+        drop(client);
+        running.stop().await;
+        running.wait().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn upload_graph_with_zip() {
+        let work_dir = tempdir().unwrap();
+        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
+        let data = server.data().clone();
+        let running = server.start_with_port(0).await.unwrap();
+        let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
+        let client = RemoteClient::new(url, None);
+        let graph = Graph::new();
+
+        graph.add_edge(1, "ben", "hamza", [("weight", 3i64)], None).unwrap();
+        graph.add_edge(2, "ben", "shivam", NO_PROPS, None).unwrap();
+        graph.add_node(5, "london", [("population", 30)], None, None).unwrap();
+        let tempdir = tempdir().unwrap();
+        let zip = tempdir.path().join("graph.zip");
         graph.encode(GraphFolder::new_as_zip(&zip)).unwrap();
 
         client
-            .upload_graph("graph", GraphSource::Graph(&materialized), false)
+            .upload_graph("g", GraphSource::Path(&zip), false)
             .await
             .unwrap();
-        client
-            .upload_graph("path", GraphSource::Path(&path), false)
-            .await
-            .unwrap();
-        client
-            .upload_graph("zip", GraphSource::Path(&zip), false)
-            .await
-            .unwrap();
+        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        assert_graph_equal(&graph, &server_graph);
 
-        for server_path in ["graph", "path", "zip"] {
-            let server_graph = data
-                .get_graph_for_test(server_path)
-                .await
-                .unwrap()
-                .graph()
-                .clone();
-            assert_graph_equal(&graph, &server_graph);
-        }
-
-        // the server flushes its graphs on shutdown, so it must go before work_dir
         drop(client);
         running.stop().await;
         running.wait().await.unwrap();
