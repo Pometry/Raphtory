@@ -39,7 +39,7 @@ def test_upload_graph():
             setup_graph(g)
             g_path = temp_dir.name + "/abb"
             g.save_to_zip(g_path)
-            client.upload_graph(path="abb", file_path=g_path, overwrite=True)
+            client.upload_graph(path="abb", graph=g_path, overwrite=True)
             client.query("""
                 {
                 vectoriseGraph(path: "abb", model: { openAI: { model: "whatever", apiBase: "http://localhost:7340" } }, nodes: { custom: "{{ name }}" }, edges: { enabled: false })

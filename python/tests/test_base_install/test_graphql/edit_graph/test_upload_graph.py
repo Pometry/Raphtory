@@ -19,7 +19,7 @@ def test_upload_graph_succeeds_if_no_graph_found_with_same_name():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.upload_graph(path="g", file_path=g_file_path, overwrite=False)
+        client.upload_graph(path="g", graph=g_file_path, overwrite=False)
 
         query = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query) == {
@@ -43,7 +43,7 @@ def test_upload_graph_succeeds_if_no_graph_found_with_same_name_non_zip():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.upload_graph(path="g", file_path=g_file_path, overwrite=False)
+        client.upload_graph(path="g", graph=g_file_path, overwrite=False)
 
         query = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query) == {
@@ -69,7 +69,7 @@ def test_upload_graph_fails_if_graph_already_exists():
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
         with pytest.raises(Exception) as excinfo:
-            client.upload_graph(path="g", file_path=g_file_path)
+            client.upload_graph(path="g", graph=g_file_path)
         assert "Graph 'g' already exists" in str(excinfo.value)
 
 
@@ -95,7 +95,7 @@ def test_upload_graph_succeeds_if_graph_already_exists_with_overwrite_enabled():
         g_file_path = tmp_dir + "/g"
         g.save_to_zip(g_file_path)
 
-        client.upload_graph(path="g", file_path=g_file_path, overwrite=True)
+        client.upload_graph(path="g", graph=g_file_path, overwrite=True)
 
         query = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query) == {
@@ -125,7 +125,7 @@ def test_upload_graph_succeeds_if_no_graph_found_with_same_name_at_namespace():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.upload_graph(path="shivam/g", file_path=g_file_path, overwrite=False)
+        client.upload_graph(path="shivam/g", graph=g_file_path, overwrite=False)
 
         query = """{graph(path: "shivam/g") {nodes {list {name}}}}"""
         assert client.query(query) == {
@@ -154,7 +154,7 @@ def test_upload_graph_fails_if_graph_already_exists_at_namespace():
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
         with pytest.raises(Exception) as excinfo:
-            client.upload_graph(path="shivam/g", file_path=g_file_path, overwrite=False)
+            client.upload_graph(path="shivam/g", graph=g_file_path, overwrite=False)
         assert "Graph 'shivam/g' already exists" in str(excinfo.value)
 
 
@@ -179,7 +179,7 @@ def test_upload_graph_succeeds_if_graph_already_exists_at_namespace_with_overwri
         g_file_path = tmp_dir + "/g"
         g.save_to_zip(g_file_path)
 
-        client.upload_graph(path="shivam/g", file_path=g_file_path, overwrite=True)
+        client.upload_graph(path="shivam/g", graph=g_file_path, overwrite=True)
 
         query = """{graph(path: "shivam/g") {nodes {list {name}}}}"""
         assert client.query(query) == {

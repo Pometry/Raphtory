@@ -69,6 +69,7 @@ impl<'py> FromPyObject<'_, 'py> for DynamicGraph {
     name = "GraphView",
     frozen,
     subclass,
+    weakref,
     module = "raphtory",
     from_py_object
 )]
