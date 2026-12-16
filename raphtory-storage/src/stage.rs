@@ -154,9 +154,11 @@ impl GraphStorage {
     pub fn block_writes(&self) -> Result<ArcRwLockWriteGuard<GraphState>, StageError> {
         let graph = self.mutable()?;
         let bulk_load = graph.storage().bulk_load_exclusive_arc();
+
         if bulk_load.outdated {
             return Err(StageError::Outdated);
         }
+
         flush_and_checkpoint(graph, bulk_load)
     }
 

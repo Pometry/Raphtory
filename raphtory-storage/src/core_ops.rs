@@ -33,6 +33,8 @@ pub fn is_view_compatible(g1: &impl CoreGraphOps, g2: &impl CoreGraphOps) -> boo
 
 /// Core functions that should (almost-)always be implemented by pointing at the underlying graph.
 pub trait CoreGraphOps: Send + Sync {
+    fn core_graph(&self) -> &GraphStorage;
+
     fn id_type(&self) -> Option<GidType> {
         match self.core_graph() {
             GraphStorage::Locked(locked) => locked.graph().gid_resolver.dtype(),
@@ -65,8 +67,6 @@ pub trait CoreGraphOps: Send + Sync {
     fn unfiltered_num_layers(&self) -> usize {
         self.core_graph().unfiltered_num_layers()
     }
-
-    fn core_graph(&self) -> &GraphStorage;
 
     #[inline]
     fn core_edges(&self) -> EdgesStorage {
