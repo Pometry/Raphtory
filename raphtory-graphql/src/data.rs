@@ -25,6 +25,7 @@ use crate::{
     GQLError,
 };
 use async_graphql::Context;
+use itertools::Either;
 use raphtory::{
     db::{
         api::{
@@ -49,7 +50,6 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tempfile::TempDir;
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tracing::{error, warn};
 use walkdir::WalkDir;
@@ -510,25 +510,46 @@ impl Data {
         self.inner.cache.contains_key(path)
     }
 
-    /// Copies `view` into a new graph that shares nothing with it, for a graph that replaces
-    /// another: nothing of the source may be held while the replaced graph's readers are waited
-    /// for. With disk storage the copy is written to a scratch folder in the work dir, removed
-    /// when the returned [`TempDir`] drops, so it is never held in memory.
-    pub(crate) async fn detached_copy(
+    /// Inserts a copy of `view` at `path`, replacing the graph there if `overwrite`.
+    ///
+    /// The copy shares nothing with `view`, and `view` is dropped before the replaced graph's
+    /// readers are waited for, as it can be one of them. With disk storage the copy is written
+    /// once, to a scratch folder in the work dir, and moved into place, so it is never held in
+    /// memory.
+    pub(crate) async fn insert_copy(
         &self,
         view: impl StaticGraphViewOps,
-    ) -> Result<(MaterializedGraph, Option<TempDir>), GQLError> {
-        if Extension::disk_storage_enabled() {
+        path: &str,
+        overwrite: bool,
+    ) -> Result<(), GQLError> {
+        let copy = if Extension::disk_storage_enabled() {
             let scratch = tempfile::Builder::new()
                 .prefix(".copy-")
                 .tempdir_in(self.inner.work_dir.path())?;
-            let path = scratch.path().join("graph");
-            let copy = blocking_compute(move || view.materialize_at(&path)).await??;
-            Ok((copy, Some(scratch)))
+            let graph_dir = scratch.path().join("graph");
+            let args = self.inner.graph_args.clone();
+            blocking_compute(move || view.materialize_at_with_config(&graph_dir, args)?.flush())
+                .await??;
+            Either::Right(scratch)
         } else {
-            let copy = blocking_compute(move || view.materialize()).await??;
-            Ok((copy, None))
+            Either::Left(blocking_compute(move || view.materialize()).await??)
+        };
+        let work_dir = if overwrite {
+            self.write_work_dir_replacing(path).await
+        } else {
+            self.inner.work_dir.write().await
+        };
+        let folder = work_dir.validate_path_for_insert(path, overwrite)?;
+        match copy {
+            Either::Left(graph) => self.insert_graph(folder, graph).await?,
+            Either::Right(scratch) => {
+                self.insert_graph_written_by(folder, move |folder| {
+                    folder.move_graph_from(&scratch.path().join("graph"))
+                })
+                .await?
+            }
         }
+        Ok(())
     }
 
     pub async fn get_cached_graph(&self, path: &str) -> Option<GraphWithVectors> {
@@ -574,8 +595,20 @@ impl Data {
         folder: ValidWriteableGraphFolder,
         bytes: R,
     ) -> Result<(), InsertionError> {
-        let key = folder.local_path().to_owned();
         let args = self.inner.graph_args.clone();
+        self.insert_graph_written_by(folder, move |folder| folder.write_graph_bytes(bytes, args))
+            .await
+    }
+
+    /// Inserts the graph that `write` puts into `folder`, loaded back from there.
+    async fn insert_graph_written_by(
+        &self,
+        folder: ValidWriteableGraphFolder,
+        write: impl FnOnce(&ValidWriteableGraphFolder) -> Result<(), PathValidationError>
+            + Send
+            + 'static,
+    ) -> Result<(), InsertionError> {
+        let key = folder.local_path().to_owned();
         let path = key.clone();
 
         self.inner
@@ -584,7 +617,7 @@ impl Data {
                 self.flush_graph(old_graph).await;
 
                 let existing = blocking_io(move || {
-                    folder.write_graph_bytes(bytes, args)?;
+                    write(&folder)?;
                     folder.finish()?.as_existing()
                 })
                 .await?;
