@@ -28,12 +28,32 @@ fn flush_graph(val: GraphWithVectors) {
     }
 }
 
+impl ArcPinned {
+    /// Has the policy drop the views it cached over the graph at `key`, which would otherwise
+    /// keep its storage in memory.
+    fn release_policy_views(&self, key: &str) {
+        if let Some(policy) = self.policy.get().and_then(Weak::upgrade) {
+            policy.on_graph_evicted(key);
+        }
+    }
+
+    /// Whether a view of `graph`, cached at `key`, is left once the policy has dropped the ones
+    /// it cached. Those are not readers: without them the graph may be free.
+    fn has_readers(&self, key: &str, graph: &GraphWithVectors) -> bool {
+        graph.has_readers() && {
+            self.release_policy_views(key);
+            graph.has_readers()
+        }
+    }
+}
+
 impl Lifecycle<String, GraphWithVectors> for ArcPinned {
     type RequestState = ();
 
     #[inline]
-    fn is_pinned(&self, _key: &String, val: &GraphWithVectors) -> bool {
-        if val.ref_count() > 1 {
+    fn is_pinned(&self, key: &String, val: &GraphWithVectors) -> bool {
+        // Writes go through the handle and reads through views of the graph, so both are checked.
+        if val.ref_count() > 1 || self.has_readers(key, val) {
             return true;
         }
 
@@ -52,7 +72,7 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
     }
 
     #[inline]
-    fn on_evict(&self, _state: &mut Self::RequestState, key: String, graph: GraphWithVectors) {
+    fn on_evict(&self, _state: &mut Self::RequestState, _key: String, graph: GraphWithVectors) {
         debug_assert_eq!(
             graph.ref_count(),
             1,
@@ -63,10 +83,10 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
             !graph.is_flushing(),
             "Graph should be already flushed on eviction"
         );
-        // Views the policy cached over this graph would otherwise keep its storage in memory.
-        if let Some(policy) = self.policy.get().and_then(Weak::upgrade) {
-            policy.on_graph_evicted(&key);
-        }
+        debug_assert!(
+            !graph.has_readers(),
+            "No view of the graph should be left on eviction"
+        );
 
         debug!(
             "Graph {} removed from cache (clean)",
@@ -98,6 +118,11 @@ impl GraphCache {
         if self.evictions.policy.set(Arc::downgrade(policy)).is_err() {
             warn!("an authorization policy is already receiving graph evictions; ignoring another");
         }
+    }
+
+    /// Has the policy drop the views it cached over the graph at `key`.
+    pub(crate) fn release_policy_views(&self, key: &str) {
+        self.evictions.release_policy_views(key)
     }
 
     /// Get item for key if it is cached

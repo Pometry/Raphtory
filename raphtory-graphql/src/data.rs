@@ -8,7 +8,7 @@ use crate::{
     },
     cache::GraphCache,
     config::{app_config::AppConfig, cache_config::CacheConfig},
-    graph::{GraphWithVectors, PluginData},
+    graph::{GraphWithVectors, GraphWithVectorsInner, PluginData},
     model::graph::{
         filter_expr_input::GqlFilter,
         filtering::{GraphAccessFilter, HiddenKeys},
@@ -25,11 +25,15 @@ use crate::{
     GQLError,
 };
 use async_graphql::Context;
+use itertools::Either;
 use raphtory::{
     db::{
         api::{
-            storage::storage::Args,
-            view::{DynamicGraph, Filter, GraphViewOps, IntoDynamic, MaterializedGraph},
+            storage::storage::{Args, Extension, PersistenceStrategy},
+            view::{
+                DynamicGraph, Filter, GraphViewOps, IntoDynamic, MaterializedGraph,
+                StaticGraphViewOps,
+            },
         },
         graph::views::property_redacted_graph::PropertyRedaction,
     },
@@ -44,9 +48,10 @@ use std::{
     io::{Read, Seek},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
-use tracing::error;
+use tracing::{error, warn};
 use walkdir::WalkDir;
 
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
@@ -305,6 +310,12 @@ pub struct DataInner {
     ///
     /// Note that lock acquisition order should always be `work_dir` -> `cache` guards
     /// to prevent deadlocks.
+    ///
+    /// A graph's readers are waited for before the write guard is taken, never under it. A
+    /// request that holds one graph can need this lock to finish, and would then wait for the
+    /// guard while the guard's holder waits for the request. Such requests are:
+    /// - a query over two graphs, and `exportTo`: loading the second graph takes the read guard;
+    /// - `copyGraph` and `createSubgraph`: inserting the new graph takes the write guard.
     pub(crate) work_dir: Arc<WorkDir>,
     /// Cache holding graphs loaded from disk.
     pub(crate) cache: GraphCache,
@@ -471,9 +482,72 @@ impl Data {
     /// The work dir write lock, for replacing or deleting the graph at `path`. The graph is first
     /// taken out of the cache and flushed, which waits for queries still using it. Waiting here
     /// rather than under the lock leaves other graphs loadable meanwhile.
+    ///
+    /// The caller must not hold the graph at `path` or a view of it, or this waits forever.
     pub(crate) async fn write_work_dir_replacing(&self, path: &str) -> WorkDirWriteGuard {
-        self.inner.cache.invalidate_with(path, flush_graph).await;
-        self.inner.work_dir.write().await
+        loop {
+            self.release_graph(path).await;
+            let work_dir = self.inner.work_dir.write().await;
+            // A query can reload the graph before the lock is taken. Waiting for it under the
+            // lock would deadlock if that query then needs the lock, so wait outside it again.
+            if !self.is_cached(path) {
+                return work_dir;
+            }
+        }
+    }
+
+    /// Takes the graph at `path` out of the cache and flushes it, which waits for queries still
+    /// using it. Call it before taking the work dir write guard, see
+    /// [`Self::write_work_dir_replacing`].
+    pub(crate) async fn release_graph(&self, path: &str) {
+        self.inner
+            .cache
+            .invalidate_with(path, |old_graph| self.flush_graph(old_graph))
+            .await;
+    }
+
+    pub(crate) fn is_cached(&self, path: &str) -> bool {
+        self.inner.cache.contains_key(path)
+    }
+
+    /// Inserts a copy of `view` at `path`, replacing the graph there if `overwrite`.
+    ///
+    /// The copy shares nothing with `view`, and `view` is dropped before the replaced graph's
+    /// readers are waited for, as it can be one of them. With disk storage the copy is written
+    /// once, to a scratch folder in the work dir, and moved into place, so it is never held in
+    /// memory.
+    pub(crate) async fn insert_copy(
+        &self,
+        view: impl StaticGraphViewOps,
+        path: &str,
+        overwrite: bool,
+    ) -> Result<(), GQLError> {
+        let copy = if Extension::disk_storage_enabled() {
+            let scratch = tempfile::Builder::new()
+                .prefix(".copy-")
+                .tempdir_in(self.inner.work_dir.path())?;
+            let scratch_dir = scratch.path().to_path_buf();
+            let args = self.inner.graph_args.clone();
+            blocking_compute(move || view.materialize_at_with_config(&scratch_dir, args)?.flush())
+                .await??;
+            Either::Right(scratch)
+        } else {
+            Either::Left(blocking_compute(move || view.materialize()).await??)
+        };
+        let work_dir = if overwrite {
+            self.write_work_dir_replacing(path).await
+        } else {
+            self.inner.work_dir.write().await
+        };
+        let folder = work_dir.validate_path_for_insert(path, overwrite)?;
+        match copy {
+            Either::Left(graph) => self.insert_graph(folder, graph).await?,
+            Either::Right(scratch) => {
+                self.insert_graph_written_by(folder, move |folder| folder.move_graph_from(&scratch))
+                    .await?
+            }
+        }
+        Ok(())
     }
 
     pub async fn get_cached_graph(&self, path: &str) -> Option<GraphWithVectors> {
@@ -492,7 +566,7 @@ impl Data {
         self.inner
             .cache
             .insert_or_replace_with(&key, |old_graph| async {
-                flush_graph(old_graph).await;
+                self.flush_graph(old_graph).await;
 
                 blocking_compute(move || {
                     let (is_dirty, new_graph) = writeable_folder.write_graph_data(graph, args)?;
@@ -519,17 +593,29 @@ impl Data {
         folder: ValidWriteableGraphFolder,
         bytes: R,
     ) -> Result<(), InsertionError> {
-        let key = folder.local_path().to_owned();
         let args = self.inner.graph_args.clone();
+        self.insert_graph_written_by(folder, move |folder| folder.write_graph_bytes(bytes, args))
+            .await
+    }
+
+    /// Inserts the graph that `write` puts into `folder`, loaded back from there.
+    async fn insert_graph_written_by(
+        &self,
+        folder: ValidWriteableGraphFolder,
+        write: impl FnOnce(&ValidWriteableGraphFolder) -> Result<(), PathValidationError>
+            + Send
+            + 'static,
+    ) -> Result<(), InsertionError> {
+        let key = folder.local_path().to_owned();
         let path = key.clone();
 
         self.inner
             .cache
             .insert_or_replace_with(&key, |old_graph| async move {
-                flush_graph(old_graph).await;
+                self.flush_graph(old_graph).await;
 
                 let existing = blocking_io(move || {
-                    folder.write_graph_bytes(bytes, args)?;
+                    write(&folder)?;
                     folder.finish()?.as_existing()
                 })
                 .await?;
@@ -554,7 +640,7 @@ impl Data {
         self.inner
             .cache
             .invalidate_with(&key, |old_graph| async {
-                flush_graph(old_graph).await;
+                self.flush_graph(old_graph).await;
 
                 blocking_io(move || {
                     fs::remove_dir_all(graph_folder.root())?;
@@ -590,7 +676,7 @@ impl Data {
                 self.inner
                     .cache
                     .invalidate_with(g.local_path(), |old_graph| async {
-                        flush_graph(old_graph).await;
+                        self.flush_graph(old_graph).await;
                     })
                     .await;
             }
@@ -752,7 +838,7 @@ impl Data {
                 let new_graph = prepare.await?;
 
                 // the folder changes only once the old graph is unreferenced and flushed
-                flush_graph(old_graph).await;
+                self.flush_graph(old_graph).await;
 
                 let root = folder.root().to_path_buf();
                 blocking_io(move || commit(&root))
@@ -785,19 +871,14 @@ impl Data {
         let args = self.inner.graph_args.clone();
         #[cfg(feature = "vectors")]
         let cache = self.inner.vector_cache.clone();
-        let graph = GraphWithVectors::read_from_folder(
+        GraphWithVectors::read_from_folder(
             &folder,
             #[cfg(feature = "vectors")]
             &cache,
             args,
+            self.inner.read_only.is_read_only(folder.local_path()),
         )
-        .await?;
-
-        Ok(if self.inner.read_only.is_read_only(folder.local_path()) {
-            graph.into_read_only()
-        } else {
-            graph
-        })
+        .await
     }
 }
 
@@ -806,18 +887,7 @@ impl Data {
 // ---------------------------------------------------------------------------
 
 impl Data {
-    /// Loads and filters the graph using an already-verified permission.
-    async fn load_filtered(
-        &self,
-        path: &str,
-        graph_type: Option<GqlGraphType>,
-        filter: Option<&GraphAccessFilter>,
-    ) -> Result<DynGraphWithFolder, GQLError> {
-        let (view, _pin) = self.load_filtered_pinned(path, graph_type, filter).await?;
-        Ok(view)
-    }
-
-    /// [`Self::load_filtered`], with the graph pinned in the cache until the [`GraphPin`] drops.
+    /// Loads and filters the graph, pinned in the cache until the [`GraphPin`] drops.
     ///
     /// ⚠ Skips permission checks: `filter` must come from an already-verified permission.
     pub async fn load_filtered_pinned(
@@ -827,6 +897,15 @@ impl Data {
         filter: Option<&GraphAccessFilter>,
     ) -> Result<(DynGraphWithFolder, GraphPin), GQLError> {
         let gwv = self.get_graph_unchecked(path).await?;
+        Self::filter_loaded(gwv, graph_type, filter).await
+    }
+
+    /// [`Self::load_filtered_pinned`] for a graph already loaded.
+    async fn filter_loaded(
+        gwv: GraphWithVectors,
+        graph_type: Option<GqlGraphType>,
+        filter: Option<&GraphAccessFilter>,
+    ) -> Result<(DynGraphWithFolder, GraphPin), GQLError> {
         let typed_graph = match graph_type {
             Some(GqlGraphType::Event) => match gwv.graph() {
                 MaterializedGraph::EventGraph(g) => MaterializedGraph::EventGraph(g.clone()),
@@ -854,38 +933,51 @@ impl Data {
         Ok((view, GraphPin::new(gwv)))
     }
 
-    /// The read a refinement resolved to, applying its filter if it has one.
+    /// The read a refinement of `gwv` resolved to, applying its filter if it has one, with the
+    /// plugin data of `gwv`.
     async fn load_refined(
-        &self,
-        path: &str,
+        gwv: GraphWithVectors,
         refined: MaybeCachedFilteredRead,
         graph_type: Option<GqlGraphType>,
-    ) -> Result<(UnlockedGraphFolder, DynamicGraph), GQLError> {
-        match refined {
-            MaybeCachedFilteredRead::FromCache(prepared) => Ok(prepared.into_parts()),
-            MaybeCachedFilteredRead::Filter(filter) => Ok(self
-                .load_filtered(path, graph_type, filter.as_ref())
-                .await?
-                .into_parts()),
-        }
+    ) -> Result<(UnlockedGraphFolder, DynamicGraph, PluginData), GQLError> {
+        let plugin_data = gwv.plugin_data().clone();
+        let view = match refined {
+            MaybeCachedFilteredRead::FromCache(prepared) => prepared,
+            MaybeCachedFilteredRead::Filter(filter) => {
+                Self::filter_loaded(gwv, graph_type, filter.as_ref())
+                    .await?
+                    .0
+            }
+        };
+        let (folder, graph) = view.into_parts();
+        Ok((folder, graph, plugin_data))
     }
 
     /// For the `graph()` resolver: permission denial → `Ok(None)` (null to client, hides
     /// existence and access level). Load failure → `Err` (graph was deleted, etc.).
+    /// Comes with the plugin data of the served graph the view is of.
     pub async fn get_graph_with_read_permission(
         &self,
         ctx: &Context<'_>,
         path: &str,
         graph_type: Option<GqlGraphType>,
-    ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph)>, GQLError> {
+    ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph, PluginData)>, GQLError> {
         match require_at_least_read(ctx, &self.auth_policy, path) {
-            Ok(perm) => match refine(ctx, &self.auth_policy, path, graph_type, perm).await {
-                Ok(refined) => self.load_refined(path, refined, graph_type).await.map(Some),
-                // Refinement denied access — hide the graph, as with any other read denial.
-                Err(GQLError::Permission(_)) => Ok(None),
-                // The read was allowed but could not be prepared, as `load_refined` reports it.
-                Err(e) => Err(e),
-            },
+            Ok(perm) => {
+                // Loaded before refining, so the plugin data is of the graph the view is over.
+                // A load error waits for the refinement, so a caller it denies cannot tell a
+                // missing graph from a hidden one.
+                let loaded = self.get_graph_unchecked(path).await;
+                match refine(ctx, &self.auth_policy, path, graph_type, perm).await {
+                    Ok(refined) => Self::load_refined(loaded?, refined, graph_type)
+                        .await
+                        .map(Some),
+                    // Refinement denied access — hide the graph, as with any other read denial.
+                    Err(GQLError::Permission(_)) => Ok(None),
+                    // The read was allowed but could not be prepared, as `load_refined` reports it.
+                    Err(e) => Err(e),
+                }
+            }
             Err(_) => Ok(None),
         }
     }
@@ -901,8 +993,10 @@ impl Data {
         graph_type: Option<GqlGraphType>,
     ) -> Result<(UnlockedGraphFolder, DynamicGraph), GQLError> {
         let perm = require_at_least_read(ctx, &self.auth_policy, path)?;
+        let loaded = self.get_graph_unchecked(path).await;
         let refined = refine(ctx, &self.auth_policy, path, graph_type, perm).await?;
-        self.load_refined(path, refined, graph_type).await
+        let (folder, graph, _) = Self::load_refined(loaded?, refined, graph_type).await?;
+        Ok((folder, graph))
     }
 
     /// Checks read permission then returns the raw `GraphWithVectors` (unfiltered).
@@ -954,25 +1048,57 @@ impl Data {
     }
 }
 
-/// Flushes the graph to avoid errors due to writing to deleted directory.
-///
-/// Note that this method waits until it holds the only reference to `graph`.
-/// Do NOT call while another clone is still held on the same thread.
-async fn flush_graph(graph: Option<GraphWithVectors>) {
-    if let Some(old_graph) = graph {
-        let inner = old_graph.into_inner().await;
-        // The flush waits for queries still reading this graph. It waits on its own pool, so
-        // queries and writes on other graphs are not held up.
-        // best effort: a panic is logged where it is caught
-        let _ = blocking_flush(move || {
-            if let Err(e) = inner.graph.flush() {
-                error!(
-                    "Failed to flush old graph {} before replacing: {e}",
-                    inner.folder.local_path()
-                )
+/// How often [`Data::wait_for_readers`] looks again, backing off from the first to the second.
+const READER_POLL_MIN: Duration = Duration::from_millis(5);
+const READER_POLL_MAX: Duration = Duration::from_millis(200);
+/// It logs a warning each time it has waited this long.
+const READER_WAIT_WARN: Duration = Duration::from_secs(10);
+
+impl Data {
+    /// Flushes the graph to avoid errors due to writing to deleted directory.
+    ///
+    /// Note that this method waits until nothing else holds `graph` or a view of it.
+    /// Do NOT call while the same task still holds one.
+    async fn flush_graph(&self, graph: Option<GraphWithVectors>) {
+        if let Some(old_graph) = graph {
+            let path = old_graph.folder().local_path().to_owned();
+            let inner = old_graph.into_inner().await;
+            self.wait_for_readers(&path, &inner).await;
+            // The flush waits for queries still reading this graph. It waits on its own pool, so
+            // queries and writes on other graphs are not held up.
+            // best effort: a panic is logged where it is caught
+            let _ = blocking_flush(move || {
+                if let Err(e) = inner.graph.flush() {
+                    error!(
+                        "Failed to flush old graph {} before replacing: {e}",
+                        inner.folder.local_path()
+                    )
+                }
+            })
+            .await;
+        }
+    }
+
+    /// Waits until no view of `graph`, the graph taken out of the cache at `path`, is left.
+    /// Nothing signals when a view is dropped, so this polls.
+    async fn wait_for_readers(&self, path: &str, graph: &GraphWithVectorsInner) {
+        let mut wait = READER_POLL_MIN;
+        let mut waited = Duration::ZERO;
+        loop {
+            // Each time round: a view the policy was still caching when this started lands in
+            // its cache later.
+            self.inner.cache.release_policy_views(path);
+            if !graph.has_readers() {
+                return;
             }
-        })
-        .await;
+            tokio::time::sleep(wait).await;
+            waited += wait;
+            if waited >= READER_WAIT_WARN {
+                warn!("Still waiting for the readers of graph {path} before replacing it");
+                waited = Duration::ZERO;
+            }
+            wait = (wait * 2).min(READER_POLL_MAX);
+        }
     }
 }
 

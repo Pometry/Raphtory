@@ -59,7 +59,11 @@ impl<'a> RdfGraphQuery<'a> {
         let graph = data
             .get_graph_with_read_permission(ctx, path, Some(GqlGraphType::Persistent))
             .await?;
-        Ok(graph.map(|(folder, graph)| GqlGraph::new(folder, graph).into()))
+        Ok(graph.map(|(folder, graph, plugin_data)| {
+            GqlGraph::new(folder, graph)
+                .with_plugin_data(plugin_data)
+                .into()
+        }))
     }
 }
 

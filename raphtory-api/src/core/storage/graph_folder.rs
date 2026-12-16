@@ -915,6 +915,15 @@ impl DataFolder {
         Ok(())
     }
 
+    /// Moves `source` here by renaming it, so both must be on the same filesystem. This folder
+    /// must be empty or missing.
+    pub fn move_from(&self, source: &DataFolder) -> Result<(), GraphFolderError> {
+        self.ensure_clean_root_dir()?;
+        fs::remove_dir(self)?;
+        fs::rename(source, self)?;
+        Ok(())
+    }
+
     /// Extracts a zip file to the folder.
     pub fn unzip_to_folder<R: Read + Seek>(&self, reader: R) -> Result<(), GraphFolderError> {
         self.ensure_clean_root_dir()?;
