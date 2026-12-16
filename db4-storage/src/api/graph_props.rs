@@ -1,9 +1,12 @@
 use crate::{error::StorageError, segments::graph_prop::segment::MemGraphPropSegment, wal::LSN};
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
-use raphtory_api::core::entities::properties::{
-    meta::Meta,
-    prop::{Prop, PropRef},
-    tprop::TPropOps,
+use raphtory_api::core::{
+    entities::properties::{
+        meta::Meta,
+        prop::{Prop, PropRef},
+        tprop::TPropOps,
+    },
+    storage::timeindex::EventTime,
 };
 use std::{fmt::Debug, ops::DerefMut, path::Path, sync::Arc};
 
@@ -74,6 +77,10 @@ pub trait GraphPropEntryOps<'a>: Send + Sync + 'a {
 /// Methods for reading graph properties and metadata from a reference on storage.
 pub trait GraphPropRefOps<'a>: Copy + Clone + Send + Sync + 'a {
     type TProps: TPropOps<'a>;
+
+    fn earliest(self) -> Option<EventTime>;
+
+    fn latest(self) -> Option<EventTime>;
 
     fn get_temporal_prop(self, prop_id: usize) -> Self::TProps;
 

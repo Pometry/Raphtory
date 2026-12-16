@@ -17,7 +17,10 @@ use edge_store::EdgeStorageInner;
 use graph_prop_store::GraphPropStorageInner;
 use node_store::NodeStorageInner;
 use parking_lot::{RawRwLock, RwLock, RwLockReadGuard, lock_api::ArcRwLockWriteGuard};
-use raphtory_api::core::{entities::properties::meta::Meta, storage::graph_folder::DataFolder};
+use raphtory_api::core::{
+    entities::properties::meta::Meta,
+    storage::{graph_folder::DataFolder, timeindex::AsTime},
+};
 use rayon::prelude::*;
 use std::{
     path::{Path, PathBuf},
@@ -282,10 +285,20 @@ impl<
             .stats()
             .earliest()
             .min(self.edges.stats().earliest())
+            .min(
+                self.graph_props
+                    .earliest()
+                    .map(|t| t.t())
+                    .unwrap_or(i64::MAX),
+            )
     }
 
     pub fn latest(&self) -> i64 {
-        self.nodes.stats().latest().max(self.edges.stats().latest())
+        self.nodes
+            .stats()
+            .latest()
+            .max(self.edges.stats().latest())
+            .max(self.graph_props.latest().map(|t| t.t()).unwrap_or(i64::MIN))
     }
 
     pub fn node_segment_counts(&self) -> SegmentCounts<VID> {

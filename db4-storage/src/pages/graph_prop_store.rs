@@ -1,12 +1,12 @@
 use crate::{
-    api::graph_props::GraphPropSegmentOps,
+    api::graph_props::{GraphPropEntryOps, GraphPropRefOps, GraphPropSegmentOps},
     error::StorageError,
     pages::{
         graph_prop_page::writer::GraphPropWriter, locked::graph_props::WriteLockedGraphPropSegment,
     },
     persist::strategy::PersistenceStrategy,
 };
-use raphtory_api::core::entities::properties::meta::Meta;
+use raphtory_api::core::{entities::properties::meta::Meta, storage::timeindex::EventTime};
 use std::{marker::PhantomData, path::Path, sync::Arc};
 
 /// Backing store for graph temporal properties and graph metadata.
@@ -74,6 +74,14 @@ impl<GS: GraphPropSegmentOps<Extension = EXT>, EXT: PersistenceStrategy>
 
     pub fn flush(&self) -> Result<(), StorageError> {
         self.segment.flush()
+    }
+
+    pub fn earliest(&self) -> Option<EventTime> {
+        self.segment.entry().as_ref().earliest()
+    }
+
+    pub fn latest(&self) -> Option<EventTime> {
+        self.segment.entry().as_ref().latest()
     }
 
     /// Copy flushed data into `dst`.
