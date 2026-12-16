@@ -12,7 +12,7 @@ use raphtory_api::core::{
         },
         LayerId, EID, GID, VID,
     },
-    storage::timeindex::EventTime,
+    storage::timeindex::{AsTime, EventTime},
 };
 use std::iter;
 use storage::{
@@ -46,6 +46,7 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        self.graph.set_max_event_id(t.i());
         // Insert node ids into resolver.
         if let Some(src_name) = src_name.as_ref() {
             self.graph().gid_resolver.set(src_name.as_ref(), src_id)?;
@@ -234,6 +235,7 @@ where
         props: Vec<(String, usize, Prop)>,
         event_id: usize,
     ) -> Result<(), StorageError> {
+        self.graph.set_max_event_id(event_id);
         let (edge_segment_id, edge_pos) = self.graph().storage().edges().resolve_pos(eid);
         self.resize_segments_to_eid(eid);
 
@@ -293,6 +295,7 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        self.graph.set_max_event_id(t.i());
         // Insert node ids into resolver.
         if let Some(src_name) = src_name.as_ref() {
             self.graph().gid_resolver.set(src_name.as_ref(), src_id)?;
@@ -453,6 +456,7 @@ where
         layer_name: Option<String>,
         layer_id: LayerId,
     ) -> Result<(), StorageError> {
+        self.graph.set_max_event_id(t.i());
         // Insert node id into resolver.
         if let Some(ref name) = node_name {
             self.graph().gid_resolver.set(name.as_ref(), node_id)?;
@@ -552,6 +556,7 @@ where
         props: Vec<(String, usize, Prop)>,
         event_id: usize,
     ) -> Result<(), StorageError> {
+        self.graph.set_max_event_id(event_id);
         let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(vid);
         self.resize_segments_to_vid(vid);
 
@@ -596,6 +601,7 @@ where
         node_type_id: usize,
         event_id: usize,
     ) -> Result<(), StorageError> {
+        self.graph.set_max_event_id(event_id);
         let (segment_id, pos) = self.graph().storage().nodes().resolve_pos(vid);
         self.resize_segments_to_vid(vid);
 
@@ -638,6 +644,7 @@ where
         t: EventTime,
         props: Vec<(String, usize, Prop)>,
     ) -> Result<(), StorageError> {
+        self.graph.set_max_event_id(t.i());
         let segment = self.graph().storage().graph_props().segment();
         let immut_lsn = segment.immut_lsn();
 
@@ -668,6 +675,7 @@ where
         props: Vec<(String, usize, Prop)>,
         event_id: usize,
     ) -> Result<(), StorageError> {
+        self.graph.set_max_event_id(event_id);
         let segment = self.graph().storage().graph_props().segment();
         let immut_lsn = segment.immut_lsn();
 
