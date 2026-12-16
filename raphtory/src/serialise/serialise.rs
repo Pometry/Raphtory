@@ -4,7 +4,7 @@ use crate::{
     },
     errors::GraphError,
     serialise::{
-        metadata::{build_graph_metadata, build_parquet_metadata},
+        metadata::{build_export_metadata, build_graph_metadata},
         parquet::{ParquetDecoder, ParquetEncoder},
     },
 };
@@ -23,9 +23,11 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 pub trait StableEncode: StaticGraphViewOps + AdditionOps {
     fn encode_to_zip<W: Write + Seek>(&self, writer: ZipWriter<W>) -> Result<(), GraphError>;
 
-    /// Archive a disk graph's own storage files, with no parquet conversion.
-    fn encode_diskgraph_to_zip<W: Write + Seek>(&self, writer: ZipWriter<W>)
-        -> Result<(), GraphError>;
+    /// Archive a disk graph's own storage files.
+    fn encode_diskgraph_to_zip<W: Write + Seek>(
+        &self,
+        writer: ZipWriter<W>,
+    ) -> Result<(), GraphError>;
 
     /// Encode the graph into bytes.
     fn encode_to_bytes(&self) -> Result<Vec<u8>, GraphError>;
@@ -92,7 +94,7 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
 
             let graph_meta = Metadata {
                 path: data_folder.relative_graph_path()?,
-                meta: build_parquet_metadata(self),
+                meta: build_export_metadata(self),
                 src_version: None,
                 src_event_id: None,
             };
@@ -125,7 +127,7 @@ fn start_graph_zip<W: Write + Seek>(
         meta: if is_diskgraph {
             build_graph_metadata(graph)
         } else {
-            build_parquet_metadata(graph)
+            build_export_metadata(graph)
         },
         src_version: None,
         src_event_id: None,
