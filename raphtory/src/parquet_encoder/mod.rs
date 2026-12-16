@@ -14,7 +14,8 @@ use raphtory_api::core::entities::{
     GidType,
 };
 use rayon::{prelude::*, ThreadPool, ThreadPoolBuilder};
-use std::{ops::Range, sync::LazyLock};
+use serde::Serialize;
+use std::{iter, ops::Range, sync::LazyLock};
 
 mod edges;
 mod model;
@@ -23,14 +24,14 @@ mod nodes;
 mod graph;
 
 pub(crate) use edges::{
-    edge_cprop_fixed_fields, edge_cprop_schema, edge_tprop_fixed_fields, edge_tprop_schema,
-    encode_edge_cprop, encode_edge_deletions, encode_edge_metadata, encode_edge_rows,
+    edge_cprop_fixed_fields, edge_cprop_schema, edge_metadata_rows, edge_tprop_fixed_fields,
+    edge_tprop_schema, edge_update_rows, encode_edge_cprop, encode_edge_deletions,
     encode_edge_tprop,
 };
 pub(crate) use graph::{encode_graph_cprop, encode_graph_tprop};
 pub(crate) use nodes::{
-    encode_node_metadata, encode_node_rows, encode_nodes_cprop, encode_nodes_tprop,
-    node_cprop_fixed_fields, node_cprop_schema, node_tprop_fixed_fields, node_tprop_schema,
+    encode_nodes_cprop, encode_nodes_tprop, node_cprop_fixed_fields, node_cprop_schema,
+    node_metadata_rows, node_tprop_fixed_fields, node_tprop_schema, node_update_rows,
 };
 
 pub(crate) const ROW_GROUP_SIZE: usize = 100_000;
@@ -86,32 +87,43 @@ pub(crate) fn run_encode<G: GraphView, S: RecordBatchSink>(
     Ok(())
 }
 
-/// Encodes each chunk of `items` into batches of `schema`, sent to the chunk's own sink.
-pub(crate) fn run_encode_indexed<
-    Index,
-    II: Iterator<Item = Index>,
-    G: GraphView,
-    S: RecordBatchSink,
->(
-    g: &G,
+/// Encodes `rows` into record batches of `schema`, up to [`ROW_GROUP_SIZE`] rows each. A batch is
+/// only built when the iterator reaches it.
+pub(crate) fn encode_rows<T: Serialize>(
     schema: SchemaRef,
-    items: impl ParallelIterator<Item = (usize, II)>,
+    mut rows: impl Iterator<Item = T>,
+) -> Result<impl Iterator<Item = Result<RecordBatch, GraphError>>, GraphError> {
+    let mut decoder = ReaderBuilder::new(schema).build_decoder()?;
+    Ok(iter::from_fn(move || {
+        let chunk: Vec<T> = rows.by_ref().take(ROW_GROUP_SIZE).collect();
+        if chunk.is_empty() {
+            return None;
+        }
+        // a chunk with rows always makes a batch
+        let batch = decoder.serialize(&chunk).and_then(|()| decoder.flush());
+        batch.map_err(GraphError::from).transpose()
+    }))
+}
+
+/// Encodes each chunk of `rows` into batches of `schema`, sent to the chunk's own sink.
+pub(crate) fn encode_row_chunks<T, I, S>(
+    schema: SchemaRef,
+    rows: impl ParallelIterator<Item = (usize, I)>,
     make_sink_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
-    encode_fn: impl Fn(II, &G, &mut Decoder, &mut S) -> Result<(), GraphError> + Sync,
-) -> Result<(), GraphError> {
+) -> Result<(), GraphError>
+where
+    T: Serialize,
+    I: Iterator<Item = T>,
+    S: RecordBatchSink,
+{
     let num_digits = 8;
-
-    items.try_for_each(|(chunk, items)| {
+    rows.try_for_each(|(chunk, rows)| {
         let mut sink = make_sink_fn(schema.clone(), chunk, num_digits)?;
-        let mut decoder = ReaderBuilder::new(schema.clone()).build_decoder()?;
-
-        encode_fn(items, g, &mut decoder, &mut sink)?;
-
-        sink.finish()?;
-        Ok::<_, GraphError>(())
-    })?;
-
-    Ok(())
+        for batch in encode_rows(schema.clone(), rows)? {
+            sink.send_batch(batch?)?;
+        }
+        sink.finish()
+    })
 }
 
 pub(crate) fn derive_schema(

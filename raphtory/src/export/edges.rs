@@ -1,17 +1,20 @@
 use super::{
-    exported_columns_idx, lazy_chunks, schema_for_export, select_columns, ArrowExportTable,
-    ChunkCollector,
+    encode_chunks, exported_columns_idx, lazy_chunks, schema_for_export, select_columns,
+    ArrowExportTable,
 };
 use crate::{
     db::graph::edges::{EdgeItem, Edges},
     errors::GraphError,
     parquet_encoder::{
-        edge_cprop_fixed_fields, edge_cprop_schema, edge_tprop_fixed_fields, edge_tprop_schema,
-        encode_edge_metadata, encode_edge_rows, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL,
-        SRC_GID_COL, SRC_VID_COL,
+        edge_cprop_fixed_fields, edge_cprop_schema, edge_metadata_rows, edge_tprop_fixed_fields,
+        edge_tprop_schema, edge_update_rows, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL, SRC_GID_COL,
+        SRC_VID_COL,
     },
     prelude::GraphViewOps,
 };
+use itertools::Itertools;
+use rayon::prelude::*;
+use std::ops::Deref;
 
 /// The internal ids among the edge encoders' fixed columns, which the exported tables leave out.
 const EDGE_INTERNAL_COLS: [&str; 4] = [SRC_VID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL];
@@ -39,15 +42,17 @@ where
         edge_tprop_fixed_fields(encoded_schema.field_with_name(SRC_GID_COL)?.data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &EDGE_INTERNAL_COLS);
 
-    let collector = ChunkCollector::default();
-    encode_edge_rows(
-        graph,
-        encoded_schema.clone(),
-        lazy_chunks(edges.iter()),
-        latest_only,
-        |_, chunk, _| Ok(collector.sink(chunk)),
-    )?;
-    select_columns(&encoded_schema, collector.into_batches(), &columns)
+    // get read locks on the mappers once
+    let cols = graph.edge_meta().temporal_prop_mapper().all_keys();
+    let layers = graph.edge_meta().layer_meta().all_keys();
+    let prop_ids = graph.edge_visible_temporal_prop_ids().collect_vec();
+    let (cols, layers, prop_ids) = (cols.deref(), layers.deref(), prop_ids.deref());
+    let chunks = lazy_chunks(edges.iter()).map(move |(chunk, edges)| {
+        let rows = edge_update_rows(edges, latest_only, cols, layers, prop_ids);
+        (chunk, rows)
+    });
+    let batches = encode_chunks(&encoded_schema, chunks)?;
+    select_columns(&encoded_schema, batches, &columns)
 }
 
 /// Builds the edge metadata table of `edges`: one row per layer of each edge, in the order of the
@@ -69,12 +74,15 @@ where
         edge_cprop_fixed_fields(encoded_schema.field_with_name(SRC_GID_COL)?.data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &EDGE_INTERNAL_COLS);
 
-    let collector = ChunkCollector::default();
-    encode_edge_metadata(
-        graph,
-        encoded_schema.clone(),
-        lazy_chunks(edges.iter()),
-        |_, chunk, _| Ok(collector.sink(chunk)),
-    )?;
-    select_columns(&encoded_schema, collector.into_batches(), &columns)
+    // get read locks on the mappers once
+    let cols = graph.edge_meta().metadata_mapper().all_keys();
+    let layers = graph.edge_meta().layer_meta().all_keys();
+    let metadata_ids = graph.edge_visible_metadata_ids().collect_vec();
+    let (cols, layers, metadata_ids) = (cols.deref(), layers.deref(), metadata_ids.deref());
+    let chunks = lazy_chunks(edges.iter()).map(move |(chunk, edges)| {
+        let rows = edge_metadata_rows(edges, cols, layers, metadata_ids);
+        (chunk, rows)
+    });
+    let batches = encode_chunks(&encoded_schema, chunks)?;
+    select_columns(&encoded_schema, batches, &columns)
 }

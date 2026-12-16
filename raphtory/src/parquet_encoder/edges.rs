@@ -94,7 +94,7 @@ pub(crate) fn edge_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     ]
 }
 
-/// The schema of the batches [`encode_edge_rows`] produces for `g`; a hidden prop in view `g` gets
+/// The schema of the rows [`edge_update_rows`] produces for `g`; a hidden prop in view `g` gets
 /// no column.
 pub(crate) fn edge_tprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
     derive_schema(
@@ -132,39 +132,6 @@ fn edge_row<'a, G: GraphView>(
     }
 }
 
-/// Encodes the given edge update rows into batches of `schema`, chunk by chunk.
-fn encode_edge_update_rows<'a, G, I, S>(
-    g: &'a G,
-    schema: SchemaRef,
-    rows: impl ParallelIterator<Item = (usize, I)>,
-    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
-) -> Result<(), GraphError>
-where
-    G: GraphView,
-    I: Iterator<Item = ParquetTEdge<'a, G>>,
-    S: RecordBatchSink,
-{
-    run_encode_indexed(
-        g,
-        schema,
-        rows,
-        sink_factory_fn,
-        |rows, _g, decoder, sink| {
-            for edge_rows in rows
-                .chunks(ROW_GROUP_SIZE)
-                .into_iter()
-                .map(|chunk| chunk.collect_vec())
-            {
-                decoder.serialize(&edge_rows)?;
-                if let Some(rb) = decoder.flush()? {
-                    RecordBatchSink::send_batch(sink, rb)?;
-                }
-            }
-            Ok(())
-        },
-    )
-}
-
 pub(crate) fn encode_edge_tprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
@@ -197,50 +164,40 @@ pub(crate) fn encode_edge_tprop<G: GraphView, S: RecordBatchSink>(
                 .map(move |edge| edge_row(edge, None, cols, layers, prop_ids));
             (chunk, rows)
         });
-        encode_edge_update_rows(g, schema.clone(), rows, &sink_factory_fn)?;
+        encode_row_chunks(schema.clone(), rows, &sink_factory_fn)?;
     }
     Ok(())
 }
 
-/// Encodes one row per update of the given edge views, as seen through `g`, with the rows of each edge
-/// together, into batches of `schema`, which should have the columns of [`edge_tprop_schema`]. With
-/// `latest_only`, only the updates that hold the latest value of a property are encoded, each with
-/// just those properties.
-pub(crate) fn encode_edge_rows<'a, G, I, S>(
-    g: &'a G,
-    schema: SchemaRef,
-    edges: impl ParallelIterator<Item = (usize, I)>,
+/// The update rows of `edges`, with the rows of each edge together: one per update, or with
+/// `latest_only`, one per update that holds the latest value of a property, with just those
+/// properties. `cols` and `layers` are the property and layer names, indexed by id.
+pub(crate) fn edge_update_rows<'a, 'b, G, I>(
+    edges: I,
     latest_only: bool,
-    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
-) -> Result<(), GraphError>
+    cols: &'b [ArcStr],
+    layers: &'b [ArcStr],
+    prop_ids: &'b [usize],
+) -> impl Iterator<Item = ParquetTEdge<'b, G>> + use<'a, 'b, G, I>
 where
-    G: GraphView,
-    I: Iterator<Item = EdgeView<&'a G>> + Send,
-    S: RecordBatchSink,
+    'a: 'b, // property and layer names can live shorter than `edges`
+    G: GraphView + 'a,
+    I: Iterator<Item = EdgeView<&'a G>>,
 {
-    // get read locks on the mappers once
-    let cols = g.edge_meta().temporal_prop_mapper().all_keys();
-    let layers = g.edge_meta().layer_meta().all_keys();
-    let prop_ids = g.edge_visible_temporal_prop_ids().collect_vec();
-    let (cols, layers, prop_ids) = (cols.deref(), layers.deref(), prop_ids.deref());
-    let rows = edges.map(move |(chunk, edges)| {
-        let rows = edges.flat_map(move |edge| {
-            if latest_only {
-                Either::Left(edge.latest_rows(prop_ids).map(move |(t, layer_id, props)| {
-                    let update = EdgeView::new(edge.graph, edge.edge.at(t).at_layer(layer_id));
-                    edge_row(update, Some(props), cols, layers, prop_ids)
-                }))
-            } else {
-                Either::Right(
-                    edge.explode()
-                        .into_iter()
-                        .map(move |edge| edge_row(edge, None, cols, layers, prop_ids)),
-                )
-            }
-        });
-        (chunk, rows)
-    });
-    encode_edge_update_rows(g, schema, rows, sink_factory_fn)
+    edges.flat_map(move |edge| {
+        if latest_only {
+            Either::Left(edge.latest_rows(prop_ids).map(move |(t, layer_id, props)| {
+                let update = EdgeView::new(edge.graph, edge.edge.at(t).at_layer(layer_id));
+                edge_row(update, Some(props), cols, layers, prop_ids)
+            }))
+        } else {
+            Either::Right(
+                edge.explode()
+                    .into_iter()
+                    .map(move |edge| edge_row(edge, None, cols, layers, prop_ids)),
+            )
+        }
+    })
 }
 
 pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
@@ -258,51 +215,37 @@ pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
     let schema = edge_tprop_schema(g)?;
     for layer_id in active_layers(g) {
         let layer_filter = LayerIds::One(layer_id);
-        run_encode_indexed(
+        let rows = get_edges_par_iter(
             g,
-            schema.clone(),
-            get_edges_par_iter(
-                g,
-                &edges_locked,
-                &nodes_locked,
-                &node_list,
-                node_list_trusted,
-                &layer_filter,
-            ),
-            &sink_factory_fn,
-            |edges, _g, decoder, sink| {
-                for edge_rows in edges
-                    .into_iter()
-                    .flat_map(|e| e.explode_layers())
-                    .filter(|edge| edge.edge.layer() == Some(layer_id))
-                    .flat_map(|edge| {
-                        edge.deletions().into_iter().map(move |deletion| {
-                            let (export_src_id, export_dst_id) = edge.id();
-                            let export_layer_id = edge.edge.layer().map(|l| l.0);
-                            ParquetDelEdge {
-                                del: deletion,
-                                export_src_vid: edge.src().node.0,
-                                export_src_id,
-                                export_dst_vid: edge.dst().node.0,
-                                export_dst_id,
-                                export_eid: edge.edge.pid().0,
-                                export_layer: export_layer_id.map(|id| &layers[id]),
-                                export_layer_id,
-                            }
-                        })
+            &edges_locked,
+            &nodes_locked,
+            &node_list,
+            node_list_trusted,
+            &layer_filter,
+        )
+        .map(move |(chunk, edges)| {
+            let rows = edges
+                .flat_map(|e| e.explode_layers())
+                .filter(move |edge| edge.edge.layer() == Some(layer_id))
+                .flat_map(move |edge| {
+                    edge.deletions().into_iter().map(move |deletion| {
+                        let (export_src_id, export_dst_id) = edge.id();
+                        let export_layer_id = edge.edge.layer().map(|l| l.0);
+                        ParquetDelEdge {
+                            del: deletion,
+                            export_src_vid: edge.src().node.0,
+                            export_src_id,
+                            export_dst_vid: edge.dst().node.0,
+                            export_dst_id,
+                            export_eid: edge.edge.pid().0,
+                            export_layer: export_layer_id.map(|id| &layers[id]),
+                            export_layer_id,
+                        }
                     })
-                    .chunks(ROW_GROUP_SIZE)
-                    .into_iter()
-                    .map(|chunk| chunk.collect_vec())
-                {
-                    decoder.serialize(&edge_rows)?;
-                    if let Some(rb) = decoder.flush()? {
-                        RecordBatchSink::send_batch(sink, rb)?;
-                    }
-                }
-                Ok(())
-            },
-        )?;
+                });
+            (chunk, rows)
+        });
+        encode_row_chunks(schema.clone(), rows, &sink_factory_fn)?;
     }
     Ok(())
 }
@@ -319,7 +262,7 @@ pub(crate) fn edge_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     ]
 }
 
-/// The schema of the batches [`encode_edge_metadata`] produces for `g`; a hidden prop in view `g` gets
+/// The schema of the rows [`edge_metadata_rows`] produces for `g`; a hidden prop in view `g` gets
 /// no column.
 pub(crate) fn edge_cprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
     derive_schema(
@@ -353,39 +296,6 @@ fn edge_metadata_row<'a, G: GraphView>(
     }
 }
 
-/// Encodes the given edge metadata rows into batches of `schema`, chunk by chunk.
-fn encode_edge_metadata_rows<'a, G, I, S>(
-    g: &'a G,
-    schema: SchemaRef,
-    rows: impl ParallelIterator<Item = (usize, I)>,
-    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
-) -> Result<(), GraphError>
-where
-    G: GraphView,
-    I: Iterator<Item = ParquetCEdge<'a, G>>,
-    S: RecordBatchSink,
-{
-    run_encode_indexed(
-        g,
-        schema,
-        rows,
-        sink_factory_fn,
-        |rows, _g, decoder, sink| {
-            for edge_rows in rows
-                .chunks(ROW_GROUP_SIZE)
-                .into_iter()
-                .map(|chunk| chunk.collect_vec())
-            {
-                decoder.serialize(&edge_rows)?;
-                if let Some(rb) = decoder.flush()? {
-                    RecordBatchSink::send_batch(sink, rb)?;
-                }
-            }
-            Ok(())
-        },
-    )
-}
-
 pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
     g: &G,
     sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
@@ -417,35 +327,25 @@ pub(crate) fn encode_edge_cprop<G: GraphView, S: RecordBatchSink>(
                 .map(move |edge| edge_metadata_row(edge, cols, layers, metadata_ids));
             (chunk, rows)
         });
-        encode_edge_metadata_rows(g, schema.clone(), rows, &sink_factory_fn)?;
+        encode_row_chunks(schema.clone(), rows, &sink_factory_fn)?;
     }
     Ok(())
 }
 
-/// Encodes one metadata row for each layer of the given edge views, as seen through `g`, with the
-/// rows of each edge together, into batches of `schema`, which should have the columns of
-/// [`edge_cprop_schema`].
-pub(crate) fn encode_edge_metadata<'a, G, I, S>(
-    g: &'a G,
-    schema: SchemaRef,
-    edges: impl ParallelIterator<Item = (usize, I)>,
-    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
-) -> Result<(), GraphError>
+/// The metadata rows of `edges`, one per layer of each edge, with the rows of each edge together.
+/// `cols` and `layers` are the metadata and layer names, indexed by id.
+pub(crate) fn edge_metadata_rows<'a, 'b, G, I>(
+    edges: I,
+    cols: &'b [ArcStr],
+    layers: &'b [ArcStr],
+    metadata_ids: &'b [usize],
+) -> impl Iterator<Item = ParquetCEdge<'b, G>> + use<'a, 'b, G, I>
 where
-    G: GraphView,
-    I: Iterator<Item = EdgeView<&'a G>> + Send,
-    S: RecordBatchSink,
+    'a: 'b, // metadata and layer names can live shorter than `edges`
+    G: GraphView + 'a,
+    I: Iterator<Item = EdgeView<&'a G>>,
 {
-    // get read locks on the mappers once
-    let cols = g.edge_meta().metadata_mapper().all_keys();
-    let layers = g.edge_meta().layer_meta().all_keys();
-    let metadata_ids = g.edge_visible_metadata_ids().collect_vec();
-    let (cols, layers, metadata_ids) = (cols.deref(), layers.deref(), metadata_ids.deref());
-    let rows = edges.map(move |(chunk, edges)| {
-        let rows = edges
-            .flat_map(|edge| edge.explode_layers())
-            .map(move |edge| edge_metadata_row(edge, cols, layers, metadata_ids));
-        (chunk, rows)
-    });
-    encode_edge_metadata_rows(g, schema, rows, sink_factory_fn)
+    edges
+        .flat_map(|edge| edge.explode_layers())
+        .map(move |edge| edge_metadata_row(edge, cols, layers, metadata_ids))
 }

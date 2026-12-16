@@ -1,6 +1,6 @@
 use super::{
-    exported_columns_idx, lazy_chunks, schema_for_export, select_columns, ArrowExportTable,
-    ChunkCollector,
+    encode_chunks, exported_columns_idx, lazy_chunks, schema_for_export, select_columns,
+    ArrowExportTable,
 };
 use crate::{
     core::entities::VID,
@@ -13,13 +13,15 @@ use crate::{
     },
     errors::GraphError,
     parquet_encoder::{
-        encode_node_metadata, encode_node_rows, node_cprop_fixed_fields, node_cprop_schema,
-        node_tprop_fixed_fields, node_tprop_schema, LAYER_ID_COL, NODE_VID_COL, TYPE_ID_COL,
+        node_cprop_fixed_fields, node_cprop_schema, node_metadata_rows, node_tprop_fixed_fields,
+        node_tprop_schema, node_update_rows, LAYER_ID_COL, NODE_VID_COL, TYPE_ID_COL,
     },
     prelude::GraphViewOps,
 };
+use itertools::Itertools;
 use raphtory_storage::graph::graph::GraphStorage;
 use rayon::prelude::*;
+use std::ops::Deref;
 
 /// The internal ids among the node encoders' fixed columns, which the exported tables leave out.
 const NODE_INTERNAL_COLS: [&str; 3] = [NODE_VID_COL, LAYER_ID_COL, TYPE_ID_COL];
@@ -77,21 +79,29 @@ fn updates_table<'a, 'graph, G, I>(
 ) -> Result<ArrowExportTable, GraphError>
 where
     G: GraphViewOps<'graph>,
-    I: Iterator<Item = NodeView<'a, &'a G>>,
+    I: Iterator<Item = NodeView<'a, &'a G>> + Send,
 {
     let encoded_schema = schema_for_export(node_tprop_schema(graph)?, convert_datetime)?;
     let num_fixed = node_tprop_fixed_fields(encoded_schema.field(0).data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
 
-    let collector = ChunkCollector::default();
-    encode_node_rows(
-        graph,
-        encoded_schema.clone(),
-        chunks,
-        latest_only,
-        |_, chunk, _| Ok(collector.sink(chunk)),
-    )?;
-    select_columns(&encoded_schema, collector.into_batches(), &columns)
+    // get read locks on the mappers once
+    let cols = graph.node_meta().temporal_prop_mapper().all_keys();
+    let node_types = graph.node_meta().node_type_meta().all_keys();
+    let layers = graph.node_meta().layer_meta().all_keys();
+    let prop_ids = graph.node_visible_temporal_prop_ids().collect_vec();
+    let (cols, node_types, layers, prop_ids) = (
+        cols.deref(),
+        node_types.deref(),
+        layers.deref(),
+        prop_ids.deref(),
+    );
+    let chunks = chunks.map(move |(chunk, nodes)| {
+        let rows = node_update_rows(nodes, latest_only, cols, node_types, layers, prop_ids);
+        (chunk, rows)
+    });
+    let batches = encode_chunks(&encoded_schema, chunks)?;
+    select_columns(&encoded_schema, batches, &columns)
 }
 
 /// Builds the node metadata table of `nodes`: one row per node, in the order of the collection.
@@ -132,17 +142,23 @@ fn metadata_table<'a, 'graph, G, I>(
 ) -> Result<ArrowExportTable, GraphError>
 where
     G: GraphViewOps<'graph>,
-    I: Iterator<Item = NodeView<'a, &'a G>>,
+    I: Iterator<Item = NodeView<'a, &'a G>> + Send,
 {
     let encoded_schema = schema_for_export(node_cprop_schema(graph)?, false)?;
     let num_fixed = node_cprop_fixed_fields(encoded_schema.field(0).data_type()).len();
     let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
 
-    let collector = ChunkCollector::default();
-    encode_node_metadata(graph, encoded_schema.clone(), chunks, |_, chunk, _| {
-        Ok(collector.sink(chunk))
-    })?;
-    select_columns(&encoded_schema, collector.into_batches(), &columns)
+    // get read locks on the mappers once
+    let cols = graph.node_meta().metadata_mapper().all_keys();
+    let node_types = graph.node_meta().node_type_meta().all_keys();
+    let metadata_ids = graph.node_visible_metadata_ids().collect_vec();
+    let (cols, node_types, metadata_ids) = (cols.deref(), node_types.deref(), metadata_ids.deref());
+    let chunks = chunks.map(move |(chunk, nodes)| {
+        let rows = node_metadata_rows(nodes, cols, node_types, metadata_ids);
+        (chunk, rows)
+    });
+    let batches = encode_chunks(&encoded_schema, chunks)?;
+    select_columns(&encoded_schema, batches, &columns)
 }
 
 /// Splits `nodes`, whose positions are given by `index`, into chunks for parallel encoding.

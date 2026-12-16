@@ -12,14 +12,14 @@ pub use nodes::{node_metadata, node_updates, path_node_metadata, path_node_updat
 
 use crate::{
     errors::GraphError,
-    parquet_encoder::{RecordBatchSink, ROW_GROUP_SIZE, TIME_COL},
+    parquet_encoder::{encode_rows, ROW_GROUP_SIZE, TIME_COL},
 };
 use arrow::{
     array::RecordBatch,
     datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit},
 };
-use parking_lot::Mutex;
 use rayon::prelude::*;
+use serde::Serialize;
 use std::{iter, sync::Arc, vec};
 
 /// An Arrow table: a schema and the record batches that follow it.
@@ -136,49 +136,25 @@ fn lazy_chunks<T: Send>(
     // which is a heavy operation, so we don't expect contention when parallelizing the iterator
 }
 
-/// Gathers the batches an encoder produces, keeping each chunk's batches together so they can be
-/// returned in chunk order.
-#[derive(Default)]
-struct ChunkCollector {
-    chunks: Mutex<Vec<(usize, Vec<RecordBatch>)>>,
-}
-
-impl ChunkCollector {
-    fn sink(&self, chunk: usize) -> ChunkSink<'_> {
-        ChunkSink {
-            chunk,
-            batches: vec![],
-            collector: self,
-        }
-    }
-
-    fn into_batches(self) -> Vec<RecordBatch> {
-        let mut chunks = self.chunks.into_inner();
-        chunks.sort_unstable_by_key(|(chunk, _)| *chunk);
-        chunks
-            .into_iter()
-            .flat_map(|(_, batches)| batches)
-            .collect()
-    }
-}
-
-struct ChunkSink<'a> {
-    chunk: usize,
-    batches: Vec<RecordBatch>,
-    collector: &'a ChunkCollector,
-}
-
-impl RecordBatchSink for ChunkSink<'_> {
-    fn send_batch(&mut self, batch: RecordBatch) -> Result<(), GraphError> {
-        self.batches.push(batch);
-        Ok(())
-    }
-
-    fn finish(self) -> Result<(), GraphError> {
-        self.collector
-            .chunks
-            .lock()
-            .push((self.chunk, self.batches));
-        Ok(())
-    }
+/// Encodes the chunks of rows into record batches of `schema`, in parallel, and returns the batches
+/// in chunk order.
+fn encode_chunks<T, I>(
+    schema: &SchemaRef,
+    chunks: impl ParallelIterator<Item = (usize, I)>,
+) -> Result<Vec<RecordBatch>, GraphError>
+where
+    T: Serialize,
+    I: Iterator<Item = T>,
+{
+    let mut chunks = chunks
+        .map(|(chunk, rows)| {
+            let batches = encode_rows(schema.clone(), rows)?.collect::<Result<Vec<_>, _>>()?;
+            Ok((chunk, batches))
+        })
+        .collect::<Result<Vec<_>, GraphError>>()?;
+    chunks.sort_unstable_by_key(|(chunk, _)| *chunk);
+    Ok(chunks
+        .into_iter()
+        .flat_map(|(_, batches)| batches)
+        .collect())
 }

@@ -12,10 +12,10 @@ use crate::{
     },
     errors::GraphError,
     parquet_encoder::{
-        derive_schema,
+        derive_schema, encode_row_chunks,
         model::{ParquetCNode, ParquetTNode},
-        run_encode_indexed, RecordBatchSink, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        ROW_GROUP_SIZE, SECONDARY_INDEX_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        RecordBatchSink, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL, SECONDARY_INDEX_COL,
+        TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::NodeViewOps,
 };
@@ -23,7 +23,10 @@ use arrow::datatypes::{DataType, Field, SchemaRef};
 use either::Either;
 use itertools::Itertools;
 use raphtory_api::{
-    core::entities::properties::meta::{DEFAULT_NODE_TYPE_ID, STATIC_GRAPH_LAYER_ID},
+    core::{
+        entities::properties::meta::{DEFAULT_NODE_TYPE_ID, STATIC_GRAPH_LAYER_ID},
+        storage::arc_str::ArcStr,
+    },
     iter::IntoDynBoxed,
 };
 use raphtory_core::entities::VID;
@@ -104,7 +107,7 @@ pub(crate) fn node_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     ]
 }
 
-/// The schema of the batches [`encode_node_rows`] produces for `g`; a hidden prop in view `g` gets
+/// The schema of the rows [`node_update_rows`] produces for `g`; a hidden prop in view `g` gets
 /// no column.
 pub(crate) fn node_tprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
     derive_schema(
@@ -123,30 +126,6 @@ pub(crate) fn encode_nodes_tprop<G: GraphView, S: RecordBatchSink>(
     let graph_locked = g.core_graph().lock();
     let nodes_locked = graph_locked.nodes();
     let (node_list, list_trusted) = g.trusted_node_list();
-    encode_node_rows(
-        g,
-        node_tprop_schema(g)?,
-        get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked),
-        false,
-        sink_factory_fn,
-    )
-}
-
-/// Encodes one row per update of the given nodes, as seen through `g`, into batches of `schema`,
-/// which should have the columns of [`node_tprop_schema`]. With `latest_only`, only the updates that hold
-/// the latest value of a property are encoded, each with just those properties.
-pub(crate) fn encode_node_rows<'a, G, I, S>(
-    g: &'a G,
-    schema: SchemaRef,
-    nodes: impl ParallelIterator<Item = (usize, I)>,
-    latest_only: bool,
-    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
-) -> Result<(), GraphError>
-where
-    G: GraphView,
-    I: Iterator<Item = NodeView<'a, &'a G>>,
-    S: RecordBatchSink,
-{
     // get read locks on the mappers once
     let cols = g.node_meta().temporal_prop_mapper().all_keys();
     let node_types = g.node_meta().node_type_meta().all_keys();
@@ -158,52 +137,58 @@ where
         layers.deref(),
         prop_ids.deref(),
     );
-    run_encode_indexed(
-        g,
-        schema,
-        nodes,
-        sink_factory_fn,
-        |nodes, _g, decoder, sink| {
-            for node_rows in nodes
-                .flat_map(move |node| {
-                    GenLockedIter::from(node, |node| {
-                        let rows = if latest_only {
-                            node.latest_rows(prop_ids).into_dyn_boxed()
-                        } else {
-                            node.rows()
-                        };
-                        // the same for every row of the node
-                        let export_id = node.id();
-                        let type_id = node.node_type_id();
-                        let export_node_type =
-                            (type_id != DEFAULT_NODE_TYPE_ID).then(|| &node_types[type_id]);
-                        rows.map(move |(t, layer_id, props)| ParquetTNode {
-                            export_id: export_id.clone(),
-                            export_vid: node.node.0,
-                            export_node_type,
-                            // null for STATIC_GRAPH_LAYER
-                            export_layer: (layer_id != STATIC_GRAPH_LAYER_ID)
-                                .then(|| &layers[layer_id.0]),
-                            export_layer_id: layer_id.0,
-                            cols,
-                            t,
-                            props,
-                        })
-                        .into_dyn_boxed()
-                    })
-                })
-                .chunks(ROW_GROUP_SIZE)
-                .into_iter()
-                .map(|chunk| chunk.collect_vec())
-            {
-                decoder.serialize(&node_rows)?;
-                if let Some(rb) = decoder.flush()? {
-                    RecordBatchSink::send_batch(sink, rb)?;
-                }
-            }
-            Ok(())
+    let latest_only = false;
+    let rows = get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked).map(
+        move |(chunk, nodes)| {
+            let rows = node_update_rows(nodes, latest_only, cols, node_types, layers, prop_ids);
+            (chunk, rows)
         },
-    )
+    );
+    encode_row_chunks(node_tprop_schema(g)?, rows, sink_factory_fn)
+}
+
+/// The update rows of `nodes`, with the rows of each node together: one per update, or with
+/// `latest_only`, one per update that holds the latest value of a property, with just those
+/// properties. `cols`, `node_types` and `layers` are the property, node type and layer names,
+/// indexed by id.
+pub(crate) fn node_update_rows<'a, 'b, G, I>(
+    nodes: I,
+    latest_only: bool,
+    cols: &'b [ArcStr],
+    node_types: &'b [ArcStr],
+    layers: &'b [ArcStr],
+    prop_ids: &'b [usize],
+) -> impl Iterator<Item = ParquetTNode<'b>> + use<'a, 'b, G, I>
+where
+    'a: 'b, // property, node type, and layer names can live shorter than `nodes`
+    G: GraphView + 'a,
+    I: Iterator<Item = NodeView<'a, &'a G>>,
+{
+    nodes.flat_map(move |node| {
+        GenLockedIter::from(node, |node| {
+            let rows = if latest_only {
+                node.latest_rows(prop_ids).into_dyn_boxed()
+            } else {
+                node.rows()
+            };
+            // the same for every row of the node
+            let export_id = node.id();
+            let type_id = node.node_type_id();
+            let export_node_type = (type_id != DEFAULT_NODE_TYPE_ID).then(|| &node_types[type_id]);
+            rows.map(move |(t, layer_id, props)| ParquetTNode {
+                export_id: export_id.clone(),
+                export_vid: node.node.0,
+                export_node_type,
+                // null for STATIC_GRAPH_LAYER
+                export_layer: (layer_id != STATIC_GRAPH_LAYER_ID).then(|| &layers[layer_id.0]),
+                export_layer_id: layer_id.0,
+                cols,
+                t,
+                props,
+            })
+            .into_dyn_boxed()
+        })
+    })
 }
 
 /// The columns every node metadata row starts with; one column per metadata key follows.
@@ -216,7 +201,7 @@ pub(crate) fn node_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     ]
 }
 
-/// The schema of the batches [`encode_node_metadata`] produces for `g`; a hidden prop in view `g` gets
+/// The schema of the rows [`node_metadata_rows`] produces for `g`; a hidden prop in view `g` gets
 /// no column.
 pub(crate) fn node_cprop_schema<G: GraphView>(g: &G) -> Result<SchemaRef, GraphError> {
     derive_schema(
@@ -235,64 +220,42 @@ pub(crate) fn encode_nodes_cprop<G: GraphView, S: RecordBatchSink>(
     let graph_locked = g.core_graph().lock();
     let nodes_locked = graph_locked.nodes();
     let (node_list, list_trusted) = g.trusted_node_list();
-    encode_node_metadata(
-        g,
-        node_cprop_schema(g)?,
-        get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked),
-        sink_factory_fn,
-    )
-}
-
-/// Encodes one metadata row for each of the given nodes, as seen through `g`, into batches of
-/// `schema`, which should have the columns of [`node_cprop_schema`].
-pub(crate) fn encode_node_metadata<'a, G, I, S>(
-    g: &'a G,
-    schema: SchemaRef,
-    nodes: impl ParallelIterator<Item = (usize, I)>,
-    sink_factory_fn: impl Fn(SchemaRef, usize, usize) -> Result<S, GraphError> + Sync,
-) -> Result<(), GraphError>
-where
-    G: GraphView,
-    I: Iterator<Item = NodeView<'a, &'a G>>,
-    S: RecordBatchSink,
-{
     // get read locks on the mappers once
     let cols = g.node_meta().metadata_mapper().all_keys();
     let node_types = g.node_meta().node_type_meta().all_keys();
     let metadata_ids = g.node_visible_metadata_ids().collect_vec();
     let (cols, node_types, metadata_ids) = (cols.deref(), node_types.deref(), metadata_ids.deref());
-    run_encode_indexed(
-        g,
-        schema,
-        nodes,
-        sink_factory_fn,
-        |nodes, _g, decoder, sink| {
-            for node_rows in nodes
-                .map(move |node| {
-                    let type_id = node.node_type_id();
-                    ParquetCNode {
-                        node,
-                        export_vid: node.node.0,
-                        export_node_type: (type_id != DEFAULT_NODE_TYPE_ID)
-                            .then(|| &node_types[type_id]),
-                        export_node_type_id: type_id,
-                        cols,
-                        metadata_ids,
-                    }
-                })
-                .chunks(ROW_GROUP_SIZE)
-                .into_iter()
-                .map(|chunk| chunk.collect_vec())
-            // scope for the decoder
-            {
-                decoder.serialize(&node_rows)?;
-
-                if let Some(rb) = decoder.flush()? {
-                    RecordBatchSink::send_batch(sink, rb)?;
-                }
-            }
-
-            Ok(())
+    let rows = get_nodes_par_iter(g, &node_list, list_trusted, &nodes_locked).map(
+        move |(chunk, nodes)| {
+            let rows = node_metadata_rows(nodes, cols, node_types, metadata_ids);
+            (chunk, rows)
         },
-    )
+    );
+    encode_row_chunks(node_cprop_schema(g)?, rows, sink_factory_fn)
+}
+
+/// The metadata rows of `nodes`, one per node. `cols` and `node_types` are the metadata and node
+/// type names, indexed by id.
+pub(crate) fn node_metadata_rows<'a, 'b, G, I>(
+    nodes: I,
+    cols: &'b [ArcStr],
+    node_types: &'b [ArcStr],
+    metadata_ids: &'b [usize],
+) -> impl Iterator<Item = ParquetCNode<'b, G>> + use<'a, 'b, G, I>
+where
+    'a: 'b, // property and node type names can live shorter than `nodes`
+    G: GraphView + 'a,
+    I: Iterator<Item = NodeView<'a, &'a G>>,
+{
+    nodes.map(move |node| {
+        let type_id = node.node_type_id();
+        ParquetCNode {
+            node,
+            export_vid: node.node.0,
+            export_node_type: (type_id != DEFAULT_NODE_TYPE_ID).then(|| &node_types[type_id]),
+            export_node_type_id: type_id,
+            cols,
+            metadata_ids,
+        }
+    })
 }
