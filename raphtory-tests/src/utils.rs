@@ -237,6 +237,7 @@ pub fn assert_valid_graph(fixture: &GraphFixture, graph: &Graph) {
         all_times.extend(updates.props.t_props.iter().map(|(t, _)| *t));
         all_times.extend(updates.deletions.iter().copied());
     }
+    all_times.extend(fixture.graph.t_props.iter().map(|(t, _)| *t));
 
     if all_times.is_empty() {
         assert!(graph.earliest_time().is_none(), "expected no earliest_time");
