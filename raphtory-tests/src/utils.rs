@@ -1607,9 +1607,7 @@ pub fn handle_update(graph: &Graph, update: GraphMutation) {
 
 #[cfg(test)]
 mod tests {
-    use crate::utils::{
-        EdgeFixture, EdgeUpdatesFixture, GraphFixture, NodeFixture, PropUpdatesFixture,
-    };
+    use crate::utils::{EdgeFixture, EdgeUpdatesFixture, GraphFixture, PropUpdatesFixture};
     use raphtory_api::core::entities::properties::prop::Prop;
 
     #[test]
