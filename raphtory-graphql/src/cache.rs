@@ -36,6 +36,15 @@ impl ArcPinned {
             policy.on_graph_evicted(key);
         }
     }
+
+    /// Whether a view of `graph`, cached at `key`, is left once the policy has dropped the ones
+    /// it cached. Those are not readers: without them the graph may be free.
+    fn has_readers(&self, key: &str, graph: &GraphWithVectors) -> bool {
+        graph.has_readers() && {
+            self.release_policy_views(key);
+            graph.has_readers()
+        }
+    }
 }
 
 impl Lifecycle<String, GraphWithVectors> for ArcPinned {
@@ -44,15 +53,8 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
     #[inline]
     fn is_pinned(&self, key: &String, val: &GraphWithVectors) -> bool {
         // Writes go through the handle and reads through views of the graph, so both are checked.
-        if val.ref_count() > 1 {
+        if val.ref_count() > 1 || self.has_readers(key, val) {
             return true;
-        }
-        if val.has_readers() {
-            // Views the policy cached are not readers: without them the graph may be free.
-            self.release_policy_views(key);
-            if val.has_readers() {
-                return true;
-            }
         }
 
         if val.is_dirty() {
