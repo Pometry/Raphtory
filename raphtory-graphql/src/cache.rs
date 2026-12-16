@@ -70,7 +70,7 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
     }
 
     #[inline]
-    fn on_evict(&self, _state: &mut Self::RequestState, key: String, graph: GraphWithVectors) {
+    fn on_evict(&self, _state: &mut Self::RequestState, _key: String, graph: GraphWithVectors) {
         debug_assert_eq!(
             graph.ref_count(),
             1,
@@ -85,7 +85,6 @@ impl Lifecycle<String, GraphWithVectors> for ArcPinned {
             !graph.has_readers(),
             "No view of the graph should be left on eviction"
         );
-        self.release_policy_views(&key);
 
         debug!(
             "Graph {} removed from cache (clean)",
