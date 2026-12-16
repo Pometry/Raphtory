@@ -31,8 +31,11 @@ use async_graphql::Context;
 use raphtory::{
     db::{
         api::{
-            storage::storage::Args,
-            view::{DynamicGraph, Filter, GraphViewOps, IntoDynamic, MaterializedGraph},
+            storage::storage::{Args, Extension, PersistenceStrategy},
+            view::{
+                DynamicGraph, Filter, GraphViewOps, IntoDynamic, MaterializedGraph,
+                StaticGraphViewOps,
+            },
         },
         graph::views::property_redacted_graph::PropertyRedaction,
     },
@@ -49,6 +52,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tempfile::TempDir;
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tracing::{error, warn};
 use walkdir::WalkDir;
@@ -507,6 +511,27 @@ impl Data {
 
     pub(crate) fn is_cached(&self, path: &str) -> bool {
         self.inner.cache.contains_key(path)
+    }
+
+    /// Copies `view` into a new graph that shares nothing with it, for a graph that replaces
+    /// another: nothing of the source may be held while the replaced graph's readers are waited
+    /// for. With disk storage the copy is written to a scratch folder in the work dir, removed
+    /// when the returned [`TempDir`] drops, so it is never held in memory.
+    pub(crate) async fn detached_copy(
+        &self,
+        view: impl StaticGraphViewOps,
+    ) -> Result<(MaterializedGraph, Option<TempDir>), GQLError> {
+        if Extension::disk_storage_enabled() {
+            let scratch = tempfile::Builder::new()
+                .prefix(".copy-")
+                .tempdir_in(self.inner.work_dir.path())?;
+            let path = scratch.path().join("graph");
+            let copy = blocking_compute(move || view.materialize_at(&path)).await??;
+            Ok((copy, Some(scratch)))
+        } else {
+            let copy = blocking_compute(move || view.materialize()).await??;
+            Ok((copy, None))
+        }
     }
 
     pub async fn get_cached_graph(&self, path: &str) -> Option<GraphWithVectors> {

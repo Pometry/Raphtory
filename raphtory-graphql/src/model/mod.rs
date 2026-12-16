@@ -384,11 +384,12 @@ impl Mut {
         let graph = src.graph().clone();
         drop(src);
         // The copy must hold nothing of its source: replacing a graph waits for every view of
-        // it, and a graph kept in memory is served as the very graph inserted.
-        let graph = if overwrite || !Extension::disk_storage_enabled() {
-            blocking_compute(move || graph.materialize()).await??
+        // it, and a graph kept in memory is served as the very graph inserted. With disk storage
+        // and nothing to replace, the insert writes the copy straight into its folder.
+        let (graph, _scratch) = if overwrite || !Extension::disk_storage_enabled() {
+            data.detached_copy(graph).await?
         } else {
-            graph
+            (graph, None)
         };
         let work_dir = if overwrite {
             data.write_work_dir_replacing(new_path).await
@@ -598,13 +599,14 @@ impl Mut {
             .get_graph_requiring_read(ctx, parent_path, None)
             .await?;
         // Replacing a graph waits for every view of it, so the subgraph is built first and the
-        // view of its parent dropped. On disk with nothing to replace, it is built in its folder.
+        // view of its parent dropped. With disk storage and nothing to replace, it is built
+        // straight into its folder.
+        let view = parent_graph.subgraph(nodes);
+        drop(parent_graph);
         let subgraph = if overwrite || !Extension::disk_storage_enabled() {
-            Either::Left(
-                blocking_compute(move || parent_graph.subgraph(nodes).materialize()).await??,
-            )
+            Either::Left(data.detached_copy(view).await?)
         } else {
-            Either::Right(parent_graph.subgraph(nodes))
+            Either::Right(view)
         };
         let work_dir = if overwrite {
             data.write_work_dir_replacing(&new_path).await
@@ -612,11 +614,14 @@ impl Mut {
             data.work_dir().write().await
         };
         let folder = work_dir.validate_path_for_insert(&new_path, overwrite)?;
-        let new_subgraph = match subgraph {
+        let (new_subgraph, _scratch) = match subgraph {
             Either::Left(built) => built,
             Either::Right(view) => {
                 let folder_clone = folder.clone();
-                blocking_compute(move || view.materialize_at(folder_clone.graph_folder())).await??
+                let built =
+                    blocking_compute(move || view.materialize_at(folder_clone.graph_folder()))
+                        .await??;
+                (built, None)
             }
         };
         new_subgraph.flush()?;
