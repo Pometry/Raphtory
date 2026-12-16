@@ -15,6 +15,7 @@ use storage::{
 };
 
 pub trait PropertyAdditionOps: InternalAdditionOps {
+    /// Add graph properties (updates with no properties are ignored and do not set a timestamp)
     fn add_properties<
         T: TryIntoInputTime,
         PN: AsRef<str>,
@@ -58,10 +59,16 @@ impl<G: InternalAdditionOps> PropertyAdditionOps for G {
             .validate_props(false, mutable_graph.graph_props_meta(), props)
             .map_err(into_graph_err)?;
         let mut writer = mutable_graph.atomic_update_graph_props();
+        let (prop_names, props) = validated_props.into_props_and_names();
+
+        if props.is_empty() {
+            transaction_manager.end_transaction(transaction_id);
+            return Ok(());
+        }
 
         // We are modifying the graph from this point, no failures allowed!
         let t = t.into_event(mutable_graph);
-        let (prop_names, props) = validated_props.into_props_and_names();
+
         mutable_graph
             .graph_props_meta()
             .temporal_prop_mapper()
