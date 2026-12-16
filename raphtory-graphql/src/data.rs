@@ -9,15 +9,12 @@ use crate::{
     cache::GraphCache,
     config::{app_config::AppConfig, cache_config::CacheConfig},
     graph::{GraphWithVectors, GraphWithVectorsInner, PluginData},
-    model::{
-        graph::{
-            filter_expr_input::GqlFilter,
-            filtering::{GraphAccessFilter, HiddenKeys},
-            namespace::Namespace,
-            namespaced_item::NamespacedItem,
-            GqlGraphType,
-        },
-        stage::StagedGraph,
+    model::graph::{
+        filter_expr_input::GqlFilter,
+        filtering::{GraphAccessFilter, HiddenKeys},
+        namespace::Namespace,
+        namespaced_item::NamespacedItem,
+        GqlGraphType,
     },
     paths::{
         get_relative_path, mark_dirty, validate_path_for_namespace_create, ExistingGraphFolder,
@@ -764,6 +761,9 @@ impl Data {
             .cache
             .insert_or_replace_with(path, |old_graph| async move {
                 let current = old_graph.unwrap_or(fallback);
+                if let Some(old) = current.vectors() {
+                    old.retire(&vectors);
+                }
                 let updated = GraphWithVectors::new(current.graph().clone(), Some(vectors), folder);
                 updated.set_dirty(current.is_dirty());
                 Ok::<_, GQLError>(updated)
@@ -788,90 +788,49 @@ impl Data {
             })
     }
 
-    pub(crate) async fn stage_finish(
+    /// Swaps the served graph: `prepare`, flush the old one, `commit` on its folder, serve the new.
+    pub async fn replace_graph(
         &self,
-        graph: StagedGraph,
-        set_active: bool,
-    ) -> Result<(), GQLError> {
-        let graph_path = graph.graph_path().to_string();
-        let new_version = graph.version()?;
-
-        if set_active {
-            let work_dir = self.inner.work_dir.read().await.into();
-            let folder = ExistingGraphFolder::try_from(work_dir, &graph_path)?;
-            let read_only = self.inner.read_only.is_read_only(&graph_path);
-            let data = self.clone();
-
-            self.inner
-                .cache
-                .insert_or_replace_with(&graph_path.clone(), |old_graph| async move {
-                    // The old graph needs to stay pinned and read-locked until it is swapped out
-                    // from the cache, which means `finish` has to happen under the cache guard.
-                    let new_graph = graph
-                        .finish()
-                        .await?
-                        .map_err(|e| InsertionError::from_graph_err(&graph_path, e))?;
-
-                    // The active version should only be changed when there are no other
-                    // references to the old graph and it is fully flushed to disk.
-                    data.flush_graph(old_graph).await;
-
-                    let folder_clone = folder.clone();
-                    blocking_io(move || -> Result<(), GraphError> {
-                        Ok(folder_clone
-                            .graph_folder()
-                            .set_active_version(new_version)?)
-                    })
-                    .await
-                    .map_err(|e| InsertionError::from_graph_err(&graph_path, e))?;
-
-                    let graph = GraphWithVectors::new(new_graph, None, folder);
-                    graph.set_dirty(false);
-                    data.notify_graph_mutated(&graph_path);
-
-                    Ok::<_, InsertionError>(if read_only {
-                        graph.into_read_only()
-                    } else {
-                        graph
-                    })
-                })
-                .await?;
-        } else {
-            graph.finish().await??;
-        }
-
-        Ok(())
-    }
-
-    pub(crate) async fn set_active_version(
-        &self,
+        ctx: &Context<'_>,
         path: &str,
-        version: u32,
+        prepare: impl std::future::Future<Output = Result<Option<MaterializedGraph>, GQLError>>,
+        commit: impl FnOnce(&Path) -> Result<(), GraphError> + Send + 'static,
     ) -> Result<(), GQLError> {
-        let work_dir = self.write_work_dir_replacing(path).await.into();
+        require_graph_write(ctx, &self.auth_policy, path)?;
+        let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, path)?;
-        let path_owned = path.to_string();
-        let data = self.clone();
+        let read_only = self.inner.read_only.is_read_only(path);
 
         self.inner
             .cache
             .insert_or_replace_with(path, |old_graph| async move {
-                data.flush_graph(old_graph).await;
+                let new_graph = prepare.await?;
 
-                let folder_clone = folder.clone();
-                blocking_io(move || -> Result<(), GraphError> {
-                    Ok(folder_clone.graph_folder().set_active_version(version)?)
-                })
-                .await
-                .map_err(|e| InsertionError::from_graph_err(&path_owned, e))?;
-                data.notify_graph_mutated(&path_owned);
-                self.read_graph_from_disk(folder)
+                // the folder changes only once the old graph is unreferenced and flushed
+                self.flush_graph(old_graph).await;
+
+                let root = folder.root().to_path_buf();
+                blocking_io(move || commit(&root))
                     .await
-                    .map_err(|e| InsertionError::from_graph_err(&path_owned, e))
-            })
-            .await?;
+                    .map_err(|e| InsertionError::from_graph_err(path, e))?;
+                self.notify_graph_mutated(path);
 
-        Ok(())
+                match new_graph {
+                    Some(graph) => {
+                        let graph = GraphWithVectors::new(graph, None, folder);
+                        Ok::<_, GQLError>(if read_only {
+                            graph.into_read_only()
+                        } else {
+                            graph
+                        })
+                    }
+                    None => Ok(self
+                        .read_graph_from_disk(folder)
+                        .await
+                        .map_err(|e| InsertionError::from_graph_err(path, e))?),
+                }
+            })
+            .await
     }
 
     async fn read_graph_from_disk(
@@ -1030,7 +989,7 @@ impl Data {
     }
 
     /// Checks write permission then returns the raw `GraphWithVectors` for mutation operations.
-    pub(crate) async fn get_graph_with_write_permission(
+    pub async fn get_graph_with_write_permission(
         &self,
         ctx: &Context<'_>,
         path: &str,
@@ -1182,7 +1141,9 @@ pub(crate) async fn apply_access_filter(
 pub(crate) mod data_tests {
     use super::InsertionError;
     use crate::{
-        config::app_config::AppConfigBuilder, data::Data, paths::ExistingGraphFolder,
+        config::app_config::AppConfigBuilder,
+        data::Data,
+        paths::{ExistingGraphFolder, ValidGraphPaths},
         server::GraphServer,
     };
     use itertools::Itertools;
@@ -1201,7 +1162,16 @@ pub(crate) mod data_tests {
     use raphtory_vectors::{
         custom::serve_custom_embedding, storage::OpenAIEmbeddings, template::DocumentTemplate,
     };
-    use std::{collections::HashMap, fs, path::Path, time::Duration};
+    use std::{
+        collections::HashMap,
+        fs,
+        path::Path,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
     use tokio::time::sleep;
 
     fn create_graph_folder(path: &Path) {
@@ -1622,6 +1592,157 @@ pub(crate) mod data_tests {
             2,
             "the previous index must still answer after a failed vectorise"
         );
+    }
+
+    #[cfg(feature = "vectors")]
+    #[tokio::test]
+    async fn test_revectorise_removes_previous_generations() {
+        fn fake_embedding(text: &str) -> Vec<f32> {
+            vec![text.len() as f32, 1.0]
+        }
+
+        let tmp_work_dir = tempfile::tempdir().unwrap();
+        let port = 1748;
+        let name = "revectorised_vg";
+
+        let graph = Graph::new();
+        for node in ["alice", "bob"] {
+            graph
+                .add_node(0, node, [("doc", node.to_string())], None, None)
+                .unwrap();
+        }
+        graph.encode(tmp_work_dir.path().join(name)).unwrap();
+
+        let configs = AppConfigBuilder::new().build();
+        let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
+        let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
+        let model = data
+            .inner
+            .vector_cache
+            .resolve()
+            .await
+            .unwrap()
+            .openai(OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into())
+            .await
+            .unwrap();
+        let template = DocumentTemplate {
+            node_template: Some("{{ properties.doc }}".to_owned()),
+            edge_template: None,
+        };
+
+        for _ in 0..3 {
+            data.vectorise_folder(name, &template, model.clone())
+                .await
+                .unwrap();
+        }
+
+        let graph = data.get_graph_unchecked(name).await.unwrap();
+        let db = graph
+            .folder()
+            .graph_folder()
+            .vectors_path()
+            .unwrap()
+            .join("db");
+        let mut tables: Vec<_> = fs::read_dir(db)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        tables.sort();
+        assert_eq!(tables, ["edges_2.lance", "nodes_2.lance"]);
+        assert_eq!(search_hits(&data, name, "alice").await, 2);
+    }
+
+    #[cfg(feature = "vectors")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_searches_survive_concurrent_revectorise_and_reload() {
+        fn fake_embedding(text: &str) -> Vec<f32> {
+            vec![text.len() as f32, 1.0]
+        }
+
+        let tmp_work_dir = tempfile::tempdir().unwrap();
+        let port = 1747;
+        let name = "raced_vg";
+        let other = "evictor";
+
+        let graph = Graph::new();
+        for node in ["alice", "bob"] {
+            graph
+                .add_node(0, node, [("doc", node.to_string())], None, None)
+                .unwrap();
+        }
+        graph.encode(tmp_work_dir.path().join(name)).unwrap();
+        create_graph_folder(&tmp_work_dir.path().join(other));
+
+        // capacity 1: reading `other` evicts the vectorised graph, so its next read reloads it
+        let configs = AppConfigBuilder::new().with_cache_capacity(1).build();
+        let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
+        let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
+        let model = data
+            .inner
+            .vector_cache
+            .resolve()
+            .await
+            .unwrap()
+            .openai(OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into())
+            .await
+            .unwrap();
+        let template = DocumentTemplate {
+            node_template: Some("{{ properties.doc }}".to_owned()),
+            edge_template: None,
+        };
+        data.vectorise_folder(name, &template, model.clone())
+            .await
+            .unwrap();
+
+        let done = Arc::new(AtomicBool::new(false));
+        let readers: Vec<_> = (0..4)
+            .map(|reader| {
+                let (data, done) = (data.clone(), done.clone());
+                tokio::spawn(async move {
+                    let mut searches = 0;
+                    while !done.load(Ordering::Relaxed) {
+                        assert_eq!(search_hits(&data, name, "alice").await, 2);
+                        if reader == 0 {
+                            data.get_graph_unchecked(other).await.unwrap();
+                        }
+                        searches += 1;
+                    }
+                    searches
+                })
+            })
+            .collect();
+
+        let rounds = 10;
+        for _ in 0..rounds {
+            data.vectorise_folder(name, &template, model.clone())
+                .await
+                .unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        for reader in readers {
+            assert!(reader.await.unwrap() > 0);
+        }
+
+        let graph = data.get_graph_unchecked(name).await.unwrap();
+        let db = graph
+            .folder()
+            .graph_folder()
+            .vectors_path()
+            .unwrap()
+            .join("db");
+        let mut tables: Vec<_> = fs::read_dir(db)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        tables.sort();
+        assert_eq!(
+            tables,
+            [
+                format!("edges_{rounds}.lance"),
+                format!("nodes_{rounds}.lance")
+            ]
+        );
+        assert_eq!(search_hits(&data, name, "alice").await, 2);
     }
 
     /// Number of documents a similarity search returns for `text`.

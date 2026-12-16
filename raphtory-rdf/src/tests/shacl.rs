@@ -82,13 +82,13 @@ fn temporal_graph() -> RdfGraph {
         ex:bob a ex:Person ; ex:name "Bob" .
         ex:acme ex:name "ACME" .
     "#;
-    rg.load_rdf(1, doc.as_bytes(), RdfFormat::Turtle, None)
+    rg.load_rdf(1, doc.as_bytes(), RdfFormat::Turtle, None, None)
         .unwrap();
     let nt = |t: i64, doc: &str, retract: bool| {
         if retract {
-            rg.retract_rdf(t, doc.as_bytes(), RdfFormat::Turtle, None)
+            rg.retract_rdf(t, doc.as_bytes(), RdfFormat::Turtle, None, None)
         } else {
-            rg.load_rdf(t, doc.as_bytes(), RdfFormat::Turtle, None)
+            rg.load_rdf(t, doc.as_bytes(), RdfFormat::Turtle, None, None)
         }
         .unwrap()
     };
@@ -231,6 +231,7 @@ fn deep_and_long_shapes_run_on_a_small_stack() {
         "<http://ex/a> <http://ex/p> \"v\" .".as_bytes(),
         RdfFormat::NTriples,
         None,
+        None,
     )
     .unwrap();
     let n = 10_000;
@@ -280,6 +281,7 @@ fn nested_paths_run_on_a_small_stack() {
         1,
         "<http://ex/a> <http://ex/p> <http://ex/b> .".as_bytes(),
         RdfFormat::NTriples,
+        None,
         None,
     )
     .unwrap();
@@ -361,7 +363,7 @@ fn recursive_shapes_follow_a_data_chain() {
             )
         })
         .collect();
-    g.load_rdf(1, chain.as_bytes(), RdfFormat::NTriples, None)
+    g.load_rdf(1, chain.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap();
     let ttl = "@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix ex: <http://ex/> .
         ex:S sh:targetNode ex:n0 ; sh:property [ sh:path ex:next ; sh:node ex:S ] .";
@@ -375,6 +377,7 @@ fn paths() {
         1,
         "@prefix ex: <http://ex/> . ex:a ex:p ex:b . ex:b ex:q ex:c . ex:c ex:p ex:d .".as_bytes(),
         RdfFormat::Turtle,
+        None,
         None,
     )
     .unwrap();
@@ -465,7 +468,7 @@ fn shape_literals_find_stored_literals() {
         let doc = format!(
             r#"<http://ex/a> <http://ex/n> "01"^^<http://www.w3.org/2001/XMLSchema#{datatype}> ."#
         );
-        g.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None)
+        g.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None, None)
             .unwrap();
         let ttl = format!(
             r#"@prefix sh: <http://www.w3.org/ns/shacl#> . @prefix ex: <http://ex/> .
@@ -530,7 +533,7 @@ fn explicit_limits_bound_shapes_and_results() {
     let triples: String = (0..10)
         .map(|i| format!("<http://ex/n{i}> <http://ex/p> \"x\" .\n"))
         .collect();
-    g.load_rdf(1, triples.as_bytes(), RdfFormat::NTriples, None)
+    g.load_rdf(1, triples.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap();
     // two shapes with 10 results each: together over 15, though each is under it
     let integers = shapes(
@@ -563,7 +566,7 @@ fn validations_past_their_timeout_fail_quickly() {
             )
         })
         .collect();
-    g.load_rdf(1, chain.as_bytes(), RdfFormat::NTriples, None)
+    g.load_rdf(1, chain.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap();
     // the closure from each of 5,000 focus nodes: about 10 s in release without the timeout
     let closure = shapes(

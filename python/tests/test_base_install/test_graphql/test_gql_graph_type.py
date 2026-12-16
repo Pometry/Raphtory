@@ -29,7 +29,7 @@ def test_event_graph_default_uses_event_semantics():
     g = Graph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -53,7 +53,7 @@ def test_event_graph_read_as_persistent_carries_value_forward():
     g = Graph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -77,7 +77,7 @@ def test_persistent_graph_default_carries_value_forward():
     g = PersistentGraph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -101,7 +101,7 @@ def test_persistent_graph_read_as_event_drops_carried_values():
     g = PersistentGraph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -124,7 +124,7 @@ def test_mutable_event_graph_default_uses_event_semantics():
     g = Graph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -148,7 +148,7 @@ def test_mutable_event_graph_read_as_persistent_carries_value_forward():
     g = Graph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -172,7 +172,7 @@ def test_mutable_persistent_graph_default_carries_value_forward():
     g = PersistentGraph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -196,7 +196,7 @@ def test_mutable_persistent_graph_read_as_event_drops_carried_values():
     g = PersistentGraph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -221,7 +221,7 @@ def test_mutable_graph_reads_pending_mutations_through_override():
     g = Graph()
     g.add_edge(1, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,
@@ -252,7 +252,7 @@ def test_persistent_deletes_visible_via_persistent_view():
     g.add_edge(1, "a", "b")
     g.delete_edge(5, "a", "b")
     with GraphServer(work_dir).start() as server:
-        server.get_client().send_graph(path="g", graph=g)
+        server.get_client().upload_graph(path="g", graph=g)
 
         result = _query(
             server,

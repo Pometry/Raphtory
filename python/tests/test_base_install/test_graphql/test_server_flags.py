@@ -35,7 +35,7 @@ def make_graph(client, path="g"):
     g.add_edge(1, "ben", "hamza")
     g.add_edge(2, "lucas", "hamza")
     g.add_edge(3, "ben", "lucas")
-    client.send_graph(path, g, overwrite=True)
+    client.upload_graph(path, g, overwrite=True)
 
 
 def test_introspection_enabled_by_default():

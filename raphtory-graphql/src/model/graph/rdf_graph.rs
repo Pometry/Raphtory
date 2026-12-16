@@ -419,7 +419,7 @@ mod tests {
     /// `alice knows bob` is retracted at 5, and `dave knows alice` asserted at 7.
     fn people() -> PersistentGraph {
         let rg = RdfGraph::new();
-        rg.load_rdf(1, PEOPLE.as_bytes(), RdfFormat::Turtle, None)
+        rg.load_rdf(1, PEOPLE.as_bytes(), RdfFormat::Turtle, None, None)
             .unwrap();
         let knows = |s, o| Triple::new(ex(s), ex("knows"), ex(o));
         rg.retract_triple(5, &knows("alice", "bob")).unwrap();

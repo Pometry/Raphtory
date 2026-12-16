@@ -7329,6 +7329,7 @@ dependencies = [
 name = "raphtory-rdf"
 version = "0.19.8"
 dependencies = [
+ "arrow-array",
  "chrono",
  "indexmap 2.14.2",
  "itertools 0.15.0",

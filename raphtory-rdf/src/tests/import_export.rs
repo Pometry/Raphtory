@@ -32,7 +32,7 @@ fn layer_names<G: StaticGraphViewOps>(g: &G) -> BTreeSet<String> {
 fn load_foaf_turtle() {
     let rg = RdfGraph::new();
     let n = rg
-        .load_rdf(1, FOAF.as_bytes(), RdfFormat::Turtle, None)
+        .load_rdf(1, FOAF.as_bytes(), RdfFormat::Turtle, None, None)
         .unwrap();
     assert_eq!(n, 15);
     let pg = rg.graph();
@@ -72,9 +72,9 @@ fn load_foaf_turtle() {
 #[test]
 fn blank_nodes() {
     let rg = RdfGraph::new();
-    rg.load_rdf(1, BLANK_NODES.as_bytes(), RdfFormat::Turtle, None)
+    rg.load_rdf(1, BLANK_NODES.as_bytes(), RdfFormat::Turtle, None, None)
         .unwrap();
-    rg.load_rdf(2, BLANK_NODES.as_bytes(), RdfFormat::Turtle, None)
+    rg.load_rdf(2, BLANK_NODES.as_bytes(), RdfFormat::Turtle, None, None)
         .unwrap();
     let blanks: Vec<String> = node_names(rg.graph())
         .into_iter()
@@ -92,7 +92,7 @@ fn blank_nodes() {
     let label = line.split(' ').next().unwrap().to_owned();
     assert!(label.starts_with("_:"));
     let n = rg
-        .retract_rdf(3, line.as_bytes(), RdfFormat::NTriples, None)
+        .retract_rdf(3, line.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap();
     assert_eq!(n, 1);
 
@@ -113,7 +113,7 @@ fn failed_loads_keep_earlier_triples() {
     g.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
     let doc = "<http://ex/s> <http://ex/p> <http://ex/o> .";
     let err = RdfGraph::from(g.clone())
-        .load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None)
+        .load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap_err();
     assert!(matches!(err, RdfError::Graph(_)), "{err:?}");
     assert_eq!(g.count_edges(), 1);
@@ -123,7 +123,7 @@ fn failed_loads_keep_earlier_triples() {
 <http://ex/c> <http://ex/p> <http://ex/d> .";
     let rg = RdfGraph::new();
     let err = rg
-        .load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None)
+        .load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap_err();
     assert!(matches!(err, RdfError::NonCanonicalTerm(_)), "{err:?}");
     assert_eq!(rg.graph().count_edges(), 1);
@@ -137,6 +137,7 @@ fn base_iri() {
         "<s> <p> <o> .".as_bytes(),
         RdfFormat::Turtle,
         Some("http://ex/dir/doc"),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -150,7 +151,7 @@ fn export_round_trips_blank_free_fixtures() {
     for (data, format) in [(FOAF, RdfFormat::Turtle), (DATATYPES, RdfFormat::NTriples)] {
         let input = parse_graph(data, format);
         let rg = RdfGraph::new();
-        let n = rg.load_rdf(1, data.as_bytes(), format, None).unwrap();
+        let n = rg.load_rdf(1, data.as_bytes(), format, None, None).unwrap();
         assert!(n >= input.len());
 
         assert_eq!(exported(&rg).len(), input.len());
@@ -202,7 +203,7 @@ fn plain_graph_round_trip() {
 
         let reloaded = RdfGraph::new();
         reloaded
-            .load_rdf(0, first.as_bytes(), RdfFormat::NTriples, None)
+            .load_rdf(0, first.as_bytes(), RdfFormat::NTriples, None, None)
             .unwrap_or_else(|e| panic!("export does not load: {e}\n{first}"));
         assert_eq!(node_names(reloaded.graph()), node_names(original.graph()));
         assert_eq!(layer_names(reloaded.graph()), layer_names(original.graph()));
@@ -211,7 +212,7 @@ fn plain_graph_round_trip() {
 
         // the export is also a retraction document for every triple it contains
         let n = reloaded
-            .retract_rdf(1, first.as_bytes(), RdfFormat::NTriples, None)
+            .retract_rdf(1, first.as_bytes(), RdfFormat::NTriples, None, None)
             .unwrap();
         assert_eq!(n, first.lines().count());
         assert!(exported(&reloaded.valid()).is_empty());
@@ -243,7 +244,7 @@ fn files() {
     let bare = dir.path().join("foaf");
     let rg = RdfGraph::new();
     let n = rg
-        .load_rdf(1, FOAF.as_bytes(), RdfFormat::Turtle, None)
+        .load_rdf(1, FOAF.as_bytes(), RdfFormat::Turtle, None, None)
         .unwrap();
     rg.to_rdf_path(&ttl, None).unwrap();
     rg.to_rdf_path(&bare, None).unwrap();
@@ -256,15 +257,15 @@ fn files() {
     assert_eq!(RdfFormat::from_path(&ttl).unwrap(), RdfFormat::Turtle);
 
     let copy = RdfGraph::new();
-    let error = copy.load_rdf_path(1, &bare, None, None).unwrap_err();
+    let error = copy.load_rdf_path(1, &bare, None, None, None).unwrap_err();
     assert!(matches!(error, RdfError::NoPathFormat(_)), "{error:?}");
     assert_eq!(
-        copy.load_rdf_path(1, &bare, RdfFormat::NTriples, None)
+        copy.load_rdf_path(1, &bare, RdfFormat::NTriples, None, None)
             .unwrap(),
         n
     );
     assert_eq!(exported(&copy), exported(&rg));
-    assert_eq!(copy.retract_rdf_path(2, &ttl, None, None).unwrap(), n);
+    assert_eq!(copy.retract_rdf_path(2, &ttl, None, None, None).unwrap(), n);
     assert!(exported(&copy.valid()).is_empty());
 
     let shapes = dir.path().join("shapes.ttl");

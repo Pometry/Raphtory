@@ -9,6 +9,7 @@ import shutil
 import string
 import sys
 import tempfile
+import weakref
 from decimal import Decimal
 from math import isclose
 from datetime import date, datetime, timezone
@@ -2900,3 +2901,12 @@ def datadir(tmpdir, request):
         except Exception as e:
             raise e
     return tmpdir
+
+
+def test_graphs_are_weakly_referenceable():
+    for make in [Graph, PersistentGraph, lambda: Graph().window(0, 10)]:
+        graph = make()
+        ref = weakref.ref(graph)
+        assert ref() is graph
+        del graph
+        assert ref() is None
