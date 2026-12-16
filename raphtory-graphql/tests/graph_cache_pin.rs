@@ -140,7 +140,7 @@ async fn a_query_keeps_its_graph_cached_until_it_is_done() {
     let work_dir = tempfile::tempdir().unwrap();
     let gate = Gate::default();
     {
-        let (_, schema) = serve(work_dir.path(), &gate);
+        let (_, schema) = serve_caching(work_dir.path(), &gate, 2);
         for g in ["g1", "g2"] {
             run(
                 schema.clone(),
@@ -368,7 +368,7 @@ async fn a_query_reloading_a_graph_being_deleted_does_not_deadlock_the_delete() 
     let work_dir = tempfile::tempdir().unwrap();
     let gate = Gate::default();
     {
-        let (_, schema) = serve(work_dir.path(), &gate);
+        let (_, schema) = serve_caching(work_dir.path(), &gate, 2);
         for g in ["g1", "g2"] {
             run(
                 schema.clone(),
@@ -474,7 +474,7 @@ async fn a_cancelled_query_keeps_its_graph_cached_until_its_jobs_are_done() {
     let work_dir = tempfile::tempdir().unwrap();
     let gate = Gate::default();
     {
-        let (_, schema) = serve(work_dir.path(), &gate);
+        let (_, schema) = serve_caching(work_dir.path(), &gate, 2);
         for g in ["g1", "g2"] {
             run(
                 schema.clone(),
