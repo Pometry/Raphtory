@@ -579,6 +579,15 @@ impl ValidWriteableGraphFolder {
         })
     }
 
+    /// Moves the graph data of the graph folder at `source` in, without rewriting it.
+    pub fn move_graph_from(&self, source: &impl GraphPaths) -> Result<(), PathValidationError> {
+        self.with_internal_errors(|| {
+            self.global_path
+                .data_path()?
+                .move_from(&source.data_path()?)
+        })
+    }
+
     /// Swap old and new data and delete the old graph
     pub fn finish(self) -> Result<ValidGraphFolder, PathValidationError> {
         let cleanup_old = true;
