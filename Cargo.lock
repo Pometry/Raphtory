@@ -7208,6 +7208,7 @@ dependencies = [
  "chrono",
  "dashmap",
  "either",
+ "indexmap 2.14.2",
  "iter-enum",
  "itertools 0.15.0",
  "ouroboros",
@@ -7216,7 +7217,6 @@ dependencies = [
  "pyo3",
  "raphtory-api",
  "regex",
- "rustc-hash",
  "serde",
  "thiserror",
 ]

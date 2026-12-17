@@ -34,6 +34,7 @@ impl GraphWalOps for NoWal {
         _eid: EID,
         _layer_id: LayerId,
         _props: Vec<(&str, usize, Prop)>,
+        _event_id: usize,
     ) -> Result<LSN, StorageError> {
         Ok(0)
     }
@@ -72,6 +73,7 @@ impl GraphWalOps for NoWal {
         _transaction_id: TransactionID,
         _vid: VID,
         _props: Vec<(&str, usize, Prop)>,
+        _event_id: usize,
     ) -> Result<LSN, StorageError> {
         Ok(0)
     }
@@ -82,6 +84,7 @@ impl GraphWalOps for NoWal {
         _vid: VID,
         _node_type: &str,
         _node_type_id: usize,
+        _event_id: usize,
     ) -> Result<LSN, StorageError> {
         Ok(0)
     }
@@ -99,6 +102,7 @@ impl GraphWalOps for NoWal {
         &self,
         _transaction_id: TransactionID,
         _props: Vec<(&str, usize, Prop)>,
+        _event_id: usize,
     ) -> Result<LSN, StorageError> {
         Ok(0)
     }

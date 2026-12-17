@@ -7,7 +7,11 @@ use proptest_derive::Arbitrary;
 use rand::seq::SliceRandom;
 use raphtory::{
     db::{
-        api::{storage::storage::Storage, view::StaticGraphViewOps},
+        api::{
+            properties::{internal::InternalPropertiesOps, TemporalProperties},
+            storage::storage::Storage,
+            view::StaticGraphViewOps,
+        },
         graph::{edge::EdgeView, node::NodeView},
     },
     prelude::*,
@@ -79,59 +83,64 @@ pub fn assert_valid_graph(fixture: &GraphFixture, graph: &Graph) {
             .collect()
     };
 
+    fn get_t_prop_counts<P: InternalPropertiesOps + Clone>(
+        props: TemporalProperties<P>,
+    ) -> TPropCounts {
+        props
+            .iter()
+            .filter(|(_, props)| !props.is_empty())
+            .map(|(key, values)| {
+                let runs = values
+                    .iter()
+                    .map(|(t, v)| (t, HashMap::from([(v, 1usize)])))
+                    .coalesce(|(lt, mut lv), (rt, rv)| {
+                        if lt.t() == rt.t() {
+                            for (v, count) in rv {
+                                lv.entry(v).and_modify(|c| *c += count).or_insert(count);
+                            }
+                            Ok((lt, lv))
+                        } else {
+                            Err(((lt, lv), (rt, rv)))
+                        }
+                    })
+                    .map(|(t, v)| (t.t(), v))
+                    .collect();
+                (key, runs)
+            })
+            .collect()
+    }
+
+    // graph updates without properties are currently ignored
+    let expected_graph_tprops_fixture = fixture
+        .graph
+        .t_props
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .cloned()
+        .collect();
+
+    let expected_graph_tprops: TPropCounts =
+        get_fixture_t_prop_counts(&expected_graph_tprops_fixture);
+
+    let actual_graph_tprops = get_t_prop_counts(graph.properties().temporal());
+    assert_eq!(
+        actual_graph_tprops, expected_graph_tprops,
+        "mismatched graph temporal properties"
+    );
+
+    let expected_graph_metadata = get_fixture_metadata_map(&fixture.graph.c_props);
+    let actual_graph_metadata = graph.metadata().as_map();
+    assert_eq!(
+        actual_graph_metadata, expected_graph_metadata,
+        "mismatched graph metadata"
+    );
+
     let get_node_t_prop_map = |node: &NodeView<&Graph>| -> TPropCounts {
-        let out: TPropCounts = node
-            .properties()
-            .temporal()
-            .iter()
-            .filter(|(_, props)| !props.is_empty())
-            .map(|(key, values)| {
-                let runs = values
-                    .iter()
-                    .map(|(t, v)| (t, HashMap::from([(v, 1usize)])))
-                    .coalesce(|(lt, mut lv), (rt, rv)| {
-                        if lt.t() == rt.t() {
-                            for (v, count) in rv {
-                                lv.entry(v).and_modify(|c| *c += count).or_insert(count);
-                            }
-                            Ok((lt, lv))
-                        } else {
-                            Err(((lt, lv), (rt, rv)))
-                        }
-                    })
-                    .map(|(t, v)| (t.t(), v))
-                    .collect();
-                (key, runs)
-            })
-            .collect();
-        out
+        get_t_prop_counts(node.properties().temporal())
     };
+
     let get_edge_t_prop_counts = |edge: &EdgeView<&Graph>| -> TPropCounts {
-        let out: TPropCounts = edge
-            .properties()
-            .temporal()
-            .iter()
-            .filter(|(_, props)| !props.is_empty())
-            .map(|(key, values)| {
-                let runs = values
-                    .iter()
-                    .map(|(t, v)| (t, HashMap::from([(v, 1usize)])))
-                    .coalesce(|(lt, mut lv), (rt, rv)| {
-                        if lt.t() == rt.t() {
-                            for (v, count) in rv {
-                                lv.entry(v).and_modify(|c| *c += count).or_insert(count);
-                            }
-                            Ok((lt, lv))
-                        } else {
-                            Err(((lt, lv), (rt, rv)))
-                        }
-                    })
-                    .map(|(t, v)| (t.t(), v))
-                    .collect();
-                (key, runs)
-            })
-            .collect();
-        out
+        get_t_prop_counts(edge.properties().temporal())
     };
 
     // collect expected sets from fixture
@@ -239,6 +248,7 @@ pub fn assert_valid_graph(fixture: &GraphFixture, graph: &Graph) {
         all_times.extend(updates.props.t_props.iter().map(|(t, _)| *t));
         all_times.extend(updates.deletions.iter().copied());
     }
+    all_times.extend(expected_graph_tprops_fixture.iter().map(|(t, _)| *t));
 
     if all_times.is_empty() {
         assert!(graph.earliest_time().is_none(), "expected no earliest_time");
@@ -597,10 +607,12 @@ pub fn numeric_prop_type() -> impl Strategy<Value = PropType> {
     ])
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphFixture {
     pub nodes: NodeFixture,
     pub edges: EdgeFixture,
+    #[serde(default)]
+    pub graph: PropUpdatesFixture,
 }
 
 impl Debug for GraphFixture {
@@ -816,7 +828,7 @@ impl From<NodeFixture> for GraphFixture {
     fn from(node_fix: NodeFixture) -> Self {
         Self {
             nodes: node_fix,
-            edges: Default::default(),
+            ..Default::default()
         }
     }
 }
@@ -824,8 +836,8 @@ impl From<NodeFixture> for GraphFixture {
 impl From<EdgeFixture> for GraphFixture {
     fn from(edges: EdgeFixture) -> Self {
         GraphFixture {
-            nodes: Default::default(),
             edges,
+            ..Default::default()
         }
     }
 }
@@ -877,7 +889,7 @@ where
             .collect();
         Self {
             edges: EdgeFixture(edges),
-            nodes: Default::default(),
+            ..Default::default()
         }
     }
 }
@@ -1053,6 +1065,7 @@ pub fn build_graph_strat(
         0..=num_properties,
         0..=num_updates,
         del_edges,
+        false,
     )
 }
 
@@ -1062,14 +1075,31 @@ pub fn build_graph_strat_r(
     num_properties: RangeInclusive<usize>,
     num_updates: RangeInclusive<usize>,
     del_edges: bool,
+    graph_updates: bool,
 ) -> impl Strategy<Value = GraphFixture> {
     let nodes = build_nodes_dyn(
         num_nodes.clone(),
         num_properties.clone(),
         num_updates.clone(),
     );
-    let edges = build_edge_list_dyn(num_edges, num_nodes, num_properties, num_updates, del_edges);
-    (nodes, edges).prop_map(|(nodes, edges)| GraphFixture { nodes, edges })
+    let edges = build_edge_list_dyn(
+        num_edges,
+        num_nodes,
+        num_properties.clone(),
+        num_updates,
+        del_edges,
+    );
+    let graph = if graph_updates {
+        build_props_dyn(num_properties).boxed()
+    } else {
+        Just(PropUpdatesFixture::default()).boxed()
+    };
+
+    (nodes, edges, graph).prop_map(|(nodes, edges, graph)| GraphFixture {
+        nodes,
+        edges,
+        graph,
+    })
 }
 
 pub fn build_node_props(
@@ -1142,14 +1172,14 @@ pub fn apply_graph_fixture<
         for (t, props) in updates.props.t_props.iter() {
             g.add_edge(*t, src, dst, props.clone(), layer).unwrap();
         }
+        for t in updates.deletions.iter() {
+            g.delete_edge(*t, src, dst, layer).unwrap();
+        }
         if let Some(e) = g.edge(src, dst) {
             if !updates.props.c_props.is_empty() {
                 e.add_metadata(updates.props.c_props.clone(), layer)
                     .unwrap();
             }
-        }
-        for t in updates.deletions.iter() {
-            g.delete_edge(*t, src, dst, layer).unwrap();
         }
     }
 
@@ -1166,6 +1196,14 @@ pub fn apply_graph_fixture<
                 node.set_node_type(node_type).unwrap();
             }
         }
+    }
+
+    for (t, props) in &graph_fix.graph.t_props {
+        g.add_properties(*t, props.clone()).unwrap();
+    }
+
+    if !graph_fix.graph.c_props.is_empty() {
+        g.add_metadata(graph_fix.graph.c_props.clone()).unwrap();
     }
 }
 
@@ -1198,7 +1236,6 @@ pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Stora
     }
 
     let layers = g.edge_meta().layer_meta();
-
     for ((src, dst, layer), updates) in graph_fix.edges() {
         // properties always exist in the graph
         for (_, props) in updates.props.t_props.iter() {
@@ -1214,24 +1251,30 @@ pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Stora
                 .unwrap();
         }
 
+        // `counter` tracks the event id `build_graph` assigns, which also advances for
+        // metadata updates on nodes and edges that exist in the unfiltered graph
         if layers.contains(layer.unwrap_or("_default")) {
             for (t, props) in updates.props.t_props.iter() {
                 g.add_edge((*t, counter), src, dst, props.clone(), layer)
                     .unwrap();
                 counter += 1;
             }
-            if let Some(e) = g.edge(src, dst) {
-                if !updates.props.c_props.is_empty() {
-                    e.add_metadata(updates.props.c_props.clone(), layer)
-                        .unwrap();
-                }
-            }
             for t in updates.deletions.iter() {
                 g.delete_edge((*t, counter), src, dst, layer).unwrap();
                 counter += 1;
             }
+            if let Some(e) = g.edge(src, dst) {
+                if !updates.props.c_props.is_empty() {
+                    e.add_metadata(updates.props.c_props.clone(), layer)
+                        .unwrap();
+                    counter += 1;
+                }
+            }
         } else {
             counter += updates.props.t_props.len() + updates.deletions.len();
+            if !updates.props.c_props.is_empty() {
+                counter += 1;
+            }
         }
     }
 
@@ -1273,6 +1316,10 @@ pub fn build_graph_layer(graph_fix: &GraphFixture, layers: &[&str]) -> Arc<Stora
             if let Some(node_type) = updates.node_type.as_str() {
                 node.set_node_type(node_type).unwrap();
             }
+        }
+        // `build_graph` adds metadata and sets the type of every node in the unfiltered graph
+        if !updates.props.t_props.is_empty() {
+            counter += 1 + usize::from(updates.node_type.is_some());
         }
     }
     g
@@ -1369,6 +1416,13 @@ pub enum GraphMutation {
         time: i64,
         layer: Option<Cow<'static, str>>,
     },
+    AddGraphProperties {
+        time: i64,
+        props: Vec<(String, Prop)>,
+    },
+    AddGraphMetadata {
+        props: Vec<(String, Prop)>,
+    },
     DropAndLoad,
 }
 
@@ -1424,12 +1478,20 @@ pub fn generate_mutations(
     num_edges: RangeInclusive<usize>,
     num_properties: RangeInclusive<usize>,
     num_updates: RangeInclusive<usize>,
-    num_drops: usize,
+    num_drops: RangeInclusive<usize>,
+    del_edges: bool,
+    graph_updates: bool,
 ) -> impl Strategy<Value = TestInput> {
-    let fixture = build_graph_strat_r(num_nodes, num_edges, num_properties, num_updates, true);
-    let drops = 0..=num_drops;
+    let fixture = build_graph_strat_r(
+        num_nodes,
+        num_edges,
+        num_properties,
+        num_updates,
+        del_edges,
+        graph_updates,
+    );
 
-    (fixture, drops).prop_perturb(|(fixture, num_drops), mut rng| {
+    (fixture, num_drops).prop_perturb(|(fixture, num_drops), mut rng| {
         let mut updates = Vec::new();
         let mut earliest = i64::MAX;
         let mut latest = i64::MIN;
@@ -1484,6 +1546,15 @@ pub fn generate_mutations(
             }
         }
 
+        for (time, props) in fixture.graph.t_props.clone() {
+            updates.push(GraphMutation::AddGraphProperties { time, props })
+        }
+        if !fixture.graph.c_props.is_empty() {
+            updates.push(GraphMutation::AddGraphMetadata {
+                props: fixture.graph.c_props.clone(),
+            })
+        }
+
         for _ in 0..num_drops {
             updates.push(GraphMutation::DropAndLoad);
         }
@@ -1496,11 +1567,58 @@ pub fn generate_mutations(
     })
 }
 
+pub fn handle_update(graph: &Graph, update: GraphMutation) {
+    match update {
+        GraphMutation::AddNode {
+            node,
+            time,
+            props,
+            node_type,
+            metadata,
+            layer,
+        } => {
+            graph
+                .add_node(time, node, props, node_type.as_str(), layer.as_str())
+                .unwrap()
+                .add_metadata(metadata)
+                .unwrap();
+        }
+        GraphMutation::AddEdge {
+            src,
+            dst,
+            time,
+            layer,
+            props,
+            metadata,
+        } => {
+            graph
+                .add_edge(time, src, dst, props, layer.as_str())
+                .unwrap()
+                .add_metadata(metadata, layer.as_str())
+                .unwrap();
+        }
+        GraphMutation::DeleteEdge {
+            src,
+            dst,
+            time,
+            layer,
+        } => {
+            graph.delete_edge(time, src, dst, layer.as_str()).unwrap();
+        }
+
+        GraphMutation::DropAndLoad => {}
+        GraphMutation::AddGraphProperties { time, props } => {
+            graph.add_properties(time, props).unwrap();
+        }
+        GraphMutation::AddGraphMetadata { props } => {
+            graph.add_metadata(props).unwrap();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::utils::{
-        EdgeFixture, EdgeUpdatesFixture, GraphFixture, NodeFixture, PropUpdatesFixture,
-    };
+    use crate::utils::{EdgeFixture, EdgeUpdatesFixture, GraphFixture, PropUpdatesFixture};
     use raphtory_api::core::entities::properties::prop::Prop;
 
     #[test]
@@ -1563,8 +1681,8 @@ mod tests {
         assert_eq!(edges, parsed);
 
         let graph_f = GraphFixture {
-            nodes: NodeFixture::default(),
             edges,
+            ..Default::default()
         };
 
         let res = format!("{graph_f:?}");

@@ -193,7 +193,28 @@ where
     }
 
     pub fn read_event_id(&self) -> usize {
-        self.storage().read_event_id()
+        self.extension().read_event_id()
+    }
+
+    pub fn set_event_id(&self, event_id: usize) {
+        self.extension().set_event_id(event_id);
+    }
+
+    pub fn next_event_id(&self) -> usize {
+        self.extension().next_event_id()
+    }
+
+    pub fn reserve_event_ids(&self, num_ids: usize) -> usize {
+        self.extension().reserve_event_ids(num_ids)
+    }
+
+    pub fn set_max_event_id(&self, value: usize) {
+        self.extension().set_max_event_id(value);
+    }
+
+    pub fn set_max_or_increment_event_id(&self, value: usize) {
+        self.next_event_id();
+        self.extension().set_max_event_id(value)
     }
 
     pub fn storage(&self) -> &Arc<Layer<EXT>> {

@@ -43,8 +43,8 @@ pub trait CoreGraphOps: Send + Sync {
     /// get the current sequence id without incrementing the counter
     fn read_event_id(&self) -> usize {
         match self.core_graph() {
-            GraphStorage::Locked(locked) => locked.graph().storage().read_event_id(),
-            GraphStorage::Unlocked(graph) => graph.storage().read_event_id(),
+            GraphStorage::Locked(locked) => locked.graph().read_event_id(),
+            GraphStorage::Unlocked(graph) => graph.read_event_id(),
         }
     }
 
