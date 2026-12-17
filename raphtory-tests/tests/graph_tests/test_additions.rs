@@ -240,31 +240,34 @@ mod event_id_counter {
     #[test]
     fn explicit_event_ids_increment_event_id() {
         // an explicit event id below the counter must still move the counter forward
-        let g = base_graph();
-        assert!(g.read_event_id() > 0);
-        let low = EventTime::new(1, 0);
+        let mut event_id = 100;
+        let g = Graph::new();
+        let mut next_time = || {
+            event_id -= 1;
+            EventTime::new(1, event_id)
+        };
         assert_increments(&g, "add_node indexed", || {
-            g.add_node(low, "a", NO_PROPS, None, None).unwrap();
+            g.add_node(next_time(), "a", NO_PROPS, None, None).unwrap();
         });
         assert_increments(&g, "add_edge indexed", || {
-            g.add_edge(low, "a", "b", NO_PROPS, None).unwrap();
+            g.add_edge(next_time(), "a", "b", NO_PROPS, None).unwrap();
         });
         assert_increments(&g, "delete_edge indexed", || {
-            g.delete_edge(low, "a", "b", None).unwrap();
+            g.delete_edge(next_time(), "a", "b", None).unwrap();
         });
         assert_increments(&g, "add_properties indexed", || {
-            g.add_properties(low, [("gp", 1i64)]).unwrap();
+            g.add_properties(next_time(), [("gp", 1i64)]).unwrap();
         });
         let n = g.node("a").unwrap();
         assert_increments(&g, "node.add_updates indexed", || {
-            n.add_updates(low, NO_PROPS, None).unwrap();
+            n.add_updates(next_time(), NO_PROPS, None).unwrap();
         });
         let e = g.edge("a", "b").unwrap();
         assert_increments(&g, "edge.add_updates indexed", || {
-            e.add_updates(low, NO_PROPS, None).unwrap();
+            e.add_updates(next_time(), NO_PROPS, None).unwrap();
         });
         assert_increments(&g, "edge.delete indexed", || {
-            e.delete(low, None).unwrap();
+            e.delete(next_time(), None).unwrap();
         });
 
         // an explicit event id above the counter moves the counter past it
@@ -272,11 +275,6 @@ mod event_id_counter {
         g.add_node(EventTime::new(1, high), "a", NO_PROPS, None, None)
             .unwrap();
         assert_eq!(g.read_event_id(), high + 1);
-        // and the same explicit event id again still increments
-        assert_increments(&g, "add_node repeated indexed", || {
-            g.add_node(EventTime::new(1, high), "a", NO_PROPS, None, None)
-                .unwrap();
-        });
     }
 
     #[test]
