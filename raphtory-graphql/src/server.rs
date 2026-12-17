@@ -286,7 +286,7 @@ impl GraphServer {
         embeddings: OpenAIEmbeddings,
     ) -> Result<(), GQLError> {
         let vector_cache = self.data.inner.vector_cache.resolve().await?;
-        let model = vector_cache.openai(embeddings.into()).await?;
+        let model = vector_cache.openai(embeddings.into(), None).await?;
         for folder in self.data.get_all_graph_folders().await {
             self.data
                 .vectorise_folder(folder.local_path(), template, model.clone())
@@ -308,7 +308,7 @@ impl GraphServer {
         embeddings: OpenAIEmbeddings,
     ) -> Result<(), GQLError> {
         let vector = self.data.inner.vector_cache.resolve();
-        let model = vector.await?.openai(embeddings.into()).await?;
+        let model = vector.await?.openai(embeddings.into(), None).await?;
         self.data.vectorise_folder(path, template, model).await
     }
 

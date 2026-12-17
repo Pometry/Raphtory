@@ -29,9 +29,14 @@ impl From<OpenAIEmbeddings> for ModelConfig {
 }
 
 impl ModelConfig {
-    pub(super) async fn call(&self, texts: Vec<String>) -> EmbeddingResult<Vec<Embedding>> {
+    /// `api_key` is the caller's own key; without one the model's configured key is used.
+    pub(super) async fn call(
+        &self,
+        texts: Vec<String>,
+        api_key: Option<&str>,
+    ) -> EmbeddingResult<Vec<Embedding>> {
         match self {
-            ModelConfig::OpenAI(model) => model.call(texts).await,
+            ModelConfig::OpenAI(model) => model.call(texts, api_key).await,
         }
     }
 
@@ -52,8 +57,12 @@ impl ModelConfig {
 }
 
 impl OpenAIEmbeddings {
-    fn call(&self, texts: Vec<String>) -> BoxFuture<'static, EmbeddingResult<Vec<Embedding>>> {
-        let client = Client::with_config(self.resolve_config());
+    fn call(
+        &self,
+        texts: Vec<String>,
+        api_key: Option<&str>,
+    ) -> BoxFuture<'static, EmbeddingResult<Vec<Embedding>>> {
+        let client = Client::with_config(self.resolve_config(api_key));
         let request = CreateEmbeddingRequest {
             model: self.model.clone(),
             input: EmbeddingInput::StringArray(texts),

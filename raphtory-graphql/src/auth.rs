@@ -13,16 +13,11 @@ use poem::{
     error::{BadRequest, TooManyRequests, Unauthorized},
     Body, Endpoint, FromRequest, IntoResponse, Request, Response, Result,
 };
-#[cfg(feature = "vectors")]
-use raphtory_vectors::storage::EMBEDDING_API_KEY;
 use reqwest::header::AUTHORIZATION;
 use serde::Deserialize;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{RwLock, Semaphore};
 use tracing::{debug, warn};
-
-/// Request header carrying the caller's own key for the embedding API.
-pub(crate) const EMBEDDING_API_KEY_HEADER: &str = "x-embedding-api-key";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -65,6 +60,23 @@ impl TokenClaimValues {
     /// Convenience accessor for a string-valued claim.
     pub fn string(&self, name: &str) -> Option<&str> {
         self.0.get(name).and_then(|v| v.as_str())
+    }
+}
+
+/// Request header carrying the caller's own key for the embedding API.
+pub(crate) const EMBEDDING_API_KEY_HEADER: &str = "x-embedding-api-key";
+
+/// The caller's own key for the embedding API, from the `x-embedding-api-key` header, injected
+/// into the GraphQL context for the resolvers that embed text. `None` when the header is absent,
+/// in which case the server's configured key is used.
+#[derive(Clone, Default)]
+pub struct EmbeddingApiKey(pub Option<String>);
+
+impl EmbeddingApiKey {
+    /// The key the current request carried, if any.
+    pub fn of(ctx: &Context<'_>) -> Option<String> {
+        ctx.data_opt::<EmbeddingApiKey>()
+            .and_then(|key| key.0.clone())
     }
 }
 
@@ -305,12 +317,16 @@ where
     }
 }
 
-impl<E> AuthenticatedGraphQL<E>
+impl<E> Endpoint for AuthenticatedGraphQL<E>
 where
     E: Executor,
 {
-    async fn respond(&self, req: Request) -> Result<Response> {
+    type Output = Response;
+
+    async fn call(&self, req: Request) -> Result<Self::Output> {
         let (access, roles, claim_values) = self.authenticate(&req).await?;
+        let embedding_api_key =
+            EmbeddingApiKey(req.header(EMBEDDING_API_KEY_HEADER).map(str::to_owned));
 
         let is_accept_multipart_mixed = req
             .header("accept")
@@ -320,7 +336,12 @@ where
         if is_accept_multipart_mixed {
             let (req, mut body) = req.split();
             let req = GraphQLRequest::from_request(&req, &mut body).await?;
-            let req = req.0.data(access).data(roles).data(claim_values);
+            let req = req
+                .0
+                .data(access)
+                .data(roles)
+                .data(claim_values)
+                .data(embedding_api_key);
             let stream = self.executor.execute_stream(req, None);
             Ok(Response::builder()
                 .header("content-type", "multipart/mixed; boundary=graphql")
@@ -344,7 +365,11 @@ where
                 }
             }
 
-            let req = batch_req.data(access).data(roles).data(claim_values);
+            let req = batch_req
+                .data(access)
+                .data(roles)
+                .data(claim_values)
+                .data(embedding_api_key);
 
             let contains_update = match &req {
                 BatchRequest::Single(request) => is_exclusive_write(&request.query),
@@ -368,23 +393,6 @@ where
                 }
             }
         }
-    }
-}
-
-impl<E> Endpoint for AuthenticatedGraphQL<E>
-where
-    E: Executor,
-{
-    type Output = Response;
-
-    async fn call(&self, req: Request) -> Result<Self::Output> {
-        // multipart/mixed responses stream after this returns, so they fall back to the server's key
-        #[cfg(feature = "vectors")]
-        if let Some(key) = req.header(EMBEDDING_API_KEY_HEADER) {
-            let key = key.to_owned();
-            return EMBEDDING_API_KEY.scope(key, self.respond(req)).await;
-        }
-        self.respond(req).await
     }
 }
 

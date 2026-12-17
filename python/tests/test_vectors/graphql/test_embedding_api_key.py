@@ -93,6 +93,20 @@ def test_without_the_key_embedding_calls_fail():
         assert query_failed(client, search_query("g", "abab"))
 
 
+def test_reloaded_index_is_searchable_with_the_client_key():
+    # the server holds no key of its own, so loading the index must not need one
+    work_dir = tempfile.TemporaryDirectory()
+    with key_checking_embeddings():
+        with GraphServer(work_dir.name).start() as server:
+            client = server.get_client().with_embedding_api_key(KEY)
+            seed(client, "g", ["aab", "bbb"])
+            client.query(vectorise("g"))
+
+        with GraphServer(work_dir.name).start() as server:
+            client = server.get_client().with_embedding_api_key(KEY)
+            assert contents(client, "g", "abba") == ["aab", "bbb"]
+
+
 def test_header_set_explicitly_on_the_request():
     work_dir = tempfile.TemporaryDirectory()
     with key_checking_embeddings(), GraphServer(work_dir.name).start(

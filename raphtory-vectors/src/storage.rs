@@ -1,5 +1,5 @@
 use super::{
-    cache::VectorCache,
+    cache::{CachedEmbeddingModel, VectorCache},
     entity_db::{EdgeDb, NodeDb},
     template::DocumentTemplate,
     vectorised_graph::VectorisedGraph,
@@ -18,11 +18,6 @@ use std::{
 };
 use tempfile::NamedTempFile;
 use tokio::sync::OnceCell;
-
-tokio::task_local! {
-    /// API key for embedding calls made in its scope, used instead of the model's `api_key_env`.
-    pub static EMBEDDING_API_KEY: String;
-}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OpenAIEmbeddings {
@@ -57,16 +52,16 @@ impl OpenAIEmbeddings {
         }
     }
 
-    pub(super) fn resolve_config(&self) -> OpenAIConfig {
+    /// `api_key` is the caller's own key; without one the key is read from `api_key_env`.
+    pub(super) fn resolve_config(&self, api_key: Option<&str>) -> OpenAIConfig {
         let api_key_env = self
             .api_key_env
             .clone()
             .unwrap_or("OPENAI_API_KEY".to_owned());
-        let api_key = EMBEDDING_API_KEY
-            .try_with(String::clone)
-            .unwrap_or_else(|_| {
-                std::env::var(api_key_env).unwrap_or_default() // TODO: raise error if api_key_env provided but not var defined
-            });
+        let api_key = match api_key {
+            Some(key) => key.to_owned(),
+            None => std::env::var(api_key_env).unwrap_or_default(), // TODO: raise error if api_key_env provided but not var defined
+        };
 
         let api_base = self.api_base.clone().unwrap_or(OPENAI_API_BASE.to_owned());
 
@@ -175,7 +170,11 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
         // TODO: put table names in common place? maybe some trait function for EntityDb that returns it
 
         let resolved = cache.resolve().await?;
-        let model = resolved.validate_and_set_dim(meta.model).await?;
+        // the index records its dimension, so loading it needs no call to the embedding API
+        let model = match meta.model.dim() {
+            Some(_) => CachedEmbeddingModel::new(resolved.clone(), meta.model),
+            None => resolved.validate_and_set_dim(meta.model, None).await?,
+        };
         let dim = model.dim().ok_or_else(|| VectorError::UnresolvedModel)?;
 
         let (node_table, edge_table) = collection_names(meta.generation);

@@ -1589,7 +1589,10 @@ pub(crate) mod data_tests {
             .resolve()
             .await
             .unwrap()
-            .openai(OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into())
+            .openai(
+                OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
+                None,
+            )
             .await
             .unwrap();
         data.vectorise_folder(name, &template("first"), model.clone())
@@ -1653,7 +1656,10 @@ pub(crate) mod data_tests {
             .resolve()
             .await
             .unwrap()
-            .openai(OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into())
+            .openai(
+                OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
+                None,
+            )
             .await
             .unwrap();
         let template = DocumentTemplate {
@@ -1714,7 +1720,10 @@ pub(crate) mod data_tests {
             .resolve()
             .await
             .unwrap()
-            .openai(OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into())
+            .openai(
+                OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
+                None,
+            )
             .await
             .unwrap();
         let template = DocumentTemplate {
@@ -1830,7 +1839,7 @@ pub(crate) mod data_tests {
                 .resolve()
                 .await
                 .unwrap()
-                .openai(embeddings.clone().into())
+                .openai(embeddings.clone().into(), None)
                 .await
                 .unwrap();
             data.vectorise_folder(name, &template, model).await.unwrap();
@@ -1854,7 +1863,7 @@ pub(crate) mod data_tests {
             .resolve()
             .await
             .unwrap()
-            .openai(embeddings.into())
+            .openai(embeddings.into(), None)
             .await
             .unwrap();
         data.vectorise_folder(name, &template, model).await.unwrap();
@@ -1912,7 +1921,10 @@ pub(crate) mod data_tests {
             .resolve()
             .await
             .unwrap()
-            .openai(OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into())
+            .openai(
+                OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
+                None,
+            )
             .await
             .unwrap();
 
