@@ -52,9 +52,9 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
         mut writer: ZipWriter<W>,
     ) -> Result<(), GraphError> {
         let graph_path = self.disk_storage_path().ok_or(GraphError::NotADiskGraph)?;
-        let mut write_locked_graph = self.core_graph().write_lock()?;
 
         // Flush dirty writes to disk so they are included in the zip.
+        let mut write_locked_graph = self.core_graph().write_lock()?;
         write_locked_graph.flush()?;
 
         // Consume the write_locked_graph so the graph can be read, but hold onto

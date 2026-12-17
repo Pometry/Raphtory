@@ -4,7 +4,7 @@ use crate::{
         graph::{GraphStorage, Immutable},
         locked::ReadLockedGraph,
     },
-    mutation::MutationError,
+    mutation::{addition_ops::InternalAdditionOps, MutationError},
     recovery_ops::RecoveryOps,
 };
 use db4_graph::{TemporalGraph, WriteLockedGraph};
@@ -132,18 +132,15 @@ impl GraphStorage {
             GraphStorage::Unlocked(graph) => {
                 let guard = graph.try_stage_guard().ok_or(StageError::InProgress)?;
 
-                // Holding the bulk load guard blocks out writes during the stage.
-                let bulk_load = graph.storage().bulk_load_exclusive_arc();
-                if bulk_load.outdated {
-                    return Err(StageError::Outdated);
-                }
-
-                let mut write_locked_graph = WriteLockedGraph::new(graph, bulk_load);
+                // Flush dirty writes to disk so they are included in the stage.
+                let mut write_locked_graph = graph.write_lock()?;
                 write_locked_graph.flush()?;
 
-                let bulk_load = write_locked_graph.into_bulk_load_guard();
+                // Consume the write_locked_graph so the graph can be read, but hold onto
+                // the bulk_load_guard to prevent incoming writes.
+                let bulk_load_guard = write_locked_graph.into_bulk_load_guard();
 
-                (ReadLockedGraph::new(graph.clone()), guard, bulk_load)
+                (ReadLockedGraph::new(graph.clone()), guard, bulk_load_guard)
             }
             GraphStorage::Locked(locked_graph) => {
                 let guard = locked_graph
