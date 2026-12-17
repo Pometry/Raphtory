@@ -101,7 +101,7 @@ fn test_hits() {
     for (src, dst) in edges {
         graph.add_edge(0, src, dst, NO_PROPS, None).unwrap();
     }
-    let results = hits(graph, 20, None);
+    let results = hits(&graph, 20, None);
 
     let expected = HashMap::from([
         ("1".to_string(), (0.0431365, 0.096625775)),
