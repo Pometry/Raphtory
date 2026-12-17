@@ -34,6 +34,8 @@ pub(crate) use nodes::{
     node_metadata_rows, node_tprop_fixed_fields, node_tprop_schema, node_update_rows,
 };
 
+// IMPORTANT: All fixed internal column names we use must start with "rap_",
+// as defined in [`raphtory_api::core::entities::properties::meta::RESERVED_PROP_PREFIX`]
 pub(crate) const ROW_GROUP_SIZE: usize = 100_000;
 pub const NODE_GID_COL: &str = "rap_node_gid";
 pub const NODE_VID_COL: &str = "rap_node_vid";

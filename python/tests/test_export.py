@@ -1,5 +1,6 @@
 from raphtory import Graph, PersistentGraph
 import pandas as pd
+import pytest
 import pyarrow as pa
 import json
 from pathlib import Path
@@ -1715,3 +1716,14 @@ def test_text_columns_are_strings():
         str(updates), str(metadata)
         assert list(updates[updates["s"] == "up"][id_column]) == ["a"]
         assert list(updates.sort_values("s")["s"]) == ["down", "up"]
+
+
+def test_reserved_property_names():
+    # property names can't start with "rap_", so they never clash with the fixed columns
+    g = Graph()
+    with pytest.raises(Exception, match="reserved"):
+        g.add_node(1, "a", properties={"rap_time": 1})
+    df = pd.DataFrame({"time": [1], "id": ["a"], "rap_layer": ["x"]})
+    with pytest.raises(Exception, match="reserved"):
+        g.load_nodes(data=df, time="time", id="id", properties=["rap_layer"])
+    assert g.nodes.properties.keys() == []

@@ -29,6 +29,10 @@ use std::{
     },
 };
 
+/// Property names can't start with this prefix, which the fixed columns of the parquet and export
+/// tables use, so a property column never clashes with them.
+pub const RESERVED_PROP_PREFIX: &str = "rap_";
+
 // Internal const props for node id and type.
 pub const NODE_ID_PROP_KEY: &str = "_raphtory_node_id";
 pub const NODE_ID_PROP_ID: usize = 0;
