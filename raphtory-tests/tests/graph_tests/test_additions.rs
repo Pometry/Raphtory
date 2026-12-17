@@ -177,6 +177,9 @@ mod event_id_counter {
         assert_increments(&g, "add_node with layer", || {
             g.add_node(1, "c", NO_PROPS, None, Some("l2")).unwrap();
         });
+        assert_increments(&g, "add_node existing with layer", || {
+            g.add_node(1, "c", NO_PROPS, None, Some("l2")).unwrap();
+        });
         assert_increments(&g, "create_node", || {
             g.create_node(1, "d", NO_PROPS, None, None).unwrap();
         });
