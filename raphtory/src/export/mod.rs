@@ -17,7 +17,7 @@ use crate::{
 };
 use arrow::{
     array::RecordBatch,
-    datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit},
+    datatypes::{DataType, Field, FieldRef, Schema, SchemaRef, TimeUnit},
 };
 use rayon::prelude::*;
 use serde::Serialize;
@@ -39,28 +39,53 @@ fn datetime_type() -> DataType {
 ///
 /// pyarrow has no take, filter or sort kernels for string views at the moment, so pandas and
 /// pyarrow can't filter, sort or even print a table that has them.
-fn datatype_without_string_views(data_type: &DataType) -> DataType {
+// only pub so that raphtory-tests can test it
+#[doc(hidden)]
+pub fn datatype_without_string_views(data_type: &DataType) -> DataType {
     match data_type {
         DataType::Utf8View => DataType::Utf8,
-        DataType::LargeList(field) => DataType::LargeList(Arc::new(
-            field
-                .as_ref()
-                .clone()
-                .with_data_type(datatype_without_string_views(field.data_type())),
-        )),
-        DataType::Struct(fields) => DataType::Struct(
+        DataType::List(field) => DataType::List(field_without_string_views(field)),
+        DataType::ListView(field) => DataType::ListView(field_without_string_views(field)),
+        DataType::FixedSizeList(field, size) => {
+            DataType::FixedSizeList(field_without_string_views(field), *size)
+        }
+        DataType::LargeList(field) => DataType::LargeList(field_without_string_views(field)),
+        DataType::LargeListView(field) => {
+            DataType::LargeListView(field_without_string_views(field))
+        }
+        DataType::Struct(fields) => {
+            DataType::Struct(fields.iter().map(field_without_string_views).collect())
+        }
+        DataType::Union(fields, mode) => DataType::Union(
             fields
                 .iter()
-                .map(|field| {
-                    field
-                        .as_ref()
-                        .clone()
-                        .with_data_type(datatype_without_string_views(field.data_type()))
-                })
+                .map(|(type_id, field)| (type_id, field_without_string_views(field)))
                 .collect(),
+            *mode,
         ),
+        // dictionary keys and run ends are integers
+        DataType::Dictionary(key, value) => {
+            DataType::Dictionary(key.clone(), Box::new(datatype_without_string_views(value)))
+        }
+        DataType::Map(entries, sorted) => {
+            DataType::Map(field_without_string_views(entries), *sorted)
+        }
+        DataType::RunEndEncoded(run_ends, values) => {
+            DataType::RunEndEncoded(run_ends.clone(), field_without_string_views(values))
+        }
+        // the other types have no child types
         data_type => data_type.clone(),
     }
+}
+
+/// `field` with every string view in its type replaced by a string.
+fn field_without_string_views(field: &FieldRef) -> FieldRef {
+    Arc::new(
+        field
+            .as_ref()
+            .clone()
+            .with_data_type(datatype_without_string_views(field.data_type())),
+    )
 }
 
 /// The schema the export encodes `schema`'s rows with. Every string view in it becomes a string,
