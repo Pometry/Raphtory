@@ -40,6 +40,8 @@ pub struct AppConfig {
     pub public_dir: Option<PathBuf>,
     /// The path prefix the server is reached under behind a reverse proxy, e.g. `/proxy/1736`.
     pub base_path: Option<String>,
+    /// The server extensions to apply first, in order. One can use what those before it added.
+    pub plugin_order: Vec<String>,
     // extensions are top-level and not prefixed with extensions, skip it
     #[serde(flatten)]
     #[field_name(skip)]
@@ -142,6 +144,9 @@ impl AppConfigBuilder {
         }
         if let Some(base_path) = server_args.base_path.clone() {
             builder.with_base_path(Some(base_path));
+        }
+        if let Some(plugin_order) = server_args.plugin_order.clone() {
+            builder.with_plugin_order(plugin_order);
         }
         if let Some(require_auth_for_reads) = server_args.require_auth_for_reads {
             builder.with_require_auth_for_reads(require_auth_for_reads);
@@ -618,6 +623,11 @@ impl AppConfigBuilder {
                         Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
                     );
                 }
+                AppConfigFieldName::PluginOrder => {
+                    self.with_plugin_order(
+                        Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
+                    );
+                }
             }
         }
 
@@ -905,6 +915,11 @@ impl AppConfigBuilder {
 
     pub fn with_base_path(&mut self, base_path: Option<String>) -> &mut Self {
         self.config.base_path = base_path;
+        self
+    }
+
+    pub fn with_plugin_order(&mut self, plugin_order: Vec<String>) -> &mut Self {
+        self.config.plugin_order = plugin_order;
         self
     }
 

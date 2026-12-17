@@ -150,6 +150,9 @@ class GraphServer(object):
                                  * `base_path` (str): the path prefix the server is reached
                                    under behind a reverse proxy, e.g. `/proxy/1736`; the UI
                                    then builds its routes and requests under it
+                                 * `plugin_order` (list[str]): server extensions to apply
+                                   first, in order; one can use what those before it added.
+                                   Default: empty
 
                                  A section naming none of the above is taken as a server
                                  extension's settings, so which further sections are accepted
