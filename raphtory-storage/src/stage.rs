@@ -7,7 +7,7 @@ use crate::{
     mutation::{addition_ops::InternalAdditionOps, MutationError},
     recovery_ops::RecoveryOps,
 };
-use db4_graph::{TemporalGraph, WriteLockedGraph};
+use db4_graph::TemporalGraph;
 use parking_lot::{lock_api::ArcMutexGuard, RawMutex};
 use raphtory_api::{
     core::storage::graph_folder::{
@@ -158,7 +158,7 @@ impl GraphStorage {
                     .ok_or(StageError::WritesInProgress)?;
 
                 if bulk_load.outdated {
-                    return Err(StageError::Outdated);
+                    return Err(StageError::Storage(StorageError::Outdated));
                 }
 
                 // Callers need to call flush themselves before staging a locked graph.
@@ -233,9 +233,6 @@ pub enum StageError {
 
     #[error("graph has regular writes in progress")]
     WritesInProgress,
-
-    #[error("graph has been replaced by a newer version")]
-    Outdated,
 
     #[error("failed to initialise stage")]
     Init(#[source] GraphFolderError),
