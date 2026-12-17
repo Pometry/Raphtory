@@ -113,13 +113,12 @@ impl QueryRoot {
     ) -> Result<Option<GqlGraph>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         // Ok(None) = permission denied (hides existence/access level); Err = load failed.
-        let Some((folder, graph)) = data
+        let Some((folder, graph, plugin_data)) = data
             .get_graph_with_read_permission(ctx, path, graph_type)
             .await?
         else {
             return Ok(None);
         };
-        let plugin_data = data.plugin_data(path).await?;
         Ok(Some(
             GqlGraph::new(folder, graph).with_plugin_data(plugin_data),
         ))
@@ -353,13 +352,7 @@ impl Mut {
         let src = data.get_raw_graph_with_read_permission(ctx, path).await?;
         let graph = src.graph().clone();
         drop(src);
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(new_path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(new_path, overwrite)?;
-        data.insert_graph(folder, graph).await?;
+        data.insert_copy(graph, new_path, overwrite).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, new_path) {
             let _ = data.delete_graph(new_path).await;
             return Err(e);
@@ -432,26 +425,47 @@ impl Mut {
         require_namespace_write(ctx, &data.auth_policy, parent_ns, path, "delete")?;
         require_namespace_write(ctx, &data.auth_policy, path, path, "delete")?;
 
-        let namespace = Namespace::try_new(data.work_dir().write().await.into(), path.to_string())?;
-        let ns_clone = namespace.clone();
-        let descendants: Vec<NamespacedItem> =
-            blocking_compute(move || ns_clone.get_all_children().collect()).await?;
-        for item in &descendants {
-            match item {
-                NamespacedItem::Namespace(n) => {
-                    require_namespace_write(
-                        ctx,
-                        &data.auth_policy,
-                        n.relative_path(),
-                        path,
-                        "delete",
-                    )?;
-                }
-                NamespacedItem::MetaGraph(g) => {
-                    require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+        // Graphs still cached are released with the lock let go, as a query reading one may
+        // need the lock to finish.
+        let (namespace, descendants) = loop {
+            let namespace =
+                Namespace::try_new(data.work_dir().write().await.into(), path.to_string())?;
+            let ns_clone = namespace.clone();
+            let descendants: Vec<NamespacedItem> =
+                blocking_compute(move || ns_clone.get_all_children().collect()).await?;
+            for item in &descendants {
+                match item {
+                    NamespacedItem::Namespace(n) => {
+                        require_namespace_write(
+                            ctx,
+                            &data.auth_policy,
+                            n.relative_path(),
+                            path,
+                            "delete",
+                        )?;
+                    }
+                    NamespacedItem::MetaGraph(g) => {
+                        require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+                    }
                 }
             }
-        }
+            let cached: Vec<String> = descendants
+                .iter()
+                .filter_map(|item| match item {
+                    NamespacedItem::MetaGraph(g) if data.is_cached(g.local_path()) => {
+                        Some(g.local_path().to_string())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if cached.is_empty() {
+                break (namespace, descendants);
+            }
+            drop((namespace, descendants));
+            for graph in cached {
+                data.release_graph(&graph).await;
+            }
+        };
 
         data.delete_namespace(namespace, &descendants).await?;
         Ok(true)
@@ -474,25 +488,10 @@ impl Mut {
         let (_, parent_graph) = data
             .get_graph_requiring_read(ctx, parent_path, None)
             .await?;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(&new_path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(&new_path, overwrite)?;
-        let folder_clone = folder.clone();
-        let new_subgraph = blocking_compute(move || {
-            let subgraph = parent_graph.subgraph(nodes);
-            if Extension::disk_storage_enabled() {
-                subgraph.materialize_at(folder_clone.graph_folder())
-            } else {
-                subgraph.materialize()
-            }
-        })
-        .await??;
-        new_subgraph.flush()?;
-
-        data.insert_graph(folder, new_subgraph).await?;
+        let view = parent_graph.subgraph(nodes);
+        // Kept, it would be waited for when the parent is the graph replaced.
+        drop(parent_graph);
+        data.insert_copy(view, &new_path, overwrite).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &new_path) {
             let _ = data.delete_graph(&new_path).await;
             return Err(e);

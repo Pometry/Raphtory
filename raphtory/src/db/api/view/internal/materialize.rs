@@ -86,6 +86,15 @@ impl Debug for MaterializedGraph {
 impl Static for MaterializedGraph {}
 
 impl MaterializedGraph {
+    /// How many handles share this graph's storage, this one included. Every clone of the graph
+    /// holds one, and so does every view built over a clone.
+    pub fn storage_ref_count(&self) -> usize {
+        match self {
+            MaterializedGraph::EventGraph(g) => Arc::strong_count(&g.inner),
+            MaterializedGraph::PersistentGraph(g) => Arc::strong_count(&g.0),
+        }
+    }
+
     /// A read-only handle to this graph: reads skip per-access segment locking and
     /// mutations fail with `Immutable::ReadLockedImmutable`.
     pub fn read_only(&self) -> Self {
