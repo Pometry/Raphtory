@@ -19,6 +19,11 @@ use std::{
 use tempfile::NamedTempFile;
 use tokio::sync::OnceCell;
 
+tokio::task_local! {
+    /// API key for embedding calls made in its scope, used instead of the model's `api_key_env`.
+    pub static EMBEDDING_API_KEY: String;
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OpenAIEmbeddings {
     pub model: String,
@@ -57,7 +62,11 @@ impl OpenAIEmbeddings {
             .api_key_env
             .clone()
             .unwrap_or("OPENAI_API_KEY".to_owned());
-        let api_key = std::env::var(api_key_env).unwrap_or_default(); // TODO: raise error if api_key_env provided but not var defined
+        let api_key = EMBEDDING_API_KEY
+            .try_with(String::clone)
+            .unwrap_or_else(|_| {
+                std::env::var(api_key_env).unwrap_or_default() // TODO: raise error if api_key_env provided but not var defined
+            });
 
         let api_base = self.api_base.clone().unwrap_or(OPENAI_API_BASE.to_owned());
 

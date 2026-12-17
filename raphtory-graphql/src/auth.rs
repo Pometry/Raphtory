@@ -13,11 +13,16 @@ use poem::{
     error::{BadRequest, TooManyRequests, Unauthorized},
     Body, Endpoint, FromRequest, IntoResponse, Request, Response, Result,
 };
+#[cfg(feature = "vectors")]
+use raphtory_vectors::storage::EMBEDDING_API_KEY;
 use reqwest::header::AUTHORIZATION;
 use serde::Deserialize;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{RwLock, Semaphore};
 use tracing::{debug, warn};
+
+/// Request header carrying the caller's own key for the embedding API.
+pub(crate) const EMBEDDING_API_KEY_HEADER: &str = "x-embedding-api-key";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -300,13 +305,11 @@ where
     }
 }
 
-impl<E> Endpoint for AuthenticatedGraphQL<E>
+impl<E> AuthenticatedGraphQL<E>
 where
     E: Executor,
 {
-    type Output = Response;
-
-    async fn call(&self, req: Request) -> Result<Self::Output> {
+    async fn respond(&self, req: Request) -> Result<Response> {
         let (access, roles, claim_values) = self.authenticate(&req).await?;
 
         let is_accept_multipart_mixed = req
@@ -365,6 +368,23 @@ where
                 }
             }
         }
+    }
+}
+
+impl<E> Endpoint for AuthenticatedGraphQL<E>
+where
+    E: Executor,
+{
+    type Output = Response;
+
+    async fn call(&self, req: Request) -> Result<Self::Output> {
+        // multipart/mixed responses stream after this returns, so they fall back to the server's key
+        #[cfg(feature = "vectors")]
+        if let Some(key) = req.header(EMBEDDING_API_KEY_HEADER) {
+            let key = key.to_owned();
+            return EMBEDDING_API_KEY.scope(key, self.respond(req)).await;
+        }
+        self.respond(req).await
     }
 }
 
