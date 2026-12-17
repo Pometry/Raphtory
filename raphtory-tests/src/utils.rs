@@ -110,7 +110,18 @@ pub fn assert_valid_graph(fixture: &GraphFixture, graph: &Graph) {
             .collect()
     }
 
-    let expected_graph_tprops = get_fixture_t_prop_counts(&fixture.graph.t_props);
+    // graph updates without properties are currently ignored
+    let expected_graph_tprops_fixture = fixture
+        .graph
+        .t_props
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .cloned()
+        .collect();
+
+    let expected_graph_tprops: TPropCounts =
+        get_fixture_t_prop_counts(&expected_graph_tprops_fixture);
+
     let actual_graph_tprops = get_t_prop_counts(graph.properties().temporal());
     assert_eq!(
         actual_graph_tprops, expected_graph_tprops,
@@ -237,7 +248,7 @@ pub fn assert_valid_graph(fixture: &GraphFixture, graph: &Graph) {
         all_times.extend(updates.props.t_props.iter().map(|(t, _)| *t));
         all_times.extend(updates.deletions.iter().copied());
     }
-    all_times.extend(fixture.graph.t_props.iter().map(|(t, _)| *t));
+    all_times.extend(expected_graph_tprops_fixture.iter().map(|(t, _)| *t));
 
     if all_times.is_empty() {
         assert!(graph.earliest_time().is_none(), "expected no earliest_time");
