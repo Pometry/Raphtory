@@ -57,6 +57,10 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
         // Flush dirty writes to disk so they are included in the zip.
         write_locked_graph.flush()?;
 
+        // Consume the write_locked_graph so the graph can be read, but hold onto
+        // the bulk_load_guard to prevent incoming writes.
+        let _bulk_load_guard = write_locked_graph.into_bulk_load_guard();
+
         let is_diskgraph = true;
         let graph_prefix = start_graph_zip(&mut writer, self, is_diskgraph)?;
         let options = SimpleFileOptions::default().large_file(true);
