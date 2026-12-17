@@ -20,8 +20,7 @@ use raphtory_core::entities::LayerIds;
 use storage::{
     error::StorageError,
     pages::GraphState,
-    persist::{config::ConfigOps, control_file::ControlFileOps, strategy::PersistenceStrategy},
-    wal::{GraphWalOps, WalOps},
+    persist::{config::ConfigOps, strategy::PersistenceStrategy},
     Config, Extension,
 };
 use thiserror::Error;
@@ -141,17 +140,6 @@ impl GraphStorage {
 
                 let mut write_locked_graph = WriteLockedGraph::new(graph, bulk_load);
                 write_locked_graph.flush()?;
-
-                // Since the graph is fully flushed to disk, we can safely log a checkpoint.
-                // Nothing to redo prior to this checkpoint since everything is on disk.
-                let redo_lsn = None;
-                let wal = graph.extension().wal();
-                let checkpoint_lsn = wal.log_checkpoint(redo_lsn)?;
-                wal.flush(checkpoint_lsn)?;
-
-                let control_file = graph.extension().control_file();
-                control_file.set_checkpoint(checkpoint_lsn);
-                control_file.save()?;
 
                 let bulk_load = write_locked_graph.into_bulk_load_guard();
 
