@@ -7,6 +7,7 @@ use crate::core::{
 use array_ext::*;
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDateTime, Utc};
+use indexmap::IndexMap;
 use num_bigint::BigInt;
 use numpy::{
     datetime::{units::Milliseconds as NumpyMs, Datetime as NumpyDateTime},
@@ -22,7 +23,7 @@ use pyo3::{
     Bound, FromPyObject, IntoPyObject, IntoPyObjectExt, Py, PyAny, PyErr, PyResult, Python,
 };
 use pyo3_arrow::{PyArray, PyDataType};
-use std::{collections::HashMap, ops::Deref, str::FromStr, sync::Arc};
+use std::{ops::Deref, str::FromStr, sync::Arc};
 
 mod array_ext {
     use pyo3::{intern, prelude::*, types::PyTuple};
@@ -741,7 +742,7 @@ impl PyPropType {
     /// Returns:
     ///     PropType: The property type.
     #[staticmethod]
-    pub fn map(hash_map: HashMap<String, PropType>) -> PropType {
+    pub fn map(hash_map: IndexMap<String, PropType>) -> PropType {
         PropType::Map(Arc::new(hash_map))
     }
 

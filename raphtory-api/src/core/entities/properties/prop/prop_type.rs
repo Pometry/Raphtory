@@ -2,9 +2,9 @@ use crate::core::entities::properties::prop::Prop;
 use arrow_schema::{ArrowError, DataType};
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, NaiveDateTime, Utc};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     fmt::{self, Display, Formatter},
     str::FromStr,
     sync::{Arc, LazyLock},
@@ -50,7 +50,7 @@ pub enum PropType {
     F64,
     Bool,
     List(Box<PropType>),
-    Map(Arc<HashMap<String, PropType>>),
+    Map(Arc<IndexMap<String, PropType>>),
     NDTime,
     DTime,
     Decimal {
@@ -173,8 +173,8 @@ impl PropType {
     }
 
     pub fn map(fields: impl IntoIterator<Item = (impl Into<String>, PropType)>) -> Self {
-        let map: HashMap<_, _> = fields.into_iter().map(|(k, v)| (k.into(), v)).collect();
-        PropType::Map(Arc::from(map))
+        let map = fields.into_iter().map(|(k, v)| (k.into(), v)).collect();
+        PropType::Map(Arc::new(map))
     }
 
     /// Minimum possible value for a numeric property
@@ -552,7 +552,7 @@ pub fn unify_types(
         (PropType::Map(l_map), PropType::Map(r_map)) => {
             // maps need to be merged and only overlapping keys need to be unified
 
-            let mut merged = HashMap::new();
+            let mut merged = IndexMap::new();
             for (k, v) in l_map.iter() {
                 if let Some(r_v) = r_map.get(k) {
                     let merged_prop = unify_types(v, r_v, unified)?;
@@ -868,7 +868,7 @@ mod test {
     fn size_of_proptype() {
         let size = size_of::<PropType>();
         println!("PropType = {size}");
-        let size = size_of::<HashMap<String, PropType>>();
+        let size = size_of::<IndexMap<String, PropType>>();
         println!("Map = {size}");
         let size = size_of::<PropError>();
         println!("PropError = {size}")

@@ -2,7 +2,7 @@ use crate::{
     core::entities::nodes::node_ref::AsNodeRef,
     db::{
         api::{
-            mutation::{time_from_input_session, TryIntoInputTime},
+            mutation::{IntoEvent, TryIntoInputTime},
             view::StaticGraphViewOps,
         },
         graph::edge::EdgeView,
@@ -31,7 +31,7 @@ pub trait DeletionOps: InternalAdditionOps + StaticGraphViewOps + Sized {
         let src = src.as_node_ref();
         let dst = dst.as_node_ref();
 
-        let ti = time_from_input_session(&mutable_graph, t)?;
+        let ti = t.try_into_input_time()?;
         let src_gid = src.as_gid_ref();
         let dst_gid = dst.as_gid_ref();
 
@@ -40,7 +40,7 @@ pub trait DeletionOps: InternalAdditionOps + StaticGraphViewOps + Sized {
             .map_err(into_graph_err)?;
 
         let layer_id = mutable_graph.resolve_layer(layer).inner();
-
+        let ti = ti.into_event(mutable_graph);
         let src_id = writer.src().inner();
         let dst_id = writer.dst().inner();
         let edge_id = writer.eid().inner();

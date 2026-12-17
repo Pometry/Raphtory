@@ -5,7 +5,10 @@ use crate::{
     segments::graph_prop::segment::MemGraphPropSegment,
 };
 use parking_lot::RwLockReadGuard;
-use raphtory_api::core::entities::{LayerId, properties::prop::Prop};
+use raphtory_api::core::{
+    entities::{LayerId, properties::prop::Prop},
+    storage::timeindex::EventTime,
+};
 use raphtory_core::entities::properties::tprop::TPropCell;
 use std::ops::Deref;
 
@@ -68,6 +71,14 @@ impl<'a> WithTProps<'a> for MemGraphPropRef<'a> {
 
 impl<'a> GraphPropRefOps<'a> for MemGraphPropRef<'a> {
     type TProps = GraphTProps<'a>;
+
+    fn earliest(self) -> Option<EventTime> {
+        self.mem.earliest()
+    }
+
+    fn latest(self) -> Option<EventTime> {
+        self.mem.latest()
+    }
 
     fn get_temporal_prop(self, prop_id: usize) -> Self::TProps {
         GraphTProps::new_with_layer(self, MemGraphPropSegment::DEFAULT_LAYER, prop_id)
