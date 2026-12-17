@@ -12,6 +12,7 @@ use raphtory_api::core::storage::graph_folder::{
     get_zip_graph_path, GraphFolder, GraphPaths, Metadata, Raph, DEFAULT_DATA_PATH,
     DEFAULT_GRAPH_PATH, GRAPH_META_PATH, ROOT_RAPH_PATH,
 };
+use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
 use std::{
     fs::File,
     io::{Cursor, Read, Seek, Write},
@@ -51,7 +52,11 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
         mut writer: ZipWriter<W>,
     ) -> Result<(), GraphError> {
         let graph_path = self.disk_storage_path().ok_or(GraphError::NotADiskGraph)?;
-        let _no_writes = self.core_graph().block_writes()?;
+        let mut write_locked_graph = self.core_graph().write_lock()?;
+
+        // Flush dirty writes to disk so they are included in the zip.
+        write_locked_graph.flush()?;
+
         let is_diskgraph = true;
         let graph_prefix = start_graph_zip(&mut writer, self, is_diskgraph)?;
         let options = SimpleFileOptions::default().large_file(true);
