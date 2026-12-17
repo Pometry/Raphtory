@@ -179,8 +179,13 @@ fn run_test(g: &Graph, test: NamedNodeRef<'_>) -> Outcome {
         }
         TermRef::NamedNode(document) if is(RDFT, "TestTurtleNegativeEval") => {
             let url = document.as_str();
-            let loaded =
-                RdfGraph::new().load_rdf(0, read(url).as_slice(), RdfFormat::Turtle, Some(url));
+            let loaded = RdfGraph::new().load_rdf(
+                0,
+                read(url).as_slice(),
+                RdfFormat::Turtle,
+                Some(url),
+                None,
+            );
             Some(loaded.map_or(Ok(()), |_| {
                 Err("loaded a document that must be rejected".into())
             }))
@@ -219,7 +224,7 @@ fn query_eval(query: &str, data: &[&str], result: &str, lax: bool) -> Result<(),
     let rg = RdfGraph::new();
     for url in data {
         let format = RdfFormat::from_extension(extension(url));
-        rg.load_rdf(0, read(url).as_slice(), format, Some(url))?;
+        rg.load_rdf(0, read(url).as_slice(), format, Some(url), None)?;
     }
     let actual = rg.sparql(query, &SparqlOptions::default())?;
     let (expected, ordered) = expected(result, matches!(actual, SparqlResults::Graph(_)));
@@ -228,7 +233,7 @@ fn query_eval(query: &str, data: &[&str], result: &str, lax: bool) -> Result<(),
 
 fn turtle_eval(url: &str, result: &str) -> Result<(), Box<dyn Error>> {
     let rg = RdfGraph::new();
-    rg.load_rdf(0, read(url).as_slice(), RdfFormat::Turtle, Some(url))?;
+    rg.load_rdf(0, read(url).as_slice(), RdfFormat::Turtle, Some(url), None)?;
     let ours = rg.to_rdf_string(RdfFormat::NTriples)?;
     compare(
         SparqlResults::Graph(triples(result)),

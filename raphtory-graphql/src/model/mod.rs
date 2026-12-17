@@ -5,23 +5,20 @@ use crate::{
     auth::Roles,
     auth_policy::AuthorizationPolicy,
     data::Data,
-    model::{
-        graph::{
-            collection::GqlCollection,
-            graph::GqlGraph,
-            meta_graph::MetaGraph,
-            mutable_graph::GqlMutableGraph,
-            namespace::{is_namespace_visible, Namespace},
-            namespaced_item::NamespacedItem,
-            node_id::GqlNodeId,
-            GqlGraphType,
-        },
-        stage::GqlStagedGraph,
+    model::graph::{
+        collection::GqlCollection,
+        graph::GqlGraph,
+        meta_graph::MetaGraph,
+        mutable_graph::GqlMutableGraph,
+        namespace::{is_namespace_visible, Namespace},
+        namespaced_item::NamespacedItem,
+        node_id::GqlNodeId,
+        GqlGraphType,
     },
-    paths::{ExistingGraphFolder, ValidGraphPaths, ValidWriteableGraphFolder},
+    paths::{ExistingGraphFolder, ValidGraphPaths},
     permissions::{parent_namespace, require_graph_write, require_namespace_write},
     rayon::{blocking_compute, blocking_flush},
-    url_encode::{url_decode_graph_at, url_encode_graph},
+    url_encode::url_encode_graph,
     GQLError,
 };
 use async_graphql::{dynamic::SchemaBuilder, Context};
@@ -38,12 +35,10 @@ use raphtory::{
         },
         graph::views::deletion_graph::PersistentGraph,
     },
-    errors::GraphError,
     prelude::*,
     version,
 };
-use raphtory_api::core::entities::properties::prop::PropType;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 use tracing::{error, warn};
 
 #[cfg(feature = "vectors")]
@@ -58,32 +53,6 @@ pub mod graph;
 pub mod plugins;
 pub(crate) mod schema;
 pub(crate) mod sorting;
-pub mod stage;
-
-pub(crate) fn parse_json_schema(
-    json: Option<&str>,
-) -> Result<Option<HashMap<String, PropType>>, GraphError> {
-    let json = match json {
-        None | Some("") => return Ok(None),
-        Some(s) => s,
-    };
-    let map: HashMap<String, String> =
-        serde_json::from_str(json).map_err(|e| GraphError::InvalidProperty {
-            reason: format!("Invalid JSON schema: {e}"),
-        })?;
-    map.into_iter()
-        .map(|(col, type_str)| {
-            let prop_type =
-                type_str
-                    .parse::<PropType>()
-                    .map_err(|e| GraphError::InvalidProperty {
-                        reason: format!("Column '{col}': {e}"),
-                    })?;
-            Ok((col, prop_type))
-        })
-        .collect::<Result<HashMap<_, _>, _>>()
-        .map(Some)
-}
 
 /// Auto-grants Write on `path` for the creator's role after a graph is created.
 /// Returns an error if the grant fails so the caller can roll back the graph.
@@ -144,13 +113,12 @@ impl QueryRoot {
     ) -> Result<Option<GqlGraph>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         // Ok(None) = permission denied (hides existence/access level); Err = load failed.
-        let Some((folder, graph)) = data
+        let Some((folder, graph, plugin_data)) = data
             .get_graph_with_read_permission(ctx, path, graph_type)
             .await?
         else {
             return Ok(None);
         };
-        let plugin_data = data.plugin_data(path).await?;
         Ok(Some(
             GqlGraph::new(folder, graph).with_plugin_data(plugin_data),
         ))
@@ -255,7 +223,7 @@ impl QueryRoot {
     }
 
     /// Returns the graph at `path` as URL-safe base64 of its serialised archive
-    /// (the format `Graph.serialise()` writes and `sendGraph` accepts).
+    /// (the format `Graph.serialise()` writes).
     pub async fn receive_graph<'a>(
         ctx: &Context<'a>,
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
@@ -384,13 +352,7 @@ impl Mut {
         let src = data.get_raw_graph_with_read_permission(ctx, path).await?;
         let graph = src.graph().clone();
         drop(src);
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(new_path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(new_path, overwrite)?;
-        data.insert_graph(folder, graph).await?;
+        data.insert_copy(graph, new_path, overwrite).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, new_path) {
             let _ = data.delete_graph(new_path).await;
             return Err(e);
@@ -428,71 +390,6 @@ impl Mut {
         Ok(path)
     }
 
-    /// Stores a graph sent as URL-safe base64 of its serialised archive (the format
-    /// `Graph.serialise()` writes and `receiveGraph` returns).
-    ///
-    /// Returns:: path of the new graph
-    pub async fn send_graph<'a>(
-        ctx: &Context<'a>,
-        #[graphql(desc = "Destination path relative to the root namespace.")] path: &str,
-        #[graphql(desc = "URL-safe base64 of the serialised graph archive.")] graph: String,
-        #[graphql(desc = "If true, replace any graph already at `path`.")] overwrite: bool,
-    ) -> Result<String, GQLError> {
-        let data = ctx.data_unchecked::<Data>();
-        let dst_ns = parent_namespace(path);
-        require_namespace_write(ctx, &data.auth_policy, dst_ns, path, "send")?;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = if overwrite {
-            ValidWriteableGraphFolder::try_existing_or_new(work_dir, path)?
-        } else {
-            ValidWriteableGraphFolder::try_new(work_dir, path)?
-        };
-        let args = data.inner.graph_args.clone();
-        let folder_clone = folder.clone();
-        let g: MaterializedGraph =
-            blocking_compute(move || url_decode_graph_at(graph, folder_clone.graph_folder(), args))
-                .await??;
-        data.insert_graph(folder, g).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, path) {
-            let _ = data.delete_graph(path).await;
-            return Err(e);
-        }
-        Ok(path.to_owned())
-    }
-
-    /// Begins staging writes to the graph at `graphPath`; the returned `StagedGraph`
-    /// collects loads and applies them together on `finish`. Fails with an error
-    /// unless the graph is stored on disk.
-    pub async fn stage<'a>(
-        ctx: &Context<'a>,
-        #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
-        #[graphql(
-            desc = "When true, promotes the staged version as the active graph after the stage \
-                    is complete. When false, the staged version is saved to disk as an \
-                    inactive version. While a stage is in progress, other writes to the graph \
-                    fail and should be retried once it finishes."
-        )]
-        set_active: bool,
-    ) -> Result<GqlStagedGraph, GQLError> {
-        GqlStagedGraph::new(ctx, graph_path, set_active).await
-    }
-
-    /// Set the active version and start serving it immediately.
-    pub async fn set_active_version<'a>(
-        ctx: &Context<'a>,
-        #[graphql(desc = "Graph path relative to the root namespace.")] graph_path: String,
-        #[graphql(desc = "Version id to serve.")] version: u32,
-    ) -> Result<bool, GQLError> {
-        let data = ctx.data_unchecked::<Data>();
-        require_graph_write(ctx, &data.auth_policy, &graph_path)?;
-        data.set_active_version(&graph_path, version).await?;
-        Ok(true)
-    }
-
     /// Create an empty namespace at `path`.
     ///
     /// Creates any missing parent namespaces along the way. Requires WRITE
@@ -528,26 +425,47 @@ impl Mut {
         require_namespace_write(ctx, &data.auth_policy, parent_ns, path, "delete")?;
         require_namespace_write(ctx, &data.auth_policy, path, path, "delete")?;
 
-        let namespace = Namespace::try_new(data.work_dir().write().await.into(), path.to_string())?;
-        let ns_clone = namespace.clone();
-        let descendants: Vec<NamespacedItem> =
-            blocking_compute(move || ns_clone.get_all_children().collect()).await?;
-        for item in &descendants {
-            match item {
-                NamespacedItem::Namespace(n) => {
-                    require_namespace_write(
-                        ctx,
-                        &data.auth_policy,
-                        n.relative_path(),
-                        path,
-                        "delete",
-                    )?;
-                }
-                NamespacedItem::MetaGraph(g) => {
-                    require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+        // Graphs still cached are released with the lock let go, as a query reading one may
+        // need the lock to finish.
+        let (namespace, descendants) = loop {
+            let namespace =
+                Namespace::try_new(data.work_dir().write().await.into(), path.to_string())?;
+            let ns_clone = namespace.clone();
+            let descendants: Vec<NamespacedItem> =
+                blocking_compute(move || ns_clone.get_all_children().collect()).await?;
+            for item in &descendants {
+                match item {
+                    NamespacedItem::Namespace(n) => {
+                        require_namespace_write(
+                            ctx,
+                            &data.auth_policy,
+                            n.relative_path(),
+                            path,
+                            "delete",
+                        )?;
+                    }
+                    NamespacedItem::MetaGraph(g) => {
+                        require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+                    }
                 }
             }
-        }
+            let cached: Vec<String> = descendants
+                .iter()
+                .filter_map(|item| match item {
+                    NamespacedItem::MetaGraph(g) if data.is_cached(g.local_path()) => {
+                        Some(g.local_path().to_string())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if cached.is_empty() {
+                break (namespace, descendants);
+            }
+            drop((namespace, descendants));
+            for graph in cached {
+                data.release_graph(&graph).await;
+            }
+        };
 
         data.delete_namespace(namespace, &descendants).await?;
         Ok(true)
@@ -570,25 +488,10 @@ impl Mut {
         let (_, parent_graph) = data
             .get_graph_requiring_read(ctx, parent_path, None)
             .await?;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(&new_path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(&new_path, overwrite)?;
-        let folder_clone = folder.clone();
-        let new_subgraph = blocking_compute(move || {
-            let subgraph = parent_graph.subgraph(nodes);
-            if Extension::disk_storage_enabled() {
-                subgraph.materialize_at(folder_clone.graph_folder())
-            } else {
-                subgraph.materialize()
-            }
-        })
-        .await??;
-        new_subgraph.flush()?;
-
-        data.insert_graph(folder, new_subgraph).await?;
+        let view = parent_graph.subgraph(nodes);
+        // Kept, it would be waited for when the parent is the graph replaced.
+        drop(parent_graph);
+        data.insert_copy(view, &new_path, overwrite).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &new_path) {
             let _ = data.delete_graph(&new_path).await;
             return Err(e);

@@ -515,7 +515,7 @@ impl<P: PersistenceStrategy<NS = NodeSegmentView<P>>> NodeSegmentOps for NodeSeg
     }
 
     fn earliest(&self) -> Option<EventTime> {
-        self.head().latest()
+        self.head().earliest()
     }
 
     fn t_len(&self) -> usize {
