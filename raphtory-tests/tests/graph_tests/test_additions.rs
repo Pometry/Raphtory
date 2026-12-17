@@ -78,7 +78,7 @@ fn test_concurrent_additions() {
 
 mod event_id_counter {
     use arrow::{
-        array::{ArrayRef, Int64Array, UInt64Array},
+        array::{ArrayRef, Int64Array, StringArray, UInt64Array},
         datatypes::{DataType, Field, Schema},
         record_batch::RecordBatch,
     };
@@ -112,6 +112,26 @@ mod event_id_counter {
         );
     }
 
+    /// Runs `f`, asserts that it failed and that it did not move the event id counter.
+    #[track_caller]
+    fn assert_fails_without_increment<G: CoreGraphOps, T: std::fmt::Debug>(
+        g: &G,
+        label: &str,
+        f: impl FnOnce() -> Result<T, GraphError>,
+    ) {
+        let before = g.read_event_id();
+        let res = f();
+        let after = g.read_event_id();
+        assert!(
+            res.is_err(),
+            "{label}: expected update to fail, got {res:?}"
+        );
+        assert_eq!(
+            before, after,
+            "{label}: failed update moved the event id counter (before: {before}, after: {after})"
+        );
+    }
+
     /// Graph with an existing node "a" and edge "a" -> "b" on the default layer and layer "l".
     fn base_graph() -> Graph {
         let g = Graph::new();
@@ -139,6 +159,10 @@ mod event_id_counter {
 
     fn i64s(values: &[i64]) -> ArrayRef {
         Arc::new(Int64Array::from(values.to_vec()))
+    }
+
+    fn strs(values: &[&str]) -> ArrayRef {
+        Arc::new(StringArray::from(values.to_vec()))
     }
 
     #[test]
@@ -420,6 +444,155 @@ mod event_id_counter {
         assert_increments(&g, "load_graph_props_from_parquet metadata", || {
             load_graph_props_from_parquet(&g, &path, "time", None, &[], &["p"], None, None)
                 .unwrap();
+        });
+    }
+
+    /// Graph with typed properties and metadata on the graph, node "a", and edge "a" -> "b"
+    /// (on the default layer and layer "l"), and node type "t" on "a".
+    fn typed_graph() -> Graph {
+        let g = base_graph();
+        g.add_properties(0, [("gp", 1i64)]).unwrap();
+        g.add_metadata([("gm", 1i64)]).unwrap();
+        let n = g.node("a").unwrap();
+        n.add_updates(0, [("p", 1i64)], None).unwrap();
+        n.add_metadata([("m", 1i64)]).unwrap();
+        n.set_node_type("t").unwrap();
+        let e = g.edge("a", "b").unwrap();
+        e.add_updates(0, [("p", 1i64)], None).unwrap();
+        e.add_metadata([("m", 1i64)], None).unwrap();
+        g
+    }
+
+    #[test]
+    fn failed_graph_additions_do_not_increment_event_id() {
+        let g = typed_graph();
+        assert_fails_without_increment(&g, "add_node invalid time", || {
+            g.add_node("not a time", "c", NO_PROPS, None, None)
+        });
+        assert_fails_without_increment(&g, "add_node prop type mismatch", || {
+            g.add_node(1, "a", [("p", "str")], None, None)
+        });
+        assert_fails_without_increment(&g, "add_node new node prop type mismatch", || {
+            g.add_node(1, "c", [("p", "str")], None, None)
+        });
+        assert_fails_without_increment(&g, "add_node node type change", || {
+            g.add_node(1, "a", NO_PROPS, Some("other"), None)
+        });
+        assert_fails_without_increment(&g, "create_node existing", || {
+            g.create_node(1, "a", NO_PROPS, None, None)
+        });
+        assert_fails_without_increment(&g, "add_edge invalid time", || {
+            g.add_edge("not a time", "a", "b", NO_PROPS, None)
+        });
+        assert_fails_without_increment(&g, "add_edge prop type mismatch", || {
+            g.add_edge(1, "a", "b", [("p", "str")], None)
+        });
+        assert_fails_without_increment(&g, "add_edge new edge prop type mismatch", || {
+            g.add_edge(1, "c", "d", [("p", "str")], Some("l"))
+        });
+        assert_fails_without_increment(&g, "delete_edge invalid time", || {
+            g.delete_edge("not a time", "a", "b", None)
+        });
+        assert_fails_without_increment(&g, "add_properties invalid time", || {
+            g.add_properties("not a time", [("gp", 2i64)])
+        });
+        assert_fails_without_increment(&g, "add_properties prop type mismatch", || {
+            g.add_properties(1, [("gp", "str")])
+        });
+        assert_fails_without_increment(&g, "add_metadata existing", || {
+            g.add_metadata([("gm", 2i64)])
+        });
+        assert_fails_without_increment(&g, "add_metadata type mismatch", || {
+            g.add_metadata([("gm2", 1i64), ("gm", 2i64)])
+        });
+        assert_fails_without_increment(&g, "update_metadata type mismatch", || {
+            g.update_metadata([("gm", "str")])
+        });
+    }
+
+    #[test]
+    fn failed_node_updates_do_not_increment_event_id() {
+        let g = typed_graph();
+        let n = g.node("a").unwrap();
+        assert_fails_without_increment(&g, "node.add_updates invalid time", || {
+            n.add_updates("not a time", NO_PROPS, None)
+        });
+        assert_fails_without_increment(&g, "node.add_updates prop type mismatch", || {
+            n.add_updates(1, [("p", "str")], None)
+        });
+        assert_fails_without_increment(
+            &g,
+            "node.add_updates prop type mismatch with layer",
+            || n.add_updates(1, [("p", "str")], Some("l")),
+        );
+        assert_fails_without_increment(&g, "node.add_metadata existing", || {
+            n.add_metadata([("m", 2i64)])
+        });
+        assert_fails_without_increment(&g, "node.add_metadata type mismatch", || {
+            n.add_metadata([("m", "str")])
+        });
+        assert_fails_without_increment(&g, "node.update_metadata type mismatch", || {
+            n.update_metadata([("m", "str")])
+        });
+        assert_fails_without_increment(&g, "node.set_node_type change", || {
+            n.set_node_type("other")
+        });
+    }
+
+    #[test]
+    fn failed_edge_updates_do_not_increment_event_id() {
+        let g = typed_graph();
+        let e = g.edge("a", "b").unwrap();
+        assert_fails_without_increment(&g, "edge.add_updates invalid time", || {
+            e.add_updates("not a time", NO_PROPS, None)
+        });
+        assert_fails_without_increment(&g, "edge.add_updates prop type mismatch", || {
+            e.add_updates(1, [("p", "str")], None)
+        });
+        assert_fails_without_increment(
+            &g,
+            "edge.add_updates prop type mismatch with layer",
+            || e.add_updates(1, [("p", "str")], Some("l")),
+        );
+        assert_fails_without_increment(&g, "edge.add_metadata existing", || {
+            e.add_metadata([("m", 2i64)], None)
+        });
+        assert_fails_without_increment(&g, "edge.add_metadata type mismatch", || {
+            e.add_metadata([("m", "str")], Some("l"))
+        });
+        assert_fails_without_increment(&g, "edge.add_metadata missing layer", || {
+            e.add_metadata([("m2", 1i64)], Some("missing"))
+        });
+        assert_fails_without_increment(&g, "edge.update_metadata type mismatch", || {
+            e.update_metadata([("m", "str")], None)
+        });
+        assert_fails_without_increment(&g, "edge.update_metadata missing layer", || {
+            e.update_metadata([("m", 2i64)], Some("missing"))
+        });
+        assert_fails_without_increment(&g, "edge.delete invalid time", || {
+            e.delete("not a time", None)
+        });
+    }
+
+    #[test]
+    fn failed_imports_do_not_increment_event_id() {
+        let src = typed_graph();
+        let g = typed_graph();
+        assert_fails_without_increment(&g, "import_node existing", || {
+            g.import_node(&src.node("a").unwrap(), false)
+        });
+        assert_fails_without_increment(&g, "import_edge existing", || {
+            g.import_edge(&src.edge("a", "b").unwrap(), false)
+        });
+
+        let other = Graph::new();
+        other.add_node(0, "a", [("p", "str")], None, None).unwrap();
+        other.add_node(0, "z", [("p", "str")], None, None).unwrap();
+        assert_fails_without_increment(&g, "import_node prop type mismatch", || {
+            g.import_node(&other.node("z").unwrap(), false)
+        });
+        assert_fails_without_increment(&g, "import_node force prop type mismatch", || {
+            g.import_node(&other.node("a").unwrap(), true)
         });
     }
 }
