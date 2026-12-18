@@ -19,6 +19,7 @@ use itertools::Itertools;
 use raphtory_storage::graph::graph::GraphStorage;
 use rayon::prelude::*;
 use std::ops::Deref;
+use storage::api::nodes::NodeEntryOps;
 
 /// The internal ids among the node encoders' fixed columns, which the exported tables leave out.
 const NODE_INTERNAL_COLS: [&str; 3] = [NODE_VID_COL, LAYER_ID_COL, TYPE_ID_COL];
