@@ -157,16 +157,27 @@ impl ArgExtensions {
 
     /// The extensions `order` lists, in that order, then the rest.
     fn in_order(&self, order: &[String]) -> Result<Vec<ExtensionRef<'_>>, ServerError> {
+        let mut listed = vec![false; self.0.len()];
+        let mut extensions = Vec::with_capacity(self.0.len());
         for name in order {
-            if !self.0.contains_key(name) {
-                get_plugin(name)?;
+            match self.0.get_full(name) {
+                Some((index, _, ext)) if !listed[index] => {
+                    listed[index] = true;
+                    extensions.push(ext.as_ref());
+                }
+                Some(_) => {}
+                None => {
+                    get_plugin(name)?;
+                }
             }
         }
-        let mut extensions: Vec<_> = self.iter().collect();
-        extensions.sort_by_key(|ext| {
-            let position = order.iter().position(|name| name == ext.name());
-            (position.unwrap_or(order.len()), ext.apply_last())
-        });
+        let (last, rest): (Vec<_>, Vec<_>) = self
+            .iter()
+            .zip(listed)
+            .filter_map(|(ext, listed)| (!listed).then_some(ext))
+            .partition(|ext| ext.apply_last());
+        extensions.extend(rest);
+        extensions.extend(last);
         Ok(extensions)
     }
 

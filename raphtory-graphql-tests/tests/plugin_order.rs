@@ -90,6 +90,7 @@ fn applied(order: Value) -> Vec<String> {
 async fn extensions_are_applied_in_the_configured_order() {
     assert_eq!(applied(json!([]))[2], "last");
     assert_eq!(applied(json!(["two"])), ["two", "one", "last"]);
+    assert_eq!(applied(json!(["two", "two"])), ["two", "one", "last"]);
     assert_eq!(applied(json!(["last", "two"])), ["last", "two", "one"]);
 }
 
