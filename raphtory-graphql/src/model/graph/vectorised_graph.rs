@@ -1,5 +1,5 @@
 use crate::{
-    auth::ContextValidation,
+    auth::{ContextValidation, EmbeddingApiKey},
     data::Data,
     model::{
         graph::{timeindex::GqlTimeInput, vector_selection::GqlVectorSelection},
@@ -63,7 +63,9 @@ impl EmbeddingModel {
                     dim: None,
                 };
                 let vector_cache = data.inner.vector_cache.resolve().await?;
-                Ok(vector_cache.openai(embeddings.into()).await?)
+                Ok(vector_cache
+                    .openai(embeddings.into(), EmbeddingApiKey::of(ctx))
+                    .await?)
             }
         }
     }
@@ -202,6 +204,7 @@ impl GqlVectorisedGraph {
     /// against indexed entity vectors.
     pub async fn entities_by_similarity(
         &self,
+        ctx: &Context<'_>,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
         #[graphql(desc = "Maximum number of results to return.")] limit: usize,
         #[graphql(
@@ -209,7 +212,11 @@ impl GqlVectorisedGraph {
         )]
         window: Option<VectorisedGraphWindow>,
     ) -> Result<GqlVectorSelection, GQLError> {
-        let vector = self.0.embed_text(query).await?;
+        let vector = self
+            .0
+            .with_api_key(EmbeddingApiKey::of(ctx))
+            .embed_text(query)
+            .await?;
         let w = window.into_window_tuple();
         let cloned = self.0.clone();
         let query =
@@ -222,6 +229,7 @@ impl GqlVectorisedGraph {
     /// node vectors.
     pub async fn nodes_by_similarity(
         &self,
+        ctx: &Context<'_>,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
         #[graphql(desc = "Maximum number of nodes to return.")] limit: usize,
         #[graphql(
@@ -229,7 +237,11 @@ impl GqlVectorisedGraph {
         )]
         window: Option<VectorisedGraphWindow>,
     ) -> Result<GqlVectorSelection, GQLError> {
-        let vector = self.0.embed_text(query).await?;
+        let vector = self
+            .0
+            .with_api_key(EmbeddingApiKey::of(ctx))
+            .embed_text(query)
+            .await?;
         let w = window.into_window_tuple();
         let cloned = self.0.clone();
         let query = blocking_compute(move || cloned.nodes_by_similarity(&vector, limit, w)).await?;
@@ -241,6 +253,7 @@ impl GqlVectorisedGraph {
     /// edge vectors.
     pub async fn edges_by_similarity(
         &self,
+        ctx: &Context<'_>,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
         #[graphql(desc = "Maximum number of edges to return.")] limit: usize,
         #[graphql(
@@ -248,7 +261,11 @@ impl GqlVectorisedGraph {
         )]
         window: Option<VectorisedGraphWindow>,
     ) -> Result<GqlVectorSelection, GQLError> {
-        let vector = self.0.embed_text(query).await?;
+        let vector = self
+            .0
+            .with_api_key(EmbeddingApiKey::of(ctx))
+            .embed_text(query)
+            .await?;
         let w = window.into_window_tuple();
         let cloned = self.0.clone();
         let query = blocking_compute(move || cloned.edges_by_similarity(&vector, limit, w)).await?;

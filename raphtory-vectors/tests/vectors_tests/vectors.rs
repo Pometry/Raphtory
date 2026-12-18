@@ -38,6 +38,7 @@ mod vector_tests {
                     format!("http://localhost:{port}"),
                 ))
                 .with_dimension(10),
+                None,
             )
             .await
             .unwrap()
@@ -242,6 +243,7 @@ mod vector_tests {
             .openai(
                 ModelConfig::OpenAI(OpenAIEmbeddings::empty("text-embedding-3-small"))
                     .with_dimension(10),
+                None,
             )
             .await
             .unwrap();

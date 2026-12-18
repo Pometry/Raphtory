@@ -116,7 +116,9 @@ impl PyVectorCache {
             } else {
                 VectorCache::in_memory()
             };
-            let model = cache.openai(OpenAIEmbeddings::from(v_cache).into()).await?;
+            let model = cache
+                .openai(OpenAIEmbeddings::from(v_cache).into(), None)
+                .await?;
             Ok::<_, VectorError>(model)
         })?;
         Ok(Self { cache_model })

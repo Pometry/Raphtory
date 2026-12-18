@@ -443,6 +443,23 @@ class RaphtoryClient(object):
             None:
         """
 
+    def with_embedding_api_key(self, key: str) -> RaphtoryClient:
+        """
+        Return a new client identical to this one but sending `key` as the
+        caller's embedding API key with every query.
+
+        The server uses it, instead of its own key, for the embedding calls the
+        query makes: similarity searches, vectorising, and re-embedding updated
+        entities. Purely client-side: no server round-trip is made, so a
+        short-lived key can be swapped for a fresh one by calling this again.
+
+        Arguments:
+            key (str): the embedding API key the returned client should send.
+
+        Returns:
+            RaphtoryClient: a new client sending the given key.
+        """
+
     def with_token(self, token: str) -> RaphtoryClient:
         """
         Return a new client identical to this one but authenticating with a
