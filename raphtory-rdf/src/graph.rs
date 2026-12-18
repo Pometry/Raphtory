@@ -1,5 +1,6 @@
 //! [`RdfView`] and [`RdfGraph`]: the RDF APIs over a persistent graph view.
-//! Writing a triple is one `add_edge` or `delete_edge` event.
+//! Writing a triple is one `add_edge` or `delete_edge` event; a document goes through the bulk
+//! edge loader in chunks.
 use crate::{
     export::write_rdf,
     mapping::{is_rdf11_term, layer_name_of, name_of},
@@ -8,8 +9,16 @@ use crate::{
     RdfError, RdfFormat, SparqlFormat, SparqlOptions, SparqlResults, TermRef, TripleRef,
     WriteStats, RESERVED_NS,
 };
+use arrow_array::{
+    builder::{ArrayBuilder, StringBuilder},
+    ArrayRef, Int64Array, UInt64Array,
+};
 use oxigraph::io::RdfParser;
 use raphtory::{
+    arrow_loader::{
+        dataframe::{DFChunk, DFView},
+        df_loaders::edges::{load_edges_from_df_prefetch, ColumnNames},
+    },
     core::entities::nodes::node_ref::AsNodeRef,
     db::{
         api::{
@@ -35,8 +44,13 @@ use std::{
     borrow::Cow,
     fs::File,
     io::{Read, Write},
+    iter,
     path::Path,
+    sync::Arc,
 };
+
+/// Triples per chunk of a document handed to the bulk loader, unless the caller sets it.
+const DEFAULT_CHUNK_ROWS: usize = 1 << 16;
 
 /// A whole graph viewed as RDF with persistent semantics: the place to load and retract triples.
 /// `RdfGraph::from(graph)` shares an event graph's storage; its event views still show retractions.
@@ -52,18 +66,22 @@ impl RdfGraph {
         Self(PersistentGraph::new())
     }
 
-    /// Asserts every triple of the document at `time` (Turtle if `format` is `None`).
+    /// Asserts every triple of the document at `time` (Turtle if `format` is `None`), handing
+    /// the bulk loader `chunk_rows` triples at a time (65,536 if `None`).
     /// Blank nodes get fresh labels and named graphs are rejected; not atomic.
+    /// A bulk load, as `load_edges`: the graph is locked for the whole load and the load is
+    /// not written to the WAL.
     pub fn load_rdf<T: TryIntoInputTime>(
         &self,
         time: T,
-        data: impl Read,
+        data: impl Read + Send,
         format: impl Into<Option<RdfFormat>>,
         base_iri: Option<&str>,
+        chunk_rows: Option<usize>,
     ) -> Result<usize, RdfError> {
         let time = time.try_into_input_time()?;
         let format = format.into().unwrap_or(RdfFormat::Turtle);
-        read_document(&self.0, time, data, format, base_iri, false)
+        read_document(&self.0, time, data, format, base_iri, false, chunk_rows)
     }
 
     /// [`load_rdf`](Self::load_rdf) of a file, in `format` or the one its extension names.
@@ -73,23 +91,26 @@ impl RdfGraph {
         path: impl AsRef<Path>,
         format: impl Into<Option<RdfFormat>>,
         base_iri: Option<&str>,
+        chunk_rows: Option<usize>,
     ) -> Result<usize, RdfError> {
         let (file, format) = open_document(path.as_ref(), format.into())?;
-        self.load_rdf(time, file, format, base_iri)
+        self.load_rdf(time, file, format, base_iri, chunk_rows)
     }
 
     /// Retracts every triple of the document at `time`.
     /// Blank-node labels are used as written, so they must be the stored ones; not atomic.
+    /// A bulk load, as [`load_rdf`](Self::load_rdf).
     pub fn retract_rdf<T: TryIntoInputTime>(
         &self,
         time: T,
-        data: impl Read,
+        data: impl Read + Send,
         format: impl Into<Option<RdfFormat>>,
         base_iri: Option<&str>,
+        chunk_rows: Option<usize>,
     ) -> Result<usize, RdfError> {
         let time = time.try_into_input_time()?;
         let format = format.into().unwrap_or(RdfFormat::Turtle);
-        read_document(&self.0, time, data, format, base_iri, true)
+        read_document(&self.0, time, data, format, base_iri, true, chunk_rows)
     }
 
     /// [`retract_rdf`](Self::retract_rdf) of a file, as [`load_rdf_path`](Self::load_rdf_path).
@@ -99,9 +120,10 @@ impl RdfGraph {
         path: impl AsRef<Path>,
         format: impl Into<Option<RdfFormat>>,
         base_iri: Option<&str>,
+        chunk_rows: Option<usize>,
     ) -> Result<usize, RdfError> {
         let (file, format) = open_document(path.as_ref(), format.into())?;
-        self.retract_rdf(time, file, format, base_iri)
+        self.retract_rdf(time, file, format, base_iri, chunk_rows)
     }
 
     /// Asserts one triple at `time`. Blank-node labels are used as written.
@@ -351,14 +373,18 @@ pub(crate) fn named<'a>(
     }
 }
 
-fn read_document<G: AdditionOps + DeletionOps>(
+/// Reads the document in chunks of `chunk_rows` triples into the bulk edge loader. The triples
+/// read before an error are written.
+fn read_document<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps>(
     g: &G,
     time: InputTime,
-    data: impl Read,
+    data: impl Read + Send,
     format: RdfFormat,
     base_iri: Option<&str>,
     retract: bool,
+    chunk_rows: Option<usize>,
 ) -> Result<usize, RdfError> {
+    let chunk_rows = chunk_rows.unwrap_or(DEFAULT_CHUNK_ROWS).max(1);
     let mut parser = RdfParser::from_format(format.to_oxigraph()).without_named_graphs();
     if !retract {
         parser = parser.rename_blank_nodes();
@@ -368,15 +394,70 @@ fn read_document<G: AdditionOps + DeletionOps>(
     }
     let parsed_iris =
         base_iri.is_none() && matches!(format, RdfFormat::NTriples | RdfFormat::NQuads);
-    let mut count = 0;
+    let (time, event_id) = match time {
+        InputTime::Simple(time) => (time, None),
+        InputTime::Indexed(time, event_id) => (time, Some(event_id as u64)),
+    };
     // the parsers buffer their input themselves
-    for quad in parser.for_reader(data) {
-        let quad = quad.map_err(RdfError::from)?;
-        let triple = quad.as_ref().into();
-        write_triple(g, time, triple, retract, parsed_iris)?;
-        count += 1;
+    let mut quads = parser.for_reader(data);
+    let mut count = 0;
+    let mut error = None;
+    let chunks = iter::from_fn(|| {
+        if error.is_some() {
+            return None;
+        }
+        let [mut src, mut dst, mut layers] = [(); 3].map(|_| StringBuilder::new());
+        for quad in quads.by_ref().take(chunk_rows) {
+            let names = quad.map_err(RdfError::from).and_then(|quad| {
+                let triple: TripleRef<'_> = quad.as_ref().into();
+                // every name is checked before any is appended, to keep the columns aligned
+                let s = named(triple.subject.into(), parsed_iris, name)?;
+                let p = named(triple.predicate.into(), parsed_iris, layer)?;
+                let o = named(triple.object, parsed_iris, name)?;
+                src.append_value(s);
+                layers.append_value(p);
+                dst.append_value(o);
+                Ok(())
+            });
+            if let Err(e) = names {
+                error = Some(e);
+                break;
+            }
+        }
+        let rows = src.len();
+        if rows == 0 {
+            return None;
+        }
+        count += rows;
+        let mut chunk: Vec<ArrayRef> = vec![
+            Arc::new(Int64Array::from_value(time, rows)),
+            Arc::new(src.finish()),
+            Arc::new(dst.finish()),
+            Arc::new(layers.finish()),
+        ];
+        if let Some(event_id) = event_id {
+            chunk.push(Arc::new(UInt64Array::from_value(event_id, rows)));
+        }
+        Some(Ok(DFChunk::new(chunk)))
+    });
+    let names = ["time", "src", "dst", "layer", "event_id"];
+    let df_view = DFView {
+        names: names.map(String::from).into(),
+        chunks,
+        num_rows: None,
+    };
+    let columns = ColumnNames::new(
+        "time",
+        event_id.map(|_| "event_id"),
+        "src",
+        "dst",
+        Some("layer"),
+    );
+    load_edges_from_df_prefetch(df_view, columns, true, &[], &[], None, None, g, retract)?;
+    match error {
+        Some(error) => Err(error),
+        None => Ok(count),
     }
-    Ok(count)
 }
 
 pub(crate) fn open_document(

@@ -52,16 +52,14 @@ use raphtory_api::core::{
     Direction,
 };
 use raphtory_core::utils::iter::GenLockedIter;
-use raphtory_storage::graph::{
-    edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage,
-    nodes::node_storage_ops::NodeStorageOps,
-};
+use raphtory_storage::graph::{edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::{any::Any, path::Path, sync::Arc};
 use storage::{
-    api::node_type_index::NodeTypeIndexOps, persist::strategy::PersistenceStrategy, Config,
-    Extension,
+    api::{node_type_index::NodeTypeIndexOps, nodes::NodeRefOps},
+    persist::strategy::PersistenceStrategy,
+    Config, Extension,
 };
 
 /// This trait GraphViewOps defines operations for accessing
@@ -351,6 +349,9 @@ pub fn materialize_impl(
     let mut edge_meta = Meta::new_for_edges();
     let mut graph_props_meta = Meta::new_for_graph_props();
 
+    // read-lock the existing graph so we have consistent results
+    let core_graph = graph.core_graph().lock();
+
     // Preserve property mappers from the source graph so that
     // windowed views expose the same prop mappings even for keys with no
     // values inside the window.
@@ -428,9 +429,7 @@ pub fn materialize_impl(
         temporal_graph.update_time(latest);
     }
 
-    temporal_graph
-        .storage()
-        .set_event_id(graph.core_graph().lock().read_event_id());
+    temporal_graph.set_event_id(core_graph.read_event_id());
 
     let graph_storage = GraphStorage::from(Arc::new(temporal_graph));
     let materialized = graph.new_base_graph(graph_storage);
@@ -923,9 +922,8 @@ impl<'graph, G: GraphView + 'graph> GraphViewOps<'graph> for G {
         let src = self.internalise_node(src.as_node_ref())?;
         let dst = self.internalise_node(dst.as_node_ref())?;
         let src_node = self.core_node(src);
-        if self.internal_nodes_filtered()
-            && !self.internal_filter_node(src_node.as_ref(), layer_ids)
-        {
+        let src_node = src_node.as_ref();
+        if self.internal_nodes_filtered() && !self.internal_filter_node(src_node, layer_ids) {
             return None;
         }
         let edge_ref = src_node.find_edge(dst, layer_ids)?;

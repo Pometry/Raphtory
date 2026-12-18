@@ -434,6 +434,7 @@ pub fn load_node_props_from_df<
 
     // held for the whole load
     let mut write_locked_graph = graph.write_lock().map_err(into_graph_err)?;
+    write_locked_graph.graph.next_event_id();
     let mut meta_presence = graph
         .node_meta()
         .metadata_mapper()

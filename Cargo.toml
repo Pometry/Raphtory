@@ -23,7 +23,7 @@ default-members = ["raphtory"]
 resolver = "2"
 
 [workspace.package]
-version = "0.18.0"
+version = "0.19.8"
 documentation = "https://raphtory.readthedocs.io/en/latest/"
 repository = "https://github.com/Raphtory/raphtory/"
 license = "GPL-3.0"
@@ -60,19 +60,17 @@ opt-level = 1 # much smaller files
 
 
 [workspace.dependencies]
-db4-graph = { version = "0.18.0", path = "db4-graph", default-features = false }
-db4-storage = { version = "0.18.0", path = "db4-storage" }
-raphtory = { version = "0.18.0", path = "raphtory", default-features = false }
-raphtory-tests = { path = "raphtory-tests", default-features = false }
-raphtory-api = { version = "0.18.0", path = "raphtory-api", default-features = false }
-raphtory-api-macros = { version = "0.18.0", path = "raphtory-api-macros", default-features = false }
-raphtory-core = { version = "0.18.0", path = "raphtory-core", default-features = false }
-raphtory-graphql = { version = "0.18.0", path = "raphtory-graphql", default-features = false }
-raphtory-vectors = { version = "0.18.0", path = "raphtory-vectors", default-features = false }
-raphtory-rdf = { version = "0.18.0", path = "raphtory-rdf", default-features = false }
-raphtory-storage = { version = "0.18.0", path = "raphtory-storage", default-features = false }
-raphtory-itertools = { version = "0.18.0", path = "raphtory-itertools" }
-drop-logging = { version = "0.18.0", path = "drop-logging" }
+db4-graph = { version = "0.19.8", path = "db4-graph", default-features = false }
+raphtory = { version = "0.19.8", path = "raphtory", default-features = false }
+raphtory-api = { version = "0.19.8", path = "raphtory-api", default-features = false }
+raphtory-api-macros = { version = "0.19.8", path = "raphtory-api-macros", default-features = false }
+raphtory-core = { version = "0.19.8", path = "raphtory-core", default-features = false }
+raphtory-graphql = { version = "0.19.8", path = "raphtory-graphql", default-features = false }
+raphtory-vectors = { version = "0.19.8", path = "raphtory-vectors", default-features = false }
+raphtory-rdf = { version = "0.19.8", path = "raphtory-rdf", default-features = false }
+raphtory-storage = { version = "0.19.8", path = "raphtory-storage", default-features = false }
+raphtory-itertools = { version = "0.19.8", path = "raphtory-itertools" }
+drop-logging = { version = "0.19.8", path = "drop-logging" }
 async-graphql = { version = "7.2.1", features = ["dynamic-schema", "apollo_tracing", "custom-error-conversion"] }
 async-graphql-poem = "7.2.1"
 dynamic-graphql = "0.10.2"
@@ -80,6 +78,7 @@ derive_more = "2.1.1"
 tikv-jemallocator = "0.7.0"
 reqwest = { version = "0.13.5", default-features = false, features = [
     "multipart",
+    "stream",
     "json",
     "rustls",
 ] }
@@ -105,7 +104,6 @@ parking_lot = { version = "0.12.5", features = [
 ] }
 ordered-float = "5.3.0"
 chrono = { version = "0.4.44", features = ["serde"] }
-chrono-tz = "0.10.4"
 tempfile = "3.27.0"
 futures-util = "0.3.32"
 thiserror = "2.0.18"
@@ -158,20 +156,15 @@ walkdir = "2"
 config = "0.15.23"
 either = "1.16.0"
 clap = { version = "4.6.0", features = ["derive", "env"] }
-memmap2 = { version = "0.9.11" }
 ahash = { version = "0.8.12", features = ["serde"] }
 bytemuck = { version = "1.25.0", features = ["derive"] }
 bytes = { version = "1.11.1" }
 ouroboros = "0.18.5"
 url = "2.5"
-lazy_static = "1.5.0"
-pest = "2.8.6"
-pest_derive = "2.8.6"
 minijinja = { version = "3.0.1", features = ["serde"] }
 minijinja-contrib = { version = "3.0.1", features = ["datetime"] }
 lancedb = { version = "0.42.1", features = [] }
 heed = "0.23.1"
-futures = "0.3"
 arrow = { version = "59.3.2" }
 parquet = { version = "59.3.2" }
 arrow-json = { version = "59.3.2" }
@@ -179,12 +172,10 @@ arrow-buffer = { version = "59.3.2" }
 arrow-schema = { version = "59.3.2" }
 arrow-csv = { version = "59.3.2" }
 arrow-array = { version = "59.3.2", features = ["chrono-tz"] }
-arrow-cast = { version = "59.3.2" }
 arrow-ipc = { version = "59.3.2" }
 arrow-data = { version = "59.3.2" }
 arrow-select = { version = "59.3.2" }
 serde_arrow = { version = "0.15.1", features = ["arrow-59"] }
-datafusion = { version = "55.2.0" }
 datafusion-physical-expr-common = "55.2.0"
 datafusion-physical-expr = "55.2.0"
 datafusion-physical-plan = "55.2.0"
@@ -192,15 +183,11 @@ datafusion-expr-common = "55.2.0"
 moka = { version = "0.12.15", features = ["future"] }
 indexmap = { version = "2.13.0", features = ["rayon"] }
 strsim = { version = "0.11.1" }
-uuid = { version = "1.22.0", features = ["v4"] }
-bitvec = "1.0.1"
-sysinfo = "0.40.1"
 strum = "0.28.0"
 strum_macros = "0.28.0"
 pythonize = { version = "0.30.0" }
 test-log = "0.2.19"
 axum = "0.8.9"
-serde-diff = "0.4.1"
 field_types = "1.1.0"
 opentelemetry-appender-tracing = "0.33.1"
 mock-collector = "0.2.14"
@@ -221,4 +208,5 @@ prefixmap = { package = "pometry-prefixmap", version = "0.3.36" }
 
 [workspace.dependencies.storage]
 package = "db4-storage"
+version = "0.19.8"
 path = "db4-storage"

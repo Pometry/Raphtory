@@ -32,6 +32,7 @@ use raphtory_api::{
 use raphtory_core::entities::VID;
 use raphtory_storage::graph::nodes::nodes_ref::NodesStorageEntry;
 use rayon::prelude::*;
+use storage::api::nodes::NodeEntryOps;
 use std::ops::Deref;
 
 pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(

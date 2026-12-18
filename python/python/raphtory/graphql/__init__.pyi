@@ -143,6 +143,8 @@ class GraphServer(object):
                                    `disable_shacl` (bool, leave `validateShacl` out of the schema)
                                  * `parquet`: `allowed_paths` (list[str | PathLike]) - the paths
                                    parquet loading is restricted to
+                                 * `rdf`: `chunk_rows` (int, triples per chunk an RDF document
+                                   is loaded in; default 65536)
                                  * `public_dir` (str | PathLike): directory served as static
                                    files
                                  * `base_path` (str): the path prefix the server is reached
@@ -416,28 +418,22 @@ class RaphtoryClient(object):
 
         """
 
-    def send_graph(
-        self, path: str, graph: Graph | PersistentGraph, overwrite: bool = False
+    def upload_graph(
+        self,
+        path: str,
+        graph: Graph | PersistentGraph | str | PathLike,
+        overwrite: bool = False,
     ) -> None:
         """
-        Send a graph to the server
+        Upload a graph to the server, either a loaded graph or one saved on the client.
+
+        The graph is streamed from disk, so it does not have to fit in memory. A loaded disk
+        graph is sent as its own storage files, which the server opens without re-ingesting.
 
         Arguments:
-            path (str): the path of the graph
-            graph (Graph | PersistentGraph): the graph to send
-            overwrite (bool): overwrite existing graph. Defaults to False.
-
-        Returns:
-            None:
-        """
-
-    def upload_graph(self, path: str, file_path: str, overwrite: bool = False) -> None:
-        """
-        Upload graph file from a path file_path on the client
-
-        Arguments:
-            path (str): the name of the graph
-            file_path (str): the path of the graph on the client
+            path (str): the path of the graph on the server
+            graph (Graph | PersistentGraph | str | PathLike): the graph to upload, or the path
+                of a saved graph (a folder or a zip) on the client
             overwrite (bool): overwrite existing graph. Defaults to False.
 
         Returns:

@@ -104,6 +104,7 @@ pub trait GraphWalOps {
         eid: EID,
         layer_id: LayerId,
         props: Vec<(&str, usize, Prop)>,
+        event_id: usize,
     ) -> Result<LSN, StorageError>;
 
     #[allow(clippy::too_many_arguments)]
@@ -138,6 +139,7 @@ pub trait GraphWalOps {
         transaction_id: TransactionID,
         vid: VID,
         props: Vec<(&str, usize, Prop)>,
+        event_id: usize,
     ) -> Result<LSN, StorageError>;
 
     fn log_set_node_type(
@@ -146,6 +148,7 @@ pub trait GraphWalOps {
         vid: VID,
         node_type: &str,
         node_type_id: usize,
+        event_id: usize,
     ) -> Result<LSN, StorageError>;
 
     fn log_add_graph_props(
@@ -159,6 +162,7 @@ pub trait GraphWalOps {
         &self,
         transaction_id: TransactionID,
         props: Vec<(&str, usize, Prop)>,
+        event_id: usize,
     ) -> Result<LSN, StorageError>;
 
     /// Logs a checkpoint indicating that entries up to `redo` are reflected on disk.
@@ -219,6 +223,7 @@ pub trait GraphReplay {
         eid: EID,
         layer_id: LayerId,
         props: Vec<(String, usize, Prop)>,
+        event_id: usize,
     ) -> Result<(), StorageError>;
 
     #[allow(clippy::too_many_arguments)]
@@ -256,6 +261,7 @@ pub trait GraphReplay {
         transaction_id: TransactionID,
         vid: VID,
         props: Vec<(String, usize, Prop)>,
+        event_id: usize,
     ) -> Result<(), StorageError>;
 
     fn replay_set_node_type(
@@ -265,6 +271,7 @@ pub trait GraphReplay {
         vid: VID,
         node_type: String,
         node_type_id: usize,
+        event_id: usize,
     ) -> Result<(), StorageError>;
 
     fn replay_add_graph_props(
@@ -280,5 +287,6 @@ pub trait GraphReplay {
         lsn: LSN,
         transaction_id: TransactionID,
         props: Vec<(String, usize, Prop)>,
+        event_id: usize,
     ) -> Result<(), StorageError>;
 }

@@ -71,14 +71,14 @@ pub trait NodeTimeSemanticsOps {
     fn node_tprop_iter<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph;
 
     fn node_tprop_iter_rev<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph;
 
@@ -86,14 +86,14 @@ pub trait NodeTimeSemanticsOps {
     fn node_tprop_last<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> Option<(EventTime, LayerId, Prop)>;
 
     fn node_tprop_last_at<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
     ) -> Option<(EventTime, Prop)>;
@@ -180,7 +180,7 @@ pub trait NodeTimeSemanticsWindowOps {
     fn node_tprop_iter_window<'graph, G: GraphView + 'graph>(
         self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph;
@@ -188,7 +188,7 @@ pub trait NodeTimeSemanticsWindowOps {
     fn node_tprop_iter_window_rev<'graph, G: GraphView + 'graph>(
         self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph;
@@ -198,7 +198,7 @@ pub trait NodeTimeSemanticsWindowOps {
     fn node_tprop_last_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<(EventTime, LayerId, Prop)>;
@@ -206,7 +206,7 @@ pub trait NodeTimeSemanticsWindowOps {
     fn node_tprop_last_at_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
         w: Range<EventTime>,
