@@ -9,10 +9,10 @@ cannot answer them without a call.
 import json
 import tempfile
 import threading
+import urllib.request
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import requests
 from raphtory.graphql import GraphServer
 
 from helpers import contents, query_failed, search_query, seed, vectorise_query
@@ -115,11 +115,16 @@ def test_header_set_explicitly_on_the_request():
         seed(server.get_client(), "g", ["aab", "bbb"])
 
         def post(query: str) -> dict:
-            return requests.post(
+            request = urllib.request.Request(
                 f"http://localhost:{SERVER_PORT}/",
-                json={"query": query},
-                headers={"x-embedding-api-key": KEY},
-            ).json()
+                data=json.dumps({"query": query}).encode(),
+                headers={
+                    "content-type": "application/json",
+                    "x-embedding-api-key": KEY,
+                },
+            )
+            with urllib.request.urlopen(request) as response:
+                return json.load(response)
 
         assert "errors" not in post(vectorise("g"))
         graph = post(search_query("g", "abab"))["data"]["vectorisedGraph"]
