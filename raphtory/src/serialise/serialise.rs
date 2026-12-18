@@ -4,7 +4,7 @@ use crate::{
     },
     errors::GraphError,
     serialise::{
-        metadata::{build_graph_metadata, build_parquet_metadata},
+        metadata::{build_export_metadata, build_graph_metadata},
         parquet::{ParquetDecoder, ParquetEncoder},
     },
 };
@@ -12,6 +12,7 @@ use raphtory_api::core::storage::graph_folder::{
     get_zip_graph_path, GraphFolder, GraphPaths, Metadata, Raph, DEFAULT_DATA_PATH,
     DEFAULT_GRAPH_PATH, GRAPH_META_PATH, ROOT_RAPH_PATH,
 };
+use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
 use std::{
     fs::File,
     io::{Cursor, Read, Seek, Write},
@@ -23,9 +24,11 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 pub trait StableEncode: StaticGraphViewOps + AdditionOps {
     fn encode_to_zip<W: Write + Seek>(&self, writer: ZipWriter<W>) -> Result<(), GraphError>;
 
-    /// Archive a disk graph's own storage files, with no parquet conversion.
-    fn encode_native_to_zip<W: Write + Seek>(&self, writer: ZipWriter<W>)
-        -> Result<(), GraphError>;
+    /// Archive a disk graph's own storage files.
+    fn encode_diskgraph_to_zip<W: Write + Seek>(
+        &self,
+        writer: ZipWriter<W>,
+    ) -> Result<(), GraphError>;
 
     /// Encode the graph into bytes.
     fn encode_to_bytes(&self) -> Result<Vec<u8>, GraphError>;
@@ -36,20 +39,30 @@ pub trait StableEncode: StaticGraphViewOps + AdditionOps {
 
 impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
     fn encode_to_zip<W: Write + Seek>(&self, mut writer: ZipWriter<W>) -> Result<(), GraphError> {
-        let graph_prefix = start_graph_zip(&mut writer, self, false)?;
+        let is_diskgraph = false;
+        let graph_prefix = start_graph_zip(&mut writer, self, is_diskgraph)?;
         self.encode_parquet_to_zip(&mut writer, graph_prefix)?;
         writer.finish()?;
 
         Ok(())
     }
 
-    fn encode_native_to_zip<W: Write + Seek>(
+    fn encode_diskgraph_to_zip<W: Write + Seek>(
         &self,
         mut writer: ZipWriter<W>,
     ) -> Result<(), GraphError> {
         let graph_path = self.disk_storage_path().ok_or(GraphError::NotADiskGraph)?;
-        let _no_writes = self.core_graph().block_writes()?;
-        let graph_prefix = start_graph_zip(&mut writer, self, true)?;
+
+        // Flush dirty writes to disk so they are included in the zip.
+        let mut write_locked_graph = self.core_graph().write_lock()?;
+        write_locked_graph.flush()?;
+
+        // Consume the write_locked_graph so the graph can be read, but hold onto
+        // the bulk_load_guard to prevent incoming writes.
+        let _bulk_load_guard = write_locked_graph.into_bulk_load_guard();
+
+        let is_diskgraph = true;
+        let graph_prefix = start_graph_zip(&mut writer, self, is_diskgraph)?;
         let options = SimpleFileOptions::default().large_file(true);
 
         for entry in WalkDir::new(graph_path) {
@@ -67,6 +80,7 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
                 std::io::copy(&mut File::open(entry.path())?, &mut writer)?;
             }
         }
+
         writer.finish()?;
 
         Ok(())
@@ -92,7 +106,7 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
 
             let graph_meta = Metadata {
                 path: data_folder.relative_graph_path()?,
-                meta: build_parquet_metadata(self),
+                meta: build_export_metadata(self),
                 src_version: None,
                 src_event_id: None,
             };
@@ -110,7 +124,7 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
 fn start_graph_zip<W: Write + Seek>(
     writer: &mut ZipWriter<W>,
     graph: &(impl StaticGraphViewOps + AdditionOps),
-    native: bool,
+    is_diskgraph: bool,
 ) -> Result<String, GraphError> {
     writer.start_file(ROOT_RAPH_PATH, SimpleFileOptions::default())?;
     writer.write_all(&serde_json::to_vec(&Raph::new(DEFAULT_DATA_PATH))?)?;
@@ -119,12 +133,13 @@ fn start_graph_zip<W: Write + Seek>(
         [DEFAULT_DATA_PATH, GRAPH_META_PATH].join("/"),
         SimpleFileOptions::default(),
     )?;
+
     writer.write_all(&serde_json::to_vec(&Metadata {
         path: DEFAULT_GRAPH_PATH.to_string(),
-        meta: if native {
+        meta: if is_diskgraph {
             build_graph_metadata(graph)
         } else {
-            build_parquet_metadata(graph)
+            build_export_metadata(graph)
         },
         src_version: None,
         src_event_id: None,
