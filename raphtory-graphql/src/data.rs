@@ -6,7 +6,7 @@ use crate::{
         AuthorizationPolicy, DynGraphWithFolder, GraphPin, MaybeCachedFilteredRead,
         MutationNotifier, PermissionLevel,
     },
-    cache::GraphCache,
+    cache::{CacheFull, GraphCache, Room},
     config::{app_config::AppConfig, cache_config::CacheConfig},
     graph::{GraphWithVectors, GraphWithVectorsInner, PluginData},
     model::graph::{
@@ -102,6 +102,8 @@ pub enum InsertionError {
     GraphError { graph: String, error: GraphError },
     #[error(transparent)]
     Compute(#[from] crate::rayon::ComputeError),
+    #[error(transparent)]
+    CacheFull(#[from] CacheFull),
 }
 
 impl InsertionError {
@@ -344,7 +346,10 @@ pub struct Data {
 impl Data {
     pub fn new(work_dir: &Path, configs: &AppConfig, graph_args: Args) -> Self {
         let cache_configs = &configs.cache;
-        let cache = GraphCache::new(cache_configs.capacity as usize);
+        let cache = GraphCache::new(
+            cache_configs.capacity as usize,
+            cache_configs.max_flush_wait_ms.map(Duration::from_millis),
+        );
 
         Self {
             inner: Arc::new(DataInner {
@@ -430,13 +435,13 @@ impl Data {
         }
 
         // Acquire the work_dir guard to read the graph from disk.
-        let work_dir = self.inner.work_dir.read().await;
+        let (room, work_dir) = self.read_work_dir_adding(path).await?;
         let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
 
         Ok(self
             .inner
             .cache
-            .get_or_insert(path, self.read_graph_from_disk(folder))
+            .get_or_insert(room, path, self.read_graph_from_disk(folder))
             .await?)
     }
 
@@ -496,6 +501,40 @@ impl Data {
         }
     }
 
+    /// The work dir read lock for adding the graph at `path` to the cache, with room made for it
+    /// first: waiting for that room under the lock would hold up every request that needs the
+    /// lock.
+    async fn read_work_dir_adding(
+        &self,
+        path: &str,
+    ) -> Result<(Room, WorkDirReadGuard), CacheFull> {
+        self.inner
+            .cache
+            .make_room_then(path, self.inner.work_dir.read())
+            .await
+    }
+
+    /// The folder to write a graph at `path` into, replacing the one there if `overwrite`, under
+    /// the work dir write lock, with room made for it first, see [`Self::read_work_dir_adding`].
+    pub async fn folder_for_insert(
+        &self,
+        path: &str,
+        overwrite: bool,
+    ) -> Result<(Room, ValidWriteableGraphFolder), InsertionError> {
+        let (room, work_dir) = self
+            .inner
+            .cache
+            .make_room_then(path, async {
+                if overwrite {
+                    self.write_work_dir_replacing(path).await
+                } else {
+                    self.inner.work_dir.write().await
+                }
+            })
+            .await?;
+        Ok((room, work_dir.validate_path_for_insert(path, overwrite)?))
+    }
+
     /// Takes the graph at `path` out of the cache and flushes it, which waits for queries still
     /// using it. Call it before taking the work dir write guard, see
     /// [`Self::write_work_dir_replacing`].
@@ -534,17 +573,14 @@ impl Data {
         } else {
             Either::Left(blocking_compute(move || view.materialize()).await??)
         };
-        let work_dir = if overwrite {
-            self.write_work_dir_replacing(path).await
-        } else {
-            self.inner.work_dir.write().await
-        };
-        let folder = work_dir.validate_path_for_insert(path, overwrite)?;
+        let (room, folder) = self.folder_for_insert(path, overwrite).await?;
         match copy {
-            Either::Left(graph) => self.insert_graph(folder, graph).await?,
+            Either::Left(graph) => self.insert_graph(room, folder, graph).await?,
             Either::Right(scratch) => {
-                self.insert_graph_written_by(folder, move |folder| folder.move_graph_from(&scratch))
-                    .await?
+                self.insert_graph_written_by(room, folder, move |folder| {
+                    folder.move_graph_from(&scratch)
+                })
+                .await?
             }
         }
         Ok(())
@@ -556,6 +592,7 @@ impl Data {
 
     pub async fn insert_graph(
         &self,
+        room: Room,
         writeable_folder: ValidWriteableGraphFolder,
         graph: MaterializedGraph,
     ) -> Result<(), InsertionError> {
@@ -565,7 +602,7 @@ impl Data {
 
         self.inner
             .cache
-            .insert_or_replace_with(&key, |old_graph| async {
+            .insert_or_replace_with(room, &key, |old_graph| async {
                 self.flush_graph(old_graph).await;
 
                 blocking_compute(move || {
@@ -590,17 +627,21 @@ impl Data {
     /// Insert a graph serialized from a graph folder.
     pub async fn insert_graph_as_bytes<R: Read + Seek + Send + 'static>(
         &self,
+        room: Room,
         folder: ValidWriteableGraphFolder,
         bytes: R,
     ) -> Result<(), InsertionError> {
         let args = self.inner.graph_args.clone();
-        self.insert_graph_written_by(folder, move |folder| folder.write_graph_bytes(bytes, args))
-            .await
+        self.insert_graph_written_by(room, folder, move |folder| {
+            folder.write_graph_bytes(bytes, args)
+        })
+        .await
     }
 
     /// Inserts the graph that `write` puts into `folder`, loaded back from there.
     async fn insert_graph_written_by(
         &self,
+        room: Room,
         folder: ValidWriteableGraphFolder,
         write: impl FnOnce(&ValidWriteableGraphFolder) -> Result<(), PathValidationError>
             + Send
@@ -611,7 +652,7 @@ impl Data {
 
         self.inner
             .cache
-            .insert_or_replace_with(&key, |old_graph| async move {
+            .insert_or_replace_with(room, &key, |old_graph| async move {
                 self.flush_graph(old_graph).await;
 
                 let existing = blocking_io(move || {
@@ -784,13 +825,13 @@ impl Data {
         // Swapping the new index in is the only part that needs the guard, and it is quick. On the
         // error path above the entry is never touched, so a failed vectorise leaves the graph with
         // exactly the vectors it had.
-        let work_dir = self.inner.work_dir.read().await;
+        let (room, work_dir) = self.read_work_dir_adding(path).await?;
         let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
         let fallback = graph;
 
         self.inner
             .cache
-            .insert_or_replace_with(path, |old_graph| async move {
+            .insert_or_replace_with(room, path, |old_graph| async move {
                 let current = old_graph.unwrap_or(fallback);
                 if let Some(old) = current.vectors() {
                     old.retire(&vectors);
@@ -828,13 +869,13 @@ impl Data {
         commit: impl FnOnce(&Path) -> Result<(), GraphError> + Send + 'static,
     ) -> Result<(), GQLError> {
         require_graph_write(ctx, &self.auth_policy, path)?;
-        let work_dir = self.inner.work_dir.read().await.into();
-        let folder = ExistingGraphFolder::try_from(work_dir, path)?;
+        let (room, work_dir) = self.read_work_dir_adding(path).await?;
+        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
         let read_only = self.inner.read_only.is_read_only(path);
 
         self.inner
             .cache
-            .insert_or_replace_with(path, |old_graph| async move {
+            .insert_or_replace_with(room, path, |old_graph| async move {
                 let new_graph = prepare.await?;
 
                 // the folder changes only once the old graph is unreferenced and flushed
@@ -1216,10 +1257,9 @@ pub(crate) mod data_tests {
         data: &Data,
         graphs: &HashMap<String, MaterializedGraph>,
     ) -> Result<(), InsertionError> {
-        let work_dir = data.work_dir().write().await;
         for (name, graph) in graphs.iter() {
-            let folder = work_dir.clone().validate_path_for_insert(name, true)?;
-            data.insert_graph(folder, graph.clone()).await?;
+            let (room, folder) = data.folder_for_insert(name, true).await?;
+            data.insert_graph(room, folder, graph.clone()).await?;
         }
         Ok(())
     }
@@ -1386,13 +1426,8 @@ pub(crate) mod data_tests {
             for node in 0..nodes {
                 graph.add_node(0, node, NO_PROPS, None, None).unwrap();
             }
-            let folder = data
-                .work_dir()
-                .write()
-                .await
-                .validate_path_for_insert(name, false)
-                .unwrap();
-            data.insert_graph(folder, graph.into()).await.unwrap();
+            let (room, folder) = data.folder_for_insert(name, false).await.unwrap();
+            data.insert_graph(room, folder, graph.into()).await.unwrap();
         }
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -1441,13 +1476,8 @@ pub(crate) mod data_tests {
     async fn a_delete_finishes_once_the_last_other_handle_drops() {
         let tmp_work_dir = tempfile::tempdir().unwrap();
         let data = Data::new(tmp_work_dir.path(), &Default::default(), Default::default());
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert("g", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
+        let (room, folder) = data.folder_for_insert("g", false).await.unwrap();
+        data.insert_graph(room, folder, Graph::new().into())
             .await
             .unwrap();
         create_graph_folder(&tmp_work_dir.path().join("cold"));
@@ -1483,14 +1513,9 @@ pub(crate) mod data_tests {
 
         // A fresh empty graph — its sidecar starts at 0 nodes / 0 edges.
         let path = "people";
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert(path, false)
-            .unwrap();
+        let (room, folder) = data.folder_for_insert(path, false).await.unwrap();
         let empty: MaterializedGraph = Graph::new().into();
-        data.insert_graph(folder, empty).await.unwrap();
+        data.insert_graph(room, folder, empty).await.unwrap();
 
         // Remote-style mutations against the resident graph, without touching the sidecar.
         let graph = data.get_graph_for_test(path).await.unwrap();
@@ -1522,14 +1547,9 @@ pub(crate) mod data_tests {
         let data = Data::new(tmp_work_dir.path(), &Default::default(), Default::default());
 
         let path = "people";
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert(path, false)
-            .unwrap();
+        let (room, folder) = data.folder_for_insert(path, false).await.unwrap();
         let empty: MaterializedGraph = Graph::new().into();
-        data.insert_graph(folder, empty).await.unwrap();
+        data.insert_graph(room, folder, empty).await.unwrap();
 
         let graph = data.get_graph_for_test(path).await.unwrap();
         graph.add_edge(0, "a", "b", NO_PROPS, None).unwrap();

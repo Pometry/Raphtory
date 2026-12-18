@@ -989,14 +989,9 @@ mod tests {
         let graph_name = "test_graph";
 
         let overwrite = false;
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert(graph_name, overwrite)
-            .unwrap();
+        let (room, folder) = data.folder_for_insert(graph_name, overwrite).await.unwrap();
 
-        data.insert_graph(folder, graph).await.unwrap();
+        data.insert_graph(room, folder, graph).await.unwrap();
 
         let template = DocumentTemplate {
             node_template: Some("{{ name }} is a {{ node_type }}".to_string()),
