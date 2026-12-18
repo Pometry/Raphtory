@@ -945,26 +945,6 @@ impl GraphMutationOps for TemporalGraph {
         }
     }
 
-    fn read_event_id(&self) -> usize {
-        self.storage().read_event_id()
-    }
-
-    fn set_event_id(&self, event_id: usize) {
-        self.storage().set_event_id(event_id);
-    }
-
-    fn next_event_id(&self) -> usize {
-        self.storage().next_event_id()
-    }
-
-    fn reserve_event_ids(&self, num_ids: usize) -> usize {
-        self.storage().reserve_event_ids(num_ids)
-    }
-
-    fn set_max_event_id(&self, value: usize) -> usize {
-        self.storage().set_max_event_id(value)
-    }
-
     fn set_node(&self, gid: GidRef, vid: VID) -> Result<(), MutationError> {
         Ok(self.gid_resolver.set(gid, vid)?)
     }

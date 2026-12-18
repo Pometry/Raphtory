@@ -390,6 +390,9 @@ pub fn materialize_impl(
     let mut edge_meta = Meta::new_for_edges();
     let mut graph_props_meta = Meta::new_for_graph_props();
 
+    // read-lock the existing graph so we have consistent results
+    let core_graph = graph.core_graph().lock();
+
     // Preserve property mappers from the source graph so that
     // windowed views expose the same prop mappings even for keys with no
     // values inside the window.
@@ -467,9 +470,7 @@ pub fn materialize_impl(
         temporal_graph.update_time(latest);
     }
 
-    temporal_graph
-        .storage()
-        .set_event_id(graph.core_graph().lock().read_event_id());
+    temporal_graph.set_event_id(core_graph.read_event_id());
 
     let graph_storage = GraphStorage::from(Arc::new(temporal_graph));
     let materialized = graph.new_base_graph(graph_storage);

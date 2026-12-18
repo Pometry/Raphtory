@@ -93,6 +93,30 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
     /// Counter for tracking the memory usage of the graph.
     fn memory_tracker(&self) -> &Arc<AtomicUsize>;
 
+    /// Counter for the event id.
+    fn event_id(&self) -> &AtomicUsize;
+
+    fn read_event_id(&self) -> usize {
+        self.event_id().load(Ordering::Relaxed)
+    }
+
+    fn set_event_id(&self, event_id: usize) {
+        self.event_id().store(event_id, Ordering::Relaxed);
+    }
+
+    fn next_event_id(&self) -> usize {
+        self.event_id().fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn reserve_event_ids(&self, num_ids: usize) -> usize {
+        self.event_id().fetch_add(num_ids, Ordering::Relaxed)
+    }
+
+    fn set_max_event_id(&self, value: usize) {
+        self.event_id()
+            .fetch_max(value.saturating_add(1), Ordering::Relaxed);
+    }
+
     /// The current memory usage of the graph in bytes.
     fn memory_usage(&self) -> usize {
         self.memory_tracker().load(Ordering::Relaxed)
@@ -174,6 +198,7 @@ pub trait PersistenceStrategy: Debug + Clone + Send + Sync + 'static {
 pub struct NoOpStrategy {
     config: BaseConfig,
     memory_tracker: Arc<AtomicUsize>,
+    event_id: Arc<AtomicUsize>,
     wal: NoWal,
     control_file: NoControlFile,
 }
@@ -193,6 +218,7 @@ impl PersistenceStrategy for NoOpStrategy {
             wal: NoWal,
             control_file: NoControlFile,
             memory_tracker: Arc::new(AtomicUsize::new(0)),
+            event_id: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -258,6 +284,10 @@ impl PersistenceStrategy for NoOpStrategy {
 
     fn memory_tracker(&self) -> &Arc<AtomicUsize> {
         &self.memory_tracker
+    }
+
+    fn event_id(&self) -> &AtomicUsize {
+        &self.event_id
     }
 
     fn should_flush(&self) -> bool {

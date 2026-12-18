@@ -419,15 +419,15 @@ def test_graph_properties_query():
                                                 "list": [
                                                     {
                                                         "timestamp": 1,
-                                                        "eventId": 0,
-                                                    },
-                                                    {
-                                                        "timestamp": 2,
                                                         "eventId": 1,
                                                     },
                                                     {
-                                                        "timestamp": 3,
+                                                        "timestamp": 2,
                                                         "eventId": 2,
+                                                    },
+                                                    {
+                                                        "timestamp": 3,
+                                                        "eventId": 3,
                                                     },
                                                 ]
                                             },

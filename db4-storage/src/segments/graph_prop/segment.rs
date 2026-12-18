@@ -166,4 +166,14 @@ impl MemGraphPropSegment {
     pub fn num_updates(&self) -> usize {
         self.layers().iter().map(|layer| layer.t_len()).sum()
     }
+
+    pub fn earliest(&self) -> Option<EventTime> {
+        let layer = &self.layers[Self::DEFAULT_LAYER.0];
+        layer.earliest()
+    }
+
+    pub fn latest(&self) -> Option<EventTime> {
+        let layer = &self.layers[Self::DEFAULT_LAYER.0];
+        layer.latest()
+    }
 }

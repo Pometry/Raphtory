@@ -46,7 +46,7 @@ use raphtory_tests::{
     test_storage,
     utils::{
         build_graph, build_graph_strat, prop, prop_type, EdgeFixture, EdgeUpdatesFixture,
-        GraphFixture, NodeFixture, PropUpdatesFixture,
+        GraphFixture, PropUpdatesFixture,
     },
 };
 use rayon::{join, prelude::*};
@@ -3834,8 +3834,8 @@ fn materialize_some_edges() -> Result<(), GraphError> {
 
     let w = -3619743214445905380..90323088878877991;
     let graph_f = GraphFixture {
-        nodes: NodeFixture::default(),
         edges,
+        ..Default::default()
     };
 
     let g = Graph::from(build_graph(&graph_f));
