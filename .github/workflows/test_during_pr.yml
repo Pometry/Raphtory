@@ -1,6 +1,7 @@
 name: Run PR tests
 on:
   pull_request:
+  merge_group:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -41,6 +42,8 @@ jobs:
     secrets: inherit
   call-format:
     name: Formatting autofixes
+    # it pushes fixes to the PR branch, which a merge group does not have
+    if: github.event_name != 'merge_group'
     uses: ./.github/workflows/format.yml
     secrets: inherit
     needs: [
