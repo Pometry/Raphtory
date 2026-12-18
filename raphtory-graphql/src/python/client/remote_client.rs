@@ -149,8 +149,8 @@ impl PyRaphtoryClient {
     fn upload_graph(&self, path: String, graph: PyGraphSource, overwrite: bool) -> PyResult<()> {
         self.run_async(move |client| async move {
             let graph = match &graph {
-                PyGraphSource::Loaded(graph) => GraphSource::Loaded(graph),
-                PyGraphSource::Saved(saved) => GraphSource::Saved(saved),
+                PyGraphSource::Loaded(graph) => GraphSource::Graph(graph),
+                PyGraphSource::Saved(saved) => GraphSource::Path(saved),
             };
             client.upload_graph(&path, graph, overwrite).await
         })
