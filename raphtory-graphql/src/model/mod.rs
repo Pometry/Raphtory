@@ -21,10 +21,14 @@ use crate::{
     url_encode::url_encode_graph,
     GQLError,
 };
-use async_graphql::{dynamic::SchemaBuilder, Context};
+use async_graphql::{
+    dynamic::{Schema, SchemaBuilder},
+    Context,
+};
 use dynamic_graphql::{
-    internal::Registry, App, Mutation, MutationFields, MutationRoot, OneOfInput, ResolvedObject,
-    ResolvedObjectFields, Result, Upload,
+    internal::{Registry, TypeName},
+    App, Mutation, MutationFields, MutationRoot, OneOfInput, ResolvedObject, ResolvedObjectFields,
+    Result, Upload,
 };
 use itertools::Itertools;
 use raphtory::{
@@ -535,11 +539,23 @@ impl App {
     pub fn create_schema_with_plugins(
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
+        Self::registry(plugins).create_schema()
+    }
+
+    /// As [`Self::create_schema_with_plugins`], with no mutation root.
+    pub fn create_query_schema_with_plugins(
+        plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
+    ) -> SchemaBuilder {
+        let schema = Schema::build(QueryRoot::get_type_name().as_ref(), None, None);
+        Self::registry(plugins).apply_into_schema_builder(schema)
+    }
+
+    fn registry(plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>) -> Registry {
         let mut registry = Registry::new();
         registry = registry.register::<Self>();
         for plugin in plugins {
             registry = plugin.as_ref().register(registry);
         }
-        registry.create_schema()
+        registry
     }
 }

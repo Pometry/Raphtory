@@ -19,7 +19,7 @@ use crate::{
     model::graph::rdf_graph::RdfSchema,
     sparql::{endpoint::SparqlEndpoint, jobs::RdfJobs},
 };
-use async_graphql::dynamic::Schema;
+use async_graphql::dynamic::{Schema, SchemaBuilder};
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_sdk::{
@@ -142,11 +142,7 @@ impl From<ServerError> for io::Error {
     }
 }
 
-type SchemaDataInjector = Arc<
-    dyn Fn(async_graphql::dynamic::SchemaBuilder) -> async_graphql::dynamic::SchemaBuilder
-        + Send
-        + Sync,
->;
+type SchemaDataInjector = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
 
 /// A struct for defining and running a Raphtory GraphQL server
 pub struct GraphServer {
@@ -438,6 +434,13 @@ impl GraphServer {
             server_result,
             port: actual_port,
         })
+    }
+
+    /// A schema over `data` with no mutations and none of the server's query limits, for an
+    /// extension that runs its own queries. It has the schema plugins and data added so far.
+    pub fn query_schema(&self, data: Data) -> SchemaBuilder {
+        let builder = App::create_query_schema_with_plugins(&self.schema_plugins).data(data);
+        (self.schema_data.iter()).fold(builder, |builder, inject| inject(builder))
     }
 
     pub fn build_schema(self, tracer: Option<Tracer>) -> Result<Schema, ServerError> {
