@@ -8,7 +8,7 @@ use raphtory::{
     },
     parquet_encoder::{
         DST_GID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        SECONDARY_INDEX_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        EVENT_ID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::*,
     serialise::{
@@ -93,14 +93,14 @@ fn load_graphql_master_from_parquet_loaders(parquet_dir: &Path) -> Graph {
     // ---- graph_t ----
     let t_graph_path = parquet_dir.join(GRAPH_T_PATH);
     if t_graph_path.exists() {
-        let prop_cols = parquet_prop_columns(&t_graph_path, &[TIME_COL, SECONDARY_INDEX_COL]);
+        let prop_cols = parquet_prop_columns(&t_graph_path, &[TIME_COL, EVENT_ID_COL]);
         let prop_cols: Vec<&str> = prop_cols.iter().map(String::as_str).collect();
         if !prop_cols.is_empty() {
             load_graph_props_from_parquet(
                 &graph,
                 &t_graph_path,
                 TIME_COL,
-                Some(SECONDARY_INDEX_COL),
+                Some(EVENT_ID_COL),
                 &prop_cols,
                 &[],
                 None,
@@ -121,7 +121,7 @@ fn load_graphql_master_from_parquet_loaders(parquet_dir: &Path) -> Graph {
                 NODE_VID_COL,
                 TYPE_COL,
                 TIME_COL,
-                SECONDARY_INDEX_COL,
+                EVENT_ID_COL,
                 LAYER_COL,
                 LAYER_ID_COL,
             ],
@@ -131,7 +131,7 @@ fn load_graphql_master_from_parquet_loaders(parquet_dir: &Path) -> Graph {
             &graph,
             &t_node_path,
             TIME_COL,
-            Some(SECONDARY_INDEX_COL),
+            Some(EVENT_ID_COL),
             NODE_GID_COL,
             None,
             None,
@@ -156,7 +156,7 @@ fn load_graphql_master_from_parquet_loaders(parquet_dir: &Path) -> Graph {
             &t_edge_path,
             &[
                 TIME_COL,
-                SECONDARY_INDEX_COL,
+                EVENT_ID_COL,
                 SRC_VID_COL,
                 SRC_GID_COL,
                 DST_VID_COL,
@@ -172,7 +172,7 @@ fn load_graphql_master_from_parquet_loaders(parquet_dir: &Path) -> Graph {
             &t_edge_path,
             ColumnNames::new(
                 TIME_COL,
-                Some(SECONDARY_INDEX_COL),
+                Some(EVENT_ID_COL),
                 SRC_GID_COL,
                 DST_GID_COL,
                 Some(LAYER_COL),

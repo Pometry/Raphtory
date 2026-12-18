@@ -13,7 +13,7 @@ use raphtory::{
     },
     parquet_encoder::{
         DST_GID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        SECONDARY_INDEX_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        EVENT_ID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::{
         AdditionOps, DeletionOps, Graph, GraphViewOps, LayerOps, ParquetDecoder, ParquetEncoder,
@@ -399,14 +399,14 @@ fn get_parquet_df_loader_time(
 
     let t_graph_path = parquet_path.join(GRAPH_T_PATH);
     if t_graph_path.exists() {
-        let graph_t_props = parquet_prop_columns(&t_graph_path, &[TIME_COL, SECONDARY_INDEX_COL]);
+        let graph_t_props = parquet_prop_columns(&t_graph_path, &[TIME_COL, EVENT_ID_COL]);
         let graph_t_props = graph_t_props.iter().map(String::as_str).collect::<Vec<_>>();
         let graph_t_start = Instant::now();
         load_graph_props_from_parquet(
             &replay_graph,
             &t_graph_path,
             TIME_COL,
-            Some(SECONDARY_INDEX_COL),
+            Some(EVENT_ID_COL),
             &graph_t_props,
             &[],
             None,
@@ -463,7 +463,7 @@ fn get_parquet_df_loader_time(
                 NODE_VID_COL,
                 TYPE_COL,
                 TIME_COL,
-                SECONDARY_INDEX_COL,
+                EVENT_ID_COL,
             ],
         );
         let node_t_props = node_t_props.iter().map(String::as_str).collect::<Vec<_>>();
@@ -472,7 +472,7 @@ fn get_parquet_df_loader_time(
             &replay_graph,
             &t_node_path,
             TIME_COL,
-            Some(SECONDARY_INDEX_COL),
+            Some(EVENT_ID_COL),
             NODE_VID_COL,
             None,
             None,
@@ -500,7 +500,7 @@ fn get_parquet_df_loader_time(
             &t_edge_path,
             &[
                 TIME_COL,
-                SECONDARY_INDEX_COL,
+                EVENT_ID_COL,
                 SRC_VID_COL,
                 SRC_GID_COL,
                 DST_VID_COL,
@@ -517,7 +517,7 @@ fn get_parquet_df_loader_time(
             &t_edge_path,
             ColumnNames::new(
                 TIME_COL,
-                Some(SECONDARY_INDEX_COL),
+                Some(EVENT_ID_COL),
                 SRC_VID_COL,
                 DST_VID_COL,
                 Some(LAYER_COL),
@@ -548,7 +548,7 @@ fn get_parquet_df_loader_time(
             &d_edge_path,
             ColumnNames::new(
                 TIME_COL,
-                Some(SECONDARY_INDEX_COL),
+                Some(EVENT_ID_COL),
                 SRC_VID_COL,
                 DST_VID_COL,
                 Some(LAYER_COL),

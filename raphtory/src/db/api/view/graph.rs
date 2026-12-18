@@ -35,7 +35,7 @@ use crate::{
         encode_edge_cprop, encode_edge_deletions, encode_edge_tprop, encode_graph_cprop,
         encode_graph_tprop, encode_nodes_cprop, encode_nodes_tprop, RecordBatchSink, DST_GID_COL,
         DST_VID_COL, EDGE_COL_ID, ENCODE_POOL, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        SECONDARY_INDEX_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        EVENT_ID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::*,
 };
@@ -512,7 +512,7 @@ pub fn materialize_impl(
                             NODE_VID_COL,
                             TYPE_COL,
                             TIME_COL,
-                            SECONDARY_INDEX_COL,
+                            EVENT_ID_COL,
                             LAYER_COL,
                             LAYER_ID_COL,
                         ],
@@ -526,7 +526,7 @@ pub fn materialize_impl(
                         load_nodes_from_df(
                             df_view,
                             TIME_COL,
-                            Some(SECONDARY_INDEX_COL),
+                            Some(EVENT_ID_COL),
                             NODE_GID_COL,
                             &node_t_props_refs,
                             &[],
@@ -546,7 +546,7 @@ pub fn materialize_impl(
                         &df_view.names,
                         &[
                             TIME_COL,
-                            SECONDARY_INDEX_COL,
+                            EVENT_ID_COL,
                             SRC_VID_COL,
                             SRC_GID_COL,
                             DST_VID_COL,
@@ -564,7 +564,7 @@ pub fn materialize_impl(
                             df_view,
                             ColumnNames::new(
                                 TIME_COL,
-                                Some(SECONDARY_INDEX_COL),
+                                Some(EVENT_ID_COL),
                                 SRC_GID_COL,
                                 DST_GID_COL,
                                 Some(LAYER_COL),
@@ -611,7 +611,7 @@ pub fn materialize_impl(
                         df_view,
                         ColumnNames::new(
                             TIME_COL,
-                            Some(SECONDARY_INDEX_COL),
+                            Some(EVENT_ID_COL),
                             SRC_GID_COL,
                             DST_GID_COL,
                             Some(LAYER_COL),
@@ -623,7 +623,7 @@ pub fn materialize_impl(
                 }),
                 RecordBatchKind::GraphT => {
                     let graph_t_props =
-                        df_columns_except(&df_view.names, &[TIME_COL, SECONDARY_INDEX_COL]);
+                        df_columns_except(&df_view.names, &[TIME_COL, EVENT_ID_COL]);
                     let graph_t_props_refs =
                         graph_t_props.iter().map(String::as_str).collect::<Vec<_>>();
 
@@ -631,7 +631,7 @@ pub fn materialize_impl(
                         load_graph_props_from_df(
                             df_view,
                             TIME_COL,
-                            Some(SECONDARY_INDEX_COL),
+                            Some(EVENT_ID_COL),
                             Some(&graph_t_props_refs),
                             None,
                             &materialized,

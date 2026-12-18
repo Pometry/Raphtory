@@ -83,7 +83,7 @@ fn active_layers<G: GraphView>(g: &G) -> Vec<LayerId> {
 pub(crate) fn edge_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     vec![
         Field::new(TIME_COL, DataType::Int64, false),
-        Field::new(SECONDARY_INDEX_COL, DataType::UInt64, true),
+        Field::new(EVENT_ID_COL, DataType::UInt64, true),
         Field::new(SRC_VID_COL, DataType::UInt64, false),
         Field::new(SRC_GID_COL, id_type.clone(), false),
         Field::new(DST_VID_COL, DataType::UInt64, false),

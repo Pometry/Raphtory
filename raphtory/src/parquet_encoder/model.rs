@@ -1,5 +1,5 @@
 use super::{
-    Prop, DST_GID_COL, LAYER_COL, NODE_GID_COL, SECONDARY_INDEX_COL, SRC_GID_COL, TIME_COL,
+    Prop, DST_GID_COL, LAYER_COL, NODE_GID_COL, EVENT_ID_COL, SRC_GID_COL, TIME_COL,
     TYPE_COL,
 };
 use crate::{
@@ -84,7 +84,7 @@ impl<'a, G: GraphView> Serialize for ParquetTEdge<'a, G> {
             .ok_or_else(|| S::Error::custom("Edge has no layer"))?;
 
         state.serialize_entry(TIME_COL, &t.0)?;
-        state.serialize_entry(SECONDARY_INDEX_COL, &t.1)?;
+        state.serialize_entry(EVENT_ID_COL, &t.1)?;
         state.serialize_entry(SRC_VID_COL, &self.export_src_vid)?;
         state.serialize_entry(SRC_GID_COL, &ParquetGID(&self.export_src_id))?;
         state.serialize_entry(DST_VID_COL, &self.export_dst_vid)?;
@@ -203,7 +203,7 @@ impl<'a> Serialize for ParquetDelEdge<'a> {
             .ok_or_else(|| S::Error::custom("Edge has no layer"))?;
 
         state.serialize_entry(TIME_COL, &self.del.0)?;
-        state.serialize_entry(SECONDARY_INDEX_COL, &self.del.1)?;
+        state.serialize_entry(EVENT_ID_COL, &self.del.1)?;
         state.serialize_entry(SRC_VID_COL, &self.export_src_vid)?;
         state.serialize_entry(SRC_GID_COL, &ParquetGID(&self.export_src_id))?;
         state.serialize_entry(DST_VID_COL, &self.export_dst_vid)?;
@@ -238,7 +238,7 @@ impl<'a> Serialize for ParquetTNode<'a> {
         state.serialize_entry(NODE_VID_COL, &self.export_vid)?;
         state.serialize_entry(TYPE_COL, &self.export_node_type)?;
         state.serialize_entry(TIME_COL, &self.t.0)?;
-        state.serialize_entry(SECONDARY_INDEX_COL, &self.t.1)?;
+        state.serialize_entry(EVENT_ID_COL, &self.t.1)?;
         state.serialize_entry(LAYER_COL, &self.export_layer)?;
         state.serialize_entry(LAYER_ID_COL, &self.export_layer_id)?;
 

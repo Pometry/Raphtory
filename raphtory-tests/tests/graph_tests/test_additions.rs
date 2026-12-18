@@ -4,7 +4,7 @@ use raphtory::{
     errors::GraphError,
     parquet_encoder::{
         DST_GID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        SECONDARY_INDEX_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        EVENT_ID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::*,
 };
@@ -158,7 +158,7 @@ fn test_fixed_columns_use_reserved_prefix() {
         TYPE_COL,
         TYPE_ID_COL,
         TIME_COL,
-        SECONDARY_INDEX_COL,
+        EVENT_ID_COL,
         SRC_VID_COL,
         DST_VID_COL,
         SRC_GID_COL,

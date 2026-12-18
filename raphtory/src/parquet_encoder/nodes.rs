@@ -14,7 +14,7 @@ use crate::{
     parquet_encoder::{
         derive_schema, encode_row_chunks,
         model::{ParquetCNode, ParquetTNode},
-        RecordBatchSink, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL, SECONDARY_INDEX_COL,
+        RecordBatchSink, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL, EVENT_ID_COL,
         TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::NodeViewOps,
@@ -101,7 +101,7 @@ pub(crate) fn node_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
         Field::new(NODE_VID_COL, DataType::UInt64, false),
         Field::new(TYPE_COL, DataType::Utf8, true),
         Field::new(TIME_COL, DataType::Int64, false),
-        Field::new(SECONDARY_INDEX_COL, DataType::UInt64, true),
+        Field::new(EVENT_ID_COL, DataType::UInt64, true),
         Field::new(LAYER_COL, DataType::Utf8, true),
         Field::new(LAYER_ID_COL, DataType::UInt64, false),
     ]
