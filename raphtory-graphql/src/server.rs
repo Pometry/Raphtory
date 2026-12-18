@@ -40,6 +40,7 @@ use poem::{
     Endpoint, EndpointExt, Route, Server,
 };
 use raphtory::db::api::storage::storage::Args;
+use raphtory_api::core::utils::logging::{install_global_logger, GlobalLogger};
 use serde_json::json;
 use std::{
     any::{Any, TypeId},
@@ -73,7 +74,6 @@ use tracing::{debug, error, info, warn};
 use tracing_subscriber::{
     fmt::{self, format::FmtSpan},
     layer::SubscriberExt,
-    util::SubscriberInitExt,
     Registry,
 };
 use url::ParseError;
@@ -144,6 +144,8 @@ impl From<ServerError> for io::Error {
 
 type SchemaDataInjector = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
 
+type StartHook = Box<dyn FnOnce(GraphServer) -> Result<GraphServer, ServerError> + Send + Sync>;
+
 /// A struct for defining and running a Raphtory GraphQL server
 pub struct GraphServer {
     data: Data,
@@ -152,6 +154,7 @@ pub struct GraphServer {
     schema_data_by_type: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     key_resolver: Option<Arc<dyn KeyResolver>>,
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
+    start_hooks: Vec<StartHook>,
 }
 
 impl GraphServer {
@@ -183,6 +186,7 @@ impl GraphServer {
             schema_data_by_type: HashMap::new(),
             key_resolver: None,
             schema_plugins: Vec::new(),
+            start_hooks: Vec::new(),
         };
         #[cfg(feature = "rdf")]
         let server = if server.config.schema.disable_rdf {
@@ -261,6 +265,15 @@ impl GraphServer {
             .downcast_ref()
     }
 
+    /// Run `hook` once when the server starts, in the order added and before its schema is built.
+    pub fn with_on_start(
+        mut self,
+        hook: impl FnOnce(GraphServer) -> Result<GraphServer, ServerError> + Send + Sync + 'static,
+    ) -> Self {
+        self.start_hooks.push(Box::new(hook));
+        self
+    }
+
     /// Inject resolver plugins into hte GQL schema
     pub fn with_schema_plugin(mut self, plugin: impl RegisterPlugin) -> Self {
         self.schema_plugins.push(Box::new(plugin));
@@ -335,8 +348,16 @@ impl GraphServer {
         self.start_with_acceptor(acceptor).await
     }
     async fn start_with_acceptor(self, acceptor: TcpAcceptor) -> IoResult<RunningGraphServer> {
+        // taken first, so that a start refused for its working directory runs no hook
+        let work_dir_lock = self.lock_work_dir()?;
+        // declared after the lock, so that a failed start drops the server, flushing it, first
+        let mut server = self;
+        while !server.start_hooks.is_empty() {
+            let hook = server.start_hooks.remove(0);
+            server = hook(server)?;
+        }
         // Setup opentelemetry tracing and logging providers.
-        let config = self.config.clone();
+        let config = server.config.clone();
         let filter = config.logging.get_log_env();
         let tracer_name = config.tracing.service_name.clone();
         let tp = config.tracing.tracer_provider().await?;
@@ -346,27 +367,54 @@ impl GraphServer {
             .with(filter)
             .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
 
-        match tp.clone() {
-            Some((span, log)) => {
+        let log_level = &config.logging.log_level;
+        let logger = match tp.clone() {
+            Some((span, log)) => install_global_logger(
+                log_level,
                 registry
                     .with(
                         tracing_opentelemetry::layer()
                             .with_tracer(span.tracer(tracer_name.clone())),
                     )
-                    .with(OpenTelemetryTracingBridge::new(&log))
-                    .try_init()
-                    .unwrap_or_else(|err| warn!("Failed to initialise tracing subscriber: {err}"));
-            }
-            None => {
-                registry.try_init().ok();
-            }
+                    .with(OpenTelemetryTracingBridge::new(&log)),
+            ),
+            None => install_global_logger(log_level, registry),
         };
+        let (in_force, level_applied) = match &logger {
+            GlobalLogger::Installed => (None, true),
+            GlobalLogger::Raphtory { log_level: in_force } => (
+                Some(format!("Logging was set up earlier in this process by Raphtory, at log level {in_force}, and stays in force")),
+                in_force.eq_ignore_ascii_case(log_level),
+            ),
+            GlobalLogger::Foreign => (
+                Some("This process already has a log subscriber that Raphtory did not install".to_owned()),
+                false,
+            ),
+        };
+        let mut lost = Vec::new();
+        if !level_applied {
+            lost.push(format!("its log level {log_level}"));
+        }
+        if in_force.is_some() && tp.is_some() {
+            lost.push("the log export and span layer of its tracing config (its GraphQL request spans are still exported)".to_owned());
+        }
+        if let Some(in_force) = in_force.filter(|_| !lost.is_empty()) {
+            let message = format!(
+                "{in_force}; not applied for this server: {}",
+                lost.join(", ")
+            );
+            // the logging in force may filter out warnings
+            if tracing::enabled!(tracing::Level::WARN) {
+                warn!("{message}");
+            } else {
+                eprintln!("{message}");
+            }
+        }
 
-        let work_dir = self.work_dir().to_path_buf();
-        let work_dir_lock = self.lock_work_dir()?;
+        let work_dir = server.work_dir().to_path_buf();
 
         // it is important that this runs after algorithms have been pushed to PLUGIN_ALGOS static variable
-        let app = self
+        let app = server
             .generate_endpoint(tp.clone().map(|(tp, _)| tp.tracer(tracer_name)))
             .await?;
 
@@ -663,6 +711,9 @@ async fn server_termination(
         }
     }
 }
+
+#[cfg(test)]
+mod start_hook_tests;
 
 #[cfg(test)]
 mod server_tests {

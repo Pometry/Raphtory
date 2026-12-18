@@ -27,7 +27,7 @@ pub trait ServerExtension: Debug + Send + Sync + 'static {
     /// since one would otherwise silently shadow the other.
     fn name(&self) -> &str;
 
-    /// hook that gets called on the parsed arguments during server creation
+    /// hook called when the server is built, started or not: `GraphServer::with_on_start` defers work to start
     fn apply(&self, server: GraphServer) -> Result<GraphServer, ServerError>;
 
     /// Whether to apply this extension after the others when `plugin_order` does not list it.
