@@ -49,11 +49,7 @@ impl<P: PersistenceStrategy> GraphPropSegmentOps for GraphPropSegmentView<P> {
         }
     }
 
-    fn load(
-        _meta: Arc<Meta>,
-        _path: impl AsRef<Path>,
-        _ext: Self::Extension,
-    ) -> Result<Self, StorageError> {
+    fn load(_meta: Arc<Meta>, _path: &Path, _ext: Self::Extension) -> Result<Self, StorageError> {
         Err(StorageError::GenericFailure(
             "load not supported".to_string(),
         ))

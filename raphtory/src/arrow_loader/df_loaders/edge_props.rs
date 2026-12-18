@@ -94,6 +94,7 @@ pub fn load_edges_metadata_from_df<G: StaticGraphViewOps + PropertyAdditionOps +
 
     // held for the whole load
     let mut write_locked_graph = graph.write_lock().map_err(into_graph_err)?;
+    write_locked_graph.graph.next_event_id();
     let mut meta_presence = graph
         .edge_meta()
         .metadata_mapper()

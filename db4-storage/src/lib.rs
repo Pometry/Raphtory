@@ -155,6 +155,9 @@ pub mod error {
 
         #[error("Graph has been replaced by a newer version; retry on the current graph")]
         Outdated,
+
+        #[error("Invalid event id file")]
+        InvalidEventId,
     }
 
     impl StorageError {

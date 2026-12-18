@@ -180,12 +180,12 @@ impl<'a> EdgeRefOps<'a> for MemEdgeRef<'a> {
 
     #[inline]
     fn layer_additions(self, layer_id: LayerId) -> Self::Additions {
-        EdgeAdditions::new_with_layer(AdditionCellsRef::new(self), layer_id.0)
+        EdgeAdditions::new_with_layer(AdditionCellsRef::new(self), layer_id)
     }
 
     #[inline]
     fn layer_deletions(self, layer_id: LayerId) -> Self::Deletions {
-        EdgeDeletions::new_with_layer(DeletionCellsRef::new(self), layer_id.0)
+        EdgeDeletions::new_with_layer(DeletionCellsRef::new(self), layer_id)
     }
 
     #[inline]

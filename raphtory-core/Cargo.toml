@@ -17,7 +17,7 @@ raphtory-api = { workspace = true }
 dashmap = { workspace = true, features = ["raw-api"] }
 either = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-rustc-hash = { workspace = true }
+indexmap = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 iter-enum = { workspace = true }
