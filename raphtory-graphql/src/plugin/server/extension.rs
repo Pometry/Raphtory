@@ -171,12 +171,17 @@ impl ArgExtensions {
                 }
             }
         }
-        let (last, rest): (Vec<_>, Vec<_>) = self
-            .iter()
-            .zip(listed)
-            .filter_map(|(ext, listed)| (!listed).then_some(ext))
-            .partition(|ext| ext.apply_last());
-        extensions.extend(rest);
+        let mut last = Vec::new();
+        for (ext, listed) in self.iter().zip(listed) {
+            if listed {
+                continue;
+            }
+            if ext.apply_last() {
+                last.push(ext);
+            } else {
+                extensions.push(ext);
+            }
+        }
         extensions.extend(last);
         Ok(extensions)
     }
