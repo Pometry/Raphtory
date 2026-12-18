@@ -175,4 +175,13 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
     pub fn model(&self) -> &CachedEmbeddingModel {
         &self.model
     }
+
+    /// This graph, embedding queries and updated entities with `api_key` instead of the model's
+    /// configured key.
+    pub fn with_api_key(&self, api_key: Option<String>) -> Self {
+        Self {
+            model: self.model.with_api_key(api_key),
+            ..self.clone()
+        }
+    }
 }

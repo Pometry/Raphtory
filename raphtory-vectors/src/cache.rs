@@ -163,27 +163,43 @@ impl VectorCache {
         })
     }
 
-    pub async fn openai(&self, config: ModelConfig) -> VectorResult<CachedEmbeddingModel> {
-        self.validate_and_set_dim(config).await
+    /// `api_key` is the caller's own key for the embedding API, used for every call the returned
+    /// model makes; without one the model's configured key is used.
+    pub async fn openai(
+        &self,
+        config: ModelConfig,
+        api_key: Option<String>,
+    ) -> VectorResult<CachedEmbeddingModel> {
+        self.validate_and_set_dim(config, api_key).await
     }
 
     pub(super) async fn validate_and_set_dim(
         &self,
         model: ModelConfig,
+        api_key: Option<String>,
     ) -> VectorResult<CachedEmbeddingModel> {
-        let expected_model = self.load_model_dim(model.clone()).await?;
+        let expected_model = self
+            .load_model_dim(model.clone(), api_key.as_deref())
+            .await?;
         Ok(CachedEmbeddingModel {
             model: expected_model,
             cache: self.clone(),
+            api_key,
         })
     }
 
-    async fn load_model_dim(&self, config: ModelConfig) -> VectorResult<ModelConfig> {
+    async fn load_model_dim(
+        &self,
+        config: ModelConfig,
+        api_key: Option<&str>,
+    ) -> VectorResult<ModelConfig> {
         let cloned_config = config.clone();
         let model = self
             .models
             .try_get_with(config, async {
-                let mut vectors = cloned_config.call(vec![CONTENT_SAMPLE.to_owned()]).await?;
+                let mut vectors = cloned_config
+                    .call(vec![CONTENT_SAMPLE.to_owned()], api_key)
+                    .await?;
                 let sample = vectors.remove(0);
                 Ok(cloned_config.with_dimension(sample.len()))
             })
@@ -226,11 +242,24 @@ fn build_model_cache() -> Arc<Cache<ModelConfig, ModelConfig>> {
 pub struct CachedEmbeddingModel {
     cache: VectorCache,
     pub(super) model: ModelConfig,
+    api_key: Option<String>,
 }
 
 impl CachedEmbeddingModel {
     pub fn new(cache: VectorCache, model: ModelConfig) -> Self {
-        Self { cache, model }
+        Self {
+            cache,
+            model,
+            api_key: None,
+        }
+    }
+
+    /// This model, making its embedding calls with `api_key` instead of its configured key.
+    pub fn with_api_key(&self, api_key: Option<String>) -> Self {
+        Self {
+            api_key,
+            ..self.clone()
+        }
     }
 
     pub fn dim(&self) -> Option<usize> {
@@ -259,7 +288,10 @@ impl CachedEmbeddingModel {
             })
             .collect();
         let mut fresh_vectors: VecDeque<_> = if !misses.is_empty() {
-            self.model.call(misses.clone()).await?.into()
+            self.model
+                .call(misses.clone(), self.api_key.as_deref())
+                .await?
+                .into()
         } else {
             vec![].into()
         };

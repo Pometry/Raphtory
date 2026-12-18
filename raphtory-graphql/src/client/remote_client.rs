@@ -1,4 +1,5 @@
 use crate::{
+    auth::EMBEDDING_API_KEY_HEADER,
     client::{error::classify_graphql_errors, ClientError, RemoteGraph},
     model::graph::GqlGraphType,
     url_encode::url_decode_graph,
@@ -27,6 +28,7 @@ pub enum GraphSource<'a> {
 pub struct RemoteClient {
     pub(crate) url: Url,
     pub(crate) token: String,
+    embedding_api_key: Option<String>,
     client: Client,
 }
 
@@ -36,6 +38,7 @@ impl RemoteClient {
         Self {
             url,
             token: token.unwrap_or_default(),
+            embedding_api_key: None,
             client: Client::new(),
         }
     }
@@ -64,7 +67,12 @@ impl RemoteClient {
             )));
         }
 
-        Ok(Self { url, token, client })
+        Ok(Self {
+            url,
+            token,
+            embedding_api_key: None,
+            client,
+        })
     }
 
     /// Return a copy of this client that authenticates with `token` instead of
@@ -72,9 +80,18 @@ impl RemoteClient {
     /// reuses the same underlying HTTP connection pool.
     pub fn with_token(&self, token: impl Into<String>) -> Self {
         Self {
-            url: self.url.clone(),
             token: token.into(),
-            client: self.client.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// Return a copy of this client whose queries carry `key` as the caller's embedding API key,
+    /// which the server uses for the embedding calls those queries make instead of its own.
+    /// Purely client-side, like [`with_token`](Self::with_token).
+    pub fn with_embedding_api_key(&self, key: impl Into<String>) -> Self {
+        Self {
+            embedding_api_key: Some(key.into()),
+            ..self.clone()
         }
     }
 
@@ -118,13 +135,11 @@ impl RemoteClient {
             "variables": variables
         });
 
-        let response = self
-            .client
-            .post(self.url.clone())
-            .bearer_auth(&self.token)
-            .json(&request_body)
-            .send()
-            .await?;
+        let mut request = self.client.post(self.url.clone()).bearer_auth(&self.token);
+        if let Some(key) = &self.embedding_api_key {
+            request = request.header(EMBEDDING_API_KEY_HEADER, key);
+        }
+        let response = request.json(&request_body).send().await?;
 
         if !response.status().is_success() {
             let status = response.status().as_u16();

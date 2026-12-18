@@ -286,7 +286,7 @@ impl GraphServer {
         embeddings: OpenAIEmbeddings,
     ) -> Result<(), GQLError> {
         let vector_cache = self.data.inner.vector_cache.resolve().await?;
-        let model = vector_cache.openai(embeddings.into()).await?;
+        let model = vector_cache.openai(embeddings.into(), None).await?;
         for folder in self.data.get_all_graph_folders().await {
             self.data
                 .vectorise_folder(folder.local_path(), template, model.clone())
@@ -308,7 +308,7 @@ impl GraphServer {
         embeddings: OpenAIEmbeddings,
     ) -> Result<(), GQLError> {
         let vector = self.data.inner.vector_cache.resolve();
-        let model = vector.await?.openai(embeddings.into()).await?;
+        let model = vector.await?.openai(embeddings.into(), None).await?;
         self.data.vectorise_folder(path, template, model).await
     }
 
@@ -672,9 +672,21 @@ mod server_tests {
     use tracing::info;
 
     #[cfg(feature = "vectors")]
+    use crate::client::remote_client::RemoteClient;
+    #[cfg(feature = "vectors")]
+    use parking_lot::Mutex;
+    #[cfg(feature = "vectors")]
+    use poem::{listener::TcpAcceptor, post, web::Json, Route, Server};
+    #[cfg(feature = "vectors")]
     use raphtory::prelude::*;
     #[cfg(feature = "vectors")]
     use raphtory_vectors::{storage::OpenAIEmbeddings, template::DocumentTemplate};
+    #[cfg(feature = "vectors")]
+    use serde_json::{json, Value};
+    #[cfg(feature = "vectors")]
+    use std::sync::Arc;
+    #[cfg(feature = "vectors")]
+    use url::Url;
 
     #[tokio::test]
     async fn test_public_dir_serves_index_for_subpages() {
@@ -1054,5 +1066,70 @@ mod server_tests {
         let handler = server.start_with_port(0);
         sleep(Duration::from_secs(5)).await;
         handler.await.unwrap().stop().await
+    }
+
+    #[cfg(feature = "vectors")]
+    #[tokio::test]
+    async fn test_embedding_api_key_header_is_sent_to_the_embedding_api() {
+        let seen_keys = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorder = seen_keys.clone();
+        let embeddings_api = poem::endpoint::make(move |req: poem::Request| {
+            let recorder = recorder.clone();
+            async move {
+                let key = req.header("authorization").unwrap_or_default().to_owned();
+                recorder.lock().push(key);
+                let body: Value = req.into_body().into_json().await.unwrap();
+                let data: Vec<_> = (0..body["input"].as_array().unwrap().len())
+                    .map(|index| json!({"object": "embedding", "index": index, "embedding": [1.0, 2.0]}))
+                    .collect();
+                Json(json!({
+                    "object": "list",
+                    "data": data,
+                    "model": "",
+                    "usage": {"prompt_tokens": 0, "total_tokens": 0},
+                }))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_port = listener.local_addr().unwrap().port();
+        tokio::spawn(
+            Server::new_with_acceptor(TcpAcceptor::from_tokio(listener).unwrap())
+                .run(Route::new().at("/embeddings", post(embeddings_api))),
+        );
+
+        let tmp_dir = tempdir().unwrap();
+        let graph = Graph::new();
+        graph.add_node(0, "a", NO_PROPS, None, None).unwrap();
+        graph.encode(tmp_dir.path().join("g")).unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
+        let template = DocumentTemplate {
+            node_template: Some("{{ name }}".to_owned()),
+            ..Default::default()
+        };
+        let model = OpenAIEmbeddings::new("whatever", format!("http://localhost:{api_port}"));
+        server.vectorise_graph("g", &template, model).await.unwrap();
+        let running = server.start_with_port(0).await.unwrap();
+
+        let search = |text: &str| {
+            format!(
+                r#"{{ vectorisedGraph(path: "g") {{ nodesBySimilarity(query: "{text}", limit: 1) {{ getDocuments {{ content }} }} }} }}"#
+            )
+        };
+        let url = Url::parse(&format!("http://localhost:{}/", running.port())).unwrap();
+        let client = RemoteClient::new(url, None);
+
+        let with_key = client.with_embedding_api_key("caller-key");
+        with_key
+            .query(&search("with key"), json!({}))
+            .await
+            .unwrap();
+        assert_eq!(seen_keys.lock().last().unwrap(), "Bearer caller-key");
+
+        client
+            .query(&search("without key"), json!({}))
+            .await
+            .unwrap();
+        assert_ne!(seen_keys.lock().last().unwrap(), "Bearer caller-key");
+        running.stop().await;
     }
 }

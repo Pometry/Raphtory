@@ -2,14 +2,14 @@
 #![allow(clippy::result_large_err)]
 
 use crate::{
-    auth::Roles,
+    auth::{EmbeddingApiKey, Roles},
     auth_policy::AuthorizationPolicy,
     data::Data,
     model::graph::{
         collection::GqlCollection,
         graph::GqlGraph,
         meta_graph::MetaGraph,
-        mutable_graph::GqlMutableGraph,
+        mutable_graph::{GqlMutableGraph, MutationContext},
         namespace::{is_namespace_visible, Namespace},
         namespaced_item::NamespacedItem,
         node_id::GqlNodeId,
@@ -169,7 +169,8 @@ impl QueryRoot {
     ) -> Result<GqlMutableGraph, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let graph = data.get_graph_with_write_permission(ctx, &path).await?;
-        Ok(GqlMutableGraph::new(graph, data.mutation_notifier(&path)))
+        let context = MutationContext::new(data.mutation_notifier(&path), EmbeddingApiKey::of(ctx));
+        Ok(GqlMutableGraph::new(graph, context))
     }
 
     /// Returns every namespace under the root, searched recursively, that the
