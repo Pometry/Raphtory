@@ -216,11 +216,17 @@ fn delta_name(file: &str) -> Option<(bool, usize)> {
 
 /// Writes the versions into `g` (see the [module docs](self)).
 pub fn load(g: &RdfGraph, changes: &Changes) -> Result<(), RdfError> {
-    g.load_rdf(1, changes.base_doc.as_slice(), RdfFormat::NTriples, None)?;
+    g.load_rdf(
+        1,
+        changes.base_doc.as_slice(),
+        RdfFormat::NTriples,
+        None,
+        None,
+    )?;
     for (i, delta) in changes.deltas.iter().enumerate() {
         let t = i as i64 + 2;
-        g.retract_rdf(t, delta.deleted.as_slice(), RdfFormat::NTriples, None)?;
-        g.load_rdf(t, delta.added.as_slice(), RdfFormat::NTriples, None)?;
+        g.retract_rdf(t, delta.deleted.as_slice(), RdfFormat::NTriples, None, None)?;
+        g.load_rdf(t, delta.added.as_slice(), RdfFormat::NTriples, None, None)?;
     }
     Ok(())
 }

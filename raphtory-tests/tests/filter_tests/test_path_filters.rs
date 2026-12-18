@@ -1,4 +1,5 @@
 use ahash::HashMap;
+use itertools::Itertools;
 use raphtory::{
     db::{
         api::view::Select,
@@ -149,6 +150,7 @@ fn test_path_from_node_mixed_or() {
         )
         .unwrap()
         .id()
+        .sorted()
         .collect();
     assert_eq!(ids, [1, 100]);
 }
@@ -168,7 +170,7 @@ fn test_path_from_graph_mixed_or() {
         )
         .unwrap()
         .id()
-        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .map(|(n, nn)| (n.id(), nn.sorted().collect::<Vec<_>>()))
         .collect();
 
     assert_eq!(
@@ -275,6 +277,7 @@ fn test_path_form_node_view_with_or() {
         )
         .unwrap()
         .id()
+        .sorted()
         .collect();
     assert_eq!(ids, vec![1, 100])
 }
@@ -293,7 +296,7 @@ fn test_path_from_graph_view_with_or() {
         )
         .unwrap()
         .id()
-        .map(|(n, nn)| (n.id(), nn.collect::<Vec<_>>()))
+        .map(|(n, nn)| (n.id(), nn.sorted().collect::<Vec<_>>()))
         .collect();
 
     assert_eq!(

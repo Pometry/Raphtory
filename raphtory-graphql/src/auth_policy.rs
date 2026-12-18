@@ -297,8 +297,10 @@ pub trait AuthorizationPolicy: Send + Sync + 'static {
     /// deleted. Default no-op.
     fn on_graph_mutated(&self, _path: &str) {}
 
-    /// Called when the graph at `path` is evicted from memory, so the policy can drop anything
-    /// that would keep it loaded. Default no-op.
+    /// Called before the graph at `path` is evicted, deleted or replaced while something still
+    /// holds a view of it, and possibly more than once. The policy must drop every view of the
+    /// graph it holds, as the graph stays loaded while one is left. It runs while the graph cache
+    /// is locked, so it must not block or call back into the cache. Default no-op.
     fn on_graph_evicted(&self, _path: &str) {}
 
     /// Called after a graph is successfully created to auto-grant `Write` for the creator's role.

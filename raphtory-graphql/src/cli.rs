@@ -288,6 +288,14 @@ pub struct ConfigArgs {
     )]
     pub(crate) disable_shacl: Option<bool>,
 
+    #[cfg(feature = "rdf")]
+    #[arg(
+        long,
+        env = "RAPHTORY_RDF_CHUNK_ROWS",
+        help = help_with_default!("Triples per chunk an RDF document is loaded in.", 65536)
+    )]
+    pub(crate) rdf_chunk_rows: Option<usize>,
+
     #[arg(long, env = "RAPHTORY_PUBLIC_DIR", help = "Public directory path")]
     pub(crate) public_dir: Option<PathBuf>,
 

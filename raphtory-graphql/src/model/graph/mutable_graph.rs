@@ -177,7 +177,7 @@ impl GqlMutableGraph {
         graph_type: Option<GqlGraphType>,
     ) -> GqlGraph {
         let folder = self.graph.folder().clone();
-        match graph_type {
+        let view = match graph_type {
             Some(GqlGraphType::Event) => match self.graph.graph().clone() {
                 MaterializedGraph::EventGraph(g) => GqlGraph::new(folder, g),
                 MaterializedGraph::PersistentGraph(g) => GqlGraph::new(folder, g.event_graph()),
@@ -187,7 +187,8 @@ impl GqlMutableGraph {
                 MaterializedGraph::PersistentGraph(g) => GqlGraph::new(folder, g),
             },
             None => GqlGraph::new(folder, self.graph.graph().clone()),
-        }
+        };
+        view.with_plugin_data(self.graph.plugin_data().clone())
     }
 
     /// Look up an existing node for mutation. Returns null if the node doesn't

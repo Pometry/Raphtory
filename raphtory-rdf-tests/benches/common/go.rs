@@ -439,11 +439,12 @@ pub fn load_raphtory(g: &RdfGraph, dates: &[String], docs: &Docs) -> Result<usiz
         docs.first.as_slice(),
         RdfFormat::NTriples,
         None,
+        None,
     )?;
     for (date, (removed, added)) in dates[1..].iter().zip(&docs.changes) {
         let t = date.as_str();
-        written += g.retract_rdf(t, removed.as_slice(), RdfFormat::NTriples, None)?;
-        written += g.load_rdf(t, added.as_slice(), RdfFormat::NTriples, None)?;
+        written += g.retract_rdf(t, removed.as_slice(), RdfFormat::NTriples, None, None)?;
+        written += g.load_rdf(t, added.as_slice(), RdfFormat::NTriples, None, None)?;
     }
     Ok(written)
 }

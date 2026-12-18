@@ -19,7 +19,8 @@ pub struct PropertySchema {
 }
 
 impl PropertySchema {
-    pub(crate) fn new(key: String, dtype: PropType, variants: Vec<String>) -> Self {
+    pub(crate) fn new(key: String, dtype: PropType, mut variants: Vec<String>) -> Self {
+        variants.sort();
         PropertySchema {
             key,
             property_type: dtype.to_string(),

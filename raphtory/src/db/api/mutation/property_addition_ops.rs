@@ -1,5 +1,5 @@
 use crate::{
-    db::api::mutation::{time_from_input_session, TryIntoInputTime},
+    db::api::mutation::{IntoEvent, TryIntoInputTime},
     errors::{into_graph_err, GraphError},
 };
 use raphtory_api::core::entities::properties::prop::Prop;
@@ -15,6 +15,7 @@ use storage::{
 };
 
 pub trait PropertyAdditionOps: InternalAdditionOps {
+    /// Add graph properties (updates with no properties are ignored and do not set a timestamp)
     fn add_properties<
         T: TryIntoInputTime,
         PN: AsRef<str>,
@@ -52,15 +53,22 @@ impl<G: InternalAdditionOps> PropertyAdditionOps for G {
         let transaction_manager = mutable_graph.transaction_manager()?;
         let wal = mutable_graph.wal()?;
         let transaction_id = transaction_manager.begin_transaction();
-        let t = time_from_input_session(&mutable_graph, t)?;
+        let t = t.try_into_input_time()?;
 
         let validated_props = mutable_graph
             .validate_props(false, mutable_graph.graph_props_meta(), props)
             .map_err(into_graph_err)?;
         let mut writer = mutable_graph.atomic_update_graph_props();
+        let (prop_names, props) = validated_props.into_props_and_names();
+
+        if props.is_empty() {
+            transaction_manager.end_transaction(transaction_id);
+            return Ok(());
+        }
 
         // We are modifying the graph from this point, no failures allowed!
-        let (prop_names, props) = validated_props.into_props_and_names();
+        let t = t.into_event(mutable_graph);
+
         mutable_graph
             .graph_props_meta()
             .temporal_prop_mapper()
@@ -132,6 +140,7 @@ where
             validated_props.resolved(),
         )?;
     }
+    let event_id = mutable_graph.next_event_id();
     // we are modifying the graph at this point, no failure allowed!
     let (prop_names, props) = validated_props.into_props_and_names();
     mutable_graph
@@ -147,7 +156,7 @@ where
         .map(|(prop_name, (prop_id, prop))| (prop_name.as_ref(), *prop_id, prop.clone()))
         .collect::<Vec<_>>();
     let lsn = wal
-        .log_add_graph_metadata(transaction_id, props_for_wal)
+        .log_add_graph_metadata(transaction_id, props_for_wal, event_id)
         .map_err(into_graph_err)?;
 
     writer.update_metadata(MemGraphPropSegment::DEFAULT_LAYER, props);

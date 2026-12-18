@@ -1,5 +1,6 @@
 [package]
 name = "drop-logging"
+description = "Raphtory drop logging helpers"
 version.workspace = true
 documentation.workspace = true
 repository.workspace = true

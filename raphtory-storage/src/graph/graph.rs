@@ -509,6 +509,7 @@ impl GraphStorage {
     }
 }
 
+// Methods for staging and versioning.
 impl GraphStorage {
     /// The currently loaded version of this graph.
     pub fn version(&self) -> Result<u32, StorageError> {

@@ -76,10 +76,24 @@ pub struct GraphWithVectorsInner {
     pub is_dirty: AtomicBool,
     pub is_flushing: AtomicBool,
     pub plugin_data: PluginData,
+    /// How many handles to the storage of `graph` this struct holds itself.
+    own_storage_refs: usize,
+}
+
+impl GraphWithVectorsInner {
+    /// Whether anything else holds the graph or a view of it. Anything that keeps a view for as
+    /// long as the graph is served must be counted in `own_storage_refs`, or the graph is never
+    /// evicted.
+    pub fn has_readers(&self) -> bool {
+        self.graph.storage_ref_count() > self.own_storage_refs
+    }
 }
 
 /// Values server plugins keep for one served graph, one per type, dropped when the server drops
 /// the graph.
+///
+/// A value must not hold the graph or a view of it: the graph would count as being read for as
+/// long as it is served, so it would never be evicted, and deleting it would wait forever.
 #[derive(Clone, Default)]
 pub struct PluginData(Arc<Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>);
 
@@ -104,6 +118,8 @@ impl GraphWithVectors {
         folder: ExistingGraphFolder,
     ) -> Self {
         let inner = Arc::new(GraphWithVectorsInner {
+            // the graph, and the clone of it the vector index was built over
+            own_storage_refs: 1 + usize::from(vectors.is_some()),
             graph,
             vectors,
             folder: folder.unlock(),
@@ -144,6 +160,8 @@ impl GraphWithVectors {
         match Arc::try_unwrap(self.inner) {
             Ok(mut inner) => {
                 inner.graph = inner.graph.read_only();
+                // a new handle: the vector index keeps the one it was built over
+                inner.own_storage_refs = 1;
                 Self {
                     inner: Arc::new(inner),
                     released: self.released,
@@ -188,6 +206,11 @@ impl GraphWithVectors {
 
     pub fn ref_count(&self) -> usize {
         Arc::strong_count(&self.inner)
+    }
+
+    /// See [`GraphWithVectorsInner::has_readers`].
+    pub fn has_readers(&self) -> bool {
+        self.inner.has_readers()
     }
 
     /// Flush in-memory writes to the storage engine and rewrite the on-disk
@@ -248,6 +271,7 @@ impl GraphWithVectors {
         folder: &ExistingGraphFolder,
         #[cfg(feature = "vectors")] cache: &LazyDiskVectorCache,
         args: Args,
+        read_only: bool,
     ) -> Result<Self, GraphError> {
         let folder_clone = folder.clone();
         let graph_folder = folder.graph_folder();
@@ -262,6 +286,10 @@ impl GraphWithVectors {
             })
             .await?
         };
+
+        // Before the index is built, so the index is over the handle that is served and a search
+        // counts as a reader of it.
+        let graph = if read_only { graph.read_only() } else { graph };
 
         #[cfg(feature = "vectors")]
         let vectors = {

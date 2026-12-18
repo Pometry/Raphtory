@@ -12,7 +12,7 @@ use crate::db::api::{
 use either::Either;
 use raphtory_api::core::{
     entities::{
-        properties::{meta::STATIC_GRAPH_LAYER_ID, prop::Prop, tprop::TPropOps},
+        properties::{prop::Prop, tprop::TPropOps},
         LayerId, LayerIds, ELID,
     },
     storage::timeindex::{EventTime, TimeIndexOps},
@@ -20,11 +20,14 @@ use raphtory_api::core::{
 };
 use raphtory_itertools::FastMergeExt;
 use raphtory_storage::graph::{
-    edges::edge_storage_ops::EdgeStorageOps,
-    nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
+    edges::edge_storage_ops::EdgeStorageOps, nodes::node_ref::NodeStorageRef,
 };
 use std::ops::Range;
-use storage::{api::edges::EdgeRefOps, EdgeEntryRef};
+use storage::{
+    api::{edges::EdgeRefOps, nodes::NodeRefOps},
+    generic_time_ops::LayerIter::WithStatic,
+    EdgeEntryRef,
+};
 
 #[derive(Debug, Copy, Clone)]
 pub struct EventSemantics;
@@ -147,9 +150,9 @@ impl NodeTimeSemanticsOps for EventSemantics {
         layer_ids: &'graph LayerIds,
         prop_ids: &'graph [usize],
     ) -> impl Iterator<Item = (EventTime, LayerId, Vec<(usize, Prop)>)> + Send + Sync + 'graph {
-        node.layer_ids_iter_with_static(layer_ids)
+        node.layer_ids_iter(WithStatic(layer_ids))
             .flat_map(move |layer_id| {
-                node.temp_prop_rows(prop_ids, layer_id)
+                node.t_prop_rows(None, prop_ids, layer_id)
                     .map(move |(t, row)| (t, layer_id, row))
             })
     }
@@ -168,9 +171,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
 
         // nodes with explicit additions are always valid
         let layers = view.layer_ids();
-        let has_history = !node
-            .node_prop_additions(&layers.union(&LayerIds::One(STATIC_GRAPH_LAYER_ID)))
-            .is_empty();
+        let has_history = !node.node_additions(WithStatic(layers)).is_empty();
         if has_history {
             return true;
         }
@@ -184,7 +185,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
     fn node_tprop_iter<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         node.filtered_tprops(view, prop_id)
@@ -195,7 +196,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
     fn node_tprop_iter_rev<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         node.filtered_tprops(view, prop_id)
@@ -206,7 +207,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
     fn node_tprop_last<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> Option<(EventTime, Prop)> {
         node.filtered_tprops(view, prop_id)
@@ -217,7 +218,7 @@ impl NodeTimeSemanticsOps for EventSemantics {
     fn node_tprop_last_at<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
     ) -> Option<(EventTime, Prop)> {
@@ -305,9 +306,9 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
         layer_ids: &'graph LayerIds,
         prop_ids: &'graph [usize],
     ) -> impl Iterator<Item = (EventTime, LayerId, Vec<(usize, Prop)>)> + Send + Sync + 'graph {
-        node.layer_ids_iter_with_static(layer_ids)
+        node.layer_ids_iter(WithStatic(layer_ids))
             .flat_map(move |layer_id| {
-                node.temp_prop_rows_range(Some(w.clone()), prop_ids, layer_id)
+                node.t_prop_rows(Some(w.clone()), prop_ids, layer_id)
                     .map(move |(t, row)| (t, layer_id, row))
             })
     }
@@ -324,7 +325,7 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
     fn node_tprop_iter_window<'graph, G: GraphView + 'graph>(
         self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
@@ -336,7 +337,7 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
     fn node_tprop_iter_window_rev<'graph, G: GraphView + 'graph>(
         self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
@@ -348,7 +349,7 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
     fn node_tprop_last_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)> {
@@ -360,7 +361,7 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
     fn node_tprop_last_at_window<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
         w: Range<EventTime>,

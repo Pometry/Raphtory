@@ -4,10 +4,10 @@ use crate::{
         graph::{GraphStorage, Immutable},
         locked::ReadLockedGraph,
     },
-    mutation::MutationError,
+    mutation::{addition_ops::InternalAdditionOps, MutationError},
     recovery_ops::RecoveryOps,
 };
-use db4_graph::{TemporalGraph, WriteLockedGraph};
+use db4_graph::TemporalGraph;
 use parking_lot::{lock_api::ArcMutexGuard, RawMutex};
 use raphtory_api::{
     core::storage::graph_folder::{
@@ -20,8 +20,7 @@ use raphtory_core::entities::LayerIds;
 use storage::{
     error::StorageError,
     pages::GraphState,
-    persist::{config::ConfigOps, control_file::ControlFileOps, strategy::PersistenceStrategy},
-    wal::{GraphWalOps, WalOps},
+    persist::{config::ConfigOps, strategy::PersistenceStrategy},
     Config, Extension,
 };
 use thiserror::Error;
@@ -133,30 +132,15 @@ impl GraphStorage {
             GraphStorage::Unlocked(graph) => {
                 let guard = graph.try_stage_guard().ok_or(StageError::InProgress)?;
 
-                // Holding the bulk load guard blocks out writes during the stage.
-                let bulk_load = graph.storage().bulk_load_exclusive_arc();
-                if bulk_load.outdated {
-                    return Err(StageError::Outdated);
-                }
-
-                // Unlocked graphs may have pending writes that need to be flushed to disk.
-                let mut write_locked_graph = WriteLockedGraph::new(graph, bulk_load);
+                // Flush dirty writes to disk so they are included in the stage.
+                let mut write_locked_graph = graph.write_lock()?;
                 write_locked_graph.flush()?;
 
-                // Since the graph is fully flushed to disk, we can safely log a checkpoint.
-                // Nothing to redo prior to this checkpoint since everything is on disk.
-                let redo_lsn = None;
-                let wal = graph.extension().wal();
-                let checkpoint_lsn = wal.log_checkpoint(redo_lsn)?;
-                wal.flush(checkpoint_lsn)?;
+                // Consume the write_locked_graph so the graph can be read, but hold onto
+                // the bulk_load_guard to prevent incoming writes.
+                let bulk_load_guard = write_locked_graph.into_bulk_load_guard();
 
-                let control_file = graph.extension().control_file();
-                control_file.set_checkpoint(checkpoint_lsn);
-                control_file.save()?;
-
-                let bulk_load = write_locked_graph.into_bulk_load_guard();
-
-                (ReadLockedGraph::new(graph.clone()), guard, bulk_load)
+                (ReadLockedGraph::new(graph.clone()), guard, bulk_load_guard)
             }
             GraphStorage::Locked(locked_graph) => {
                 let guard = locked_graph
@@ -174,7 +158,7 @@ impl GraphStorage {
                     .ok_or(StageError::WritesInProgress)?;
 
                 if bulk_load.outdated {
-                    return Err(StageError::Outdated);
+                    return Err(StageError::Storage(StorageError::Outdated));
                 }
 
                 // Callers need to call flush themselves before staging a locked graph.
@@ -204,7 +188,6 @@ impl GraphStorage {
         // Load a fresh extension so that the staged graph has its own WAL, control file, etc.
         let config = Config::load_from_dir(&staged_graph_path)?;
         let extension = Extension::load(&staged_graph_path, config)?;
-
         let temporal_graph = TemporalGraph::load(staged_graph_path, extension)?;
 
         // There is nothing to recover because of the checkpoint, but the new WAL needs to point
@@ -250,9 +233,6 @@ pub enum StageError {
 
     #[error("graph has regular writes in progress")]
     WritesInProgress,
-
-    #[error("graph has been replaced by a newer version")]
-    Outdated,
 
     #[error("failed to initialise stage")]
     Init(#[source] GraphFolderError),

@@ -1,6 +1,6 @@
 use crate::{
     durability_ops::DurabilityOps,
-    graph::{graph::Immutable, nodes::node_storage_ops::NodeStorageOps},
+    graph::graph::Immutable,
     mutation::{
         addition_ops::{
             GraphMutationOps, InternalAdditionOps, MetadataMutationOps, PropertyMutationOps,
@@ -33,7 +33,7 @@ use raphtory_core::{
     storage::timeindex::EventTime,
 };
 use storage::{
-    api::nodes::{NodeEntryOps, NodeSegmentOps},
+    api::nodes::{NodeEntryOps, NodeRefOps, NodeSegmentOps},
     error::StorageError,
     pages::{node_page::writer::NodeWriters, resolve_pos},
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
@@ -883,7 +883,7 @@ impl GraphMutationOps for TemporalGraph {
                     .nodes()
                     .node(node_vid)
                     .as_ref()
-                    .id()
+                    .gid()
                     .to_owned(),
             };
             return Err(MutationError::NodeExistsError(node_gid));
@@ -943,26 +943,6 @@ impl GraphMutationOps for TemporalGraph {
         } else {
             Ok(PropsMetaWriter::temporal(meta, props)?)
         }
-    }
-
-    fn read_event_id(&self) -> usize {
-        self.storage().read_event_id()
-    }
-
-    fn set_event_id(&self, event_id: usize) {
-        self.storage().set_event_id(event_id);
-    }
-
-    fn next_event_id(&self) -> usize {
-        self.storage().next_event_id()
-    }
-
-    fn reserve_event_ids(&self, num_ids: usize) -> usize {
-        self.storage().reserve_event_ids(num_ids)
-    }
-
-    fn set_max_event_id(&self, value: usize) -> usize {
-        self.storage().set_max_event_id(value)
     }
 
     fn set_node(&self, gid: GidRef, vid: VID) -> Result<(), MutationError> {
