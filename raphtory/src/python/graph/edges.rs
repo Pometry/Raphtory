@@ -282,16 +282,16 @@ impl PyEdges {
     /// update, and their metadata, with one row per layer of each edge.
     ///
     /// The updates DataFrame has the following columns:
-    /// - "rap_time": the time of the update, in milliseconds since the epoch.
-    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
-    /// - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
-    /// - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
-    /// - "rap_layer": the layer of the update, "_default" for the default layer.
+    /// - "_timestamp": the time of the update, in milliseconds since the epoch.
+    /// - "_event_id": the event id of the update, which orders updates made at the same timestamp.
+    /// - "_src_node_id": the id of the source node, an integer or a string depending on the graph.
+    /// - "_dst_node_id": the id of the destination node, an integer or a string depending on the graph.
+    /// - "_layer": the layer of the update, "_default" for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property.
     ///
-    /// The metadata DataFrame has the columns "rap_src_gid", "rap_dst_gid" and "rap_layer",
+    /// The metadata DataFrame has the columns "_src_node_id", "_dst_node_id" and "_layer",
     /// followed by one column per metadata key. A cell is empty when the edge has no value for that
     /// key in that layer.
     ///
@@ -299,7 +299,7 @@ impl PyEdges {
     ///
     /// Arguments:
     ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
-    ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
+    ///     convert_datetime (bool): If True, the "_timestamp" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
     ///     tuple[DataFrame, DataFrame]: the edge updates and the edge metadata as pandas DataFrames.
@@ -323,22 +323,22 @@ impl PyEdges {
     /// and their metadata, with one row per layer of each edge.
     ///
     /// The updates Table has the following columns:
-    /// - "rap_time": the time of the update, in milliseconds since the epoch.
-    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same timestamp.
-    /// - "rap_src_gid": the id of the source node, an integer or a string depending on the graph.
-    /// - "rap_dst_gid": the id of the destination node, an integer or a string depending on the graph.
-    /// - "rap_layer": the layer of the update, "_default" for the default layer.
+    /// - "_timestamp": the time of the update, in milliseconds since the epoch.
+    /// - "_event_id": the event id of the update, which orders updates made at the same timestamp.
+    /// - "_src_node_id": the id of the source node, an integer or a string depending on the graph.
+    /// - "_dst_node_id": the id of the destination node, an integer or a string depending on the graph.
+    /// - "_layer": the layer of the update, "_default" for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property.
     ///
-    /// The metadata Table has the columns "rap_src_gid", "rap_dst_gid" and "rap_layer", followed
+    /// The metadata Table has the columns "_src_node_id", "_dst_node_id" and "_layer", followed
     /// by one column per metadata key. A cell is empty when the edge has no value for that key in that
     /// layer.
     ///
     /// Arguments:
     ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
-    ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
+    ///     convert_datetime (bool): If True, the "_timestamp" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
     ///     tuple[pyarrow.Table, pyarrow.Table]: the edge updates and the edge metadata as pyarrow Tables.

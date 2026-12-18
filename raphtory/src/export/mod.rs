@@ -3,7 +3,7 @@
 //!
 //! Each table starts with a few fixed columns, followed by one column per property. A row leaves
 //! a property's cell empty when it has no value for that property. Property names can't start
-//! with `rap_`, which the fixed columns use, so the two never clash.
+//! with `_`, which the fixed columns use, so the two never clash.
 
 mod edges;
 mod nodes;

@@ -7,8 +7,8 @@ use raphtory::{
         load_graph_props_from_parquet, load_node_metadata_from_parquet, load_nodes_from_parquet,
     },
     parquet_encoder::{
-        DST_GID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        EVENT_ID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        DST_GID_COL, DST_VID_COL, EDGE_COL_ID, EVENT_ID_COL, LAYER_COL, LAYER_ID_COL, NODE_GID_COL,
+        NODE_VID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::*,
     serialise::{
@@ -113,7 +113,7 @@ fn load_graphql_master_from_parquet_loaders(parquet_dir: &Path) -> Graph {
     // ---- nodes_t ----
     let t_node_path = parquet_dir.join(NODES_T_PATH);
     if t_node_path.exists() {
-        // exclude rap_layer{,_id} as well as the obvious meta columns, they're currently null/0 values.
+        // exclude _layer{,_id} as well as the obvious meta columns, they're currently null/0 values.
         let prop_cols = parquet_prop_columns(
             &t_node_path,
             &[

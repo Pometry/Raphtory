@@ -34,22 +34,22 @@ pub(crate) use nodes::{
     node_metadata_rows, node_tprop_fixed_fields, node_tprop_schema, node_update_rows,
 };
 
-// IMPORTANT: All fixed internal column names we use must start with "rap_",
+// IMPORTANT: All fixed internal column names we use must start with "_",
 // as defined in [`raphtory_api::core::entities::properties::meta::RESERVED_PROP_PREFIX`]
 pub(crate) const ROW_GROUP_SIZE: usize = 100_000;
-pub const NODE_GID_COL: &str = "rap_node_gid";
-pub const NODE_VID_COL: &str = "rap_node_vid";
-pub const TYPE_COL: &str = "rap_node_type";
-pub const TYPE_ID_COL: &str = "rap_node_type_id";
-pub const TIME_COL: &str = "rap_time";
-pub const SRC_VID_COL: &str = "rap_src_vid";
-pub const DST_VID_COL: &str = "rap_dst_vid";
-pub const SRC_GID_COL: &str = "rap_src_gid";
-pub const DST_GID_COL: &str = "rap_dst_gid";
-pub const EDGE_COL_ID: &str = "rap_edge_id";
-pub const LAYER_COL: &str = "rap_layer";
-pub const LAYER_ID_COL: &str = "rap_layer_id";
-pub const EVENT_ID_COL: &str = "rap_secondary_index";
+pub const NODE_GID_COL: &str = "_node_id";
+pub const NODE_VID_COL: &str = "_node_vid";
+pub const TYPE_COL: &str = "_node_type";
+pub const TYPE_ID_COL: &str = "_node_type_id";
+pub const TIME_COL: &str = "_timestamp";
+pub const EVENT_ID_COL: &str = "_event_id";
+pub const SRC_VID_COL: &str = "_src_node_vid";
+pub const DST_VID_COL: &str = "_dst_node_vid";
+pub const SRC_GID_COL: &str = "_src_node_id";
+pub const DST_GID_COL: &str = "_dst_node_id";
+pub const EDGE_COL_ID: &str = "_edge_id";
+pub const LAYER_COL: &str = "_layer";
+pub const LAYER_ID_COL: &str = "_layer_id";
 
 pub trait RecordBatchSink {
     fn send_batch(&mut self, batch: RecordBatch) -> Result<(), GraphError>;

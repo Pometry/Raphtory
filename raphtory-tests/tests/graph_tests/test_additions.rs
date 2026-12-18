@@ -3,12 +3,12 @@ use proptest::proptest;
 use raphtory::{
     errors::GraphError,
     parquet_encoder::{
-        DST_GID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        EVENT_ID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        DST_GID_COL, DST_VID_COL, EDGE_COL_ID, EVENT_ID_COL, LAYER_COL, LAYER_ID_COL, NODE_GID_COL,
+        NODE_VID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::*,
 };
-use raphtory_api::core::entities::properties::{meta::RESERVED_PROP_PREFIX, prop::PropType};
+use raphtory_api::core::entities::properties::meta::RESERVED_PROP_PREFIX;
 use raphtory_storage::{
     core_ops::CoreGraphOps,
     mutation::{addition_ops::InternalAdditionOps, MutationError},
@@ -136,7 +136,7 @@ fn is_reserved_name_error<T>(result: Result<T, GraphError>) -> bool {
 #[test]
 fn test_reserved_property_names() {
     let g = Graph::new();
-    let reserved = [("rap_time", 1i64)];
+    let reserved = [("_timestamp", 1i64)];
     assert!(is_reserved_name_error(
         g.add_node(1, 1, reserved, None, None)
     ));

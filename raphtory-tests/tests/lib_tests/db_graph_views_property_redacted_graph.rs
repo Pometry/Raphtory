@@ -434,32 +434,29 @@ mod tests {
         assert_eq!(
             column_names(&table),
             [
-                "rap_node_gid",
-                "rap_node_type",
-                "rap_time",
-                "rap_secondary_index",
-                "rap_layer",
+                "_node_id",
+                "_node_type",
+                "_timestamp",
+                "_event_id",
+                "_layer",
                 "region"
             ]
         );
         assert_eq!(strings(&table, "region"), ["us-west"]);
 
         let table = node_metadata(&view.nodes()).unwrap();
-        assert_eq!(
-            column_names(&table),
-            ["rap_node_gid", "rap_node_type", "dept"]
-        );
+        assert_eq!(column_names(&table), ["_node_id", "_node_type", "dept"]);
         assert_eq!(strings(&table, "dept"), ["eng"]);
 
         let table = edge_updates(&view.edges(), false, false).unwrap();
         assert_eq!(
             column_names(&table),
             [
-                "rap_time",
-                "rap_secondary_index",
-                "rap_src_gid",
-                "rap_dst_gid",
-                "rap_layer",
+                "_timestamp",
+                "_event_id",
+                "_src_node_id",
+                "_dst_node_id",
+                "_layer",
                 "kind"
             ]
         );
@@ -468,7 +465,7 @@ mod tests {
         let table = edge_metadata(&view.edges()).unwrap();
         assert_eq!(
             column_names(&table),
-            ["rap_src_gid", "rap_dst_gid", "rap_layer", "channel"]
+            ["_src_node_id", "_dst_node_id", "_layer", "channel"]
         );
         assert_eq!(strings(&table, "channel"), ["web"]);
     }

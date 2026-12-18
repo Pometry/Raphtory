@@ -296,9 +296,9 @@ impl MetadataView {
 
     /// Export the metadata as an Arrow table through the Arrow PyCapsule interface.
     ///
-    /// The metadata of nodes has one row per node, with the columns "rap_node_gid" and
-    /// "rap_node_type". The metadata of edges has one row per layer of each edge, with the columns
-    /// "rap_src_gid", "rap_dst_gid" and "rap_layer". These are followed by one column per metadata
+    /// The metadata of nodes has one row per node, with the columns "_node_id" and
+    /// "_node_type". The metadata of edges has one row per layer of each edge, with the columns
+    /// "_src_node_id", "_dst_node_id" and "_layer". These are followed by one column per metadata
     /// key. A cell is empty when the node or edge has no value for that key.
     ///
     /// Arguments:

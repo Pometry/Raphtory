@@ -705,23 +705,23 @@ impl PyNodes {
     /// their metadata, with one row per node.
     ///
     /// The updates DataFrame has the following columns:
-    /// - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
-    /// - "rap_node_type": the type of the node, empty if it has none.
-    /// - "rap_time": the time of the update, in milliseconds since the epoch.
-    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
-    /// - "rap_layer": the node layer of the update, empty for the default layer.
+    /// - "_node_id": the id of the node, an integer or a string depending on the graph.
+    /// - "_node_type": the type of the node, empty if it has none.
+    /// - "_timestamp": the time of the update, in milliseconds since the epoch.
+    /// - "_event_id": the event id of the update, which orders updates made at the same time.
+    /// - "_layer": the node layer of the update, empty for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property.
     ///
-    /// The metadata DataFrame has the columns "rap_node_gid" and "rap_node_type", followed by one
+    /// The metadata DataFrame has the columns "_node_id" and "_node_type", followed by one
     /// column per metadata key. A cell is empty when the node has no value for that key.
     ///
     /// Columns use pyarrow-backed dtypes, so integer columns with empty cells keep their type.
     ///
     /// Arguments:
     ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
-    ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
+    ///     convert_datetime (bool): If True, the "_timestamp" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
     ///     tuple[DataFrame, DataFrame]: the node updates and the node metadata as pandas DataFrames.
@@ -745,21 +745,21 @@ impl PyNodes {
     /// their metadata, with one row per node.
     ///
     /// The updates Table has the following columns:
-    /// - "rap_node_gid": the id of the node, an integer or a string depending on the graph.
-    /// - "rap_node_type": the type of the node, empty if it has none.
-    /// - "rap_time": the time of the update, in milliseconds since the epoch.
-    /// - "rap_secondary_index": the event id of the update, which orders updates made at the same time.
-    /// - "rap_layer": the node layer of the update, empty for the default layer.
+    /// - "_node_id": the id of the node, an integer or a string depending on the graph.
+    /// - "_node_type": the type of the node, empty if it has none.
+    /// - "_timestamp": the time of the update, in milliseconds since the epoch.
+    /// - "_event_id": the event id of the update, which orders updates made at the same time.
+    /// - "_layer": the node layer of the update, empty for the default layer.
     ///
     /// These are followed by one column per temporal property. A cell is empty when the update did
     /// not set that property.
     ///
-    /// The metadata Table has the columns "rap_node_gid" and "rap_node_type", followed by one
+    /// The metadata Table has the columns "_node_id" and "_node_type", followed by one
     /// column per metadata key. A cell is empty when the node has no value for that key.
     ///
     /// Arguments:
     ///     latest_only (bool): If True, include only the updates that hold a property's latest value, each with just those properties. Defaults to False.
-    ///     convert_datetime (bool): If True, the "rap_time" column holds UTC datetimes instead of milliseconds. Defaults to False.
+    ///     convert_datetime (bool): If True, the "_timestamp" column holds UTC datetimes instead of milliseconds. Defaults to False.
     ///
     /// Returns:
     ///     tuple[pyarrow.Table, pyarrow.Table]: the node updates and the node metadata as pyarrow Tables.

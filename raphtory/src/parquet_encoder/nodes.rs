@@ -14,7 +14,7 @@ use crate::{
     parquet_encoder::{
         derive_schema, encode_row_chunks,
         model::{ParquetCNode, ParquetTNode},
-        RecordBatchSink, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL, EVENT_ID_COL,
+        RecordBatchSink, EVENT_ID_COL, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
         TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::NodeViewOps,

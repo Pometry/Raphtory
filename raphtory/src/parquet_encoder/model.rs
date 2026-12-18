@@ -1,6 +1,5 @@
 use super::{
-    Prop, DST_GID_COL, LAYER_COL, NODE_GID_COL, EVENT_ID_COL, SRC_GID_COL, TIME_COL,
-    TYPE_COL,
+    Prop, DST_GID_COL, EVENT_ID_COL, LAYER_COL, NODE_GID_COL, SRC_GID_COL, TIME_COL, TYPE_COL,
 };
 use crate::{
     db::{

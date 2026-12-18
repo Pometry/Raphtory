@@ -12,8 +12,8 @@ use raphtory::{
         load_nodes_from_parquet,
     },
     parquet_encoder::{
-        DST_GID_COL, DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        EVENT_ID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        DST_GID_COL, DST_VID_COL, EDGE_COL_ID, EVENT_ID_COL, LAYER_COL, LAYER_ID_COL, NODE_GID_COL,
+        NODE_VID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::{
         AdditionOps, DeletionOps, Graph, GraphViewOps, LayerOps, ParquetDecoder, ParquetEncoder,
@@ -458,13 +458,7 @@ fn get_parquet_df_loader_time(
     if t_node_path.exists() {
         let node_t_props = parquet_prop_columns(
             &t_node_path,
-            &[
-                NODE_GID_COL,
-                NODE_VID_COL,
-                TYPE_COL,
-                TIME_COL,
-                EVENT_ID_COL,
-            ],
+            &[NODE_GID_COL, NODE_VID_COL, TYPE_COL, TIME_COL, EVENT_ID_COL],
         );
         let node_t_props = node_t_props.iter().map(String::as_str).collect::<Vec<_>>();
         let nodes_t_start = Instant::now();

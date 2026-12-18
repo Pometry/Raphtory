@@ -459,7 +459,7 @@ impl PropertiesView {
     /// Arrow PyCapsule interface, each with just those properties.
     ///
     /// The columns are those of the updates table of `Nodes.to_arrow()` or `Edges.to_arrow()`,
-    /// with "rap_time" in milliseconds since the epoch.
+    /// with "_timestamp" in milliseconds since the epoch.
     ///
     /// Arguments:
     ///     requested_schema (object | None): A PyCapsule holding a C ArrowSchema to cast the table to, if the columns can be cast to it.
