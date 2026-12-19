@@ -28,7 +28,10 @@ use raphtory::{
     prelude::*,
 };
 use raphtory_api::core::{
-    entities::{properties::prop::prop_hashable::HashableProp, LayerId, GID, VID},
+    entities::{
+        properties::{meta::RESERVED_PROP_PREFIX, prop::prop_hashable::HashableProp},
+        LayerId, GID, VID,
+    },
     storage::{
         arc_str::{ArcStr, OptionAsStr},
         timeindex::{AsTime, EventTime},
@@ -2041,6 +2044,11 @@ fn test_prop_display_str() {
 #[test]
 fn test_graph_metadata_proptest() {
     proptest!(|(u64_props: HashMap<String, u64>)| {
+        // names can't start with the reserved prefix, so strip it, however many times it repeats
+        let u64_props: HashMap<String, u64> = u64_props
+            .into_iter()
+            .map(|(name, value)| (name.trim_start_matches(RESERVED_PROP_PREFIX).to_owned(), value))
+            .collect();
         let g = Graph::new();
 
         let as_props = u64_props
@@ -2152,6 +2160,11 @@ fn test_graph_metadata_with_maps() {
 #[test]
 fn test_graph_metadata_names_proptest() {
     proptest!(|(u64_props: HashMap<String, u64>)| {
+        // names can't start with the reserved prefix, so strip it, however many times it repeats
+        let u64_props: HashMap<String, u64> = u64_props
+            .into_iter()
+            .map(|(name, value)| (name.trim_start_matches(RESERVED_PROP_PREFIX).to_owned(), value))
+            .collect();
         let g = Graph::new();
 
         let as_props = u64_props
@@ -2173,6 +2186,11 @@ fn test_graph_metadata_names_proptest() {
 #[test]
 fn test_graph_temporal_props_proptest() {
     proptest!(|(str_props: HashMap<String, String>)| {
+        // names can't start with the reserved prefix, so strip it, however many times it repeats
+        let str_props: HashMap<String, String> = str_props
+            .into_iter()
+            .map(|(name, value)| (name.trim_start_matches(RESERVED_PROP_PREFIX).to_owned(), value))
+            .collect();
         global_info_logger();
 
         let g = Graph::new();

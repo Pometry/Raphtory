@@ -13,8 +13,8 @@ use crate::{
     parquet_encoder::{
         encode_edge_cprop, encode_edge_deletions, encode_edge_tprop, encode_graph_cprop,
         encode_graph_tprop, encode_nodes_cprop, encode_nodes_tprop, RecordBatchSink, DST_GID_COL,
-        DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        SECONDARY_INDEX_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        DST_VID_COL, EDGE_COL_ID, EVENT_ID_COL, LAYER_COL, LAYER_ID_COL, NODE_GID_COL,
+        NODE_VID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::*,
 };
@@ -382,7 +382,7 @@ fn decode_graph_storage(
     let t_graph_path = path.as_ref().join(GRAPH_T_PATH);
 
     if std::fs::exists(&t_graph_path)? {
-        let exclude = vec![TIME_COL, SECONDARY_INDEX_COL];
+        let exclude = vec![TIME_COL, EVENT_ID_COL];
         let (t_props, _) = collect_prop_columns(&t_graph_path, &exclude)?;
         let t_props = t_props.iter().map(|s| s.as_str()).collect::<Vec<_>>();
 
@@ -390,7 +390,7 @@ fn decode_graph_storage(
             &graph,
             &t_graph_path,
             TIME_COL,
-            Some(SECONDARY_INDEX_COL),
+            Some(EVENT_ID_COL),
             &t_props,
             &[],
             batch_size,
@@ -433,7 +433,7 @@ fn decode_graph_storage(
             NODE_VID_COL,
             TYPE_COL,
             TIME_COL,
-            SECONDARY_INDEX_COL,
+            EVENT_ID_COL,
             LAYER_COL,
             LAYER_ID_COL,
         ];
@@ -447,7 +447,7 @@ fn decode_graph_storage(
             &graph,
             &t_node_path,
             TIME_COL,
-            Some(SECONDARY_INDEX_COL),
+            Some(EVENT_ID_COL),
             NODE_VID_COL,
             None,
             None,
@@ -468,7 +468,7 @@ fn decode_graph_storage(
     if std::fs::exists(&t_edge_path)? {
         let exclude = vec![
             TIME_COL,
-            SECONDARY_INDEX_COL,
+            EVENT_ID_COL,
             SRC_VID_COL,
             SRC_GID_COL,
             DST_VID_COL,
@@ -488,7 +488,7 @@ fn decode_graph_storage(
             &t_edge_path,
             ColumnNames::new(
                 TIME_COL,
-                Some(SECONDARY_INDEX_COL),
+                Some(EVENT_ID_COL),
                 SRC_VID_COL,
                 DST_VID_COL,
                 Some(LAYER_COL),
@@ -513,7 +513,7 @@ fn decode_graph_storage(
             &d_edge_path,
             ColumnNames::new(
                 TIME_COL,
-                Some(SECONDARY_INDEX_COL),
+                Some(EVENT_ID_COL),
                 SRC_VID_COL,
                 DST_VID_COL,
                 Some(LAYER_COL),

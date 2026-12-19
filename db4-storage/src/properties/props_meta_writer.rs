@@ -4,6 +4,7 @@ use raphtory_api::core::entities::properties::{
     meta::{Meta, PropMapper, StagedPropMapper},
     prop::{Prop, PropType},
 };
+use std::iter;
 
 pub enum PropsMetaWriter<'a, PN: AsRef<str>> {
     Change {
@@ -117,6 +118,19 @@ impl<'a, PN: AsRef<str>> PropsMetaWriter<'a, PN> {
             PropsMetaWriter::NoChange { props } => {
                 Either::Right(props.iter().map(|(_, id, prop)| (*id, prop)))
             }
+        }
+    }
+
+    /// The names of the properties that don't exist yet, which [`Self::into_props`] creates.
+    pub fn new_names(&self) -> impl Iterator<Item = &PN> {
+        match self {
+            PropsMetaWriter::Change { change, .. } => Either::Left(
+                change
+                    .iter()
+                    .filter(|(_, id, _)| id.is_none())
+                    .map(|(name, _, _)| name),
+            ),
+            PropsMetaWriter::NoChange { .. } => Either::Right(iter::empty()),
         }
     }
 
