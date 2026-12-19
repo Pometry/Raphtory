@@ -25,13 +25,10 @@ pub(crate) async fn setup_with_graphs(
 ) -> TestSetup {
     let data = Data::new(work_dir, &AppConfig::default(), Args::default());
     for (path, graph) in graphs {
-        let folder = data
-            .work_dir()
-            .write()
+        let (room, folder) = data.folder_for_insert(path, false).await.unwrap();
+        data.insert_graph(room, folder, graph.clone())
             .await
-            .validate_path_for_insert(path, false)
             .unwrap();
-        data.insert_graph(folder, graph.clone()).await.unwrap();
     }
     let schema = App::create_schema().data(data.clone()).finish().unwrap();
     TestSetup { data, schema }
@@ -44,13 +41,10 @@ pub(crate) async fn setup_with_policy(
 ) -> TestSetup {
     let mut data = Data::new(work_dir, &AppConfig::default(), Args::default());
     for (path, graph) in graphs {
-        let folder = data
-            .work_dir()
-            .write()
+        let (room, folder) = data.folder_for_insert(path, false).await.unwrap();
+        data.insert_graph(room, folder, graph.clone())
             .await
-            .validate_path_for_insert(path, false)
             .unwrap();
-        data.insert_graph(folder, graph.clone()).await.unwrap();
     }
     data.set_auth_policy(policy);
     let schema = App::create_schema().data(data.clone()).finish().unwrap();

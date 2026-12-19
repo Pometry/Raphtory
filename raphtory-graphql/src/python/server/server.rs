@@ -33,7 +33,11 @@ use {
 ///
 ///                              * `logging`: `log_level` (str)
 ///                              * `cache`: `capacity` (int) - maximum number of graphs to keep
-///                                in memory at once, `read_only` (bool, serve every graph
+///                                in memory at once, `max_flush_wait_ms` (int, maximum time in
+///                                milliseconds a request that adds a graph waits for a flush to
+///                                finish when the cache is over its capacity, after which the
+///                                request fails; default 30000, null for no limit),
+///                                `read_only` (bool, serve every graph
 ///                                read-only; mutations fail), `read_only_graphs` (list[str],
 ///                                paths relative to the work dir of the only graphs served
 ///                                read-only; supersedes `read_only`)

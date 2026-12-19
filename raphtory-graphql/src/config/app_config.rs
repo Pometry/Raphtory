@@ -107,6 +107,9 @@ impl AppConfigBuilder {
         if let Some(cache_capacity) = server_args.cache_capacity {
             builder.with_cache_capacity(cache_capacity);
         }
+        if let Some(cache_max_flush_wait_ms) = server_args.cache_max_flush_wait_ms {
+            builder.with_cache_max_flush_wait_ms(Some(cache_max_flush_wait_ms));
+        }
         if let Some(read_only_graphs) = server_args.read_only_graphs {
             builder.with_cache_read_only_graphs(Some(read_only_graphs));
         }
@@ -277,6 +280,12 @@ impl AppConfigBuilder {
                         {
                             CacheConfigFieldName::Capacity => {
                                 self.with_cache_capacity(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                            CacheConfigFieldName::MaxFlushWaitMs => {
+                                self.with_cache_max_flush_wait_ms(
                                     Deserialize::deserialize(value)
                                         .map_err(|e| invalid_value([path, sub_path], e))?,
                                 );
@@ -690,6 +699,11 @@ impl AppConfigBuilder {
 
     pub fn with_cache_capacity(&mut self, cache_capacity: u64) -> &mut Self {
         self.config.cache.capacity = cache_capacity;
+        self
+    }
+
+    pub fn with_cache_max_flush_wait_ms(&mut self, max_flush_wait_ms: Option<u64>) -> &mut Self {
+        self.config.cache.max_flush_wait_ms = max_flush_wait_ms;
         self
     }
 

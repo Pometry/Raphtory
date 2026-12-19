@@ -265,12 +265,7 @@ impl Mut {
         let ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, ns, &path, "create")?;
         let overwrite = false;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
+        let (room, folder) = data.folder_for_insert(&path, overwrite).await?;
         let graph_path = folder.graph_folder();
         let graph: MaterializedGraph = if Extension::disk_storage_enabled() {
             match graph_type {
@@ -284,7 +279,7 @@ impl Mut {
             }
         };
 
-        data.insert_graph(folder, graph).await?;
+        data.insert_graph(room, folder, graph).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &path) {
             let _ = data.delete_graph(&path).await;
             return Err(e);
@@ -380,13 +375,8 @@ impl Mut {
         let dst_ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &path, "upload")?;
         let in_file = graph.value(ctx)?.content;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
-        data.insert_graph_as_bytes(folder, in_file).await?;
+        let (room, folder) = data.folder_for_insert(&path, overwrite).await?;
+        data.insert_graph_as_bytes(room, folder, in_file).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &path) {
             let _ = data.delete_graph(&path).await;
             return Err(e);

@@ -15,6 +15,7 @@ use crate::sparql::SparqlError;
 use crate::{
     auth::AuthError,
     auth_policy::AuthPolicyError,
+    cache::CacheFull,
     data::{DeletionError, InsertionError, ParquetPathError},
     model::graph::mutable_graph::BatchFailures,
     paths::PathValidationError,
@@ -85,6 +86,8 @@ pub enum GQLError {
     Permission(#[from] PermissionError),
     #[error(transparent)]
     Auth(#[from] AuthError),
+    #[error(transparent)]
+    CacheFull(#[from] CacheFull),
     #[cfg(feature = "rdf")]
     #[error(transparent)]
     Sparql(#[from] SparqlError),
@@ -119,6 +122,7 @@ impl GQLError {
             | GQLError::BatchFailures(_)
             | GQLError::Permission(_)
             | GQLError::Auth(_)
+            | GQLError::CacheFull(_)
             | GQLError::InvalidFilter(_)
             | GQLError::AccessFilterMisconfigured => false,
             #[cfg(feature = "rdf")]
@@ -3096,13 +3100,8 @@ mod graphql_test {
     async fn test_flush() {
         let tmp_dir = tempdir().unwrap();
         let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert("g", false)
-            .unwrap();
-        data.insert_graph(folder, Graph::new().into())
+        let (room, folder) = data.folder_for_insert("g", false).await.unwrap();
+        data.insert_graph(room, folder, Graph::new().into())
             .await
             .unwrap();
 

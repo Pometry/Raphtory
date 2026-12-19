@@ -14,7 +14,7 @@ use raphtory_graphql::{
     data::Data,
     model::graph::{graph::GqlGraph, mutable_graph::GqlMutableGraph, GqlGraphType},
     plugin::schema::RegisterPlugin,
-    rayon::blocking_compute,
+    rayon::{blocking_compute, EVICT_POOL},
     server::GraphServer,
 };
 use serde_json::{json, Value};
@@ -22,11 +22,14 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, Mutex, OnceLock,
+        mpsc, Arc, Mutex, OnceLock,
     },
     time::Duration,
 };
-use tokio::{runtime::Handle, sync::Semaphore};
+use tokio::{
+    runtime::Handle,
+    sync::{Mutex as AsyncMutex, Semaphore},
+};
 
 /// Holds a query open at its `hold` field until the test releases it.
 #[derive(Clone)]
@@ -135,6 +138,22 @@ async fn run(schema: Arc<Schema>, query: String) -> Value {
     res.data.into_json().unwrap()
 }
 
+fn new_graph(path: &str) -> String {
+    format!(r#"mutation {{ newGraph(path: "{path}", graphType: EVENT) }}"#)
+}
+
+/// Creates the graph at `path` and adds a node to it, which leaves it with unflushed writes.
+async fn write_new_graph(schema: &Arc<Schema>, path: &str) {
+    run(schema.clone(), new_graph(path)).await;
+    run(
+        schema.clone(),
+        format!(
+            r#"{{ updateGraph(path: "{path}") {{ addNode(time: 1, name: "a") {{ success }} }} }}"#
+        ),
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_query_keeps_its_graph_cached_until_it_is_done() {
     let work_dir = tempfile::tempdir().unwrap();
@@ -142,16 +161,7 @@ async fn a_query_keeps_its_graph_cached_until_it_is_done() {
     {
         let (_, schema) = serve_caching(work_dir.path(), &gate, 2);
         for g in ["g1", "g2"] {
-            run(
-                schema.clone(),
-                format!(r#"mutation {{ newGraph(path: "{g}", graphType: EVENT) }}"#),
-            )
-            .await;
-            run(
-                schema.clone(),
-                format!(r#"{{ updateGraph(path: "{g}") {{ addNode(time: 1, name: "a") {{ success }} }} }}"#),
-            )
-            .await;
+            write_new_graph(&schema, g).await;
         }
     } // dropping the server flushes both graphs, so the next one loads them clean
 
@@ -512,16 +522,7 @@ async fn serve_two_clean_graphs(work_dir: &Path, gate: &Gate) -> (Data, Arc<Sche
         // could still be writing to its folder once the next server is using it.
         let (_, schema) = serve_caching(work_dir, gate, 2);
         for g in ["g1", "g2"] {
-            run(
-                schema.clone(),
-                format!(r#"mutation {{ newGraph(path: "{g}", graphType: EVENT) }}"#),
-            )
-            .await;
-            run(
-                schema.clone(),
-                format!(r#"{{ updateGraph(path: "{g}") {{ addNode(time: 1, name: "a") {{ success }} }} }}"#),
-            )
-            .await;
+            write_new_graph(&schema, g).await;
         }
     } // dropping the server flushes both graphs, so the next one loads them clean
     serve(work_dir, gate)
@@ -548,6 +549,93 @@ async fn a_graph_no_query_is_reading_is_evicted() {
         data.get_cached_graph("g1").await.is_none(),
         "g1 stayed cached with no query reading it"
     );
+}
+
+/// The flushes eviction starts run on one thread for the whole process, so tests that hold them
+/// up, and then count on them running again, must not overlap.
+static HOLDS_FLUSHES: AsyncMutex<()> = AsyncMutex::const_new(());
+
+/// Holds up the flushes eviction starts until the returned sender is dropped. They run one at a
+/// time, so a job that does not finish keeps every flush queued behind it.
+fn hold_flushes() -> mpsc::Sender<()> {
+    let (release, released) = mpsc::channel::<()>();
+    EVICT_POOL.spawn(move || {
+        let _ = released.recv();
+    });
+    release
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_a_graph_to_a_full_cache_waits_for_a_flush() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let (data, schema) = serve(work_dir.path(), &Gate::default());
+    let _serial = HOLDS_FLUSHES.lock().await;
+    let flushes_held = hold_flushes();
+    // adding g2 starts the flush of g1, which keeps both cached: one over the capacity
+    write_new_graph(&schema, "g1").await;
+    write_new_graph(&schema, "g2").await;
+
+    let mut adding = tokio::spawn(run(schema.clone(), new_graph("g3")));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut adding)
+            .await
+            .is_err(),
+        "g3 was added while the cache was over its capacity and g1 was waiting to be flushed"
+    );
+    // g3 does not wait under the work dir lock: a query that needs the lock is not held up
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        run(schema.clone(), "{ root { path } }".to_string()),
+    )
+    .await
+    .expect("a query that needs the work dir lock runs while g3 waits for room");
+
+    drop(flushes_held);
+    tokio::time::timeout(Duration::from_secs(20), adding)
+        .await
+        .expect("g3 is added once g1 is flushed")
+        .unwrap();
+    assert!(
+        data.get_cached_graph("g1").await.is_none(),
+        "adding g3 did not evict g1 once it was flushed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_a_graph_to_a_full_cache_fails_when_no_flush_finishes_in_time() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let config_file = tempfile::NamedTempFile::with_suffix(".toml").unwrap();
+    std::fs::write(
+        config_file.path(),
+        "[cache]\ncapacity = 1\nmax_flush_wait_ms = 200\n",
+    )
+    .unwrap();
+    let config = AppConfigBuilder::new()
+        .load_from_path(config_file.path())
+        .unwrap()
+        .build();
+    let server =
+        GraphServer::new(work_dir.path().to_path_buf(), Some(config), Args::default()).unwrap();
+    let data = server.data().clone();
+    let schema = Arc::new(server.build_schema(None).unwrap());
+    let _serial = HOLDS_FLUSHES.lock().await;
+    let flushes_held = hold_flushes();
+    write_new_graph(&schema, "g1").await;
+    write_new_graph(&schema, "g2").await;
+
+    let res = schema
+        .execute(Request::new(new_graph("g3")).data(Access::Rw))
+        .await;
+    let errors: Vec<_> = res.errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(
+        errors,
+        ["the graph cache is full and no graph was flushed within 200ms; try again later"]
+    );
+    assert!(data.get_cached_graph("g3").await.is_none());
+
+    drop(flushes_held);
+    // the refused request left nothing behind: g3 can be created once flushes run again
+    run(schema.clone(), new_graph("g3")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

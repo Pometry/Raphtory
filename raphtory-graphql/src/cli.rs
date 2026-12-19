@@ -11,7 +11,7 @@ use crate::{
 use crate::{
     config::{
         auth_config::DEFAULT_REQUIRE_AUTH_FOR_READS,
-        cache_config::DEFAULT_CACHE_CAPACITY,
+        cache_config::{DEFAULT_CACHE_CAPACITY, DEFAULT_MAX_FLUSH_WAIT_MS},
         concurrency_config::{
             DEFAULT_DISABLE_BATCHING, DEFAULT_EXCLUSIVE_WRITES, DEFAULT_MAX_BATCH_SIZE,
         },
@@ -69,6 +69,13 @@ pub struct ConfigArgs {
 
     #[arg(long, env = "RAPHTORY_CACHE_CAPACITY", help = help_with_default!("Cache capacity.", DEFAULT_CACHE_CAPACITY))]
     pub(crate) cache_capacity: Option<u64>,
+
+    #[arg(
+        long,
+        env = "RAPHTORY_CACHE_MAX_FLUSH_WAIT_MS",
+        help = help_with_default!("Maximum time in milliseconds a request that adds a graph waits for a flush to finish when the cache is over its capacity. After that the request fails.", DEFAULT_MAX_FLUSH_WAIT_MS)
+    )]
+    pub(crate) cache_max_flush_wait_ms: Option<u64>,
 
     #[arg(
         long,
