@@ -1,5 +1,6 @@
 use crate::{
     LocalPOS,
+    api::time_index::{TimeWindow, WindowRows},
     error::StorageError,
     generic_time_ops::LayerIter,
     pages::node_store::increment_and_clamp,
@@ -21,6 +22,7 @@ use raphtory_api::{
                 tprop::TPropOps,
             },
         },
+        storage::segmented_bitset::SegmentedBitset,
     },
     iter::IntoDynBoxed,
 };
@@ -174,9 +176,9 @@ impl SelectedProps {
 /// `vids` must be a superset of the matching nodes (no false negatives) over
 /// the graph's whole history; when `exact` is false the caller must still
 /// verify each candidate against the actual predicate semantics.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct GlobalPropCandidates {
-    pub vids: Vec<VID>,
+    pub vids: SegmentedBitset,
     pub exact: bool,
 }
 
@@ -263,7 +265,8 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
     fn locked(&self) -> Self::ArcLockedSegment;
 
     fn flush(&self) -> Result<(), StorageError> {
-        let head = self.head_mut();
+        let mut head = self.head_mut();
+        head.sort_deferred();
         self.flush_with_head(head)
     }
 
@@ -312,6 +315,9 @@ pub trait LockedNSSegment: Debug + Send + Sync {
         Self: 'a;
 
     fn num_nodes(&self) -> u32;
+
+    /// Positions of this snapshot's nodes in `window`.
+    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows;
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a>;
 

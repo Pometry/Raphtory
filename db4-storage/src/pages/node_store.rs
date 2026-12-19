@@ -4,6 +4,7 @@ use crate::{
     api::{
         node_type_index::NodeTypeIndexOps,
         nodes::{LockedNSSegment, NodeEntryOps, NodeSegmentOps},
+        time_index::{TimeWindow, WindowBitmaps, WindowRows},
     },
     error::StorageError,
     pages::{
@@ -160,6 +161,13 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
     pub fn segments(&self) -> &[NS::ArcLockedSegment] {
         &self.segments
     }
+
+    /// The nodes in `window` over the selected `layers`, each segment answering for itself.
+    pub fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
+        let rows = self.segments.par_iter();
+        let rows = rows.map(|segment| segment.window_rows(window, layers));
+        WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
+    }
 }
 
 impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
@@ -188,6 +196,18 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
 
     pub fn stats(&self) -> &Arc<GraphStats> {
         &self.stats
+    }
+
+    /// The nodes in `window` over the selected `layers`, from a snapshot of each segment
+    /// taken and released in turn.
+    pub fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
+        let rows = (0..self.segments.count()).into_par_iter().map(|id| {
+            let segment = self.segments.get(id);
+            segment.map_or_else(WindowRows::default, |segment| {
+                segment.locked().window_rows(window, layers)
+            })
+        });
+        WindowBitmaps::from_segments(self.max_segment_len(), rows)
     }
 
     pub fn segments_iter(&self) -> impl Iterator<Item = &NS> {

@@ -1,4 +1,4 @@
-use crate::error::StorageError;
+use crate::{LocalPOS, error::StorageError};
 use arrow_array::{
     ArrayRef, BooleanArray, Decimal128Array, Float32Array, Float64Array, Int32Array, Int64Array,
     StringViewArray, TimestampMillisecondArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
@@ -14,14 +14,26 @@ use raphtory_api::core::entities::properties::{
 };
 use raphtory_core::{
     entities::{
-        ELID,
+        EDID, ELID,
         properties::{props::MetadataError, tcell::TCell, tprop::TPropCell},
     },
     storage::{PropColumn, TColumns, timeindex::EventTime},
 };
-use std::sync::Arc;
+use reverse_tindex::ReverseTIndex;
+use std::{ops::Range, sync::Arc};
 
 pub mod props_meta_writer;
+pub mod reverse_tindex;
+
+/// Whether a write keeps the time structures it touches ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteMode {
+    /// An online write: every structure is ordered once it returns.
+    Online,
+    /// A bulk load write: appends without ordering; the structure is ordered once, when the
+    /// bulk load finishes or the segment is flushed (see [`Properties::sort_deferred`]).
+    Bulk,
+}
 
 /// Contains the properties of a `SegmentContainer` (which corresponds to one layer in a Mem(Edge/Node)Segment)
 #[derive(Debug, Default)]
@@ -43,10 +55,24 @@ pub struct Properties {
     pub deletions_count: usize,
     /// Distinct `(timestamp, event_id)` temporal updates; see `t_additions_count()`.
     t_additions_count: usize,
+    /// Reverse time index of property updates: positions by the time a property was updated.
+    /// For an edge, its additions.
+    prop_update_positions: ReverseTIndex,
+    /// Reverse time index of events, with the edge and deletion flag: for a node, the
+    /// additions and deletions of its edges; for an edge, its deletions.
+    event_positions: ReverseTIndex<EDID>,
+    /// Reverse time index of a node's edge deletions, so that a persistent window reads
+    /// only those; an edge's event index already holds only its deletions.
+    deletion_positions: ReverseTIndex,
+    /// a bulk load appended to some cells without ordering them (see [`Self::sort_deferred`])
+    unsorted: bool,
 }
 
 pub(crate) struct PropMutEntry<'a> {
+    /// The entry's row in the property columns.
     row: usize,
+    /// The entry's position in its segment, which the reverse time indexes record.
+    pos: LocalPOS,
     properties: &'a mut Properties,
 }
 
@@ -61,9 +87,11 @@ impl Properties {
         self.t_properties.len() + self.c_properties.len()
     }
 
-    pub(crate) fn get_mut_entry(&mut self, row: usize) -> PropMutEntry<'_> {
+    /// A writer for the entry at `pos`, whose property columns are at `row`.
+    pub(crate) fn get_mut_entry(&mut self, row: usize, pos: LocalPOS) -> PropMutEntry<'_> {
         PropMutEntry {
             row,
+            pos,
             properties: self,
         }
     }
@@ -125,6 +153,29 @@ impl Properties {
 
     pub fn has_deletions(&self) -> bool {
         self.has_deletions
+    }
+
+    /// Whether a bulk load left some cells unordered (see [`Self::sort_deferred`]).
+    pub fn needs_sort(&self) -> bool {
+        self.unsorted
+    }
+
+    /// Orders the cells a bulk load appended to without ordering, keeping the last value
+    /// for a repeated time as an online write would, and recounts the distinct temporal
+    /// updates; a no-op otherwise.
+    pub fn sort_deferred(&mut self) {
+        if std::mem::take(&mut self.unsorted) {
+            for cell in &mut self.node_edge_additions {
+                cell.sort_dedup();
+            }
+            for cell in &mut self.times_from_props {
+                cell.sort_dedup();
+            }
+            self.t_additions_count = self.times_from_props.iter().map(|cell| cell.len()).sum();
+            self.prop_update_positions.sort_dedup();
+            self.event_positions.sort_dedup();
+            self.deletion_positions.sort_dedup();
+        }
     }
 
     pub(crate) fn column_as_array(
@@ -298,6 +349,66 @@ impl Properties {
         self.deletions_count
     }
 
+    /// `(position, time)` of property updates and edge events at a time in `window`.
+    pub fn positions_updated_in(
+        &self,
+        props: bool,
+        events: bool,
+        window: Range<EventTime>,
+    ) -> impl Iterator<Item = (LocalPOS, EventTime)> + '_ {
+        debug_assert!(!self.unsorted, "reverse time index read during a bulk load");
+        let open = window.start < window.end;
+        let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
+        let props = (props && open).then(|| self.prop_update_positions.range(range.clone()));
+        let events = (events && open).then(|| self.event_positions.range(range));
+        let props = props.into_iter().flatten().map(|(entry, _)| entry);
+        let events = events.into_iter().flatten().map(|(entry, _)| entry);
+        props.chain(events).map(|&(t, pos)| (pos, t))
+    }
+
+    /// Positions with a deletion in `window`: an edge's (`edges`) from its event index, which
+    /// holds only deletions; a node's from its index of edge deletions.
+    pub fn positions_deleted_in(
+        &self,
+        edges: bool,
+        window: Range<EventTime>,
+    ) -> impl Iterator<Item = LocalPOS> + '_ {
+        debug_assert!(!self.unsorted, "reverse time index read during a bulk load");
+        let open = window.start < window.end;
+        let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
+        let edge_deletions = (open && edges).then(|| self.event_positions.range(range.clone()));
+        let node_deletions = (open && !edges).then(|| self.deletion_positions.range(range));
+        let edge_deletions = edge_deletions.into_iter().flatten().map(|(entry, _)| entry);
+        let node_deletions = node_deletions.into_iter().flatten().map(|(entry, _)| entry);
+        edge_deletions.chain(node_deletions).map(|&(_, pos)| pos)
+    }
+
+    /// The reverse time index of property updates, `(time, position)` in order.
+    pub fn reverse_tindex_props(&self) -> impl Iterator<Item = (EventTime, LocalPOS)> + '_ {
+        assert!(!self.unsorted, "reverse time index read during a bulk load");
+        self.prop_update_positions.iter().map(|(&entry, ())| entry)
+    }
+
+    /// The reverse time index of events, `(time, position, edge and deletion flag)` in order.
+    pub fn reverse_tindex_events(&self) -> impl Iterator<Item = (EventTime, LocalPOS, EDID)> + '_ {
+        assert!(!self.unsorted, "reverse time index read during a bulk load");
+        self.event_positions
+            .iter()
+            .map(|(&(t, pos), &edge)| (t, pos, edge))
+    }
+
+    /// Entries of both reverse time indexes.
+    pub fn reverse_tindex_len(&self) -> usize {
+        self.prop_update_positions.len() + self.event_positions.len()
+    }
+
+    /// Bytes held by the reverse time indexes, for size estimates.
+    pub fn reverse_tindex_bytes(&self) -> usize {
+        self.prop_update_positions.len() * std::mem::size_of::<reverse_tindex::Entry>()
+            + self.event_positions.len() * std::mem::size_of::<(reverse_tindex::Entry, EDID)>()
+            + self.deletion_positions.len() * std::mem::size_of::<reverse_tindex::Entry>()
+    }
+
     pub fn num_updates(&self) -> usize {
         self.t_properties.len()
             + self
@@ -313,6 +424,7 @@ impl<'a> PropMutEntry<'a> {
         &mut self,
         t: EventTime,
         props: impl IntoIterator<Item = (usize, P)>,
+        mode: WriteMode,
     ) {
         let t_prop_row = if let Some(t_prop_row) = self
             .properties
@@ -326,7 +438,13 @@ impl<'a> PropMutEntry<'a> {
         };
 
         self.ensure_times_from_props();
-        self.set_time(t, t_prop_row);
+        match mode {
+            WriteMode::Online => {
+                debug_assert!(!self.properties.unsorted, "online write during a bulk load");
+                self.set_time(t, t_prop_row);
+            }
+            WriteMode::Bulk => self.push_time_unsorted(t, t_prop_row),
+        }
 
         self.properties.has_properties = true;
         self.properties.update_earliest_latest(t);
@@ -340,15 +458,29 @@ impl<'a> PropMutEntry<'a> {
         }
     }
 
+    /// As [`Self::set_time`], but appends without ordering the cell. A repeated time is only
+    /// found when the cell is sorted, which recounts the distinct updates.
+    fn push_time_unsorted(&mut self, t: EventTime, t_prop_row: usize) {
+        self.properties.unsorted = true;
+        self.properties.times_from_props[self.row].push_unsorted(t, Some(t_prop_row));
+        self.properties.t_additions_count += 1;
+        self.properties
+            .prop_update_positions
+            .push_unsorted(t, self.pos, ());
+    }
+
     pub(crate) fn set_time(&mut self, t: EventTime, t_prop_row: usize) {
         let prop_timestamps = &mut self.properties.times_from_props[self.row];
         // the row was already pushed to the column store; only a new key is a new update
         if prop_timestamps.set(t, Some(t_prop_row)) {
             self.properties.t_additions_count += 1;
         }
+        self.properties
+            .prop_update_positions
+            .insert(t, self.pos, ());
     }
 
-    pub(crate) fn addition_timestamp(&mut self, t: EventTime, edge_id: ELID) {
+    pub(crate) fn addition_timestamp(&mut self, t: EventTime, edge_id: ELID, mode: WriteMode) {
         if self.properties.node_edge_additions.len() <= self.row {
             self.properties
                 .node_edge_additions
@@ -357,12 +489,35 @@ impl<'a> PropMutEntry<'a> {
 
         self.properties.has_additions = true;
         let prop_timestamps = &mut self.properties.node_edge_additions[self.row];
-        prop_timestamps.set(t, edge_id);
+        match mode {
+            WriteMode::Online => {
+                debug_assert!(!self.properties.unsorted, "online write during a bulk load");
+                prop_timestamps.set(t, edge_id);
+                let edge = edge_id.eid_and_flag();
+                self.properties.event_positions.insert(t, self.pos, edge);
+                if edge.is_deletion() {
+                    self.properties.deletion_positions.insert(t, self.pos, ());
+                }
+            }
+            WriteMode::Bulk => {
+                self.properties.unsorted = true;
+                prop_timestamps.push_unsorted(t, edge_id);
+                let edge = edge_id.eid_and_flag();
+                self.properties
+                    .event_positions
+                    .push_unsorted(t, self.pos, edge);
+                if edge.is_deletion() {
+                    self.properties
+                        .deletion_positions
+                        .push_unsorted(t, self.pos, ());
+                }
+            }
+        }
 
         self.properties.update_earliest_latest(t);
     }
 
-    pub(crate) fn deletion_timestamp(&mut self, t: EventTime) {
+    pub(crate) fn deletion_timestamp(&mut self, t: EventTime, mode: WriteMode) {
         if self.properties.deletions.len() <= self.row {
             self.properties
                 .deletions
@@ -374,6 +529,19 @@ impl<'a> PropMutEntry<'a> {
 
         let prop_timestamps = &mut self.properties.deletions[self.row];
         prop_timestamps.set(t, ());
+        let positions = &mut self.properties.event_positions;
+        // an edge's own deletions: its readers take only the time and position
+        let edge = EDID::default();
+        match mode {
+            WriteMode::Online => {
+                debug_assert!(!self.properties.unsorted, "online write during a bulk load");
+                positions.insert(t, self.pos, edge);
+            }
+            WriteMode::Bulk => {
+                self.properties.unsorted = true;
+                positions.push_unsorted(t, self.pos, edge);
+            }
+        }
         self.properties.update_earliest_latest(t);
     }
 
@@ -425,5 +593,62 @@ impl<'a> PropEntry<'a> {
 
     pub fn deletions(self) -> &'a TCell<()> {
         self.properties.deletions(self.row).unwrap_or(&TCell::Empty)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use raphtory_api::core::entities::{EID, ELID, LayerId, edges::edge_ref::Dir};
+
+    fn events(props: &Properties) -> Vec<(LocalPOS, i64)> {
+        props
+            .positions_updated_in(false, true, EventTime::MIN..EventTime::MAX)
+            .map(|(pos, t)| (pos, t.0))
+            .collect()
+    }
+
+    /// Rows 0 and 1 hold positions 10 and 11: the index records positions.
+    fn pos(row: usize) -> LocalPOS {
+        LocalPOS(row as u32 + 10)
+    }
+
+    #[test]
+    fn bulk_events_are_ordered_once_the_bulk_load_finishes() {
+        let eid = ELID::new_addition(EID(0), LayerId(1), Dir::Out);
+        let writes = [(3, 1), (1, 0), (3, 0), (2, 1), (1, 0)];
+
+        let mut online = Properties::default();
+        let mut bulk = Properties::default();
+        for (t, row) in writes {
+            let t = EventTime(t, 0);
+            online
+                .get_mut_entry(row, pos(row))
+                .addition_timestamp(t, eid, WriteMode::Online);
+            bulk.get_mut_entry(row, pos(row))
+                .addition_timestamp(t, eid, WriteMode::Bulk);
+        }
+        bulk.get_mut_entry(1, pos(1))
+            .deletion_timestamp(EventTime(0, 0), WriteMode::Bulk);
+        online
+            .get_mut_entry(1, pos(1))
+            .deletion_timestamp(EventTime(0, 0), WriteMode::Online);
+
+        assert!(bulk.needs_sort());
+        bulk.sort_deferred();
+        assert!(!bulk.needs_sort());
+
+        // both positions updated at t = 3 are kept
+        let expected = vec![
+            (pos(1), 0),
+            (pos(0), 1),
+            (pos(1), 2),
+            (pos(0), 3),
+            (pos(1), 3),
+        ];
+        assert_eq!(events(&online), expected);
+        assert_eq!(events(&bulk), expected);
+        assert_eq!(bulk.additions(0), online.additions(0));
+        assert_eq!(bulk.additions(1), online.additions(1));
     }
 }

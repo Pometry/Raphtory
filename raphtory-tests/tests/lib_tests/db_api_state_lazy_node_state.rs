@@ -56,7 +56,7 @@ mod test {
 
         assert_eq!(degree.len(), 2);
         assert_eq!(degree.get_by_node("b"), Some(0));
-        let (node, value) = degree.get_by_index(1).unwrap();
+        let (node, value) = degree.iter().nth(1).unwrap();
         assert_eq!((node.name(), value), ("b".to_string(), 0));
     }
 
@@ -72,9 +72,9 @@ mod test {
             .unwrap()
             .degree();
         assert_eq!(by_name.get_by_node("a"), None);
-        let (node, _) = by_name.get_by_index(0).unwrap();
+        let (node, _) = by_name.iter().nth(0).unwrap();
         assert_eq!(node.name(), "b");
-        assert!(by_name.get_by_index(1).is_none());
+        assert!(by_name.iter().nth(1).is_none());
     }
 
     #[test]

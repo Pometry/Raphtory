@@ -77,12 +77,15 @@ use crate::{
     errors::GraphError,
 };
 use either::Either;
-use raphtory_api::core::entities::{
-    properties::{
-        meta::NODE_ID_PROP_ID,
-        prop::{prop_hashable::HashableProp, CastBound, IntoProp, Prop, PropType},
+use raphtory_api::core::{
+    entities::{
+        properties::{
+            meta::NODE_ID_PROP_ID,
+            prop::{prop_hashable::HashableProp, CastBound, IntoProp, Prop, PropType},
+        },
+        GidRef, GidType, LayerIds,
     },
-    GidRef, GidType, LayerIds,
+    storage::segmented_bitset::SegmentedBitset,
 };
 use raphtory_core::entities::nodes::node_ref::NodeRef;
 use raphtory_storage::{
@@ -213,9 +216,8 @@ fn indexed_nodes(
     let candidates = graph
         .core_graph()
         .node_prop_candidates(prop_id, metadata, predicate, semantics)?;
-    // candidates are sorted and deduplicated
     Some(NodeList::List {
-        elems: Index::from_sorted(candidates.vids, false),
+        elems: Index::from_segmented(candidates.vids, false),
     })
 }
 
@@ -691,8 +693,12 @@ fn nodes_with_ids<'a>(
         .collect();
     vids.sort();
     vids.dedup();
+    let vids = vids.into_iter().map(|vid| vid.0);
     NodeList::List {
-        elems: Index::from_sorted(vids, false),
+        elems: Index::from_segmented(
+            SegmentedBitset::from_sorted(graph.core_graph().node_stride(), vids),
+            false,
+        ),
     }
 }
 

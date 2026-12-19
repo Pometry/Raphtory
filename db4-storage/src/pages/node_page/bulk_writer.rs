@@ -1,6 +1,6 @@
 use crate::{
     LocalPOS, api::nodes::NodeSegmentOps, pages::node_page::writer::NodeWriter,
-    segments::node::segment::MemNodeSegment,
+    properties::WriteMode, segments::node::segment::MemNodeSegment,
 };
 use raphtory_api::core::{
     entities::{
@@ -52,6 +52,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
             src_pos,
             dst,
             e_id.into_layer_addition(STATIC_GRAPH_LAYER_ID, Dir::Out),
+            WriteMode::Bulk,
             |layer_id| {
                 Self::update_layer_count(layer_id, &mut self.layers);
             },
@@ -64,6 +65,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
             dst_pos,
             src,
             e_id.into_layer_addition(STATIC_GRAPH_LAYER_ID, Dir::Into),
+            WriteMode::Bulk,
             |layer_id| {
                 Self::update_layer_count(layer_id, &mut self.layers);
             },
@@ -78,10 +80,16 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
         dst: VID,
         e_id: ELID,
     ) {
-        self.node_writer
-            .add_outbound_edge_inner(t, src_pos, dst, e_id, |layer_id| {
+        self.node_writer.add_outbound_edge_inner(
+            t,
+            src_pos,
+            dst,
+            e_id,
+            WriteMode::Bulk,
+            |layer_id| {
                 Self::update_layer_count(layer_id, &mut self.layers);
-            });
+            },
+        );
     }
 
     pub fn add_inbound_edge(
@@ -91,10 +99,16 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
         src: VID,
         e_id: ELID,
     ) {
-        self.node_writer
-            .add_inbound_edge_inner(t, dst_pos, src, e_id, |layer_id| {
+        self.node_writer.add_inbound_edge_inner(
+            t,
+            dst_pos,
+            src,
+            e_id,
+            WriteMode::Bulk,
+            |layer_id| {
                 Self::update_layer_count(layer_id, &mut self.layers);
-            });
+            },
+        );
     }
 
     fn update_layer_count(layer_id: LayerId, layers: &mut Vec<usize>) {
@@ -106,7 +120,8 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps>
 
     #[inline(always)]
     pub fn update_timestamp(&mut self, t: EventTime, pos: LocalPOS, e_id: ELID) {
-        self.node_writer.update_timestamp(t, pos, e_id);
+        self.node_writer
+            .update_timestamp_inner(t, pos, e_id, WriteMode::Bulk);
     }
 
     #[inline(always)]

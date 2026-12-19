@@ -2,7 +2,7 @@ use crate::{
     db::{
         api::{
             state::ops::{Const, IntoDynNodeOp, NodeOp},
-            view::internal::{GraphView, NodeList},
+            view::internal::{GraphView, IndexListOps, NodeList},
         },
         graph::create_node_type_filter,
     },
@@ -67,7 +67,7 @@ impl<G: GraphView> NodeOp for NodeExistsOp<G> {
     }
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.graph.node_list()
+        self.graph.view_node_list()
     }
 }
 

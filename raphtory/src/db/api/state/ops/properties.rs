@@ -3,7 +3,7 @@ use crate::{
         api::{
             properties::{Metadata, Properties},
             state::ops::{ArrowNodeOp, GraphView, NodeOp},
-            view::internal::NodeList,
+            view::internal::{IndexListOps, NodeList},
         },
         graph::node::NodeView,
     },
@@ -43,7 +43,7 @@ impl<'graph, G: GraphViewOps<'graph>> NodeOp for GetProperties<'graph, G> {
     type Output = Properties<NodeView<'graph, G>>;
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.graph.node_list()
+        self.graph.view_node_list()
     }
 
     fn apply(&self, _storage: &GraphStorage, node: VID) -> Self::Output {
@@ -82,7 +82,7 @@ impl<'graph, G: GraphViewOps<'graph>> NodeOp for GetMetadata<'graph, G> {
     type Output = Metadata<'graph, NodeView<'graph, G>>;
 
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.graph.node_list()
+        self.graph.view_node_list()
     }
 
     fn apply(&self, _storage: &GraphStorage, node: VID) -> Self::Output {

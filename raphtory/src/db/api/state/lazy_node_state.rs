@@ -15,7 +15,6 @@ use crate::{
                     History, HistoryDateTime, HistoryEventId, HistoryTimestamp, InternalHistoryOps,
                     Intervals,
                 },
-                internal::NodeList,
                 BoxedLIter, DynamicGraph, IntoDynBoxed, IntoDynamic,
             },
         },
@@ -36,7 +35,6 @@ use raphtory_storage::graph::graph::GraphStorage;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
-use storage::api::node_type_index::NodeTypeIndexOps;
 
 /// A [`LazyNodeState`] whose op maps the output of `Op` to `V`, exposed as the arrow struct `A`.
 pub type MappedLazyNodeState<'graph, Op, V, A, G, GH, F> =
@@ -625,36 +623,6 @@ impl<
         self.nodes
             .par_iter()
             .map(move |node| (node, self.op.apply(&storage, node.node)))
-    }
-
-    fn get_by_index(
-        &'a self,
-        index: usize,
-    ) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
-        if !self.nodes.is_list_filtered() {
-            let vid = match self.nodes.node_list() {
-                NodeList::All => self
-                    .graph()
-                    .core_graph()
-                    .node_state_index()
-                    .global_index(index)?,
-                NodeList::NodeTypeIdx { types } => self
-                    .graph()
-                    .core_graph()
-                    .node_type_index()
-                    .entry(&types)
-                    .iter()
-                    .nth(index)?,
-                NodeList::List { elems } => elems.value(index)?,
-            };
-            let cg = self.graph().core_graph();
-            Some((
-                NodeView::new_internal(self.graph(), vid),
-                self.op.apply(cg, vid),
-            ))
-        } else {
-            self.iter().nth(index)
-        }
     }
 
     fn get_by_node<N: AsNodeRef>(&'a self, node: N) -> Option<Self::Value> {

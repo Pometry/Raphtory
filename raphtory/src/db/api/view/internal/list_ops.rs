@@ -1,3 +1,4 @@
+use super::IndexIds;
 use crate::{
     core::entities::{EID, VID},
     db::api::{
@@ -6,6 +7,10 @@ use crate::{
     },
 };
 use itertools::Itertools;
+use raphtory_api::core::{
+    entities::LayerIds,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
+};
 use raphtory_storage::{
     core_ops::CoreGraphOps,
     graph::{graph::GraphStorage, nodes::node_entry::NodeStorageEntry},
@@ -13,13 +18,35 @@ use raphtory_storage::{
 use std::{hash::Hash, sync::Arc};
 use storage::{api::node_type_index::NodeTypeIndexOps, utils::Iter3};
 
+/// The earliest and latest times of a view's nodes.
+pub type TimeBounds = (Option<EventTime>, Option<EventTime>);
+
 pub trait ListOps {
     fn node_list(&self) -> NodeList;
 
     fn edge_list(&self) -> EdgeList;
+
+    /// The earliest and latest times of this view's nodes in `layer_ids`, when the view keeps
+    /// them (a cached view does); `None` means they have to be found node by node. A view that
+    /// changes which nodes or updates are seen must not pass on the answer of the view it wraps.
+    fn cached_time_bounds(&self, _layer_ids: &LayerIds) -> Option<TimeBounds> {
+        None
+    }
+
+    /// Exactly this view's nodes or edges in `layer_ids`, when the view keeps them (a cached
+    /// view does); passed on as [`Self::cached_time_bounds`] is.
+    fn cached_rows(&self, _layer_ids: &LayerIds, _ids: IndexIds) -> Option<SegmentedBitset> {
+        None
+    }
 }
 
-pub trait InheritListOps: Base {}
+pub trait InheritListOps: Base {
+    /// Whether this view shows exactly what its base shows, so what the base keeps of its
+    /// rows ([`ListOps::cached_time_bounds`], [`ListOps::cached_rows`]) holds for it too: true
+    /// for wrappers such as `DynamicGraph` or `Arc`. A view that hides any node, edge or update
+    /// leaves it false, and finds its own.
+    const SHOWS_ITS_BASE: bool = false;
+}
 
 impl<G: InheritListOps> ListOps for G
 where
@@ -31,6 +58,20 @@ where
 
     fn edge_list(&self) -> EdgeList {
         self.base().edge_list()
+    }
+
+    fn cached_time_bounds(&self, layer_ids: &LayerIds) -> Option<TimeBounds> {
+        match G::SHOWS_ITS_BASE {
+            true => self.base().cached_time_bounds(layer_ids),
+            false => None,
+        }
+    }
+
+    fn cached_rows(&self, layer_ids: &LayerIds, ids: IndexIds) -> Option<SegmentedBitset> {
+        match G::SHOWS_ITS_BASE {
+            true => self.base().cached_rows(layer_ids, ids),
+            false => None,
+        }
     }
 }
 
@@ -65,8 +106,10 @@ impl<I> From<Index<I>> for List<I> {
 }
 
 /// The nodes of the given types in ascending order.
-fn node_type_vids(g: &GraphStorage, types: &[usize]) -> Vec<VID> {
-    g.node_type_index().entry(types).iter().collect()
+/// The nodes of `types`, as a node id set.
+fn node_type_vids(g: &GraphStorage, types: &[usize]) -> SegmentedBitset {
+    let vids = g.node_type_index().entry(types);
+    SegmentedBitset::from_sorted(g.node_stride(), vids.iter().map(|vid| vid.0))
 }
 
 fn has_node_type<I: Into<usize>>(g: &GraphStorage, types: &[usize], key: I) -> bool {
@@ -107,11 +150,8 @@ impl<I: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> List<I> {
             (List::List { elems }, List::NodeTypeIdx { types })
             | (List::NodeTypeIdx { types }, List::List { elems }) => List::List {
                 elems: match elems {
-                    Index::Sorted { .. } | Index::Roaring { .. } => Index::from_sorted(
-                        elems
-                            .iter()
-                            .filter(|k| has_node_type(g, types, *k))
-                            .collect(),
+                    Index::Segmented { keys, .. } => Index::from_segmented(
+                        keys.filter(|key| has_node_type(g, types, key)),
                         false,
                     ),
                     _ => elems
@@ -149,13 +189,7 @@ impl<I: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> List<I> {
             // TODO: this collects every node of `types`
             (List::NodeTypeIdx { types }, List::List { elems })
             | (List::List { elems }, List::NodeTypeIdx { types }) => {
-                let typed = Index::from_sorted(
-                    node_type_vids(g, types)
-                        .into_iter()
-                        .map(|vid| I::from(vid.0))
-                        .collect(),
-                    false,
-                );
+                let typed = Index::from_segmented(node_type_vids(g, types), false);
                 List::List {
                     elems: typed.union(elems),
                 }
@@ -253,7 +287,7 @@ impl List<VID> {
     pub fn into_index(self, g: &GraphStorage) -> Index<VID> {
         match self {
             List::All => Index::Full(Arc::new(g.node_state_index())),
-            List::NodeTypeIdx { types } => Index::from_sorted(node_type_vids(g, &types), false),
+            List::NodeTypeIdx { types } => Index::from_segmented(node_type_vids(g, &types), false),
             List::List { elems } => elems,
         }
     }

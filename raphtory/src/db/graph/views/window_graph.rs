@@ -46,7 +46,6 @@ use crate::{
                 InheritNodePropertySchemaOps, InternalTemporalPropertiesOps,
                 InternalTemporalPropertyViewOps,
             },
-            state::Index,
             view::{
                 internal::{
                     EdgeList, GraphTimeSemanticsOps, GraphView, Immutable, InheritLayerOps,
@@ -73,7 +72,7 @@ use raphtory_api::{
     iter::IntoDynDBoxed,
 };
 use raphtory_storage::{
-    core_ops::{CoreGraphOps, InheritCoreGraphOps},
+    core_ops::InheritCoreGraphOps,
     graph::{edges::edge_ref::EdgeEntryRef, nodes::node_ref::NodeStorageRef},
 };
 use std::{
@@ -211,19 +210,25 @@ impl WindowBounds {
         }
     }
 
+    /// Under event semantics a start at the graph's earliest time removes nothing. Under
+    /// persistent semantics it does: a deletion at the start is exclusive of the window, so an
+    /// edge deleted there (and never added before) is alive without the window and not in it.
     #[inline]
-    fn start_is_bounding<G: CoreGraphOps>(&self, graph: &G) -> bool {
+    fn start_is_bounding<G: GraphView>(&self, graph: &G) -> bool {
         match self.start() {
             None => false,
             Some(start) => match graph.core_graph().earliest_time() {
                 None => false,
-                Some(graph_earliest) => start >= graph_earliest, // deletions have exclusive window, thus >= here!
+                Some(graph_earliest) if graph.edge_time_semantics().is_persistent() => {
+                    start >= graph_earliest
+                }
+                Some(graph_earliest) => start > graph_earliest,
             },
         }
     }
 
     #[inline]
-    fn end_is_bounding<G: CoreGraphOps>(&self, graph: &G) -> bool {
+    fn end_is_bounding<G: GraphView>(&self, graph: &G) -> bool {
         match self.end() {
             None => false,
             Some(end) => match graph.core_graph().latest_time() {
@@ -236,7 +241,7 @@ impl WindowBounds {
     /// Whether the bounds remove any event of `graph`. A range set holds none
     /// or several ranges (one is a window), so it always does.
     #[inline]
-    pub(crate) fn window_is_bounding<G: CoreGraphOps>(&self, graph: &G) -> bool {
+    pub(crate) fn window_is_bounding<G: GraphView>(&self, graph: &G) -> bool {
         match self {
             Self::Ranges(_) => true,
             Self::Window { .. } => self.start_is_bounding(graph) || self.end_is_bounding(graph),
@@ -514,23 +519,18 @@ impl<G> InheritEdgePropertySchemaOps for WindowedGraph<G> {}
 impl<G> InheritLayerOps for WindowedGraph<G> {}
 
 impl<'graph, G: GraphViewOps<'graph>> ListOps for WindowedGraph<G> {
+    // the time index's answer is taken where the list is used (`IndexListOps`)
     fn node_list(&self) -> NodeList {
-        if self.bounds.window_is_empty() {
-            NodeList::List {
-                elems: Index::default(),
-            }
-        } else {
-            self.graph.node_list()
+        match self.bounds.window_is_empty() {
+            true => NodeList::empty(),
+            false => self.graph.node_list(),
         }
     }
 
     fn edge_list(&self) -> EdgeList {
-        if self.bounds.window_is_empty() {
-            EdgeList::List {
-                elems: Index::default(),
-            }
-        } else {
-            self.graph.edge_list()
+        match self.bounds.window_is_empty() {
+            true => EdgeList::empty(),
+            false => self.graph.edge_list(),
         }
     }
 }

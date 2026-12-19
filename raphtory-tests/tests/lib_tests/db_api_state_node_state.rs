@@ -111,62 +111,62 @@ mod test {
 mod index_subset_test {
     use proptest::prelude::*;
     use raphtory::{core::entities::VID, db::api::state::*};
+    use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
     use rayon::prelude::*;
-    use roaring::RoaringTreemap;
     use std::{collections::BTreeSet, sync::Arc};
     use storage::state::StateIndex;
 
-    fn sorted(keys: &[usize]) -> Index<VID> {
-        let mut keys: Vec<VID> = keys.iter().map(|k| VID(*k)).collect();
-        keys.sort_by_key(|k| k.0);
-        keys.dedup();
-        Index::Sorted {
-            keys: keys.into(),
-            exact: true,
-        }
+    /// Strides from one id per segment to more ids than the tests use.
+    const STRIDES: [usize; 3] = [1, 3, 64];
+
+    fn model(keys: &[usize]) -> Vec<VID> {
+        let keys: BTreeSet<usize> = keys.iter().copied().collect();
+        keys.into_iter().map(VID).collect()
+    }
+
+    fn segmented(keys: &[usize], stride: usize) -> Index<VID> {
+        let keys = model(keys).into_iter().map(|vid| vid.0);
+        Index::from_segmented(SegmentedBitset::from_sorted(stride, keys), true)
     }
 
     fn partial(keys: &[usize]) -> Index<VID> {
         keys.iter().map(|k| VID(*k)).collect()
     }
 
-    fn roaring(keys: &[usize]) -> Index<VID> {
-        Index::from_bitmap(
-            Arc::new(keys.iter().map(|k| *k as u64).collect::<RoaringTreemap>()),
-            true,
-        )
+    fn full(len: usize) -> Index<VID> {
+        Index::Full(Arc::new(StateIndex::new([len], len as u32)))
     }
 
-    proptest! {
-        /// Every representation pairing must agree with `BTreeSet::is_subset`.
-        #[test]
-        fn agrees_with_a_set_reference(
+    /// Every representation pairing must agree with `BTreeSet::is_subset`.
+    #[test]
+    fn agrees_with_a_set_reference() {
+        proptest!(|(
             a in proptest::collection::vec(0usize..12, 0..8),
             b in proptest::collection::vec(0usize..12, 0..8),
-        ) {
+        )| {
             let want = BTreeSet::from_iter(a.iter().copied())
                 .is_subset(&BTreeSet::from_iter(b.iter().copied()));
-
-            prop_assert_eq!(sorted(&a).is_subset(&sorted(&b)), want, "sorted/sorted");
-            prop_assert_eq!(sorted(&a).is_subset(&partial(&b)), want, "sorted/partial");
-            prop_assert_eq!(partial(&a).is_subset(&sorted(&b)), want, "partial/sorted");
             prop_assert_eq!(partial(&a).is_subset(&partial(&b)), want, "partial/partial");
-            prop_assert_eq!(roaring(&a).is_subset(&roaring(&b)), want, "roaring/roaring");
-            prop_assert_eq!(roaring(&a).is_subset(&sorted(&b)), want, "roaring/sorted");
-            prop_assert_eq!(sorted(&a).is_subset(&roaring(&b)), want, "sorted/roaring");
-            prop_assert_eq!(roaring(&a).is_subset(&partial(&b)), want, "roaring/partial");
-            prop_assert_eq!(partial(&a).is_subset(&roaring(&b)), want, "partial/roaring");
-        }
+            for stride in STRIDES {
+                let (x, y) = (segmented(&a, stride), segmented(&b, stride));
+                prop_assert_eq!(x.is_subset(&y), want, "segmented/segmented {}", stride);
+                prop_assert_eq!(x.is_subset(&partial(&b)), want, "segmented/partial {}", stride);
+                prop_assert_eq!(partial(&a).is_subset(&y), want, "partial/segmented {}", stride);
+            }
+        });
+    }
 
-        #[test]
-        fn roaring_owned_iteration_agrees_with_a_list(
+    #[test]
+    fn segmented_owned_iteration_agrees_with_a_list() {
+        proptest!(|(
             a in proptest::collection::vec(0usize..300_000, 0..60),
             steps in proptest::collection::vec((any::<bool>(), 0usize..8), 0..30),
-        ) {
-            let IndexIntoIter::Roaring(mut iter) = roaring(&a).into_iter() else {
-                unreachable!("a bitmap index walks as a bitmap")
+            stride in prop::sample::select(vec![1usize, 1_000, 1 << 20]),
+        )| {
+            let IndexIntoIter::Segmented(mut iter) = segmented(&a, stride).into_iter() else {
+                unreachable!("a segmented index walks as a bitset")
             };
-            let mut reference = sorted(&a).iter().collect::<Vec<_>>().into_iter();
+            let mut reference = model(&a).into_iter();
             for (from_back, n) in steps {
                 let (got, want) = if from_back {
                     (iter.nth_back(n), reference.nth_back(n))
@@ -179,52 +179,63 @@ mod index_subset_test {
                 prop_assert_eq!(iter.clone().rev().collect::<Vec<_>>(), reference.clone().rev().collect::<Vec<_>>());
             }
             prop_assert_eq!(iter.collect::<Vec<_>>(), reference.collect::<Vec<_>>());
-        }
+        });
+    }
 
-        /// A bitmap index must behave exactly like a sorted one
-        #[test]
-        fn roaring_agrees_with_sorted(
+    /// A segmented index behaves like the sorted set of its keys.
+    #[test]
+    fn segmented_agrees_with_a_model() {
+        proptest!(|(
             a in proptest::collection::vec(0usize..40, 0..20),
             b in proptest::collection::vec(0usize..40, 0..20),
             probe in 0usize..45,
-        ) {
-            let (r, s) = (roaring(&a), sorted(&a));
+            stride in prop::sample::select(STRIDES.to_vec()),
+        )| {
+            let s = segmented(&a, stride);
+            let want = model(&a);
             let keys = |index: &Index<VID>| index.iter().collect::<Vec<_>>();
             let key_set = |index: &Index<VID>| BTreeSet::from_iter(index.iter());
 
-            prop_assert_eq!(r.len(), s.len());
-            prop_assert_eq!(keys(&r), keys(&s));
-            prop_assert_eq!(r.clone().into_iter().collect::<Vec<_>>(), keys(&s));
-            prop_assert_eq!(r.clone().into_iter().nth(probe), s.clone().into_iter().nth(probe));
-            prop_assert_eq!(r.par_iter().collect::<Vec<_>>(), s.par_iter().collect::<Vec<_>>());
-            prop_assert_eq!(r.clone().into_par_iter().collect::<Vec<_>>(), keys(&s));
-            prop_assert_eq!(r.index(&VID(probe)), s.index(&VID(probe)));
-            prop_assert_eq!(r.value(probe), s.value(probe));
-            prop_assert_eq!(r.contains(&VID(probe)), s.contains(&VID(probe)));
-            prop_assert!(r.dynamically_exact());
-            prop_assert!(!r.clone().into_inexact().dynamically_exact());
+            prop_assert_eq!(s.len(), want.len());
+            prop_assert_eq!(keys(&s), want.clone());
+            prop_assert_eq!(s.clone().into_iter().collect::<Vec<_>>(), want.clone());
+            prop_assert_eq!(s.clone().into_iter().nth(probe), want.get(probe).copied());
+            prop_assert_eq!(s.par_iter().collect::<Vec<_>>(), want.iter().copied().enumerate().collect::<Vec<_>>());
+            prop_assert_eq!(s.clone().into_par_iter().collect::<Vec<_>>(), want.clone());
+            prop_assert_eq!(s.index(&VID(probe)), want.iter().position(|vid| *vid == VID(probe)));
+            prop_assert_eq!(s.value(probe), want.get(probe).copied());
+            prop_assert_eq!(s.contains(&VID(probe)), want.contains(&VID(probe)));
+            prop_assert!(s.dynamically_exact());
+            prop_assert!(!s.clone().into_inexact().dynamically_exact());
 
-            for (other, name) in [(roaring(&b), "roaring"), (sorted(&b), "sorted"), (partial(&b), "partial"), (full(40), "full")] {
-                prop_assert_eq!(key_set(&r.intersection(&other)), key_set(&s.intersection(&other)), "{} ∩ {}", "roaring", name);
-                prop_assert_eq!(key_set(&other.intersection(&r)), key_set(&other.intersection(&s)), "{} ∩ {}", name, "roaring");
-                prop_assert_eq!(key_set(&r.union(&other)), key_set(&s.union(&other)), "{} ∪ {}", "roaring", name);
-                prop_assert_eq!(key_set(&other.union(&r)), key_set(&other.union(&s)), "{} ∪ {}", name, "roaring");
-                prop_assert_eq!(r.intersection(&other).dynamically_exact(), s.intersection(&other).dynamically_exact(), "exactness of roaring ∩ {}", name);
-                prop_assert_eq!(r.union(&other).dynamically_exact(), s.union(&other).dynamically_exact(), "exactness of roaring ∪ {}", name);
+            let (a_set, b_set): (BTreeSet<VID>, BTreeSet<VID>) =
+                (want.iter().copied().collect(), model(&b).into_iter().collect());
+            let all: BTreeSet<VID> = (0..40).map(VID).collect();
+            // `(other, its keys, exact when combined either way: ∩, ∪)`
+            let others = [
+                (segmented(&b, stride), b_set.clone(), "segmented", (true, true)),
+                (partial(&b), b_set.clone(), "partial", (false, false)),
+                (full(40), all, "full", (true, false)),
+            ];
+            for (other, other_set, name, (meet_exact, join_exact)) in others {
+                let meet: BTreeSet<VID> = a_set.intersection(&other_set).copied().collect();
+                let join: BTreeSet<VID> = a_set.union(&other_set).copied().collect();
+                prop_assert_eq!(key_set(&s.intersection(&other)), meet.clone(), "segmented ∩ {}", name);
+                prop_assert_eq!(key_set(&other.intersection(&s)), meet, "{} ∩ segmented", name);
+                prop_assert_eq!(key_set(&s.union(&other)), join.clone(), "segmented ∪ {}", name);
+                prop_assert_eq!(key_set(&other.union(&s)), join, "{} ∪ segmented", name);
+                prop_assert_eq!(s.intersection(&other).dynamically_exact(), meet_exact, "exactness of segmented ∩ {}", name);
+                prop_assert_eq!(s.union(&other).dynamically_exact(), join_exact, "exactness of segmented ∪ {}", name);
             }
-        }
+        });
     }
 
-    fn full(len: usize) -> Index<VID> {
-        Index::Full(Arc::new(StateIndex::new([len], len as u32)))
-    }
-
-    /// Spans several bitmap containers, with gaps so positions and keys differ.
+    /// Many segments, with gaps so positions and keys differ.
     #[test]
-    fn roaring_parallel_iteration_keeps_order_across_splits() {
+    fn segmented_parallel_iteration_keeps_order_across_splits() {
         let keys: Vec<usize> = (0..300_000).filter(|k| k % 3 != 1).collect();
         let expected: Vec<VID> = keys.iter().map(|k| VID(*k)).collect();
-        let index = roaring(&keys);
+        let index = segmented(&keys, 1_000);
 
         assert_eq!(index.clone().into_par_iter().collect::<Vec<_>>(), expected);
         assert_eq!(
@@ -264,11 +275,17 @@ mod index_subset_test {
         assert!(full(4).is_subset(&full(4)));
         // conservatively false even though these do hold every key of a
         // 3-node graph: `Full` makes no claim about the other side's contents
-        assert!(!full(3).is_subset(&sorted(&[0, 1, 2])));
+        assert!(!full(3).is_subset(&segmented(&[0, 1, 2], 3)));
         assert!(!full(3).is_subset(&partial(&[0, 1, 2])));
         // and `Full` contains everything
-        assert!(sorted(&[0, 1]).is_subset(&full(4)));
+        assert!(segmented(&[0, 1], 3).is_subset(&full(4)));
         assert!(partial(&[0, 1]).is_subset(&full(4)));
+    }
+
+    #[test]
+    #[should_panic(expected = "different strides")]
+    fn segmented_indexes_of_different_strides_do_not_combine() {
+        segmented(&[1], 3).intersection(&segmented(&[1], 64));
     }
 }
 
@@ -276,8 +293,8 @@ mod index_subset_test {
 mod index_par_iter_test {
     use proptest::prelude::*;
     use raphtory::db::api::state::Index;
+    use raphtory_api::core::storage::segmented_bitset::SegmentedBitset;
     use rayon::prelude::*;
-    use roaring::RoaringTreemap;
     use std::sync::Arc;
     use storage::state::StateIndex;
 
@@ -287,23 +304,24 @@ mod index_par_iter_test {
             max_page_len,
         )));
         let keys: Vec<usize> = full.iter().collect();
+        let segmented = |stride| {
+            let keys = SegmentedBitset::from_sorted(stride, keys.iter().copied());
+            Index::from_segmented(keys, false)
+        };
         vec![
-            full,
             Index::from_iter(keys.iter().rev().copied()),
-            Index::from_bitmap(
-                Arc::new(keys.iter().map(|k| *k as u64).collect::<RoaringTreemap>()),
-                false,
-            ),
-            Index::from_sorted(keys, false),
+            segmented(max_page_len as usize),
+            segmented(3),
+            full,
         ]
     }
 
-    proptest! {
-        #[test]
-        fn matches_sequential_iter(
+    #[test]
+    fn matches_sequential_iter() {
+        proptest!(|(
             chunk_sizes in prop::collection::vec(0usize..8, 0..10),
             max_len in 1usize..4,
-        ) {
+        )| {
             for index in indexes(&chunk_sizes, 8) {
                 let expected: Vec<usize> = index.iter().collect();
 
@@ -323,6 +341,6 @@ mod index_par_iter_test {
                     index.clone().into_par_iter().rev().with_max_len(max_len).collect();
                 prop_assert_eq!(split_rev, expected.iter().rev().copied().collect::<Vec<_>>());
             }
-        }
+        });
     }
 }

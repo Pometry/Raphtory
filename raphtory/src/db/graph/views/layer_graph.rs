@@ -5,14 +5,21 @@ use crate::{
             InheritEdgePropertySchemaOps, InheritNodePropertySchemaOps, InheritPropertiesOps,
         },
         view::internal::{
-            GraphView, Immutable, InheritEdgeFilterOps, InheritEdgeHistoryFilter,
-            InheritExplodedEdgeFilterOps, InheritListOps, InheritMaterialize,
-            InheritNodeHistoryFilter, InheritStorageOps, InheritTimeSemantics,
-            InternalEdgeLayerFilterOps, InternalLayerOps, InternalNodeFilterOps, Static,
+            EdgeList, GraphView, Immutable, IndexIds, InheritEdgeHistoryFilter,
+            InheritExplodedEdgeFilterOps, InheritMaterialize, InheritNodeHistoryFilter,
+            InheritStorageOps, InheritTimeSemantics, InternalEdgeFilterOps,
+            InternalEdgeLayerFilterOps, InternalLayerOps, InternalNodeFilterOps, ListOps, NodeList,
+            Static, TimeBounds,
         },
     },
 };
-use raphtory_api::{core::entities::LayerId, inherit::Base};
+use raphtory_api::{
+    core::{
+        entities::{LayerId, EID},
+        storage::segmented_bitset::SegmentedBitset,
+    },
+    inherit::Base,
+};
 use raphtory_storage::{core_ops::InheritCoreGraphOps, graph::nodes::node_ref::NodeStorageRef};
 use std::fmt::{Debug, Formatter};
 use storage::EdgeEntryRef;
@@ -48,7 +55,25 @@ impl<G: GraphView> Base for LayeredGraph<G> {
 
 impl<G: GraphView> InheritTimeSemantics for LayeredGraph<G> {}
 
-impl<G: GraphView> InheritListOps for LayeredGraph<G> {}
+// the time index's answer for these layers is taken where the list is used (`IndexListOps`)
+impl<G: GraphView> ListOps for LayeredGraph<G> {
+    fn node_list(&self) -> NodeList {
+        self.graph.node_list()
+    }
+
+    fn edge_list(&self) -> EdgeList {
+        self.graph.edge_list()
+    }
+
+    /// Fewer layers of the same view: the view beneath answers for them.
+    fn cached_time_bounds(&self, layer_ids: &LayerIds) -> Option<TimeBounds> {
+        self.graph.cached_time_bounds(layer_ids)
+    }
+
+    fn cached_rows(&self, layer_ids: &LayerIds, ids: IndexIds) -> Option<SegmentedBitset> {
+        self.graph.cached_rows(layer_ids, ids)
+    }
+}
 
 impl<G: GraphView> InheritCoreGraphOps for LayeredGraph<G> {}
 
@@ -93,6 +118,11 @@ impl<G: GraphView> InternalNodeFilterOps for LayeredGraph<G> {
 
     fn internal_filter_node(&self, node: NodeStorageRef, layer_ids: &LayerIds) -> bool {
         self.graph.internal_filter_node(node, layer_ids)
+    }
+
+    // a layer subset of a view whose filters hold the window (a cached view) still does
+    fn node_filter_includes_window_filter(&self) -> bool {
+        self.graph.node_filter_includes_window_filter()
     }
 }
 
@@ -140,6 +170,38 @@ impl<G: GraphView> InternalEdgeLayerFilterOps for LayeredGraph<G> {
     }
 }
 
-impl<G: GraphView> InheritEdgeFilterOps for LayeredGraph<G> {}
+impl<G: GraphView> InternalEdgeFilterOps for LayeredGraph<G> {
+    fn internal_edge_filtered(&self) -> bool {
+        self.graph.internal_edge_filtered()
+    }
+
+    fn internal_edge_list_trusted(&self) -> bool {
+        self.graph.internal_edge_list_trusted()
+    }
+
+    fn internal_filter_edge(&self, edge: EdgeEntryRef, layer_ids: &LayerIds) -> bool {
+        self.graph.internal_filter_edge(edge, layer_ids)
+    }
+
+    fn node_filter_includes_edge_filter(&self) -> bool {
+        self.graph.node_filter_includes_edge_filter()
+    }
+
+    fn exploded_edge_filter_includes_edge_filter(&self) -> bool {
+        self.graph.exploded_edge_filter_includes_edge_filter()
+    }
+
+    fn edge_layer_filter_includes_edge_filter(&self) -> bool {
+        self.graph.edge_layer_filter_includes_edge_filter()
+    }
+
+    fn internal_filter_edge_id(&self, eid: EID, layer_ids: &LayerIds) -> Option<bool> {
+        self.graph.internal_filter_edge_id(eid, layer_ids)
+    }
+
+    fn edge_filter_includes_window_filter(&self) -> bool {
+        self.graph.edge_filter_includes_window_filter()
+    }
+}
 
 impl<G: GraphView> InheritExplodedEdgeFilterOps for LayeredGraph<G> {}

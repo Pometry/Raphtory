@@ -33,6 +33,7 @@
 //! .gt(10i64)   →  Prop::List([false, true, false])   (element-wise, in `model::expr`)
 //! .any()       →  AnyNodeOp reduces the list → Prop::Bool(true)
 //! ```
+use crate::db::api::view::internal::IndexListOps;
 
 use crate::{
     db::{
@@ -108,7 +109,7 @@ pub(crate) fn view_node<G: GraphView>(
 
 impl<G: GraphView> NodeOp for NodePropOp<G> {
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.graph.node_list()
+        self.graph.view_node_list()
     }
 
     type Output = Option<Prop>;
@@ -147,7 +148,7 @@ pub(crate) struct NodeMetaOp<G> {
 
 impl<G: GraphView> NodeOp for NodeMetaOp<G> {
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.graph.node_list()
+        self.graph.view_node_list()
     }
 
     type Output = Option<Prop>;
@@ -257,7 +258,7 @@ pub(crate) struct TemporalNodePropOp<G> {
 
 impl<G: GraphView> NodeOp for TemporalNodePropOp<G> {
     fn domain(&self, _storage: &GraphStorage) -> NodeList {
-        self.graph.node_list()
+        self.graph.view_node_list()
     }
 
     fn prop_type(&self) -> PropType {
