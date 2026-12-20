@@ -182,16 +182,20 @@ impl PyRaphtoryClient {
     /// Arguments:
     ///     path (str): the path of the graph to be copied
     ///     new_path (str): the new path of the copied graph
+    ///     overwrite (bool): replace a graph already at `new_path`. Defaults to False.
     ///
     /// Returns:
     ///     None:
     ///
     /// Raises:
     ///     RemotePermissionError: if the token lacks permission.
-    ///     Exception: if the graph does not exist, `new_path` already exists, or a path is invalid.
-    #[pyo3(signature = (path, new_path))]
-    fn copy_graph(&self, path: String, new_path: String) -> PyResult<()> {
-        self.run_async(move |client| async move { client.copy_graph(&path, &new_path).await })
+    ///     Exception: if the graph does not exist, `new_path` already exists and `overwrite` is
+    ///         False, or a path is invalid.
+    #[pyo3(signature = (path, new_path, overwrite = false))]
+    fn copy_graph(&self, path: String, new_path: String, overwrite: bool) -> PyResult<()> {
+        self.run_async(move |client| async move {
+            client.copy_graph(&path, &new_path, overwrite).await
+        })
     }
 
     /// Move the graph at `path` on the server to `new_path` on the server.
@@ -201,16 +205,20 @@ impl PyRaphtoryClient {
     /// Arguments:
     ///     path (str): the path of the graph to be moved
     ///     new_path (str): the new path of the moved graph
+    ///     overwrite (bool): replace a graph already at `new_path`. Defaults to False.
     ///
     /// Returns:
     ///     None:
     ///
     /// Raises:
     ///     RemotePermissionError: if the token lacks permission.
-    ///     Exception: if the graph does not exist, `new_path` already exists, or a path is invalid.
-    #[pyo3(signature = (path, new_path))]
-    fn move_graph(&self, path: String, new_path: String) -> PyResult<()> {
-        self.run_async(move |client| async move { client.move_graph(&path, &new_path).await })
+    ///     Exception: if the graph does not exist, `new_path` already exists and `overwrite` is
+    ///         False, or a path is invalid.
+    #[pyo3(signature = (path, new_path, overwrite = false))]
+    fn move_graph(&self, path: String, new_path: String, overwrite: bool) -> PyResult<()> {
+        self.run_async(move |client| async move {
+            client.move_graph(&path, &new_path, overwrite).await
+        })
     }
 
     /// Delete the graph at `path` on the server.

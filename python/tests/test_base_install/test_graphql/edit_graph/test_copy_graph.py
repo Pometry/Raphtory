@@ -262,3 +262,31 @@ def test_copy_graph_succeeds_at_diff_namespace_as_graph():
             {"name": "hamza"},
             {"name": "haaroon"},
         ]
+
+
+def test_copy_graph_using_client_api_replaces_only_with_overwrite():
+    a = Graph()
+    a.add_edge(1, "ben", "hamza")
+    b = Graph()
+    b.add_edge(1, "x", "y")
+    b.add_edge(2, "y", "z")
+
+    work_dir = tempfile.mkdtemp()
+    a.save_to_file(os.path.join(work_dir, "a"))
+    b.save_to_file(os.path.join(work_dir, "b"))
+
+    with GraphServer(work_dir).start() as server:
+        client = server.get_client()
+
+        with pytest.raises(Exception) as excinfo:
+            client.copy_graph("a", "b")
+        assert "already exists" in str(excinfo.value)
+        result = client.query("""{graph(path: "b") {nodes {list {name}}}}""")
+        assert len(result["graph"]["nodes"]["list"]) == 3
+
+        client.copy_graph("a", "b", overwrite=True)
+        result = client.query("""{graph(path: "b") {nodes {list {name}}}}""")
+        assert result["graph"]["nodes"]["list"] == [{"name": "ben"}, {"name": "hamza"}]
+
+        result = client.query("""{graph(path: "a") {nodes {list {name}}}}""")
+        assert len(result["graph"]["nodes"]["list"]) == 2
