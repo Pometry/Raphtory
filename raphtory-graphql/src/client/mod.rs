@@ -15,10 +15,9 @@ pub mod graphql_transport;
 pub mod op;
 pub mod remote;
 pub mod remote_client;
-pub mod remote_stage;
 pub mod transport;
 
-pub use error::ClientError;
+pub use error::{classify_graphql_errors, ClientError};
 pub use graphql_transport::GraphqlTransport;
 pub use op::{
     AddEdge, AddEdgeMetadata, AddEdgeUpdates, AddEdges, AddGraphMetadata, AddGraphProperty,
@@ -30,7 +29,6 @@ pub use op::{
 // `client::` (e.g. `client::remote_graph::RemoteGraph`).
 pub use remote::*;
 pub use remote_client::RemoteClient;
-pub use remote_stage::{EdgeLoad, NodeLoad, RemoteStage};
 pub use transport::Transport;
 
 use crate::model::graph::property::{ObjectEntry, Value};

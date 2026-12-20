@@ -5,10 +5,7 @@ use crate::{
         ClientError,
     },
     model::graph::GqlGraphType,
-    python::{
-        client::{remote_graph::PyRemoteGraph, remote_stage::PyRemoteStage},
-        translate_from_python, translate_map_to_python,
-    },
+    python::{client::remote_graph::PyRemoteGraph, translate_from_python, translate_map_to_python},
 };
 use pyo3::{
     exceptions::{PyException, PyValueError},
@@ -130,7 +127,6 @@ impl PyRaphtoryClient {
     }
 
     /// Make a GraphQL query against the server.
-    /// The client remembers the version of each graph it is served and asks later reads for at least that version (minVersion).
     ///
     /// Arguments:
     ///     query (str): the query to make.
@@ -301,23 +297,6 @@ impl PyRaphtoryClient {
     fn remote_graph(&self, path: String) -> PyRemoteGraph {
         PyRemoteGraph {
             graph: Arc::new(self.client.remote_graph(path)),
-        }
-    }
-
-    /// Start a stage of the graph at `path`: loads added to it build a new version on the
-    /// server, and its `finish` returns once that version is committed. Nothing is sent
-    /// before `finish`.
-    ///
-    /// Arguments:
-    ///     path (str): the path of the graph, which must be stored on disk.
-    ///     set_active (bool): make the new version the active one. Defaults to True.
-    ///
-    /// Returns:
-    ///     RemoteStage: the stage to add loads to.
-    #[pyo3(signature = (path, set_active = true))]
-    fn stage(&self, path: String, set_active: bool) -> PyRemoteStage {
-        PyRemoteStage {
-            stage: self.client.stage(path, set_active),
         }
     }
 }

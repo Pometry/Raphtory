@@ -56,12 +56,10 @@ __all__ = [
     "RemoteNodeSchema",
     "RemoteLayerSchema",
     "RemotePropertySchema",
-    "RemoteStage",
     "RemoteNodeAddition",
     "RemoteUpdate",
     "RemoteEdgeAddition",
     "RemotePermissionError",
-    "VersionLostError",
     "encode_graph",
     "decode_graph",
     "schema",
@@ -386,7 +384,6 @@ class RaphtoryClient(object):
     ) -> dict[str, Any]:
         """
         Make a GraphQL query against the server.
-        The client remembers the version of each graph it is served and asks later reads for at least that version (minVersion).
 
         Arguments:
             query (str): the query to make.
@@ -448,20 +445,6 @@ class RaphtoryClient(object):
 
         Returns:
             None:
-        """
-
-    def stage(self, path: str, set_active: bool = True) -> RemoteStage:
-        """
-        Start a stage of the graph at `path`: loads added to it build a new version on the
-        server, and its `finish` returns once that version is committed. Nothing is sent
-        before `finish`.
-
-        Arguments:
-            path (str): the path of the graph, which must be stored on disk.
-            set_active (bool): make the new version the active one. Defaults to True.
-
-        Returns:
-            RemoteStage: the stage to add loads to.
         """
 
     def with_embedding_api_key(self, key: str) -> RaphtoryClient:
@@ -5732,94 +5715,6 @@ class RemotePropertySchema(object):
             list[str]: the distinct values seen.
         """
 
-class RemoteStage(object):
-    """
-    A new version of a graph on the server, built from parquet files there. Loads are sent
-    together, in the order they were added, by `finish`.
-    """
-
-    def finish(self) -> int:
-        """
-        Build the version from every load and, if the stage was started with `set_active`, make
-        it the active one. Nothing is applied when a load fails.
-
-        Returns once the version is committed, which can take as long as the server needs to
-        make it durable.
-
-        Returns:
-            int: the number of the new version.
-
-        Raises:
-            RemotePermissionError: if the token lacks permission.
-            Exception: if a load fails, or the server will not commit the version.
-        """
-
-    def load_edges(
-        self,
-        data_path: str,
-        time: str,
-        src: str,
-        dst: str,
-        properties: Optional[list[str]] = None,
-        metadata: Optional[list[str]] = None,
-        schema: Optional[str] = None,
-        event_id: Optional[str] = None,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-    ) -> None:
-        """
-        Add edges from parquet data on the server to the stage.
-
-        Arguments:
-            data_path (str): a parquet file or directory on the server, under its `parquet.allowed_paths`.
-            time (str): the column name for the update timestamps.
-            src (str): the column name for the source node IDs.
-            dst (str): the column name for the destination node IDs.
-            properties (list[str], optional): edge property column names.
-            metadata (list[str], optional): edge metadata column names.
-            schema (str, optional): a JSON object of `{"column_name": column_type}` to cast columns to.
-            event_id (str, optional): the column name for the secondary index.
-            layer (str, optional): a layer for all edges. Cannot be combined with `layer_col`.
-            layer_col (str, optional): the edge layer column name. Cannot be combined with `layer`.
-
-        Returns:
-            None:
-        """
-
-    def load_nodes(
-        self,
-        data_path: str,
-        time: str,
-        id: str,
-        node_type: Optional[str] = None,
-        node_type_col: Optional[str] = None,
-        properties: Optional[list[str]] = None,
-        metadata: Optional[list[str]] = None,
-        schema: Optional[str] = None,
-        event_id: Optional[str] = None,
-        layer: Optional[str] = None,
-        layer_col: Optional[str] = None,
-    ) -> None:
-        """
-        Add nodes from parquet data on the server to the stage.
-
-        Arguments:
-            data_path (str): a parquet file or directory on the server, under its `parquet.allowed_paths`.
-            time (str): the column name for the timestamps.
-            id (str): the column name for the node IDs.
-            node_type (str, optional): a node type for all nodes. Cannot be combined with `node_type_col`.
-            node_type_col (str, optional): the node type column name. Cannot be combined with `node_type`.
-            properties (list[str], optional): node property column names.
-            metadata (list[str], optional): node metadata column names.
-            schema (str, optional): a JSON object of `{"column_name": column_type}` to cast columns to.
-            event_id (str, optional): the column name for the secondary index.
-            layer (str, optional): a layer for all nodes. Cannot be combined with `layer_col`.
-            layer_col (str, optional): the node layer column name. Cannot be combined with `layer`.
-
-        Returns:
-            None:
-        """
-
 class RemoteNodeAddition(object):
     """
     Node addition update, the input of `RemoteGraph.add_nodes()`.
@@ -5878,13 +5773,6 @@ class RemoteEdgeAddition(object):
 
 class RemotePermissionError(Exception):
     """Raised when the server denies a request for lack of permission. A denied request is distinct from a missing graph: a forbidden-but-hidden graph is reported as not found, never as this error."""
-
-    @property
-    def __weakref__(self):
-        """list of weak references to the object"""
-
-class VersionLostError(Exception):
-    """Raised when the server built a version of a graph for a request and will not commit it: the request has to be sent again. Its `path` and `version` name the version."""
 
     @property
     def __weakref__(self):

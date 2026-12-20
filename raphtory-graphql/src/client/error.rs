@@ -60,24 +60,6 @@ pub enum ClientError {
     #[error("The request did not succeed.")]
     UnsuccessfulResponse,
 
-    /// The server built `version` of the graph at `path` and will not commit it, as its
-    /// message says: the request has to be sent again.
-    #[error("{message}")]
-    VersionLost {
-        path: String,
-        version: u64,
-        message: String,
-    },
-
-    /// The server built `version` of the graph at `path` but could not be asked, as its message
-    /// says, whether it was committed: ask again later rather than send the request again.
-    #[error("version {version} of graph {path} is still pending: {message}")]
-    VersionPending {
-        path: String,
-        version: u64,
-        message: String,
-    },
-
     #[error(transparent)]
     GraphFolder(#[from] GraphFolderError),
 }
@@ -107,18 +89,6 @@ fn error_code(error: &JsonValue) -> Option<&str> {
     error.get("extensions")?.get("code")?.as_str()
 }
 
-/// Whether any error of a GraphQL `errors` array carries `code`.
-pub(crate) fn has_code(errors: &JsonValue, code: &str) -> bool {
-    let errors = errors.as_array().map(Vec::as_slice).unwrap_or_default();
-    errors.iter().any(|error| error_code(error) == Some(code))
-}
-
-/// Whether any error of a GraphQL `errors` array carries a code.
-pub(crate) fn is_coded(errors: &JsonValue) -> bool {
-    let errors = errors.as_array().map(Vec::as_slice).unwrap_or_default();
-    errors.iter().any(|error| error_code(error).is_some())
-}
-
 /// Turn a GraphQL `errors` array into the appropriate `ClientError`, keying off
 /// the structured `extensions.code` the server attaches rather than message
 /// wording.
@@ -127,7 +97,7 @@ pub(crate) fn is_coded(errors: &JsonValue) -> bool {
 /// missing one does, so both map to `GraphNotFound` and **never** to a
 /// permission error. Classifying one of them as a permission error would restore
 /// the distinction the server took care to remove.
-pub(crate) fn classify_graphql_errors(errors: &JsonValue, query: &str) -> ClientError {
+pub fn classify_graphql_errors(errors: &JsonValue, query: &str) -> ClientError {
     let mut access_denied = false;
     let mut graph_not_found = false;
     let mut not_found_message: Option<String> = None;
