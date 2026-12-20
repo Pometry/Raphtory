@@ -437,3 +437,28 @@ async fn a_move_under_a_graph_is_refused() {
     assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["g", "h"]);
     assert_eq!(count_nodes(&data, "g").await, 3);
 }
+
+/// A refused move that cannot be moved back keeps the graph it replaced on disk.
+#[tokio::test]
+async fn a_refused_move_stuck_at_the_new_path_keeps_the_graph_it_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graphs = [("g", graph(3)), ("h", graph(5))];
+    let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    drop(graphs);
+    let refused = || {
+        fs::create_dir_all(tmp.path().join("g/in_the_way")).unwrap();
+        Err(GQLError::InvalidFilter("refused".into()))
+    };
+    let moved = data.move_graph("g", "h", true, refused).await;
+    assert!(moved.is_err(), "{moved:?}");
+
+    assert_eq!(count_nodes(&data, "h").await, 3);
+    let entries = fs::read_dir(tmp.path()).unwrap();
+    let kept: Vec<_> = entries
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.file_name().unwrap().to_str().unwrap().starts_with(".replaced-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].join(ROOT_RAPH_PATH).is_file());
+    assert!(!tmp.path().join(".dirty_directory").exists());
+}

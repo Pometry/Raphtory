@@ -48,7 +48,7 @@ use std::{
     io::{Read, Seek},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tracing::{error, warn};
@@ -812,7 +812,7 @@ impl Data {
             match &moved {
                 Ok(()) => replaced.remove(work_dir.clone()),
                 Err(_) if !dst.exists() => replaced.put_back(&dst),
-                Err(_) => error!("Graph {new_path} was replaced by a failed move and is lost"),
+                Err(_) => replaced.keep(new_path),
             }
         }
         moved?;
@@ -1330,6 +1330,25 @@ impl Replaced {
             Ok(()) => {}
             Err(err) => error!("Failed to put back {}: {err}", dst.display()),
         }
+    }
+
+    /// Leaves the graph on disk under a name of its own, out of reach of the crash cleanup.
+    fn keep(self, new_path: &str) {
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis());
+        let kept = self.aside.with_file_name(format!("{REPLACED}-{millis}"));
+        let at = match fs::rename(&self.aside, &kept) {
+            Ok(()) => kept,
+            Err(_) => self.aside,
+        };
+        if let Err(err) = fs::remove_file(&self.marker) {
+            error!("Failed to remove {}: {err}", self.marker.display());
+        }
+        error!(
+            "Graph {new_path} was replaced by a failed move and is kept at {}",
+            at.display()
+        );
     }
 
     /// Runs on after the request, holding `work_dir` until the graph is gone.
