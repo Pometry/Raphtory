@@ -193,9 +193,9 @@ impl PyRaphtoryClient {
     ///         False, or a path is invalid.
     #[pyo3(signature = (path, new_path, overwrite = false))]
     fn copy_graph(&self, path: String, new_path: String, overwrite: bool) -> PyResult<()> {
-        self.run_async(move |client| async move {
-            client.copy_graph(&path, &new_path, overwrite).await
-        })
+        self.run_async(
+            move |client| async move { client.copy_graph(&path, &new_path, overwrite).await },
+        )
     }
 
     /// Move the graph at `path` on the server to `new_path` on the server.
@@ -216,9 +216,9 @@ impl PyRaphtoryClient {
     ///         False, or a path is invalid.
     #[pyo3(signature = (path, new_path, overwrite = false))]
     fn move_graph(&self, path: String, new_path: String, overwrite: bool) -> PyResult<()> {
-        self.run_async(move |client| async move {
-            client.move_graph(&path, &new_path, overwrite).await
-        })
+        self.run_async(
+            move |client| async move { client.move_graph(&path, &new_path, overwrite).await },
+        )
     }
 
     /// Delete the graph at `path` on the server.

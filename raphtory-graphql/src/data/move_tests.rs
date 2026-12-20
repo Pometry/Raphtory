@@ -400,7 +400,10 @@ async fn a_move_does_not_wait_under_the_lock_for_a_graph_loaded_again() {
     let moved = tokio::spawn(moving(data.clone(), "g", "h", false));
     queued(&data, 1).await;
     let folder = ExistingGraphFolder::try_from(reading.clone().into(), "g").unwrap();
-    let loaded = data.inner.cache.get_or_insert("g", data.read_graph_from_disk(folder));
+    let loaded = data
+        .inner
+        .cache
+        .get_or_insert("g", data.read_graph_from_disk(folder));
     let loaded = loaded.await.unwrap();
     drop(reading);
 
@@ -429,7 +432,9 @@ async fn a_move_under_a_graph_is_refused() {
         assert!(
             matches!(
                 refused,
-                Err(GQLError::Validation(PathValidationError::InvalidPath { .. }))
+                Err(GQLError::Validation(
+                    PathValidationError::InvalidPath { .. }
+                ))
             ),
             "{refused:?}"
         );
@@ -456,7 +461,13 @@ async fn a_refused_move_stuck_at_the_new_path_keeps_the_graph_it_replaced() {
     let entries = fs::read_dir(tmp.path()).unwrap();
     let kept: Vec<_> = entries
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.file_name().unwrap().to_str().unwrap().starts_with(".replaced-"))
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with(".replaced-")
+        })
         .collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(kept[0].join(ROOT_RAPH_PATH).is_file());
