@@ -8,9 +8,13 @@ use crate::{
 use dynamic_graphql::{internal::Registry, Context, ExpandObject, ExpandObjectFields, Result};
 use raphtory::prelude::Args;
 use serde_json::{json, Value};
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
+use std::{
+    future::{ready, Ready},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
 };
 use tempfile::{tempdir, TempDir};
 
@@ -20,14 +24,14 @@ fn built() -> (GraphServer, TempDir) {
     (server.unwrap(), work_dir)
 }
 
+type Hooked = Ready<std::result::Result<GraphServer, ServerError>>;
+
 /// A hook that counts its runs in `runs`.
-fn counting(
-    runs: &Arc<AtomicUsize>,
-) -> impl FnOnce(GraphServer) -> std::result::Result<GraphServer, ServerError> + Send + Sync {
+fn counting(runs: &Arc<AtomicUsize>) -> impl FnOnce(GraphServer) -> Hooked + Send + Sync {
     let runs = runs.clone();
     move |server| {
         runs.fetch_add(1, Ordering::SeqCst);
-        Ok(server)
+        ready(Ok(server))
     }
 }
 
@@ -80,7 +84,7 @@ async fn a_start_hook_runs_once_at_start_and_not_at_build() {
 #[tokio::test]
 async fn what_a_start_hook_adds_to_the_server_is_served() {
     let (server, _work_dir) = built();
-    let server = server.with_on_start(|server| {
+    let server = server.with_on_start(|server| async {
         let server = server.with_schema_data(Added("at start".to_owned()));
         Ok(server.with_schema_plugin(AddedPlugin))
     });
@@ -91,13 +95,30 @@ async fn what_a_start_hook_adds_to_the_server_is_served() {
 }
 
 #[tokio::test]
+async fn a_start_hook_can_wait_on_the_runtime_the_server_starts_on() {
+    let waited = Arc::new(AtomicUsize::new(0));
+    let (server, _work_dir) = built();
+    let server = server.with_on_start({
+        let waited = waited.clone();
+        |server| async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::spawn(async move { waited.fetch_add(1, Ordering::SeqCst) }).await;
+            Ok(server)
+        }
+    });
+    let running = server.start_with_port(0).await.unwrap();
+    assert_eq!(ran(&waited), 1);
+    running.stop().await;
+}
+
+#[tokio::test]
 async fn start_hooks_run_in_the_order_they_were_added() {
     let order = Arc::new(Mutex::new(Vec::new()));
     let noting = |name: &'static str| {
         let order = order.clone();
         move |server: GraphServer| {
             order.lock().unwrap().push(name);
-            Ok(server)
+            ready(Ok(server))
         }
     };
     let nested = noting("added by the second");
@@ -105,7 +126,7 @@ async fn start_hooks_run_in_the_order_they_were_added() {
     let (server, _work_dir) = built();
     let server = server
         .with_on_start(noting("first"))
-        .with_on_start(move |server| Ok(second(server)?.with_on_start(nested)))
+        .with_on_start(move |server| async move { Ok(second(server).await?.with_on_start(nested)) })
         .with_on_start(noting("third"));
     assert!(order.lock().unwrap().is_empty());
 
@@ -120,7 +141,7 @@ async fn a_failing_start_hook_fails_the_start_with_its_error() {
     let later = Arc::new(AtomicUsize::new(0));
     let (server, work_dir) = built();
     let server = server
-        .with_on_start(|_| {
+        .with_on_start(|_| async {
             let error = std::io::Error::other("the hook could not start");
             Err(ServerError::config_error(error))
         })

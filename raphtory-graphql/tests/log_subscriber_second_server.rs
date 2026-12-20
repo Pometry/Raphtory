@@ -11,9 +11,9 @@ async fn a_second_server_in_one_process_starts_under_the_first_servers_logging()
     assert_serving(&first).await;
     assert_serving(&second).await;
     assert_eq!(
-        install_global_logger("TRACE", tracing_subscriber::registry()),
+        install_global_logger(Some("TRACE"), |base| base),
         GlobalLogger::Raphtory {
-            log_level: "DEBUG".to_owned()
+            log_level: Some("DEBUG".to_owned())
         }
     );
     first.stop().await;

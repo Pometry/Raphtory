@@ -40,7 +40,10 @@ use poem::{
     Endpoint, EndpointExt, Route, Server,
 };
 use raphtory::db::api::storage::storage::Args;
-use raphtory_api::core::utils::logging::{install_global_logger, GlobalLogger};
+use futures_util::{future::BoxFuture, FutureExt};
+use raphtory_api::core::utils::logging::{
+    add_global_log_layers, install_global_logger, GlobalLogger, LogLayer,
+};
 use serde_json::json;
 use std::{
     any::{Any, TypeId},
@@ -49,6 +52,7 @@ use std::{
     fs::{create_dir_all, File, TryLockError},
     future::Future,
     io::ErrorKind,
+    mem::take,
     ops::Deref,
     path::{Path, PathBuf},
     pin::Pin,
@@ -74,7 +78,7 @@ use tracing::{debug, error, info, warn};
 use tracing_subscriber::{
     fmt::{self, format::FmtSpan},
     layer::SubscriberExt,
-    Registry,
+    Layer, Registry,
 };
 use url::ParseError;
 
@@ -128,6 +132,8 @@ pub enum ServerError {
     CliPluginRegistrationError(#[from] PluginRegistrationError),
     #[error("The working directory {0} is already in use by another Raphtory server")]
     WorkDirInUse(PathBuf),
+    #[error("The server's log layers cannot be added: this process already has a log subscriber that Raphtory did not install")]
+    LogSubscriberNotRaphtorys,
 }
 
 impl ServerError {
@@ -144,7 +150,9 @@ impl From<ServerError> for io::Error {
 
 type SchemaDataInjector = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
 
-type StartHook = Box<dyn FnOnce(GraphServer) -> Result<GraphServer, ServerError> + Send + Sync>;
+type StartHook = Box<
+    dyn FnOnce(GraphServer) -> BoxFuture<'static, Result<GraphServer, ServerError>> + Send + Sync,
+>;
 
 /// A struct for defining and running a Raphtory GraphQL server
 pub struct GraphServer {
@@ -155,6 +163,7 @@ pub struct GraphServer {
     key_resolver: Option<Arc<dyn KeyResolver>>,
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
     start_hooks: Vec<StartHook>,
+    log_layers: Vec<LogLayer>,
 }
 
 impl GraphServer {
@@ -187,6 +196,7 @@ impl GraphServer {
             key_resolver: None,
             schema_plugins: Vec::new(),
             start_hooks: Vec::new(),
+            log_layers: Vec::new(),
         };
         #[cfg(feature = "rdf")]
         let server = if server.config.schema.disable_rdf {
@@ -266,11 +276,19 @@ impl GraphServer {
     }
 
     /// Run `hook` once when the server starts, in the order added and before its schema is built.
-    pub fn with_on_start(
-        mut self,
-        hook: impl FnOnce(GraphServer) -> Result<GraphServer, ServerError> + Send + Sync + 'static,
-    ) -> Self {
-        self.start_hooks.push(Box::new(hook));
+    pub fn with_on_start<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: FnOnce(GraphServer) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<GraphServer, ServerError>> + Send + 'static,
+    {
+        self.start_hooks
+            .push(Box::new(move |server| hook(server).boxed()));
+        self
+    }
+
+    /// Add `layer` to the process-wide log subscriber while the server runs, or fail the start if Raphtory does not hold it.
+    pub fn with_log_layer(mut self, layer: impl Layer<Registry> + Send + Sync + 'static) -> Self {
+        self.log_layers.push(Box::new(layer));
         self
     }
 
@@ -354,7 +372,7 @@ impl GraphServer {
         let mut server = self;
         while !server.start_hooks.is_empty() {
             let hook = server.start_hooks.remove(0);
-            server = hook(server)?;
+            server = hook(server).await?;
         }
         // Setup opentelemetry tracing and logging providers.
         let config = server.config.clone();
@@ -362,29 +380,26 @@ impl GraphServer {
         let tracer_name = config.tracing.service_name.clone();
         let tp = config.tracing.tracer_provider().await?;
 
-        // Create the base registry.
-        let registry = Registry::default()
-            .with(filter)
-            .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
-
         let log_level = &config.logging.log_level;
-        let logger = match tp.clone() {
-            Some((span, log)) => install_global_logger(
-                log_level,
-                registry
-                    .with(
-                        tracing_opentelemetry::layer()
-                            .with_tracer(span.tracer(tracer_name.clone())),
-                    )
-                    .with(OpenTelemetryTracingBridge::new(&log)),
-            ),
-            None => install_global_logger(log_level, registry),
-        };
+        let logger = install_global_logger(Some(log_level), |base| {
+            let registry = base
+                .with(filter)
+                .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
+            let traced = tp.clone().map(|(span, log)| {
+                let spans = tracing_opentelemetry::layer().with_tracer(span.tracer(tracer_name.clone()));
+                spans.and_then(OpenTelemetryTracingBridge::new(&log))
+            });
+            registry.with(traced)
+        });
         let (in_force, level_applied) = match &logger {
             GlobalLogger::Installed => (None, true),
-            GlobalLogger::Raphtory { log_level: in_force } => (
+            GlobalLogger::Raphtory { log_level: Some(in_force) } => (
                 Some(format!("Logging was set up earlier in this process by Raphtory, at log level {in_force}, and stays in force")),
                 in_force.eq_ignore_ascii_case(log_level),
+            ),
+            GlobalLogger::Raphtory { log_level: None } => (
+                Some("Logging was set up earlier in this process by Raphtory, with no log level of its own, and stays in force".to_owned()),
+                false,
             ),
             GlobalLogger::Foreign => (
                 Some("This process already has a log subscriber that Raphtory did not install".to_owned()),
@@ -411,6 +426,14 @@ impl GraphServer {
             }
         }
 
+        let log_layers = take(&mut server.log_layers);
+        let log_layers = match log_layers.is_empty() {
+            true => None,
+            false => Some(
+                add_global_log_layers(log_layers)
+                    .map_err(|_| ServerError::LogSubscriberNotRaphtorys)?,
+            ),
+        };
         let work_dir = server.work_dir().to_path_buf();
 
         // it is important that this runs after algorithms have been pushed to PLUGIN_ALGOS static variable
@@ -456,6 +479,7 @@ impl GraphServer {
                 .await;
             // released only now, after the server has dropped its graphs, which flushes them
             drop(work_dir_lock);
+            drop(log_layers);
             if cut_off.load(Ordering::Acquire) {
                 let error = format!(
                     "Requests were still running {}s after the server was told to stop, and were cut off",

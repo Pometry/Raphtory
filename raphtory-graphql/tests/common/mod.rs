@@ -23,6 +23,10 @@ impl Warnings {
     pub fn all(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
     }
+
+    pub fn has(&self, message: &str) -> bool {
+        self.all().iter().any(|warning| warning == message)
+    }
 }
 
 struct Message(String);

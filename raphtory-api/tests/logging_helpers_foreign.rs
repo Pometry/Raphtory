@@ -9,7 +9,7 @@ fn the_logging_helpers_leave_a_subscriber_raphtory_did_not_install_in_place() {
     global_info_logger();
     sysout_debug();
     assert_eq!(
-        install_global_logger("INFO", tracing_subscriber::registry()),
+        install_global_logger(Some("INFO"), |base| base),
         GlobalLogger::Foreign
     );
 }

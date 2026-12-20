@@ -17,7 +17,7 @@ fn built(work_dir: &Path) -> GraphServer {
 fn a_start_hook_that_needs_the_interpreter_runs_while_start_waits() {
     Python::initialize();
     let work_dir = tempdir().unwrap();
-    let server = built(work_dir.path()).with_on_start(|server| {
+    let server = built(work_dir.path()).with_on_start(|server| async {
         Python::attach(|_| ());
         Ok(server)
     });
@@ -35,7 +35,7 @@ fn a_server_that_comes_online_after_the_timeout_is_stopped() {
     let work_dir = tempdir().unwrap();
     let (running_tx, running_rx) = crossbeam_channel::unbounded();
     let (go_tx, go_rx) = crossbeam_channel::unbounded::<()>();
-    let server = built(work_dir.path()).with_on_start(move |server| {
+    let server = built(work_dir.path()).with_on_start(move |server| async move {
         running_tx.send(()).unwrap();
         go_rx.recv().unwrap();
         Ok(server)

@@ -9,10 +9,7 @@ use tracing_subscriber::layer::SubscriberExt;
 #[tokio::test]
 async fn a_later_server_keeps_the_installed_logging_and_warns_only_when_its_own_differs() {
     let warnings = Warnings::default();
-    let installed = install_global_logger(
-        "INFO",
-        tracing_subscriber::registry().with(warnings.clone()),
-    );
+    let installed = install_global_logger(Some("INFO"), |base| base.with(warnings.clone()));
     assert_eq!(installed, GlobalLogger::Installed);
     let about_logging = || -> Vec<String> {
         let all = warnings.all();

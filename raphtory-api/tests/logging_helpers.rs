@@ -6,9 +6,9 @@ fn a_subscriber_set_up_by_the_logging_helpers_counts_as_raphtorys() {
     global_info_logger();
     global_info_logger();
     assert_eq!(
-        install_global_logger("DEBUG", tracing_subscriber::registry()),
+        install_global_logger(Some("DEBUG"), |base| base),
         GlobalLogger::Raphtory {
-            log_level: "INFO".to_owned()
+            log_level: Some("INFO".to_owned())
         }
     );
 }
