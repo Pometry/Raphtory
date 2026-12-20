@@ -19,7 +19,10 @@ use crate::{
     model::graph::rdf_graph::RdfSchema,
     sparql::{endpoint::SparqlEndpoint, jobs::RdfJobs},
 };
-use async_graphql::dynamic::{Schema, SchemaBuilder};
+use async_graphql::{
+    dynamic::{Schema, SchemaBuilder},
+    extensions::ExtensionFactory,
+};
 use futures_util::{future::BoxFuture, FutureExt};
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
@@ -159,6 +162,8 @@ type ReadyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 type GraphqlWrapper = Box<dyn FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync>;
 
+type SchemaExtension = Box<dyn FnOnce(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
+
 /// A struct for defining and running a Raphtory GraphQL server
 pub struct GraphServer {
     data: Data,
@@ -168,6 +173,7 @@ pub struct GraphServer {
     key_resolver: Option<Arc<dyn KeyResolver>>,
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
     start_hooks: Vec<StartHook>,
+    schema_extensions: Vec<SchemaExtension>,
     ready_checks: Vec<ReadyCheck>,
     graphql_wrappers: Vec<GraphqlWrapper>,
     routes: Vec<(String, BoxEndpoint<'static>)>,
@@ -205,6 +211,7 @@ impl GraphServer {
             key_resolver: None,
             schema_plugins: Vec::new(),
             start_hooks: Vec::new(),
+            schema_extensions: Vec::new(),
             ready_checks: Vec::new(),
             graphql_wrappers: Vec::new(),
             routes: Vec::new(),
@@ -337,6 +344,13 @@ impl GraphServer {
     /// Inject resolver plugins into hte GQL schema
     pub fn with_schema_plugin(mut self, plugin: impl RegisterPlugin) -> Self {
         self.schema_plugins.push(Box::new(plugin));
+        self
+    }
+
+    /// Add an async-graphql extension to the schema that serves requests.
+    pub fn with_schema_extension(mut self, extension: impl ExtensionFactory) -> Self {
+        self.schema_extensions
+            .push(Box::new(move |builder| builder.extension(extension)));
         self
     }
 
@@ -573,6 +587,9 @@ impl GraphServer {
 
         for inject in &self.schema_data {
             schema_builder = inject(schema_builder);
+        }
+        for extend in self.schema_extensions {
+            schema_builder = extend(schema_builder);
         }
         schema_builder = schema_builder.extension(MutationAuth);
         if let Some(depth) = schema_cfg.max_query_depth {

@@ -6,7 +6,7 @@
 
 use crate::{
     auth::Access, auth_policy::AuthorizationPolicy, config::app_config::AppConfig, data::Data,
-    model::App, versions::VersionsExtension,
+    model::App,
 };
 use async_graphql::dynamic::Schema;
 use dynamic_graphql::Request;
@@ -46,11 +46,7 @@ pub(crate) async fn setup_with_graphs(
             .unwrap();
         data.insert_graph(folder, graph.clone()).await.unwrap();
     }
-    let schema = App::create_schema()
-        .extension(VersionsExtension)
-        .data(data.clone())
-        .finish()
-        .unwrap();
+    let schema = App::create_schema().data(data.clone()).finish().unwrap();
     TestSetup { data, schema }
 }
 
@@ -70,11 +66,7 @@ pub(crate) async fn setup_with_policy(
         data.insert_graph(folder, graph.clone()).await.unwrap();
     }
     data.set_auth_policy(policy);
-    let schema = App::create_schema()
-        .extension(VersionsExtension)
-        .data(data.clone())
-        .finish()
-        .unwrap();
+    let schema = App::create_schema().data(data.clone()).finish().unwrap();
     TestSetup { data, schema }
 }
 

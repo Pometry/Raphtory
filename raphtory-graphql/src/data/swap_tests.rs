@@ -2,7 +2,7 @@
 //! keep hook changes its answer.
 
 use super::{
-    data_tests::overwrite,
+    data_tests::{overwrite, swap},
     pause::{Gap, Pause},
     Data,
 };
@@ -46,7 +46,7 @@ async fn an_exact_version_swapped_out_while_it_loads_is_read_as_an_old_one() {
         })
     });
     loading.reached().await;
-    data.set_active_version("g", 2).await.unwrap();
+    swap(&data, "g", 2).await.unwrap();
     loading.go();
 
     assert_eq!(read.await.unwrap(), (1, 11));
@@ -71,7 +71,7 @@ async fn racing_swaps_leave_the_pointer_and_the_cache_on_one_version() {
             let swaps = (0..4).map(|n| {
                 let data = data.clone();
                 let version = (round + n) % 4;
-                tokio::spawn(async move { data.set_active_version("g", version).await })
+                tokio::spawn(async move { swap(&data, "g", version).await })
             });
             for swap in swaps.collect::<Vec<_>>() {
                 swap.await.unwrap().unwrap();
@@ -99,7 +99,7 @@ async fn a_swap_cut_short_by_a_crash_leaves_one_whole_pointer() {
 
     // the swap to 2 renamed its pointer, then the process died
     let before = data(tmp.path(), true);
-    before.set_active_version("g", 2).await.unwrap();
+    swap(&before, "g", 2).await.unwrap();
     let left: Vec<_> = fs::read_dir(&root)
         .unwrap()
         .map(|e| e.unwrap().file_name())
@@ -118,7 +118,7 @@ async fn a_swap_cut_short_by_a_crash_leaves_one_whole_pointer() {
     assert_eq!(root.active_version().unwrap(), 2);
     assert_eq!(root.all_versions().unwrap(), [0, 1, 2]);
     assert_eq!(served(after.clone()).await, (2, 12));
-    after.set_active_version("g", 0).await.unwrap();
+    swap(&after, "g", 0).await.unwrap();
     assert_eq!(served(data(tmp.path(), true)).await, (0, 10));
 }
 

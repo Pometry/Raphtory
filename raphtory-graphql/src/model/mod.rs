@@ -19,7 +19,6 @@ use crate::{
     permissions::{parent_namespace, require_graph_write, require_namespace_write},
     rayon::{blocking_compute, blocking_flush},
     url_encode::url_encode_graph,
-    versions::VersionsExtension,
     GQLError,
 };
 use async_graphql::{
@@ -115,45 +114,15 @@ impl QueryRoot {
                     overwritten or deleted. Defaults to the stored graph's native type."
         )]
         graph_type: Option<GqlGraphType>,
-        #[graphql(
-            desc = "Read exactly this folder version. Every version on disk can be read; for a \
-                    writable graph only its active version. `extensions.versions` reports the \
-                    newest version read per path."
-        )]
-        version: Option<u32>,
-        #[graphql(
-            desc = "Read at least this version; VERSION_BEHIND if this server holds an older one."
-        )]
-        min_version: Option<u64>,
     ) -> Result<Option<GqlGraph>, GQLError> {
-        if let (Some(version), Some(min)) = (version, min_version) {
-            if u64::from(version) < min {
-                return Err(GQLError::VersionConflict { version, min });
-            }
-        }
         let data = ctx.data_unchecked::<Data>();
         // Ok(None) = permission denied (hides existence/access level); Err = load failed.
         let Some((folder, graph, plugin_data)) = data
-            .get_graph_with_read_permission(ctx, path, graph_type, version)
+            .get_graph_with_read_permission(ctx, path, graph_type, None)
             .await?
         else {
             return Ok(None);
         };
-        if let Some(min) = min_version {
-            // Unversioned, the active version is what was served; versioned, look it up.
-            let active = match version {
-                None => folder.version(),
-                Some(_) => data.served_active(&folder).await?,
-            };
-            let active = u64::from(active);
-            if active < min {
-                return Err(GQLError::VersionBehind {
-                    graph: path.into(),
-                    active,
-                    min,
-                });
-            }
-        }
         Ok(Some(
             GqlGraph::new(folder, graph).with_plugin_data(plugin_data),
         ))
@@ -579,9 +548,7 @@ impl App {
     pub fn create_schema_with_plugins(
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
-        Self::registry(plugins)
-            .create_schema()
-            .extension(VersionsExtension)
+        Self::registry(plugins).create_schema()
     }
 
     /// As [`Self::create_schema_with_plugins`], with no mutation root.

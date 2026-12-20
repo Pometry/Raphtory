@@ -320,7 +320,8 @@ pub struct UnlockedGraphFolder {
 }
 
 impl UnlockedGraphFolder {
-    pub(crate) fn version(&self) -> u32 {
+    /// The version of the data folder this is pinned to.
+    pub fn version(&self) -> u32 {
         self.global_path.version().expect(PINNED)
     }
 

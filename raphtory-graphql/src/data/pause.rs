@@ -13,11 +13,11 @@ use tokio::sync::Notify;
 /// A gap between two steps of a write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Gap {
-    /// A delete or overwrite has let go of the stage lock and not yet taken the graph out of
+    /// A delete or overwrite has let go of the claim lock and not yet taken the graph out of
     /// the cache.
     ReplacingUnclaimed,
-    /// A stage holds its claim and the graph it started from, and is about to finish.
-    StageFinishing,
+    /// A replace of a writable graph holds its cache entry and is about to prepare the new one.
+    ReplacePreparing,
     /// An undo has taken the active graph out of the cache and not yet moved the pointer back.
     UndoEvicted,
     /// A read of an exact version found it active on disk and has not yet loaded it.
@@ -98,7 +98,7 @@ fn every_pause_of_the_data_module_is_in_test_builds_only() {
     let gated = include_str!("../data.rs").matches("pause::at(Gap::").count();
     assert!(gated >= 4, "the pauses were not found: {gated}");
     // the check finds a pause left in a production build
-    let ungated = "#[cfg(test)]\nmod pause;\nfn f() {\n    pause::at(Gap::StageFinishing).await;\n}";
+    let ungated = "#[cfg(test)]\nmod pause;\nfn f() {\n    pause::at(Gap::ReplacePreparing).await;\n}";
     let found = ungated_pause_lines(ungated);
-    assert_eq!(found, ["    pause::at(Gap::StageFinishing).await;"]);
+    assert_eq!(found, ["    pause::at(Gap::ReplacePreparing).await;"]);
 }

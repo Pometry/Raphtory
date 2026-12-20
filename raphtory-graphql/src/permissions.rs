@@ -64,13 +64,9 @@ impl From<AuthPolicyError> for PermissionError {
 pub const CODE_ACCESS_DENIED: &str = "ACCESS_DENIED";
 pub const CODE_GRAPH_NOT_FOUND: &str = "GRAPH_NOT_FOUND";
 pub const CODE_AUTH_ERROR: &str = "AUTH_ERROR";
-/// `graph(version:)` or `setActiveVersion` named a version that is not on disk or not finished.
+/// A version of a graph's data folder was named that is not on disk or not finished.
 pub const CODE_VERSION_NOT_FOUND: &str = "VERSION_NOT_FOUND";
-/// `graph(minVersion:)` is above the graph's active version.
-pub const CODE_VERSION_BEHIND: &str = "VERSION_BEHIND";
-/// `graph(version:, minVersion:)` asked for a version below `minVersion`.
-pub const CODE_VERSION_CONFLICT: &str = "VERSION_CONFLICT";
-/// `graph(version:)` named an old version of a writable graph.
+/// An old version of a writable graph was asked for.
 pub const CODE_VERSION_UNSUPPORTED: &str = "VERSION_UNSUPPORTED";
 /// This server does not take the write now.
 pub const CODE_WRITE_ELSEWHERE: &str = "WRITE_ELSEWHERE";

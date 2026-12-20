@@ -47,7 +47,7 @@ async fn reopening_a_read_only_graph_writable_logs_no_flush_error() {
     drop(served);
 
     data.set_writable("g", true);
-    data.set_active_version("g", version).await.unwrap();
+    data.replace_graph_with_version("g", version).await.unwrap();
 
     let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     assert!(!logs.contains("Failed to flush"), "{logs}");

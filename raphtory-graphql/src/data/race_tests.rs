@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout};
 
 /// A stage that starts while a delete or overwrite takes the graph out of the cache does not wait
-/// on it forever: the delete holds the stage claim while the graph leaves the cache.
+/// on it forever: the delete holds the graph's claim while the graph leaves the cache.
 #[tokio::test]
-async fn a_stage_started_as_a_delete_lets_go_of_the_stage_lock_still_ends() {
+async fn a_stage_started_as_a_delete_lets_go_of_the_claim_still_ends() {
     if !Extension::disk_storage_enabled() {
         eprintln!("skipped: a stage needs a graph on disk, and this build keeps graphs in memory");
         return;
@@ -44,12 +44,14 @@ async fn a_stage_started_as_a_delete_lets_go_of_the_stage_lock_still_ends() {
     });
     deleting.reached().await;
 
-    let staging = Pause::at(Gap::StageFinishing);
+    let staging = Pause::at(Gap::ReplacePreparing);
     // What a stage does: claim, pin the source, stage it, then replace the graph with the stage.
     let staged = {
         let data = data.clone();
         async move {
-            let claim = data.claim_stage("g")?;
+            let claim = data
+                .claim_graph("g")
+                .ok_or(GQLError::GraphClaimed { graph: "g".into() })?;
             let source = data.get_graph_unchecked("g").await?;
             let stage = source.graph().stage().map_err(GraphError::from)?;
             let version = stage.graph().version()?;
