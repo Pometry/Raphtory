@@ -13,7 +13,6 @@ fn built(work_dir: &Path) -> GraphServer {
     GraphServer::new(work_dir.to_path_buf(), None, Args::default()).unwrap()
 }
 
-/// A start hook that needs the interpreter runs while `start` waits for the server to come online.
 #[test]
 fn a_start_hook_that_needs_the_interpreter_runs_while_start_waits() {
     Python::initialize();
@@ -29,8 +28,7 @@ fn a_start_hook_that_needs_the_interpreter_runs_while_start_waits() {
     });
 }
 
-/// A server whose start hooks outlast `timeout_ms` is stopped once it comes online, and lets go of
-/// its working directory.
+/// The late server also lets go of its working directory.
 #[test]
 fn a_server_that_comes_online_after_the_timeout_is_stopped() {
     Python::initialize();
