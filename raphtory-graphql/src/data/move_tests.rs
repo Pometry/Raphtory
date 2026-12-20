@@ -55,9 +55,9 @@ async fn count_nodes(data: &Data, path: &str) -> usize {
         .count_nodes()
 }
 
-/// Returns once `writers` requests wait for the work dir lock.
+/// Returns once `writers` requests wait for the work dir lock or for a claim another holds.
 async fn queued(data: &Data, writers: usize) {
-    while Arc::strong_count(&data.work_dir().lock) < 2 + writers {
+    while Arc::strong_count(&data.work_dir().lock) + data.claim_waiters() < 2 + writers {
         yield_now().await;
     }
 }

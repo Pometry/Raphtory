@@ -4,7 +4,7 @@
 use crate::{
     auth::{EmbeddingApiKey, Roles},
     auth_policy::AuthorizationPolicy,
-    data::Data,
+    data::{Data, GraphWrite},
     model::graph::{
         collection::GqlCollection,
         graph::GqlGraph,
@@ -19,6 +19,7 @@ use crate::{
     permissions::{parent_namespace, require_graph_write, require_namespace_write},
     rayon::{blocking_compute, blocking_flush},
     url_encode::url_encode_graph,
+    versions::VersionsExtension,
     GQLError,
 };
 use async_graphql::{
@@ -114,15 +115,45 @@ impl QueryRoot {
                     overwritten or deleted. Defaults to the stored graph's native type."
         )]
         graph_type: Option<GqlGraphType>,
+        #[graphql(
+            desc = "Read exactly this folder version. Every version on disk can be read; for a \
+                    writable graph only its active version. `extensions.versions` reports the \
+                    newest version read per path."
+        )]
+        version: Option<u32>,
+        #[graphql(
+            desc = "Read at least this version; VERSION_BEHIND if this server holds an older one."
+        )]
+        min_version: Option<u64>,
     ) -> Result<Option<GqlGraph>, GQLError> {
+        if let (Some(version), Some(min)) = (version, min_version) {
+            if u64::from(version) < min {
+                return Err(GQLError::VersionConflict { version, min });
+            }
+        }
         let data = ctx.data_unchecked::<Data>();
         // Ok(None) = permission denied (hides existence/access level); Err = load failed.
         let Some((folder, graph, plugin_data)) = data
-            .get_graph_with_read_permission(ctx, path, graph_type)
+            .get_graph_with_read_permission(ctx, path, graph_type, version)
             .await?
         else {
             return Ok(None);
         };
+        if let Some(min) = min_version {
+            // Unversioned, the active version is what was served; versioned, look it up.
+            let active = match version {
+                None => folder.version(),
+                Some(_) => data.served_active(&folder).await?,
+            };
+            let active = u64::from(active);
+            if active < min {
+                return Err(GQLError::VersionBehind {
+                    graph: path.into(),
+                    active,
+                    min,
+                });
+            }
+        }
         Ok(Some(
             GqlGraph::new(folder, graph).with_plugin_data(plugin_data),
         ))
@@ -161,7 +192,7 @@ impl QueryRoot {
         }
 
         let work_dir = data.work_dir().read().await.into();
-        let folder = ExistingGraphFolder::try_from(work_dir, &path)?;
+        let folder = ExistingGraphFolder::try_from(work_dir, &path)?.served()?;
         Ok(Some(MetaGraph::new(folder)))
     }
 
@@ -172,7 +203,9 @@ impl QueryRoot {
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
     ) -> Result<GqlMutableGraph, GQLError> {
         let data = ctx.data_unchecked::<Data>();
-        let graph = data.get_graph_with_write_permission(ctx, &path).await?;
+        let graph = data
+            .get_graph_with_write_permission(ctx, &path, GraphWrite::Update)
+            .await?;
         let context = MutationContext::new(data.mutation_notifier(&path), EmbeddingApiKey::of(ctx));
         Ok(GqlMutableGraph::new(graph, context))
     }
@@ -266,7 +299,7 @@ impl Mut {
         require_namespace_write(ctx, &data.auth_policy, ns, &path, "create")?;
         let overwrite = false;
         let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await
+            data.write_work_dir_replacing(&path).await?
         } else {
             data.work_dir().write().await
         };
@@ -303,7 +336,7 @@ impl Mut {
         require_graph_write(ctx, &data.auth_policy, &path)?;
         let src_ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, src_ns, &path, "delete")?;
-        data.delete_graph(&path).await?;
+        data.delete_graph_checked(&path).await?;
         Ok(true)
     }
 
@@ -383,7 +416,7 @@ impl Mut {
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &path, "upload")?;
         let in_file = graph.value(ctx)?.content;
         let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await
+            data.write_work_dir_replacing(&path).await?
         } else {
             data.work_dir().write().await
         };
@@ -454,6 +487,7 @@ impl Mut {
                     }
                     NamespacedItem::MetaGraph(g) => {
                         require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+                        data.check_write(g.local_path(), GraphWrite::Other)?;
                     }
                 }
             }
@@ -518,7 +552,7 @@ impl Mut {
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let graph = data
-            .get_graph_with_write_permission(ctx, &graph_path)
+            .get_graph_with_write_permission(ctx, &graph_path, GraphWrite::Other)
             .await?;
         blocking_flush(move || {
             let res = graph.persist();
@@ -545,7 +579,9 @@ impl App {
     pub fn create_schema_with_plugins(
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
-        Self::registry(plugins).create_schema()
+        Self::registry(plugins)
+            .create_schema()
+            .extension(VersionsExtension)
     }
 
     /// As [`Self::create_schema_with_plugins`], with no mutation root.

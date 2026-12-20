@@ -1,18 +1,37 @@
 use crate::{
     auth::EMBEDDING_API_KEY_HEADER,
-    client::{error::classify_graphql_errors, ClientError, RemoteGraph},
+    client::{
+        error::{classify_graphql_errors, has_code, is_coded},
+        ClientError, RemoteGraph, RemoteStage,
+    },
+    data::graph_name,
     model::graph::GqlGraphType,
+    permissions::{CODE_VERSION_BEHIND, CODE_WRITE_ELSEWHERE},
     url_encode::url_decode_graph,
 };
+use async_graphql::{
+    parser::{
+        parse_query,
+        types::{Field, OperationType, Selection, SelectionSet},
+    },
+    Pos, Value,
+};
+use parking_lot::Mutex;
 use raphtory::{
     db::api::view::{internal::InternalStorageOps, MaterializedGraph},
     errors::GraphError,
     prelude::{Args, StableEncode},
 };
 use raphtory_api::core::storage::graph_folder::GraphFolder;
-use reqwest::{multipart, multipart::Part, Client};
+use reqwest::{multipart, multipart::Part, Client, StatusCode};
 use serde_json::{json, Value as JsonValue};
-use std::{collections::HashMap, path::Path};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tempfile::NamedTempFile;
 use url::Url;
 use zip::ZipWriter;
@@ -23,6 +42,65 @@ pub enum GraphSource<'a> {
     Path(&'a Path),
 }
 
+/// How long a poll for a pending version goes unanswered before the client gives up.
+const RESEND_FOR: Duration = Duration::from_secs(30);
+/// The pause before a poll is sent again; it doubles up to [`RESEND_PAUSE_MAX`].
+const RESEND_PAUSE: Duration = Duration::from_millis(100);
+const RESEND_PAUSE_MAX: Duration = Duration::from_secs(2);
+/// How long a version-status poll waits for its answer before it counts
+/// as lost, so one silent connection cannot hold the client forever.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a connection may take to open; one that does not was never sent anything.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn http_client() -> Client {
+    let client = Client::builder().connect_timeout(CONNECT_TIMEOUT).build();
+    client.unwrap_or_default()
+}
+
+/// How long a client waits on a server before it gives up.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// See [`RESEND_FOR`].
+    resend_for: Duration,
+    /// See [`REQUEST_TIMEOUT`].
+    request: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            resend_for: RESEND_FOR,
+            request: REQUEST_TIMEOUT,
+        }
+    }
+}
+
+/// What a failed request tells its sender.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Failure {
+    /// It may not have run, or no server took it just then: sending it again may succeed.
+    Again,
+    /// The connection broke after it was sent: it may have run.
+    Lost,
+    /// GraphQL errors with no code, as a server gives for a field it does not have.
+    Uncoded,
+    /// A graph is older on the server than a `minVersion` it was asked for.
+    Behind,
+    /// Anything else the server refused.
+    Refused,
+}
+
+/// A request that failed, and what that says about sending it again.
+type Failed = (ClientError, Failure);
+
+/// The `data` of an answer, and its `extensions`.
+type Answer = (HashMap<String, JsonValue>, JsonValue);
+
+/// Asks the server where a version it reported as pending stands.
+const VERSION_STATUS: &str =
+    "query VersionStatus($path: String!, $version: Int!) { versionStatus(path: $path, version: $version) { status error } }";
+
 /// Client for interacting with a Raphtory GraphQL server.
 #[derive(Clone, Debug)]
 pub struct RemoteClient {
@@ -30,6 +108,20 @@ pub struct RemoteClient {
     pub(crate) token: String,
     embedding_api_key: Option<String>,
     client: Client,
+    versions: Arc<Mutex<Versions>>,
+    /// Shorter in tests, so a test of giving up is quick.
+    limits: Limits,
+}
+
+/// The versions of each graph a client was served, by path.
+#[derive(Debug, Default)]
+struct Versions {
+    /// The highest version served.
+    seen: HashMap<String, u64>,
+    /// A version dropped after a rollback, which a server still on it may name: it and lower
+    /// ones are not remembered until a higher one is (a roll forward to at most it is then not
+    /// asked for: a weaker `minVersion`, never a wrong read).
+    ceilings: HashMap<String, u64>,
 }
 
 impl RemoteClient {
@@ -39,7 +131,9 @@ impl RemoteClient {
             url,
             token: token.unwrap_or_default(),
             embedding_api_key: None,
-            client: Client::new(),
+            client: http_client(),
+            versions: Arc::default(),
+            limits: Limits::default(),
         }
     }
 
@@ -47,7 +141,7 @@ impl RemoteClient {
     /// Returns an error if the server is not reachable.
     pub async fn connect(url: Url, token: Option<String>) -> Result<Self, ClientError> {
         let token = token.unwrap_or_default();
-        let client = Client::new();
+        let client = http_client();
 
         let response = client
             .get(url.clone())
@@ -72,6 +166,8 @@ impl RemoteClient {
             token,
             embedding_api_key: None,
             client,
+            versions: Arc::default(),
+            limits: Limits::default(),
         })
     }
 
@@ -125,45 +221,225 @@ impl RemoteClient {
 
     /// Execute a GraphQL query asynchronously.
     /// Returns the `data` object as a map; errors if the response contains GraphQL `errors`.
+    /// Reads of a graph ask for at least the highest version of it this client was served
+    /// (`minVersion`), and are sent again without that when the server holds an older one.
+    /// An answer the server marks as possibly out of date has `extensions.stale` set to true.
     pub async fn query(
         &self,
         query: &str,
         variables: JsonValue,
     ) -> Result<HashMap<String, JsonValue>, ClientError> {
+        let sent = self.send(query, &variables, true).await;
+        let (mut data, extensions) = sent.map_err(|(error, _)| error)?;
+        self.settle(&extensions).await?;
+        if extensions.get("stale") == Some(&JsonValue::Bool(true)) {
+            data.insert("extensions".into(), json!({ "stale": true }));
+        }
+        Ok(data)
+    }
+
+    /// Execute a GraphQL query that writes to a graph, and wait for any version it reports as
+    /// pending to commit. The write is sent once.
+    pub async fn write(
+        &self,
+        query: &str,
+        variables: JsonValue,
+    ) -> Result<HashMap<String, JsonValue>, ClientError> {
+        let sent = self.send(query, &variables, false).await;
+        let (data, extensions) = sent.map_err(|(error, _)| error)?;
+        self.settle(&extensions).await?;
+        Ok(data)
+    }
+
+    /// Sends one GraphQL request.
+    /// With `annotate`, its graph reads ask for the versions this client was served, and it is
+    /// sent once more without them if the server holds an older one.
+    async fn send(
+        &self,
+        query: &str,
+        variables: &JsonValue,
+        annotate: bool,
+    ) -> Result<Answer, Failed> {
+        let annotated = match annotate {
+            true => with_min_versions(query, variables, &self.versions.lock().seen),
+            false => Annotated::default(),
+        };
+        let pinned = &annotated.pinned;
+        if let Some(annotated_query) = &annotated.query {
+            match self.post(annotated_query, variables, pinned).await {
+                Err((_, Failure::Behind)) => {
+                    let dropped: Vec<_> = {
+                        let seen = &mut self.versions.lock().seen;
+                        let hinted = annotated.hinted.iter();
+                        hinted
+                            .filter_map(|path| Some((path.clone(), seen.remove(path)?)))
+                            .collect()
+                    };
+                    let answer = self.post(query, variables, pinned).await;
+                    // After the answer, which names the version now served.
+                    self.versions.lock().ceilings.extend(dropped);
+                    return answer;
+                }
+                answer => return answer,
+            }
+        }
+        self.post(query, variables, pinned).await
+    }
+
+    /// Keeps the highest version of each graph an answer's `extensions.versions` names, all but
+    /// those of `pinned` paths, where an older version may be active, and those at or below the
+    /// path's ceiling.
+    fn remember(&self, extensions: Option<&JsonValue>, pinned: &HashSet<String>) {
+        let served = extensions.and_then(|extensions| extensions.get("versions"));
+        let Some(served) = served.and_then(JsonValue::as_object) else {
+            return;
+        };
+        let Versions { seen, ceilings } = &mut *self.versions.lock();
+        for (path, version) in served {
+            let path = graph_name(path);
+            let Some(version) = version.as_u64().filter(|_| !pinned.contains(&path)) else {
+                continue;
+            };
+            if ceilings
+                .get(&path)
+                .is_some_and(|&ceiling| version <= ceiling)
+            {
+                continue;
+            }
+            ceilings.remove(&path);
+            let entry = seen.entry(path).or_default();
+            *entry = (*entry).max(version);
+        }
+    }
+
+    /// Posts one GraphQL request, as [`Self::send`] describes.
+    async fn post(
+        &self,
+        query: &str,
+        variables: &JsonValue,
+        pinned: &HashSet<String>,
+    ) -> Result<Answer, Failed> {
         let request_body = json!({
             "query": query,
             "variables": variables
         });
 
-        let mut request = self.client.post(self.url.clone()).bearer_auth(&self.token);
+        let mut request = self
+            .client
+            .post(self.url.clone())
+            .bearer_auth(&self.token)
+            .json(&request_body);
         if let Some(key) = &self.embedding_api_key {
             request = request.header(EMBEDDING_API_KEY_HEADER, key);
         }
-        let response = request.json(&request_body).send().await?;
+        // Safe to send again, so one that hangs is given up on.
+        if query == VERSION_STATUS {
+            request = request.timeout(self.limits.request);
+        }
+        // Lost on the way there or back: the request may or may not have run.
+        let lost = |error: reqwest::Error| match error.is_connect() {
+            true => (ClientError::from(error), Failure::Again),
+            false => (ClientError::from(error), Failure::Lost),
+        };
+        let response = request.send().await.map_err(lost)?;
 
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
+        let status = response.status();
+        if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
-            return Err(ClientError::HttpError(format!(
-                "HTTP error: status {status}, body: {text}"
-            )));
+            let error = ClientError::HttpError(format!(
+                "HTTP error: status {}, body: {text}",
+                status.as_u16()
+            ));
+            // A gateway that gave up after passing the request on: it may have run.
+            let failure = match status {
+                StatusCode::SERVICE_UNAVAILABLE => Failure::Again,
+                StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT => Failure::Lost,
+                _ => Failure::Refused,
+            };
+            return Err((error, failure));
         }
 
-        let mut graphql_result: HashMap<String, JsonValue> = response.json().await?;
+        let mut graphql_result: HashMap<String, JsonValue> = response.json().await.map_err(lost)?;
+        self.remember(graphql_result.get("extensions"), pinned);
 
         if let Some(errors) = graphql_result.remove("errors") {
-            return Err(classify_graphql_errors(&errors, query));
+            let failure = match has_code(&errors, CODE_WRITE_ELSEWHERE) {
+                true => Failure::Again,
+                false if has_code(&errors, CODE_VERSION_BEHIND) => Failure::Behind,
+                false if is_coded(&errors) => Failure::Refused,
+                false => Failure::Uncoded,
+            };
+            return Err((classify_graphql_errors(&errors, query), failure));
         }
 
+        let extensions = graphql_result.remove("extensions").unwrap_or_default();
         match graphql_result.remove("data") {
-            Some(JsonValue::Object(data)) => Ok(data.into_iter().collect()),
-            _ => Err(ClientError::InvalidResponse(format!(
-                "Error while reading server response for query:\n\t{query}"
-            ))),
+            Some(JsonValue::Object(data)) => Ok((data.into_iter().collect(), extensions)),
+            _ => Err((
+                ClientError::InvalidResponse(format!(
+                    "Error while reading server response for query:\n\t{query}"
+                )),
+                Failure::Refused,
+            )),
         }
     }
 
+    /// Returns once every version an answer's `extensions.pending` names (by path) is committed,
+    /// asking the server where each stands. A version the server will not commit, or does not
+    /// know, is
+    /// [`ClientError::VersionLost`]. An answer without pending versions returns at once. Gives
+    /// up with [`ClientError::VersionPending`] once the server has not answered for 30 seconds;
+    /// a pending version is polled for as long as it takes.
+    async fn settle(&self, extensions: &JsonValue) -> Result<(), ClientError> {
+        let Some(pending) = extensions.get("pending").and_then(JsonValue::as_object) else {
+            return Ok(());
+        };
+        let mut answered = Instant::now();
+        for (path, version) in pending {
+            let variables = json!({ "path": path, "version": version });
+            let mut pause = RESEND_PAUSE;
+            loop {
+                match self.send(VERSION_STATUS, &variables, false).await {
+                    Ok((mut data, _)) => {
+                        answered = Instant::now();
+                        let status = data.remove("versionStatus").unwrap_or_default();
+                        match status["status"].as_str() {
+                            Some("COMMITTED") => break,
+                            Some("LOST" | "NOT_FOUND") => {
+                                return Err(ClientError::VersionLost {
+                                    path: path.clone(),
+                                    version: version.as_u64().unwrap_or_default(),
+                                    message: status["error"].as_str().unwrap_or_default().into(),
+                                })
+                            }
+                            Some("PENDING") => {}
+                            _ => {
+                                return Err(ClientError::InvalidResponse(format!(
+                                    "Unexpected version status: {status}"
+                                )))
+                            }
+                        }
+                    }
+                    Err((_, Failure::Again | Failure::Lost))
+                        if answered.elapsed() < self.limits.resend_for => {}
+                    Err((error, Failure::Again | Failure::Lost)) => {
+                        return Err(ClientError::VersionPending {
+                            path: path.clone(),
+                            version: version.as_u64().unwrap_or_default(),
+                            message: error.to_string(),
+                        })
+                    }
+                    Err((error, _)) => return Err(error),
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(RESEND_PAUSE_MAX);
+            }
+        }
+        Ok(())
+    }
+
     /// Upload a loaded graph, or one saved at a local path (a graph folder or a zip of one).
+    /// Returns once the version is committed.
     pub async fn upload_graph(
         &self,
         path: &str,
@@ -231,8 +507,12 @@ impl RemoteClient {
         }
 
         let mut data: HashMap<String, JsonValue> = serde_json::from_str(&text)?;
+        self.remember(data.get("extensions"), &HashSet::new());
         match data.remove("data") {
-            Some(JsonValue::Object(_)) => Ok(()),
+            Some(JsonValue::Object(_)) => {
+                let extensions = data.remove("extensions").unwrap_or_default();
+                self.settle(&extensions).await
+            }
             // Route errors through the shared classifier so `ACCESS_DENIED` /
             // `GRAPH_NOT_FOUND` map to `PermissionDenied` / `GraphNotFound` here
             // too — keeping the existence-non-disclosure shape consistent with
@@ -350,7 +630,7 @@ impl RemoteClient {
         url_decode_graph(encoded, Args::default()).map_err(ClientError::from)
     }
 
-    /// Create a new empty graph on the server.
+    /// Create a new empty graph on the server. Returns once its version is committed.
     pub async fn new_graph(&self, path: &str, graph_type: GqlGraphType) -> Result<(), ClientError> {
         // `graphType` is a GraphQL enum, so the value is spliced in as a bare
         // token. Taking the enum rather than a string means there is no
@@ -378,10 +658,368 @@ impl RemoteClient {
     pub fn remote_graph(&self, path: String) -> RemoteGraph {
         RemoteGraph::new(path, self.clone())
     }
+
+    /// Starts a stage of the graph at `path`: loads added to it build a new version on the
+    /// server, which [`RemoteStage::finish`] returns once it is committed. With `set_active`
+    /// the version becomes the active one.
+    pub fn stage(&self, path: impl Into<String>, set_active: bool) -> RemoteStage {
+        RemoteStage::new(self.clone(), path.into(), set_active)
+    }
+}
+
+/// What [`with_min_versions`] makes of a query document.
+#[derive(Debug, Default, PartialEq)]
+struct Annotated {
+    /// The document with `minVersion` added, if any was.
+    query: Option<String>,
+    /// The paths given a `minVersion`.
+    hinted: Vec<String>,
+    /// The paths read at a pinned `version`.
+    pinned: HashSet<String>,
+}
+
+/// `query` with `minVersion: N` added to each query-root `graph` field of its query operations
+/// that pins no version and reads a path `seen` holds at N. Nothing is added to a document
+/// whose query operations select anything else at their root, which may write: an answer
+/// `VERSION_BEHIND` would run it again.
+fn with_min_versions(query: &str, variables: &JsonValue, seen: &HashMap<String, u64>) -> Annotated {
+    let mut annotated = Annotated::default();
+    let Ok(document) = parse_query(query) else {
+        return annotated;
+    };
+    // The parser starts no line at a lone carriage return, so its positions cannot be mapped.
+    let lone_cr = query
+        .split('\r')
+        .skip(1)
+        .any(|rest| !rest.starts_with('\n'));
+    let mut only_graphs = !lone_cr;
+    let mut inserts = Vec::new();
+    for (_, operation) in document.operations.iter() {
+        let operation = &operation.node;
+        if operation.ty != OperationType::Query {
+            continue;
+        }
+        let variable = |name: &str| match variables.get(name) {
+            Some(value) => Value::from_json(value.clone()).ok(),
+            None => {
+                let mut definitions = operation.variable_definitions.iter();
+                let definition =
+                    definitions.find(|definition| definition.node.name.node == name)?;
+                Some(definition.node.default_value.as_ref()?.node.clone())
+            }
+        };
+        let mut fields = Vec::new();
+        only_graphs &= root_fields(&operation.selection_set.node, &mut fields);
+        for field in fields {
+            if field.name.node != "graph" {
+                only_graphs = false;
+                continue;
+            }
+            let path = field.get_argument("path").map(|path| path.node.clone());
+            let path = path.map(|path| path.into_const_with(|name| variable(&name).ok_or(())));
+            let Some(Ok(Value::String(path))) = path else {
+                continue;
+            };
+            let path = graph_name(&path);
+            if field.get_argument("version").is_some() {
+                annotated.pinned.insert(path);
+                continue;
+            }
+            let (None, Some(version), Some((first, _))) = (
+                field.get_argument("minVersion"),
+                seen.get(&path),
+                field.arguments.first(),
+            ) else {
+                continue;
+            };
+            let Some(offset) = offset(query, first.pos) else {
+                only_graphs = false;
+                continue;
+            };
+            inserts.push((offset, format!("minVersion: {version}, ")));
+            annotated.hinted.push(path);
+        }
+    }
+    if !only_graphs || inserts.is_empty() {
+        annotated.hinted.clear();
+        return annotated;
+    }
+    inserts.sort_by_key(|insert| Reverse(insert.0));
+    let mut annotating = query.to_owned();
+    for (offset, text) in inserts {
+        annotating.insert_str(offset, &text);
+    }
+    annotated.query = Some(annotating);
+    annotated
+}
+
+/// The fields of a selection set and of the inline fragments in it; false if it spreads a
+/// named fragment, whose fields are not looked up.
+fn root_fields<'a>(set: &'a SelectionSet, fields: &mut Vec<&'a Field>) -> bool {
+    let mut complete = true;
+    for item in &set.items {
+        match &item.node {
+            Selection::Field(field) => fields.push(&field.node),
+            Selection::InlineFragment(fragment) => {
+                complete &= root_fields(&fragment.node.selection_set.node, fields)
+            }
+            Selection::FragmentSpread(_) => complete = false,
+        }
+    }
+    complete
+}
+
+/// The byte offset of a parser position, counting lines and chars as the parser does.
+fn offset(query: &str, pos: Pos) -> Option<usize> {
+    let (mut line, mut column) = (1, 1);
+    for (offset, char) in query.char_indices() {
+        if (line, column) == (pos.line, pos.column) {
+            return Some(offset);
+        }
+        match char {
+            '\r' => column = 1,
+            '\n' => (line, column) = (line + 1, 1),
+            _ => column += 1,
+        }
+    }
+    None
 }
 
 #[cfg(test)]
+mod answer_tests;
+
+#[cfg(test)]
 mod tests {
+    use super::{with_min_versions, Annotated, ClientError, Limits, RemoteClient};
+    use crate::{
+        config::app_config::AppConfigBuilder, server::GraphServer, test_support::write_versions,
+    };
+    use raphtory::prelude::Args;
+    use serde_json::{json, Value as JsonValue};
+    use std::{
+        collections::{HashMap, HashSet},
+        net::TcpListener,
+        time::Duration,
+    };
+    use tempfile::tempdir;
+    use tokio::time::timeout;
+    use url::Url;
+
+    fn annotate(query: &str, variables: JsonValue) -> Annotated {
+        let seen = HashMap::from([("g".to_owned(), 3), ("ns/h".to_owned(), 7)]);
+        with_min_versions(query, &variables, &seen)
+    }
+
+    fn annotated(query: &str, variables: JsonValue) -> String {
+        annotate(query, variables).query.unwrap()
+    }
+
+    #[test]
+    fn literal_and_variable_paths_get_min_version() {
+        assert_eq!(
+            annotated(r#"{ graph(path: "g") { countNodes } }"#, json!({})),
+            r#"{ graph(minVersion: 3, path: "g") { countNodes } }"#
+        );
+        assert_eq!(
+            annotated(
+                "query Q($p: String!) { graph(path: $p) { countNodes } }",
+                json!({"p": "ns/h"})
+            ),
+            "query Q($p: String!) { graph(minVersion: 7, path: $p) { countNodes } }"
+        );
+        assert_eq!(
+            annotated(
+                r#"query Q($p: String = "g") { graph(path: $p) { countNodes } }"#,
+                json!({})
+            ),
+            r#"query Q($p: String = "g") { graph(minVersion: 3, path: $p) { countNodes } }"#
+        );
+        assert_eq!(
+            annotated(
+                r#"{ a: graph(path: "g", graphType: EVENT) { countNodes } }"#,
+                json!({})
+            ),
+            r#"{ a: graph(minVersion: 3, path: "g", graphType: EVENT) { countNodes } }"#
+        );
+        let Annotated { query, hinted, .. } = annotate(
+            "{\n  a: graph(path: \"g/\") { countNodes }\n  ... on QueryRoot { b: graph(path: \"ns//h\") { countNodes } }\n}",
+            json!({}),
+        );
+        assert_eq!(
+            query.unwrap(),
+            "{\n  a: graph(minVersion: 3, path: \"g/\") { countNodes }\n  ... on QueryRoot { b: graph(minVersion: 7, path: \"ns//h\") { countNodes } }\n}"
+        );
+        assert_eq!(hinted, ["g", "ns/h"]);
+    }
+
+    #[test]
+    fn columns_count_chars_and_crlf_lines() {
+        assert_eq!(
+            annotated("{ # é\r\n  graph(path: \"g\") { name } }", json!({})),
+            "{ # é\r\n  graph(minVersion: 3, path: \"g\") { name } }"
+        );
+        assert_eq!(
+            annotated(
+                r#"{ graph(path: "ünï") { name } b: graph(path: "g") { name } }"#,
+                json!({})
+            ),
+            r#"{ graph(path: "ünï") { name } b: graph(minVersion: 3, path: "g") { name } }"#
+        );
+    }
+
+    #[test]
+    fn pinned_unseen_and_non_query_operations_are_left_alone() {
+        for query in [
+            r#"{ graph(path: "g", minVersion: 1) { countNodes } }"#,
+            r#"{ graph(path: "other") { countNodes } }"#,
+            r#"{ namespace(path: "g") { path } }"#,
+            r#"mutation { graph(path: "g") { name } }"#,
+            r#"query { ...F } fragment F on QueryRoot { graph(path: "g") { name } }"#,
+            r#"{ graph(path: "g") { "#,
+        ] {
+            assert_eq!(annotate(query, json!({})), Annotated::default(), "{query}");
+        }
+        let seen = HashMap::new();
+        let query = r#"{ graph(path: "g") { name } }"#;
+        let annotated = with_min_versions(query, &json!({}), &seen);
+        assert_eq!(annotated, Annotated::default());
+    }
+
+    #[test]
+    fn a_pinned_read_is_not_remembered() {
+        let annotated = annotate(
+            r#"{ a: graph(path: "g/", version: 1) { name } b: graph(path: "ns/h") { name } }"#,
+            json!({}),
+        );
+        assert_eq!(annotated.pinned, HashSet::from(["g".to_owned()]));
+        assert_eq!(annotated.hinted, ["ns/h"]);
+    }
+
+    #[test]
+    fn a_document_selecting_more_than_graphs_is_left_alone() {
+        for query in [
+            r#"{ graph(path: "g") { countNodes } updateGraph(path: "g") { addNode(time: 1, name: "a") { success } } }"#,
+            r#"{ graph(path: "g") { name } namespaces { list { path } } }"#,
+            r#"{ graph(path: "g") { name } ...F } fragment F on QueryRoot { updateGraph(path: "g") { name } }"#,
+            r#"{ graph(path: "g") { name } ... on QueryRoot { updateGraph(path: "g") { name } } }"#,
+        ] {
+            let annotated = annotate(query, json!({}));
+            assert_eq!(annotated.query, None, "{query}");
+            assert!(annotated.hinted.is_empty(), "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_ask_for_the_version_seen_and_drop_it_after_a_rollback() {
+        let tmp = tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 3, 2);
+        let server = GraphServer::new(tmp.path().to_path_buf(), None, Args::default()).unwrap();
+        let server_data = server.data().clone();
+        let running = server.start_with_port(0).await.unwrap();
+        let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
+        let reader = RemoteClient::new(url, None);
+        let read = r#"{ graph(path: "g") { countNodes } }"#;
+        let seen = |client: &RemoteClient| client.versions.lock().seen.get("g").copied();
+
+        let data = reader.query(read, json!({})).await.unwrap();
+        assert_eq!(data["graph"]["countNodes"], 12);
+        assert_eq!(seen(&reader), Some(2));
+
+        let swapper = server_data.clone();
+        let activate = |version| {
+            let data = swapper.clone();
+            async move { data.set_active_version("g", version).await.unwrap() }
+        };
+        activate(3).await;
+        let data = reader.query(read, json!({})).await.unwrap();
+        assert_eq!(data["graph"]["countNodes"], 13);
+        assert_eq!(seen(&reader), Some(3));
+
+        activate(1).await;
+        let data = reader.query(read, json!({})).await.unwrap();
+        assert_eq!(data["graph"]["countNodes"], 11);
+        assert_eq!(seen(&reader), Some(1));
+        // A server still on the old version does not put it back; a newer one is kept.
+        reader.remember(Some(&json!({"versions": {"g": 3}})), &HashSet::new());
+        assert_eq!(seen(&reader), Some(1));
+        reader.remember(Some(&json!({"versions": {"g": 4}})), &HashSet::new());
+        assert_eq!(seen(&reader), Some(4));
+        running.stop().await;
+    }
+
+    /// A client that gives up on a server after a few seconds rather than a minute.
+    fn quick_to_give_up(url: Url) -> RemoteClient {
+        let mut client = RemoteClient::new(url, None);
+        client.limits = Limits {
+            resend_for: Duration::from_secs(3),
+            request: Duration::from_secs(2),
+        };
+        client
+    }
+
+    #[tokio::test]
+    async fn settle_gives_up_on_a_server_that_stays_down() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        let client = quick_to_give_up(url);
+        let pending = json!({"pending": {"g": 1}});
+        let settled = timeout(Duration::from_secs(20), client.settle(&pending)).await;
+        assert!(
+            matches!(&settled, Ok(Err(ClientError::VersionPending { path, version: 1, .. })) if path == "g"),
+            "{settled:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn settle_gives_up_on_a_server_that_never_answers() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let silent = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let url = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        let client = quick_to_give_up(url);
+        let pending = json!({"pending": {"g": 1}});
+        let settled = timeout(Duration::from_secs(20), client.settle(&pending)).await;
+        assert!(
+            matches!(settled, Ok(Err(ClientError::VersionPending { .. }))),
+            "{settled:?}"
+        );
+        silent.abort();
+    }
+
+    #[tokio::test]
+    async fn a_pinned_read_of_a_newer_inactive_version_is_not_remembered() {
+        let tmp = tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 3, 2);
+        let config = AppConfigBuilder::new().with_cache_read_only(true).build();
+        let server = GraphServer::new(tmp.path().to_path_buf(), Some(config), Args::default());
+        let running = server.unwrap().start_with_port(0).await.unwrap();
+        let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
+        let client = RemoteClient::new(url, None);
+        let seen = || client.versions.lock().seen.get("g").copied();
+
+        let pinned = r#"{ graph(path: "g", version: 3) { countNodes } }"#;
+        let data = client.query(pinned, json!({})).await.unwrap();
+        assert_eq!(data["graph"]["countNodes"], 13);
+        assert_eq!(seen(), None);
+        let read = r#"{ graph(path: "g") { countNodes } }"#;
+        client.query(read, json!({})).await.unwrap();
+        client.query(pinned, json!({})).await.unwrap();
+        assert_eq!(seen(), Some(2));
+        running.stop().await;
+    }
+}
+
+#[cfg(test)]
+mod upload_tests {
     use super::*;
     use crate::server::GraphServer;
     use raphtory::{db::graph::assertions::assert_graph_equal, prelude::*};

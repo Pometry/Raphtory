@@ -22,7 +22,7 @@ use crate::{
         ValidGraphPaths, ValidPath, ValidWriteableGraphFolder, REPLACED,
     },
     rayon::{blocking_compute, blocking_flush, blocking_io},
-    GQLError,
+    versions, GQLError,
 };
 use async_graphql::Context;
 use itertools::Either;
@@ -31,7 +31,8 @@ use raphtory::{
         api::{
             storage::storage::{Args, Extension, PersistenceStrategy},
             view::{
-                internal::CoreGraphOps, DynamicGraph, Filter, GraphViewOps, IntoDynamic,
+                internal::{CoreGraphOps, InternalStorageOps}, DynamicGraph, Filter, GraphViewOps,
+                IntoDynamic,
                 MaterializedGraph, StaticGraphViewOps,
             },
         },
@@ -40,19 +41,37 @@ use raphtory::{
     errors::GraphError,
     prelude::AdditionOps,
 };
-use raphtory_api::core::storage::graph_folder::GraphPaths;
+use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphFolderError, GraphPaths};
+use raphtory_storage::{core_ops::CoreGraphOps, stage::StageError};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    convert::Infallible,
+    fmt::{self, Debug, Formatter},
     fs, io,
     io::{Read, Seek},
-    path::{Path, PathBuf},
-    sync::Arc,
+    path::{Component, Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{
+    Mutex, Notify, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock,
+};
 use tracing::{error, warn};
 use walkdir::WalkDir;
+
+#[cfg(test)]
+mod claim_tests;
+#[cfg(test)]
+mod pause;
+#[cfg(test)]
+mod plain_tests;
+#[cfg(test)]
+mod race_tests;
+#[cfg(test)]
+mod swap_tests;
+#[cfg(test)]
+use pause::Gap;
 
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
 #[cfg(feature = "vectors")]
@@ -62,6 +81,7 @@ use {
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
     },
+    std::sync::atomic::{self, AtomicBool},
 };
 
 #[derive(thiserror::Error, Debug)]
@@ -168,13 +188,67 @@ impl ReadOnlyGraphs {
     }
 }
 
+/// Picks the version of the next data folder of the graph whose root folder it is given.
+pub type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
+
+/// What a request is about to do to a graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphWrite {
+    /// Add or change nodes, edges or properties.
+    Update,
+    /// Any other write: flush, export, stage, create, replace, move, delete, change the active version.
+    Other,
+}
+
+/// Why a write gate turned a write away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteRefused {
+    /// This server does not take the write now.
+    Elsewhere,
+    /// This kind of write is not available for this graph.
+    Unsupported,
+}
+
+type WriteGate = Box<dyn Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync>;
+
+/// What readers of a graph get instead of its active version, as a server extension decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadHold {
+    /// Readers that name no version get this finished version.
+    At(u32),
+    /// The graph reads as if it did not exist.
+    Hidden,
+}
+
+type ReadHoldFn = Box<dyn Fn(&str, u32) -> Option<ReadHold> + Send + Sync>;
+
+type OverwriteKeepFn = Box<dyn Fn(&str) -> io::Result<Option<u32>> + Send + Sync>;
+
 /// The server working directory.
-#[derive(Debug)]
 pub struct WorkDir {
     /// Path to the working directory.
     path: PathBuf,
     /// Lock for filesystem operations.
     lock: Arc<RwLock<()>>,
+    version_picker: OnceLock<VersionPicker>,
+    write_gate: OnceLock<WriteGate>,
+    read_hold: OnceLock<ReadHoldFn>,
+    overwrite_keep: OnceLock<OverwriteKeepFn>,
+}
+
+/// "g/", "g/." and "ns//h" open the same folders as "g" and "ns/h": hooks see one name.
+pub(crate) fn graph_name(path: &str) -> String {
+    let names = Path::new(path).components().filter_map(|c| match c {
+        Component::Normal(name) => name.to_str(),
+        _ => None,
+    });
+    names.collect::<Vec<_>>().join("/")
+}
+
+impl Debug for WorkDir {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.path.fmt(f)
+    }
 }
 
 impl WorkDir {
@@ -182,7 +256,71 @@ impl WorkDir {
         Arc::new(Self {
             path: path.into(),
             lock: Arc::new(RwLock::new(())),
+            version_picker: OnceLock::new(),
+            write_gate: OnceLock::new(),
+            read_hold: OnceLock::new(),
+            overwrite_keep: OnceLock::new(),
         })
+    }
+
+    /// Lets `picker` number every new data folder of a graph, instead of the highest number on
+    /// disk plus one. A graph is not created, staged or overwritten when it fails. Set once.
+    pub fn set_version_picker(
+        &self,
+        picker: impl Fn(&Path) -> io::Result<u32> + Send + Sync + 'static,
+    ) {
+        let _ = self.version_picker.set(Box::new(picker));
+    }
+
+    /// Asks `gate` before every write to a graph, after the permission check. Set once.
+    pub fn set_write_gate(
+        &self,
+        gate: impl Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync + 'static,
+    ) {
+        let _ = self.write_gate.set(Box::new(gate));
+    }
+
+    /// Lets `hold` answer, from a graph's path and active version, what its readers get. Writes,
+    /// stages, swaps and deletes still act on the active version. Set once. When its answer for a
+    /// graph changes, call [`AuthorizationPolicy::on_graph_mutated`]: filtered views are cached.
+    pub fn set_read_hold(
+        &self,
+        hold: impl Fn(&str, u32) -> Option<ReadHold> + Send + Sync + 'static,
+    ) {
+        let _ = self.read_hold.set(Box::new(hold));
+    }
+
+    /// What readers of the graph at `path`, whose active version is `active`, get instead.
+    pub(crate) fn hold(&self, path: &str, active: u32) -> Option<ReadHold> {
+        let hold = self.read_hold.get()?;
+        hold(&graph_name(path), active)
+    }
+
+    /// Asked when an overwrite of a graph starts, where an error refuses it, and again as it
+    /// finishes: the version `keep` names then stays on disk, listed in replaced.json, until
+    /// [`Data::resolve_replaced`]. Runs under the work dir write guard, so it must not take that
+    /// lock. Set once.
+    pub fn set_overwrite_keep(
+        &self,
+        keep: impl Fn(&str) -> io::Result<Option<u32>> + Send + Sync + 'static,
+    ) {
+        let _ = self.overwrite_keep.set(Box::new(keep));
+    }
+
+    /// The version an overwrite of the graph at `path` keeps, if any.
+    pub(crate) fn overwrite_keeps(&self, path: &str) -> Result<Option<u32>, GraphFolderError> {
+        match self.overwrite_keep.get() {
+            Some(keep) => Ok(keep(&graph_name(path))?),
+            None => Ok(None),
+        }
+    }
+
+    /// Numbers the next swap of the graph at `root` when a picker is set.
+    pub fn pick_version(&self, root: &Path) -> Result<(), GraphFolderError> {
+        if let Some(picker) = self.version_picker.get() {
+            GraphFolder::from(root).swap_at(picker(root)?)?;
+        }
+        Ok(())
     }
 
     pub fn path(&self) -> &Path {
@@ -199,6 +337,7 @@ impl WorkDir {
     pub async fn write(self: &Arc<Self>) -> WorkDirWriteGuard {
         WorkDirWriteGuard {
             _guard: Arc::new(self.lock.clone().write_owned().await),
+            _stage: None,
             dir: Arc::clone(self),
         }
     }
@@ -223,7 +362,9 @@ impl WorkDirReadGuard {
 #[derive(Debug, Clone)]
 pub struct WorkDirWriteGuard {
     _guard: Arc<OwnedRwLockWriteGuard<()>>,
-    dir: Arc<WorkDir>,
+    /// Keeps a stage of the graph being replaced or deleted from starting under this guard.
+    _stage: Option<Arc<StageClaim>>,
+    pub(crate) dir: Arc<WorkDir>,
 }
 
 impl WorkDirWriteGuard {
@@ -245,6 +386,12 @@ impl WorkDirWriteGuard {
         } else {
             ValidWriteableGraphFolder::try_new(self, path)
         }
+    }
+
+    /// Removes what a create or delete that a crash interrupted left along `path`, as the next
+    /// access to it would.
+    pub fn clear_interrupted(&self, path: &str) -> Result<(), PathValidationError> {
+        ValidPath::try_new(self.to_path_buf(), path).map(|_| ())
     }
 }
 
@@ -297,6 +444,14 @@ impl WorkDirGuard {
 
     pub fn to_path_buf(&self) -> PathBuf {
         self.path().to_path_buf()
+    }
+
+    /// [`WorkDir::hold`] of the work dir this guard locks.
+    pub(crate) fn hold(&self, path: &str, active: u32) -> Option<ReadHold> {
+        match self {
+            WorkDirGuard::Read(guard) => guard.dir.hold(path, active),
+            WorkDirGuard::Write(guard) => guard.dir.hold(path, active),
+        }
     }
 }
 
@@ -369,8 +524,16 @@ impl Drop for ReloadHold<'_> {
 }
 
 tokio::task_local! {
-    /// The path and graph of a read whose policy is refining it.
-    static REFINING: (String, GraphWithVectors);
+    /// The path, the version asked for and the graph of a read whose policy is refining it.
+    static REFINING: (String, Option<u32>, GraphWithVectors);
+}
+
+/// The graph a read of `path` at `version` holds while its policy refines it.
+fn refining_graph(path: &str, version: Option<u32>) -> Option<GraphWithVectors> {
+    let held = REFINING.try_with(|(held, asked, graph)| {
+        (held == path && *asked == version).then(|| graph.clone())
+    });
+    held.ok().flatten()
 }
 
 /// Inner struct with a drop implementation that cleans up the graphs.
@@ -395,8 +558,16 @@ pub struct DataInner {
     pub(crate) vector_cache: LazyDiskVectorCache,
     pub(crate) graph_args: Args,
     pub(crate) read_only: ReadOnlyGraphs,
+    /// Graphs served writable whatever `read_only` says.
+    writable: parking_lot::RwLock<HashSet<String>>,
     pub(crate) allowed_parquet_paths: Vec<PathBuf>,
+    /// One stage per graph path; delete and overwrite wait for it.
+    // shortcut: one small entry per path ever staged, never removed; prune if paths churn heavily.
+    staging: parking_lot::Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
+
+/// Held while a stage of a graph runs.
+pub type StageClaim = OwnedMutexGuard<()>;
 
 impl Drop for DataInner {
     fn drop(&mut self) {
@@ -427,7 +598,9 @@ impl Data {
                 vector_cache: LazyDiskVectorCache::new(work_dir.join(".vector-cache")),
                 graph_args,
                 read_only: ReadOnlyGraphs::from_config(cache_configs),
+                writable: Default::default(),
                 allowed_parquet_paths: configs.parquet.allowed_paths.clone(),
+                staging: Default::default(),
             }),
             auth_policy: None,
         }
@@ -435,6 +608,60 @@ impl Data {
 
     pub fn work_dir(&self) -> &Arc<WorkDir> {
         &self.inner.work_dir
+    }
+
+    /// Serves the graph at `path` writable from its next open, whatever the read-only settings
+    /// say (`true`), or by those settings again (`false`). An open handle keeps its mode.
+    pub fn set_writable(&self, path: &str, writable: bool) {
+        let mut paths = self.inner.writable.write();
+        if writable {
+            // Old versions are served only while read-only.
+            self.inner.cache.forget_versions(path);
+            paths.insert(path.to_owned());
+        } else {
+            paths.remove(path);
+        }
+    }
+
+    fn is_read_only(&self, path: &str) -> bool {
+        !self.inner.writable.read().contains(path) && self.inner.read_only.is_read_only(path)
+    }
+
+    /// Runs the write gate, if one is set.
+    pub fn check_write(&self, path: &str, write: GraphWrite) -> Result<(), GQLError> {
+        let Some(gate) = self.inner.work_dir.write_gate.get() else {
+            return Ok(());
+        };
+        gate(&graph_name(path), write).map_err(|refused| {
+            let graph = path.to_owned();
+            match refused {
+                WriteRefused::Elsewhere => GQLError::WriteElsewhere { graph },
+                WriteRefused::Unsupported => GQLError::WriteUnsupported { graph },
+            }
+        })
+    }
+
+    fn stage_lock(&self, path: &str) -> Arc<Mutex<()>> {
+        self.inner
+            .staging
+            .lock()
+            .entry(path.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// Requests waiting for a stage claim that another holds.
+    #[cfg(test)]
+    fn claim_waiters(&self) -> usize {
+        let waiting = |claim: &Arc<Mutex<()>>| Arc::strong_count(claim).saturating_sub(2);
+        self.inner.staging.lock().values().map(waiting).sum()
+    }
+
+    /// One stage per graph: a second stage would clear a running stage's folder.
+    pub fn claim_stage(&self, path: &str) -> Result<StageClaim, GraphError> {
+        self.stage_lock(path)
+            .try_lock_owned()
+            .map_err(|_| StageError::InProgress.into())
     }
 
     /// Handed to whatever writes to the graph at `path`, so its successful writes reach the policy.
@@ -495,12 +722,14 @@ impl Data {
     ///
     /// # ⚠ Bypasses all permission checks — do not call from resolvers directly.
     /// Use `get_graph_with_read_permission`, `get_raw_graph_with_read_permission`, or
-    /// `get_graph_with_write_permission` instead.
-    async fn get_graph_unchecked(&self, path: &str) -> Result<GraphWithVectors, GQLError> {
-        // A policy refining a read of this graph gets the graph that read holds, not a reload.
-        let refining = REFINING.try_with(|(held, graph)| (held == path).then(|| graph.clone()));
-        if let Ok(Some(graph)) = refining {
-            return Ok(graph);
+    /// `get_graph_with_write_permission` instead. Server plugins may call it for graphs they manage.
+    /// It follows the active version, never a read hold.
+    pub async fn get_graph_unchecked(&self, path: &str) -> Result<GraphWithVectors, GQLError> {
+        // With no read hold, a read that names no version holds the active one.
+        if self.inner.work_dir.read_hold.get().is_none() {
+            if let Some(graph) = refining_graph(path, None) {
+                return Ok(graph);
+            }
         }
 
         // Fast path without the work_dir guard if the graph is in the cache.
@@ -518,13 +747,127 @@ impl Data {
         Ok(self
             .inner
             .cache
-            .get_or_insert(path, self.read_graph_from_disk(folder))
+            .get_or_insert(path, self.read_active_from_disk(folder))
             .await?)
     }
 
-    /// The plugin data of the served graph at `path`.
-    pub async fn plugin_data(&self, path: &str) -> Result<PluginData, GQLError> {
-        Ok(self.get_graph_unchecked(path).await?.plugin_data().clone())
+    /// [`Self::get_graph_unchecked`] at `version`; `None` is the active version, or what a read
+    /// hold gives. Old versions are served only for read-only graphs.
+    async fn get_graph_version(
+        &self,
+        path: &str,
+        mut version: Option<u32>,
+    ) -> Result<GraphWithVectors, GQLError> {
+        // A policy refining this read gets the graph the read holds, not a reload.
+        if let Some(graph) = refining_graph(path, version) {
+            return Ok(graph);
+        }
+        if self.inner.work_dir.read_hold.get().is_some() {
+            let active = match self.inner.cache.get(path) {
+                Some(graph) => graph.folder().version(),
+                None => {
+                    let work_dir = self.inner.work_dir.read().await.into();
+                    ExistingGraphFolder::try_from(work_dir, path)?.version()
+                }
+            };
+            match self.inner.work_dir.hold(path, active) {
+                Some(ReadHold::Hidden) => {
+                    return Err(PathValidationError::GraphNotExistsError(path.into()).into())
+                }
+                // Pinned even at the active version: a swap may land before the fetch.
+                Some(ReadHold::At(held)) => version = version.or(Some(held)),
+                None => {}
+            }
+        }
+        let Some(version) = version else {
+            return self.get_graph_unchecked(path).await;
+        };
+        // One handle under two keys would count as in use in both and never be evicted.
+        if let Some(graph) = self
+            .inner
+            .cache
+            .get(path)
+            .filter(|graph| graph.folder().version() == version)
+        {
+            return Ok(graph);
+        }
+        if let Some(graph) = self.inner.cache.get_version(path, version) {
+            return Ok(graph);
+        }
+        let work_dir = self.inner.work_dir.read().await;
+        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
+        let mut active = folder.version();
+        if active == version {
+            #[cfg(test)]
+            pause::at(Gap::ExactVersionActive).await;
+            let graph = self
+                .inner
+                .cache
+                .get_or_insert(path, self.read_active_from_disk(folder.clone()))
+                .await?;
+            // Otherwise a swap moved on meanwhile and `version` is now an old one.
+            if graph.folder().version() == version {
+                return Ok(graph);
+            }
+            active = graph.folder().version();
+        }
+        if !self.is_read_only(path) {
+            return Err(GQLError::VersionUnsupported {
+                graph: path.into(),
+                version,
+                active,
+            });
+        }
+        let folder = folder.with_version(version)?;
+        Ok(self
+            .inner
+            .cache
+            .get_or_insert_version(path, version, self.read_graph_from_disk(folder))
+            .await?)
+    }
+
+    /// What reads through the write handle `graph` see instead of it: what a read hold gives,
+    /// when that is another version.
+    pub(crate) async fn read_view(
+        &self,
+        graph: &GraphWithVectors,
+    ) -> Result<Option<GraphWithVectors>, GQLError> {
+        if self.inner.work_dir.read_hold.get().is_none() {
+            return Ok(None);
+        }
+        let held = self
+            .get_graph_version(graph.folder().local_path(), None)
+            .await?;
+        Ok((held.folder().version() != graph.folder().version()).then_some(held))
+    }
+
+    /// The version readers of `folder` get when they name none.
+    pub(crate) async fn served_active(
+        &self,
+        folder: &UnlockedGraphFolder,
+    ) -> Result<u32, GQLError> {
+        // With no hook, raph.json as before: no work dir lock.
+        if self.inner.work_dir.read_hold.get().is_none() {
+            let folder = folder.clone();
+            let active = blocking_compute(move || folder.graph_folder().root().active_version());
+            return Ok(active.await??);
+        }
+        let work_dir = self.inner.work_dir.read().await.into();
+        let folder = ExistingGraphFolder::try_from(work_dir, folder.local_path())?;
+        Ok(folder.served()?.version())
+    }
+
+    /// The plugin data of the served graph at `path` and `version` (`None`: the active version).
+    pub async fn plugin_data(
+        &self,
+        path: &str,
+        version: Option<u32>,
+    ) -> Result<PluginData, GQLError> {
+        Ok(self
+            .get_graph_version(path, version)
+            .await?
+            .plugin_data()
+            .clone())
     }
 
     /// Whether `filter` can be applied to the graph at `path`. Policies use it to
@@ -536,10 +879,11 @@ impl Data {
     pub async fn access_filter_applies(
         &self,
         path: &str,
+        version: Option<u32>,
         filter: &GqlFilter,
     ) -> Result<(), AccessFilterError> {
         let graph = self
-            .get_graph_unchecked(path)
+            .get_graph_version(path, version)
             .await
             .map_err(AccessFilterError::Load)?
             .graph()
@@ -563,27 +907,82 @@ impl Data {
 
     /// The work dir write lock, for replacing or deleting the graph at `path`. The graph is first
     /// taken out of the cache and flushed, which waits for queries still using it. Waiting here
-    /// rather than under the lock leaves other graphs loadable meanwhile.
+    /// rather than under the lock leaves other graphs loadable meanwhile. The write gate is asked
+    /// again after each wait.
     ///
     /// The caller must not hold the graph at `path` or a view of it, or this waits forever.
-    pub(crate) async fn write_work_dir_replacing(&self, path: &str) -> WorkDirWriteGuard {
-        let mut hold = None;
+    pub(crate) async fn write_work_dir_replacing(
+        &self,
+        path: &str,
+    ) -> Result<WorkDirWriteGuard, GQLError> {
+        self.replacing(path, || self.check_write(path, GraphWrite::Other))
+            .await
+    }
+
+    /// [`Self::write_work_dir_replacing`], with `ask` standing for the write gate.
+    async fn replacing<E>(
+        &self,
+        path: &str,
+        ask: impl Fn() -> Result<(), E>,
+    ) -> Result<WorkDirWriteGuard, E> {
+        let stage = self.stage_lock(path);
+        let (mut hold, mut went_round) = (None, false);
         loop {
-            self.release_graph(path).await;
-            let work_dir = self.inner.work_dir.write().await;
-            // A query can reload the graph before the lock is taken. Waiting for it under the
-            // lock would deadlock if that query then needs the lock, so wait outside it again.
-            if !self.is_cached(path) {
-                return work_dir;
+            // A read-only swap does not wait for a running stage, so wait here: it writes under
+            // this root. The lock is not held while waiting, so a new stage is not refused falsely.
+            if stage.try_lock().is_err() {
+                // A running stage may load the graph, so it is not kept waiting for this.
+                hold = None;
             }
-            // Later queries now wait instead of reloading it, so this cannot go round forever.
-            hold.get_or_insert_with(|| self.hold_reloads(path));
+            drop(stage.clone().lock_owned().await);
+            if went_round {
+                // Later queries now wait instead of reloading it, so this cannot go round forever.
+                hold.get_or_insert_with(|| self.hold_reloads(path));
+            }
+            // Before the graph is taken out: a refused graph may have a user that never lets go.
+            ask()?;
+            #[cfg(test)]
+            pause::at(Gap::ReplacingUnclaimed).await;
+            // A stage that started meanwhile needs the work dir to finish, so wait for it unguarded.
+            if let Some(guard) = self.replacing_unless_staged(path).await {
+                // The answer cannot change while the claim is held.
+                ask()?;
+                return Ok(guard);
+            }
+            went_round = true;
         }
     }
 
     /// Makes queries that find the graph at `path` out of the cache wait, until the hold drops.
     pub(crate) fn hold_reloads(&self, path: &str) -> ReloadHold<'_> {
         self.inner.held_reloads.hold(path)
+    }
+
+    /// The work dir write lock with the stage claim of `path`, taken once the active graph is out
+    /// of the cache; None while a stage holds the claim, or if a query loaded the graph again
+    /// before the lock was taken. The claim is held while the graph is taken out, so no stage
+    /// starts from it, and let go before the flush waits for its readers.
+    async fn replacing_unless_staged(&self, path: &str) -> Option<WorkDirWriteGuard> {
+        let claim = self.stage_lock(path).try_lock_owned().ok()?;
+        let flush = |graph| async move {
+            drop(claim);
+            self.flush_graph(graph).await
+        };
+        self.inner.cache.invalidate_with(path, flush).await;
+        let claim = self.stage_lock(path).try_lock_owned().ok()?;
+        let guard = self.replacing_claimed(path, claim).await;
+        // Waiting for that query under the lock would deadlock if it then needs the lock.
+        (!self.is_cached(path)).then_some(guard)
+    }
+
+    /// The work dir write lock, holding `claim` until it is let go.
+    async fn replacing_claimed(&self, path: &str, claim: StageClaim) -> WorkDirWriteGuard {
+        let mut guard = self.inner.work_dir.write().await;
+        // Under the write guard: no open of an old version is in flight.
+        self.inner.cache.forget_versions(path);
+        // Let go with the guard: a stage starting before then is refused, never waited for.
+        guard._stage = Some(Arc::new(claim));
+        guard
     }
 
     /// Takes the graph at `path` out of the cache and flushes it, which waits for queries still
@@ -625,7 +1024,7 @@ impl Data {
             Either::Left(blocking_compute(move || view.materialize()).await??)
         };
         let work_dir = if overwrite {
-            self.write_work_dir_replacing(path).await
+            self.write_work_dir_replacing(path).await?
         } else {
             self.inner.work_dir.write().await
         };
@@ -651,25 +1050,23 @@ impl Data {
     ) -> Result<(), InsertionError> {
         let key = writeable_folder.local_path().to_owned();
         let args = self.inner.graph_args.clone();
-        let read_only = self.inner.read_only.is_read_only(&key);
 
         self.inner
             .cache
             .insert_or_replace_with(&key, |old_graph| async {
                 self.flush_graph(old_graph).await;
 
-                blocking_compute(move || {
+                let (graph, existing) = blocking_compute(move || {
                     let (is_dirty, new_graph) = writeable_folder.write_graph_data(graph, args)?;
-                    let folder = writeable_folder.finish()?;
-                    let graph = GraphWithVectors::new(new_graph, None, folder.as_existing()?);
+                    let existing = writeable_folder.finish()?.as_existing()?;
+                    let graph = GraphWithVectors::new(new_graph, None, existing.clone());
                     graph.set_dirty(is_dirty);
-                    Ok::<_, InsertionError>(if read_only {
-                        graph.into_read_only()
-                    } else {
-                        graph
-                    })
+                    Ok::<_, InsertionError>((graph, existing))
                 })
-                .await?
+                .await??;
+                self.serve_written(graph, existing)
+                    .await
+                    .map_err(|e| InsertionError::from_graph_err(&key, e))
             })
             .await?;
         self.notify_graph_mutated(&key);
@@ -710,9 +1107,13 @@ impl Data {
                 })
                 .await?;
 
-                self.read_graph_from_disk(existing)
-                    .await
-                    .map_err(|e| InsertionError::from_graph_err(&path, e))
+                // Writable first: recovers a folder zipped from a live writer; its drop shuts it down.
+                async {
+                    let graph = self.open_folder(existing.clone(), false).await?;
+                    self.serve_written(graph, existing).await
+                }
+                .await
+                .map_err(|e| InsertionError::from_graph_err(&path, e))
             })
             .await?;
         self.notify_graph_mutated(&key);
@@ -720,7 +1121,22 @@ impl Data {
     }
 
     pub async fn delete_graph(&self, path: &str) -> Result<(), DeletionError> {
-        let work_dir = self.write_work_dir_replacing(path).await;
+        let ungated = self.replacing(path, || Ok::<_, Infallible>(())).await;
+        let work_dir = ungated.unwrap_or_else(|never| match never {});
+        self.delete_graph_under(work_dir, path).await
+    }
+
+    /// [`Self::delete_graph`] for a request: the write gate is asked again once the wait is over.
+    pub(crate) async fn delete_graph_checked(&self, path: &str) -> Result<(), GQLError> {
+        let work_dir = self.write_work_dir_replacing(path).await?;
+        Ok(self.delete_graph_under(work_dir, path).await?)
+    }
+
+    async fn delete_graph_under(
+        &self,
+        work_dir: WorkDirWriteGuard,
+        path: &str,
+    ) -> Result<(), DeletionError> {
         let graph_folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
         let key = graph_folder.local_path().to_string();
         let dirty_file = mark_dirty(graph_folder.root()).map_err(|err| {
@@ -757,7 +1173,12 @@ impl Data {
         let mut release_dst = overwrite;
         // Readers are waited for outside the lock, so the lock is retaken until none came back.
         let mut came_back = None;
-        let (work_dir, src, dst, replace) = loop {
+        let (work_dir, _claims, src, dst, replace) = loop {
+            // A stage of either graph writes under its root, so it is waited for unlocked.
+            drop(self.stage_lock(path).lock_owned().await);
+            drop(self.stage_lock(new_path).lock_owned().await);
+            self.check_write(path, GraphWrite::Other)?;
+            self.check_write(new_path, GraphWrite::Other)?;
             // The graph that came back is taken out last, with queries kept from loading it again.
             let (first, last) = match came_back {
                 Some(held) if held == new_path => (path, new_path),
@@ -771,7 +1192,20 @@ impl Data {
             if last == path || release_dst {
                 self.take_out_saved(last).await?;
             }
+            // Claimed in one order and before the lock, as a replace or delete claims.
+            let (low, high) = (path.min(new_path), path.max(new_path));
+            let Ok(low_claim) = self.stage_lock(low).try_lock_owned() else {
+                continue;
+            };
+            let high_claim = match self.stage_lock(high).try_lock_owned() {
+                Ok(claim) => Some(claim),
+                Err(_) if low == high => None,
+                Err(_) => continue,
+            };
             let work_dir = self.inner.work_dir.write().await;
+            // The answer cannot change while the claims are held.
+            self.check_write(path, GraphWrite::Other)?;
+            self.check_write(new_path, GraphWrite::Other)?;
             let src = ExistingGraphFolder::try_from(work_dir.clone().into(), path)?
                 .root()
                 .to_path_buf();
@@ -788,7 +1222,9 @@ impl Data {
                 return Err(PathValidationError::GraphExistsError(new_path.into()).into());
             }
             if !self.is_cached(path) && !self.is_cached(new_path) {
-                break (work_dir, src, dst, is_graph && !same);
+                self.inner.cache.forget_versions(path);
+                self.inner.cache.forget_versions(new_path);
+                break (work_dir, (low_claim, high_claim), src, dst, is_graph && !same);
             }
             release_dst = true;
             came_back = Some(if self.is_cached(path) { path } else { new_path });
@@ -839,8 +1275,9 @@ impl Data {
         let taken = tokio::spawn(async move {
             let (data, key) = (&data, &key);
             let taken = data.inner.cache.remove_with(key, |graph| async move {
+                let version = graph.folder().version();
                 let inner = graph.into_inner().await;
-                data.wait_for_readers(key, &inner).await;
+                data.wait_for_readers(key, version, &inner).await;
                 let graph = GraphWithVectors::from_inner(inner);
                 save_graph(graph.clone()).await.map_err(|err| {
                     graph.set_dirty(true);
@@ -858,12 +1295,27 @@ impl Data {
         &self,
         namespace: Namespace,
         descendants: &Vec<NamespacedItem>,
-    ) -> Result<(), DeletionError> {
+    ) -> Result<(), GQLError> {
         let path = namespace.local_path();
         if path.is_empty() {
-            return Err(DeletionError::PathValidation(
-                PathValidationError::EmptyPath,
-            ));
+            return Err(DeletionError::PathValidation(PathValidationError::EmptyPath).into());
+        }
+        // The caller holds the work dir write lock, which a finishing stage waits for: fail, never wait.
+        let graphs = descendants.iter().filter_map(|item| match item {
+            NamespacedItem::MetaGraph(g) => Some(g.local_path()),
+            _ => None,
+        });
+        let _stages = graphs
+            .clone()
+            .map(|graph| {
+                self.claim_stage(graph).map_err(|e| {
+                    DeletionError::from_inner(graph, MutationErrorInner::GraphError(e))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // The answer the gate gave the caller may no longer hold, and cannot change under the claims.
+        for graph in graphs {
+            self.check_write(graph, GraphWrite::Other)?;
         }
         let root = namespace.current_dir().to_path_buf();
         let dirty_file = mark_dirty(&root).map_err(|err| {
@@ -878,6 +1330,7 @@ impl Data {
                         self.flush_graph(old_graph).await;
                     })
                     .await;
+                self.inner.cache.forget_versions(g.local_path());
             }
         }
 
@@ -946,6 +1399,7 @@ impl Data {
         Fut: std::future::Future<Output = Result<VectorisedGraph<MaterializedGraph>, GraphError>>,
     {
         let graph = self.get_graph_unchecked(path).await?;
+        let version = graph.folder().version();
         let vectors_path = graph.folder().graph_folder().vectors_path()?;
 
         // The indexing itself runs with no cache guard held: it embeds the whole graph, and holding
@@ -966,13 +1420,22 @@ impl Data {
         // error path above the entry is never touched, so a failed vectorise leaves the graph with
         // exactly the vectors it had.
         let work_dir = self.inner.work_dir.read().await;
-        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
-        let fallback = graph;
+        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?.with_version(version)?;
 
+        // A swap, delete or eviction happened while indexing: never attach these vectors to
+        // another version.
+        let replaced =
+            || InsertionError::from_inner(path, MutationErrorInner::CacheReplacementError);
+        let swapped = &AtomicBool::new(false);
         self.inner
             .cache
             .insert_or_replace_with(path, |old_graph| async move {
-                let current = old_graph.unwrap_or(fallback);
+                let current = old_graph.ok_or_else(replaced)?;
+                if current.folder().version() != version {
+                    // Put back as it was: an error would drop the entry unflushed.
+                    swapped.store(true, atomic::Ordering::Relaxed);
+                    return Ok(current);
+                }
                 if let Some(old) = current.vectors() {
                     old.retire(&vectors);
                 }
@@ -981,7 +1444,9 @@ impl Data {
                 Ok::<_, GQLError>(updated)
             })
             .await?;
-
+        if swapped.load(atomic::Ordering::Relaxed) {
+            return Err(replaced().into());
+        }
         Ok(())
     }
 
@@ -1000,7 +1465,66 @@ impl Data {
             })
     }
 
-    /// Swaps the served graph: `prepare`, flush the old one, `commit` on its folder, serve the new.
+    /// Serve `version` of the graph at `path`; any finished version on disk can be activated.
+    /// A read-only graph's swap only moves the pointer and never waits for readers.
+    pub async fn set_active_version(&self, path: &str, version: u32) -> Result<(), GQLError> {
+        let work_dir = self.inner.work_dir.read().await.into();
+        let folder = ExistingGraphFolder::try_from(work_dir, path)?;
+        // Before the cache is touched.
+        let not_replaced = folder.graph_folder().check_not_replaced(version);
+        not_replaced.map_err(GraphError::from)?;
+        let folder = folder.with_version(version)?;
+        let path_owned = path.to_string();
+        let data = self.clone();
+
+        if self.is_read_only(path) {
+            let new = self.read_graph_from_disk(folder.clone()).await?;
+            return self
+                .inner
+                .cache
+                .insert_or_replace_with(path, |old| async move {
+                    // A handle opened before `set_writable(path, false)` may hold unsaved writes.
+                    let new = match old {
+                        Some(old) if !old.core_graph().is_immutable() => {
+                            drop(new);
+                            // shortcut: a write still running on `old` may land after the save; wait for its handles if needed
+                            blocking_io(move || old.persist()).await?;
+                            data.read_graph_from_disk(folder.clone()).await?
+                        }
+                        _ => new,
+                    };
+                    blocking_io(move || folder.graph_folder().set_active_version(version)).await?;
+                    data.notify_graph_mutated(&path_owned);
+                    Ok::<_, GQLError>(new)
+                })
+                .await;
+        }
+
+        self.inner
+            .cache
+            .insert_or_replace_with(path, |old_graph| async move {
+                self.flush_graph(old_graph).await;
+
+                let folder_clone = folder.clone();
+                blocking_io(move || -> Result<(), GraphError> {
+                    Ok(folder_clone.graph_folder().set_active_version(version)?)
+                })
+                .await
+                .map_err(|e| InsertionError::from_graph_err(&path_owned, e))?;
+                data.notify_graph_mutated(&path_owned);
+                self.read_graph_from_disk(folder)
+                    .await
+                    .map_err(|e| InsertionError::from_graph_err(&path_owned, e))
+            })
+            .await?;
+
+        Ok(())
+    }
+
+    /// Swaps the served graph: `prepare`, then `commit` on its folder, then serve the version the
+    /// folder points to. The old graph is flushed first, once nothing holds it, unless the graph is
+    /// read-only: then only the pointer moves and readers of the old version are never waited for.
+    /// The graph `prepare` returns is served if writable, else dropped. Checks write permission.
     pub async fn replace_graph(
         &self,
         ctx: &Context<'_>,
@@ -1009,32 +1533,68 @@ impl Data {
         commit: impl FnOnce(&Path) -> Result<(), GraphError> + Send + 'static,
     ) -> Result<(), GQLError> {
         require_graph_write(ctx, &self.auth_policy, path)?;
+        self.replace_graph_unchecked(path, prepare, commit).await
+    }
+
+    /// [`Self::replace_graph`] without the caller's permission check.
+    pub(crate) async fn replace_graph_unchecked(
+        &self,
+        path: &str,
+        prepare: impl std::future::Future<Output = Result<Option<MaterializedGraph>, GQLError>>,
+        commit: impl FnOnce(&Path) -> Result<(), GraphError> + Send + 'static,
+    ) -> Result<(), GQLError> {
         let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, path)?;
-        let read_only = self.inner.read_only.is_read_only(path);
+        let root = folder.graph_folder().root().to_owned();
+
+        if self.is_read_only(path) {
+            if let Some(graph) = prepare.await? {
+                // The writer's drop flushes: keep it off async workers.
+                blocking_io(move || drop(graph)).await;
+            }
+            let data = self.clone();
+            return self
+                .inner
+                .cache
+                .insert_or_replace_with(path, |old| async move {
+                    // A handle opened before `set_writable(path, false)` may hold unsaved writes.
+                    if let Some(old) = old.filter(|old| !old.core_graph().is_immutable()) {
+                        blocking_io(move || old.persist()).await?;
+                    }
+                    blocking_io(move || commit(&root)).await?;
+                    data.notify_graph_mutated(path);
+                    Ok::<_, GQLError>(data.read_active_from_disk(folder).await?)
+                })
+                .await;
+        }
 
         self.inner
             .cache
             .insert_or_replace_with(path, |old_graph| async move {
+                #[cfg(test)]
+                pause::at(Gap::StageFinishing).await;
                 let new_graph = prepare.await?;
 
                 // the folder changes only once the old graph is unreferenced and flushed
                 self.flush_graph(old_graph).await;
 
-                let root = folder.root().to_path_buf();
-                blocking_io(move || commit(&root))
-                    .await
-                    .map_err(|e| InsertionError::from_graph_err(path, e))?;
+                let pointed = root.clone();
+                let active = blocking_io(move || {
+                    commit(&pointed)?;
+                    Ok::<_, GraphError>(pointed.active_version()?)
+                })
+                .await
+                .map_err(|e| InsertionError::from_graph_err(path, e))?;
                 self.notify_graph_mutated(path);
 
+                let folder = folder
+                    .with_version(active)
+                    .map_err(|e| InsertionError::from_graph_err(path, e))?;
                 match new_graph {
                     Some(graph) => {
                         let graph = GraphWithVectors::new(graph, None, folder);
-                        Ok::<_, GQLError>(if read_only {
-                            graph.into_read_only()
-                        } else {
-                            graph
-                        })
+                        graph.set_dirty(false);
+                        Ok::<_, GQLError>(graph)
                     }
                     None => Ok(self
                         .read_graph_from_disk(folder)
@@ -1044,10 +1604,100 @@ impl Data {
             })
             .await
     }
+    /// Resolves an overwrite of the graph at `path` that kept `kept` (see
+    /// [`WorkDir::set_overwrite_keep`]): serves `active`, or leaves the pointer where it is when
+    /// None, and removes the versions `remove` picks from those it is given, then the marker.
+    /// Returns false if no marker names `kept`. Fails, rather than waits, while a stage of the
+    /// graph runs.
+    pub async fn resolve_replaced(
+        &self,
+        path: &str,
+        kept: u32,
+        active: Option<u32>,
+        remove: impl Fn(&[u32]) -> Vec<u32> + Send + Sync + 'static,
+    ) -> Result<bool, GQLError> {
+        let work_dir = self.inner.work_dir.read().await.into();
+        let folder = ExistingGraphFolder::try_from(work_dir, path)?;
+        let replaced = folder.graph_folder().replaced().map_err(GraphError::from)?;
+        if replaced.map(|replaced| replaced.kept) != Some(kept) {
+            return Ok(false);
+        }
+        let mut evict = active.is_some_and(|active| folder.version() != active);
+        let unmoved = active.unwrap_or(folder.version());
+        let root = folder.graph_folder().root().to_owned();
+        drop(folder);
+        let remove = Arc::new(remove);
+        // Readers of a doomed version are waited for unlocked, as a delete waits.
+        let (listing, listed_root) = (remove.clone(), root.clone());
+        let doomed = blocking_io(move || listed_root.all_versions().map(|listed| listing(&listed)));
+        for version in doomed.await.map_err(GraphError::from)? {
+            if version != unmoved {
+                self.inner
+                    .cache
+                    .invalidate_version_with(path, version, |old| self.flush_graph(old))
+                    .await;
+            }
+        }
+        // With the stage claim too: the crash cleanup removes any write in progress.
+        let (_work_dir, active) = loop {
+            // Claimed before the flush, which would wait for a running stage to end.
+            let claim = self.stage_lock(path).try_lock_owned();
+            let claim = claim.map_err(|_| GraphError::from(StageError::InProgress))?;
+            if evict {
+                self.inner
+                    .cache
+                    .invalidate_with(path, |old| self.flush_graph(old))
+                    .await;
+                #[cfg(test)]
+                pause::at(Gap::UndoEvicted).await;
+            }
+            let work_dir = self.replacing_claimed(path, claim).await;
+            // A read loaded the graph again since it was taken out: take it out again unlocked.
+            if evict && self.inner.cache.contains_key(path) {
+                continue;
+            }
+            let pointer = root.active_version().map_err(GraphError::from)?;
+            match active {
+                None => break (work_dir, pointer),
+                Some(active) if evict || pointer == active => break (work_dir, active),
+                // The pointer moved before the lock was taken.
+                Some(_) => evict = true,
+            }
+        };
+        let resolved = blocking_io(move || {
+            GraphFolder::from(root).resolve_replaced(kept, active, |listed| remove(listed))
+        });
+        let resolved = resolved.await.map_err(GraphError::from)?;
+        self.notify_graph_mutated(path);
+        Ok(resolved)
+    }
+
+    /// Opens the version active now: a swap may have moved the pointer since `folder` was pinned.
+    async fn read_active_from_disk(
+        &self,
+        folder: ExistingGraphFolder,
+    ) -> Result<GraphWithVectors, GraphError> {
+        let active = folder.graph_folder().root().active_version()?;
+        let folder = if active == folder.version() {
+            folder
+        } else {
+            folder.with_version(active)?
+        };
+        self.read_graph_from_disk(folder).await
+    }
 
     async fn read_graph_from_disk(
         &self,
         folder: ExistingGraphFolder,
+    ) -> Result<GraphWithVectors, GraphError> {
+        let read_only = self.is_read_only(folder.local_path());
+        self.open_folder(folder, read_only).await
+    }
+
+    async fn open_folder(
+        &self,
+        folder: ExistingGraphFolder,
+        read_only: bool,
     ) -> Result<GraphWithVectors, GraphError> {
         let args = self.inner.graph_args.clone();
         #[cfg(feature = "vectors")]
@@ -1057,9 +1707,27 @@ impl Data {
             #[cfg(feature = "vectors")]
             &cache,
             args,
-            self.inner.read_only.is_read_only(folder.local_path()),
+            read_only,
         )
         .await
+    }
+
+    /// A read-only disk graph is served from a read-only open, never from the writer that built it.
+    async fn serve_written(
+        &self,
+        graph: GraphWithVectors,
+        folder: ExistingGraphFolder,
+    ) -> Result<GraphWithVectors, GraphError> {
+        if !self.is_read_only(folder.local_path()) {
+            return Ok(graph);
+        }
+        // Reopening an in-memory graph would decode it again.
+        if graph.graph().disk_storage_path().is_none() {
+            return Ok(graph.into_read_only());
+        }
+        // The writer's drop flushes and marks the folder shut down.
+        blocking_io(move || drop(graph)).await;
+        self.read_graph_from_disk(folder).await
     }
 }
 
@@ -1069,15 +1737,17 @@ impl Data {
 
 impl Data {
     /// Loads and filters the graph, pinned in the cache until the [`GraphPin`] drops.
+    /// `version` is the version to read; `None` is the active version.
     ///
     /// ⚠ Skips permission checks: `filter` must come from an already-verified permission.
     pub async fn load_filtered_pinned(
         &self,
         path: &str,
+        version: Option<u32>,
         graph_type: Option<GqlGraphType>,
         filter: Option<&GraphAccessFilter>,
     ) -> Result<(DynGraphWithFolder, GraphPin), GQLError> {
-        let gwv = self.get_graph_unchecked(path).await?;
+        let gwv = self.get_graph_version(path, version).await?;
         Self::filter_loaded(gwv, graph_type, filter).await
     }
 
@@ -1139,15 +1809,16 @@ impl Data {
         &self,
         ctx: &Context<'_>,
         path: &str,
+        version: Option<u32>,
         graph_type: Option<GqlGraphType>,
         perm: GraphPermission,
         loaded: &Result<GraphWithVectors, GQLError>,
     ) -> Result<MaybeCachedFilteredRead, GQLError> {
-        let refining = refine(ctx, &self.auth_policy, path, graph_type, perm);
+        let refining = refine(ctx, &self.auth_policy, path, version, graph_type, perm);
         match loaded {
             Ok(graph) => {
                 REFINING
-                    .scope((path.to_owned(), graph.clone()), refining)
+                    .scope((path.to_owned(), version, graph.clone()), refining)
                     .await
             }
             Err(_) => refining.await,
@@ -1156,26 +1827,31 @@ impl Data {
 
     /// For the `graph()` resolver: permission denial → `Ok(None)` (null to client, hides
     /// existence and access level). Load failure → `Err` (graph was deleted, etc.).
-    /// Comes with the plugin data of the served graph the view is of.
+    /// `version` is the version to read; `None` is the active version. Comes with the plugin data
+    /// of the served graph the view is of.
     pub async fn get_graph_with_read_permission(
         &self,
         ctx: &Context<'_>,
         path: &str,
         graph_type: Option<GqlGraphType>,
+        version: Option<u32>,
     ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph, PluginData)>, GQLError> {
         match require_at_least_read(ctx, &self.auth_policy, path) {
             Ok(perm) => {
                 // Loaded before refining, so the plugin data is of the graph the view is over.
                 // A load error waits for the refinement, so a caller it denies cannot tell a
                 // missing graph from a hidden one.
-                let loaded = self.get_graph_unchecked(path).await;
+                let loaded = self.get_graph_version(path, version).await;
                 let refined = self
-                    .refine_loaded(ctx, path, graph_type, perm, &loaded)
+                    .refine_loaded(ctx, path, version, graph_type, perm, &loaded)
                     .await;
                 match refined {
-                    Ok(refined) => Self::load_refined(loaded?, refined, graph_type)
-                        .await
-                        .map(Some),
+                    Ok(refined) => {
+                        let loaded = Self::load_refined(loaded?, refined, graph_type).await?;
+                        // Recorded only once served, so a hidden graph never shows up.
+                        versions::record(ctx, path, loaded.0.version());
+                        Ok(Some(loaded))
+                    }
                     // Refinement denied access — hide the graph, as with any other read denial.
                     Err(GQLError::Permission(_)) => Ok(None),
                     // The read was allowed but could not be prepared, as `load_refined` reports it.
@@ -1197,11 +1873,12 @@ impl Data {
         graph_type: Option<GqlGraphType>,
     ) -> Result<(UnlockedGraphFolder, DynamicGraph), GQLError> {
         let perm = require_at_least_read(ctx, &self.auth_policy, path)?;
-        let loaded = self.get_graph_unchecked(path).await;
+        let loaded = self.get_graph_version(path, None).await;
         let refined = self
-            .refine_loaded(ctx, path, graph_type, perm, &loaded)
+            .refine_loaded(ctx, path, None, graph_type, perm, &loaded)
             .await?;
         let (folder, graph, _) = Self::load_refined(loaded?, refined, graph_type).await?;
+        versions::record(ctx, path, folder.version());
         Ok((folder, graph))
     }
 
@@ -1221,7 +1898,8 @@ impl Data {
             }
             .into());
         }
-        let graph = self.get_graph_unchecked(path).await?;
+        let graph = self.get_graph_version(path, None).await?;
+        versions::record(ctx, path, graph.folder().version());
         Ok(graph)
     }
 
@@ -1230,9 +1908,12 @@ impl Data {
         &self,
         ctx: &Context<'_>,
         path: &str,
+        write: GraphWrite,
     ) -> Result<GraphWithVectors, GQLError> {
         require_graph_write(ctx, &self.auth_policy, path)?;
+        self.check_write(path, write)?;
         let graph = self.get_graph_unchecked(path).await?;
+        versions::record(ctx, path, graph.folder().version());
         Ok(graph)
     }
 
@@ -1249,7 +1930,8 @@ impl Data {
         if matches!(perm, GraphPermission::Read { filter: Some(_) }) {
             return Ok(None);
         }
-        let graph = self.get_graph_unchecked(path).await?;
+        let graph = self.get_graph_version(path, None).await?;
+        versions::record(ctx, path, graph.folder().version());
         Ok(graph.vectors().cloned().map(|g| g.into()))
     }
 }
@@ -1268,8 +1950,13 @@ impl Data {
     async fn flush_graph(&self, graph: Option<GraphWithVectors>) {
         if let Some(old_graph) = graph {
             let path = old_graph.folder().local_path().to_owned();
+            let version = old_graph.folder().version();
             let inner = old_graph.into_inner().await;
-            self.wait_for_readers(&path, &inner).await;
+            self.wait_for_readers(&path, version, &inner).await;
+            // A read-only graph takes no writes, so it has nothing to flush.
+            if inner.graph.core_graph().is_immutable() {
+                return;
+            }
             // The flush waits for queries still reading this graph. It waits on its own pool, so
             // queries and writes on other graphs are not held up.
             // best effort: a panic is logged where it is caught
@@ -1285,15 +1972,15 @@ impl Data {
         }
     }
 
-    /// Waits until no view of `graph`, the graph taken out of the cache at `path`, is left.
+    /// Waits until no view of `graph`, the `version` taken out of the cache at `path`, is left.
     /// Nothing signals when a view is dropped, so this polls.
-    async fn wait_for_readers(&self, path: &str, graph: &GraphWithVectorsInner) {
+    async fn wait_for_readers(&self, path: &str, version: u32, graph: &GraphWithVectorsInner) {
         let mut wait = READER_POLL_MIN;
         let mut waited = Duration::ZERO;
         loop {
             // Each time round: a view the policy was still caching when this started lands in
             // its cache later.
-            self.inner.cache.release_policy_views(path);
+            self.inner.cache.release_policy_views(path, version);
             if !graph.has_readers() {
                 return;
             }
@@ -1449,40 +2136,57 @@ mod move_tests;
 
 #[cfg(test)]
 pub(crate) mod data_tests {
-    use super::InsertionError;
+    use super::{GraphWrite, InsertionError, ReadHold, WriteRefused};
     use crate::{
+        auth::Access,
         config::app_config::AppConfigBuilder,
         data::Data,
-        paths::{mark_dirty, ExistingGraphFolder, ValidGraphPaths, DIRTY_DIRECTORY},
+        model::App,
+        paths::{
+            mark_dirty, ExistingGraphFolder, PathValidationError, ValidGraphPaths, DIRTY_DIRECTORY,
+        },
         server::GraphServer,
+        test_support::{
+            graph_with_nodes, hash_files, run_query, setup_with_graphs, write_versions,
+        },
+        versions::VersionsExtension,
+        GQLError,
     };
+    use async_graphql::{dynamic::Schema, UploadValue};
+    use dynamic_graphql::{Request, Variables};
     use itertools::Itertools;
     use raphtory::{
         db::api::{
             storage::storage::Args,
             view::{
                 internal::{CoreGraphOps, InternalStorageOps},
-                MaterializedGraph,
+                IntoDynamic, MaterializedGraph,
             },
         },
+        errors::GraphError,
         prelude::*,
+        serialise::metadata::replace_graph_in_folder,
     };
-    use raphtory_api::core::storage::graph_folder::GraphPaths;
+    use raphtory_api::core::storage::graph_folder::{
+        GraphFolder, GraphFolderError, GraphPaths, DIRTY_PATH, ROOT_RAPH_PATH,
+    };
     #[cfg(feature = "vectors")]
     use raphtory_vectors::{
         custom::serve_custom_embedding, storage::OpenAIEmbeddings, template::DocumentTemplate,
+        vectorisable::Vectorisable,
     };
     use std::{
         collections::HashMap,
-        fs,
+        fs, io,
+        io::Cursor,
         path::Path,
         sync::{
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicU32, Ordering},
             Arc,
         },
         time::Duration,
     };
-    use tokio::time::sleep;
+    use tokio::time::{sleep, timeout};
 
     fn create_graph_folder(path: &Path) {
         // Use empty graph to create folder structure
@@ -2606,5 +3310,993 @@ pub(crate) mod data_tests {
                 "Graph2 (not dirty) should not have been written to disk on eviction"
             );
         }
+    }
+
+    fn read_only_data(work_dir: &Path, capacity: u64) -> Data {
+        let config = AppConfigBuilder::new()
+            .with_cache_read_only(true)
+            .with_cache_capacity(capacity)
+            .build();
+        Data::new(work_dir, &config, Default::default())
+    }
+
+    fn cached_versions(data: &Data, path: &str) -> Vec<u32> {
+        data.inner
+            .cache
+            .iter()
+            .filter_map(|((p, v), _)| v.filter(|_| p == path))
+            .sorted()
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn old_version_is_a_cache_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 3, 3);
+        let data = read_only_data(tmp.path(), 8);
+
+        let old = data.get_graph_version("g", Some(1)).await.unwrap();
+        assert_eq!(old.folder().version(), 1);
+        assert_eq!(old.graph().count_nodes(), 11);
+        assert_eq!(cached_versions(&data, "g"), [1]);
+
+        let active = data.get_graph_version("g", Some(3)).await.unwrap();
+        let unversioned = data.get_graph_for_test("g").await.unwrap();
+        assert_eq!(active.folder().version(), 3);
+        // The active entry is served, never a second handle under (g, Some(3)).
+        assert_eq!(unversioned.ref_count(), 3);
+        assert_eq!(cached_versions(&data, "g"), [1]);
+
+        assert!(matches!(
+            data.get_graph_version("g", Some(9)).await,
+            Err(GQLError::GraphError(GraphError::GraphFolder(
+                GraphFolderError::VersionNotFound(9)
+            )))
+        ));
+    }
+
+    #[tokio::test]
+    async fn read_only_swap_does_not_wait_for_readers() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 1, 0);
+        let data = read_only_data(tmp.path(), 8);
+
+        let held = data.get_graph_for_test("g").await.unwrap();
+        let view = held.graph().clone().into_dynamic();
+        timeout(Duration::from_secs(2), data.set_active_version("g", 1))
+            .await
+            .expect("a read-only swap must not wait for readers")
+            .unwrap();
+
+        assert_eq!(view.count_nodes(), 10);
+        assert_eq!(held.graph().count_nodes(), 10);
+        let active = data.get_graph_for_test("g").await.unwrap();
+        assert_eq!(active.graph().count_nodes(), 11);
+    }
+
+    #[tokio::test]
+    async fn rollback_to_any_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        // Version 4 is finished inactive and newer than the others.
+        write_versions(&root, 4, 3);
+        let data = read_only_data(tmp.path(), 8);
+
+        for version in [0, 2, 0, 1, 4] {
+            data.set_active_version("g", version).await.unwrap();
+            let served = data.get_graph_for_test("g").await.unwrap();
+            assert_eq!(served.graph().count_nodes(), 10 + version as usize);
+            assert_eq!(served.folder().version(), version);
+            assert_eq!(root.active_version().unwrap(), version);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_hold_serves_reads_while_writes_follow_the_active_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        write_versions(&root, 2, 1);
+        let data = read_only_data(tmp.path(), 8);
+        let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
+        let answer = hold.clone();
+        data.work_dir().set_read_hold(move |path, _| {
+            assert_eq!(path, "g");
+            *answer.lock()
+        });
+
+        data.set_active_version("g", 2).await.unwrap();
+        let read = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(read.folder().version(), 1);
+        let active = data.get_graph_unchecked("g").await.unwrap();
+        assert_eq!(active.folder().version(), 2);
+        assert_eq!(root.active_version().unwrap(), 2);
+        drop((read, active));
+
+        *hold.lock() = None;
+        let read = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(read.folder().version(), 2);
+        drop(read);
+
+        *hold.lock() = Some(ReadHold::Hidden);
+        for version in [None, Some(0)] {
+            assert!(matches!(
+                data.get_graph_version("g", version).await,
+                Err(GQLError::Validation(
+                    PathValidationError::GraphNotExistsError(_)
+                ))
+            ));
+        }
+        data.set_active_version("g", 0).await.unwrap();
+        assert_eq!(root.active_version().unwrap(), 0);
+        data.delete_graph("g").await.unwrap();
+        assert!(!root.exists());
+    }
+
+    #[tokio::test]
+    async fn update_graph_reads_what_a_read_hold_gives() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 2, 2);
+        let data = read_only_data(tmp.path(), 8);
+        let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
+        let answer = hold.clone();
+        data.work_dir().set_read_hold(move |_, _| *answer.lock());
+        let schema = App::create_schema().data(data).finish().unwrap();
+        let query = r#"{ updateGraph(path: "g") { graph { countNodes } } }"#;
+
+        let read = run_query(&schema, query).await;
+        assert!(read.errors.is_empty(), "{read:?}");
+        let count = &read.data.into_json().unwrap()["updateGraph"]["graph"]["countNodes"];
+        assert_eq!(count, 11);
+        // node 11 is only in the active version 2
+        let node = |id| {
+            format!(r#"{{ updateGraph(path: "g") {{ node(name: {id}) {{ node {{ name }} }} }} }}"#)
+        };
+        let read = run_query(&schema, &node(10)).await;
+        assert!(read.errors.is_empty(), "{read:?}");
+        let read = run_query(&schema, &node(11)).await;
+        assert!(!read.errors.is_empty(), "{read:?}");
+
+        *hold.lock() = Some(ReadHold::Hidden);
+        let read = run_query(&schema, query).await;
+        assert!(!read.errors.is_empty(), "{read:?}");
+    }
+
+    #[tokio::test]
+    async fn writable_graph_swap_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 1, 0);
+        let data = Data::new(
+            tmp.path(),
+            &AppConfigBuilder::new().build(),
+            Default::default(),
+        );
+
+        let held = data.get_graph_for_test("g").await.unwrap();
+        let swapping = data.clone();
+        let swap = tokio::spawn(async move { swapping.set_active_version("g", 1).await });
+        sleep(Duration::from_millis(300)).await;
+        assert!(!swap.is_finished(), "a writable swap waits for its readers");
+        drop(held);
+        timeout(Duration::from_secs(5), swap)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        assert!(matches!(
+            data.get_graph_version("g", Some(0)).await,
+            Err(GQLError::VersionUnsupported {
+                version: 0,
+                active: 1,
+                ..
+            })
+        ));
+        let active = data.get_graph_version("g", Some(1)).await.unwrap();
+        assert_eq!(active.graph().count_nodes(), 11);
+        let active = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(active.graph().count_nodes(), 11);
+    }
+
+    #[tokio::test]
+    async fn delete_forgets_cached_versions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = read_only_data(tmp.path(), 8);
+        for path in ["g", "ns/g"] {
+            let root = tmp.path().join(path);
+            write_versions(&root, 1, 1);
+            assert_eq!(
+                data.get_graph_version(path, Some(0))
+                    .await
+                    .unwrap()
+                    .graph()
+                    .count_nodes(),
+                10
+            );
+            assert_eq!(cached_versions(&data, path), [0]);
+
+            if path == "g" {
+                data.delete_graph(path).await.unwrap();
+            } else {
+                let namespace = data.get_namespace("ns").await.unwrap();
+                let descendants = namespace.get_all_children().collect();
+                data.delete_namespace(namespace, &descendants)
+                    .await
+                    .unwrap();
+            }
+            assert!(cached_versions(&data, path).is_empty());
+
+            fs::create_dir_all(&root).unwrap();
+            graph_with_nodes(20).encode(&root).unwrap();
+            assert_eq!(
+                data.get_graph_version(path, Some(0))
+                    .await
+                    .unwrap()
+                    .graph()
+                    .count_nodes(),
+                20
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn overwrite_removes_the_whole_previous_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = read_only_data(tmp.path(), 8);
+        for (overwrite, nodes) in [(false, 10), (true, 20)] {
+            let folder = data
+                .work_dir()
+                .write()
+                .await
+                .validate_path_for_insert("g", overwrite)
+                .unwrap();
+            data.insert_graph(folder, graph_with_nodes(nodes).into())
+                .await
+                .unwrap();
+        }
+
+        let root = tmp.path().join("g");
+        assert_eq!(root.all_versions().unwrap(), vec![1]);
+        assert!(root.replaced().unwrap().is_none());
+        assert!(data.get_graph_version("g", Some(0)).await.is_err());
+        let graph = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(graph.graph().count_nodes(), 20);
+    }
+
+    #[tokio::test]
+    async fn a_version_picker_numbers_a_new_graph_and_an_overwrite_or_refuses_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = read_only_data(tmp.path(), 8);
+        let (refused, next) = (Arc::new(AtomicBool::new(false)), AtomicU32::new(7));
+        let refusing = refused.clone();
+        data.work_dir().set_version_picker(move |_| {
+            if refusing.load(Ordering::Acquire) {
+                return Err(io::Error::other("no number for this graph"));
+            }
+            Ok(next.fetch_add(1, Ordering::AcqRel))
+        });
+        let root = tmp.path().join("g");
+        for version in [7, 8] {
+            let work_dir = data.work_dir().write().await;
+            let folder = work_dir.validate_path_for_insert("g", true).unwrap();
+            let inserted = data.insert_graph(folder, graph_with_nodes(10).into());
+            inserted.await.unwrap();
+            assert_eq!(root.all_versions().unwrap(), vec![version]);
+        }
+
+        refused.store(true, Ordering::Release);
+        for path in ["g", "new"] {
+            let work_dir = data.work_dir().write().await;
+            let error = work_dir.validate_path_for_insert(path, true);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("no number for this graph"), "{error}");
+            assert!(!error.contains("corrupted"), "{error}");
+        }
+        assert_eq!(root.all_versions().unwrap(), vec![8]);
+        assert!(!root.join(DIRTY_PATH).exists());
+        assert!(!tmp.path().join("new").exists());
+    }
+
+    /// Overwrites the graph at `path` with one of `nodes` nodes, sent as a graph or as bytes.
+    pub(crate) async fn overwrite(data: &Data, path: &str, nodes: u64, as_bytes: bool) {
+        let work_dir = data.work_dir().write().await;
+        let folder = work_dir.validate_path_for_insert(path, true).unwrap();
+        if !as_bytes {
+            let graph = graph_with_nodes(nodes).into();
+            return data.insert_graph(folder, graph).await.unwrap();
+        }
+        let encoded = tempfile::tempdir().unwrap();
+        graph_with_nodes(nodes).encode(encoded.path()).unwrap();
+        let mut bytes = Cursor::new(Vec::new());
+        let zipped = GraphFolder::from(encoded.path()).zip_from_folder(&mut bytes);
+        zipped.unwrap();
+        bytes.set_position(0);
+        data.insert_graph_as_bytes(folder, bytes).await.unwrap();
+    }
+
+    /// A read-only graph "g" at versions 0 to 2, 1 active and held for readers, that overwrites
+    /// keep. Returns the hold, to change.
+    pub(crate) fn kept_on_overwrite(
+        work_dir: &Path,
+    ) -> (Data, Arc<parking_lot::Mutex<Option<ReadHold>>>) {
+        write_versions(&work_dir.join("g"), 2, 1);
+        let data = read_only_data(work_dir, 8);
+        data.work_dir().set_overwrite_keep(|path| {
+            assert_eq!(path, "g");
+            Ok(Some(1))
+        });
+        let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
+        let answer = hold.clone();
+        data.work_dir().set_read_hold(move |_, _| *answer.lock());
+        (data, hold)
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_keeps_the_version_the_hook_names_until_it_is_resolved() {
+        for as_bytes in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("g");
+            let (data, hold) = kept_on_overwrite(tmp.path());
+
+            overwrite(&data, "g", 20, as_bytes).await;
+            assert_eq!(root.all_versions().unwrap(), [1, 3]);
+            assert_eq!(root.active_version().unwrap(), 3);
+            let held = data.get_graph_version("g", None).await.unwrap();
+            assert_eq!(held.folder().version(), 1);
+            assert_eq!(held.graph().count_nodes(), 11);
+            drop(held);
+
+            drop(data.get_graph_unchecked("g").await.unwrap());
+            assert!(matches!(
+                data.set_active_version("g", 1).await,
+                Err(GQLError::GraphError(GraphError::GraphFolder(
+                    GraphFolderError::VersionReplaced(1)
+                )))
+            ));
+            let cached = data.get_cached_graph("g").await;
+            assert_eq!(cached.expect("still cached").folder().version(), 3);
+            assert_eq!(root.active_version().unwrap(), 3);
+
+            *hold.lock() = None;
+            let resolved = data.resolve_replaced("g", 1, Some(3), |listed| {
+                assert_eq!(listed, [1, 3]);
+                vec![1]
+            });
+            assert!(resolved.await.unwrap());
+            assert_eq!(root.all_versions().unwrap(), [3]);
+            assert!(root.replaced().unwrap().is_none());
+            let again = data.resolve_replaced("g", 1, Some(3), |_| unreachable!());
+            assert!(!again.await.unwrap());
+            let read = data.get_graph_version("g", None).await.unwrap();
+            assert_eq!(read.graph().count_nodes(), 20);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_keep_hook_error_refuses_an_overwrite_and_is_not_asked_for_a_new_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        write_versions(&root, 0, 0);
+        let data = read_only_data(tmp.path(), 8);
+        data.work_dir().set_overwrite_keep(|path| {
+            assert_eq!(path, "g");
+            Err(io::Error::other("an earlier overwrite is pending"))
+        });
+        let work_dir = data.work_dir().write().await;
+        let error = work_dir.validate_path_for_insert("g", true).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("an earlier overwrite is pending"), "{error}");
+        assert_eq!(root.all_versions().unwrap(), [0]);
+        assert!(!root.join(DIRTY_PATH).exists());
+
+        let work_dir = data.work_dir().write().await;
+        let folder = work_dir.validate_path_for_insert("new", true).unwrap();
+        let inserted = data.insert_graph(folder, graph_with_nodes(10).into());
+        inserted.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_keeps_what_the_hook_names_as_it_finishes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        write_versions(&root, 2, 1);
+        let data = read_only_data(tmp.path(), 8);
+        let asked = Arc::new(AtomicU32::new(0));
+        let counted = asked.clone();
+        data.work_dir().set_overwrite_keep(move |_| {
+            // the version served moves from 1 to 2 during the build
+            Ok(Some(counted.fetch_add(1, Ordering::AcqRel) + 1))
+        });
+        overwrite(&data, "g", 20, false).await;
+        assert_eq!(asked.load(Ordering::Acquire), 2);
+        assert_eq!(root.all_versions().unwrap(), [2, 3]);
+    }
+
+    #[tokio::test]
+    async fn resolving_back_to_the_kept_version_undoes_an_overwrite_and_its_stages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        let (data, _hold) = kept_on_overwrite(tmp.path());
+        overwrite(&data, "g", 20, false).await;
+        let staged = GraphFolder::from(&root).init_swap().unwrap();
+        replace_graph_in_folder(&staged.data_path().unwrap(), graph_with_nodes(30)).unwrap();
+        staged.finish_inactive().unwrap();
+        assert_eq!(root.all_versions().unwrap(), [1, 3, 4]);
+        drop(data.get_graph_unchecked("g").await.unwrap());
+
+        let resolved = data.resolve_replaced("g", 1, Some(1), |_| vec![3, 4]);
+        assert!(resolved.await.unwrap());
+        assert_eq!(root.active_version().unwrap(), 1);
+        assert_eq!(root.all_versions().unwrap(), [1]);
+        assert!(root.replaced().unwrap().is_none());
+        let active = data.get_graph_unchecked("g").await.unwrap();
+        assert_eq!(active.folder().version(), 1);
+        assert_eq!(active.graph().count_nodes(), 11);
+    }
+
+    #[tokio::test]
+    async fn resolving_with_no_active_version_leaves_the_pointer_where_a_swap_moved_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        let (data, hold) = kept_on_overwrite(tmp.path());
+        overwrite(&data, "g", 20, false).await;
+        let reader = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(reader.folder().version(), 1);
+        *hold.lock() = None;
+        let resolver = data.clone();
+        let resolving =
+            tokio::spawn(async move { resolver.resolve_replaced("g", 1, None, |_| vec![1]).await });
+        // the resolve waits for the reader of 1 while a stage moves the pointer to 4
+        sleep(Duration::from_millis(200)).await;
+        let staged = GraphFolder::from(&root).init_swap().unwrap();
+        replace_graph_in_folder(&staged.data_path().unwrap(), graph_with_nodes(30)).unwrap();
+        staged.finish_inactive().unwrap();
+        data.set_active_version("g", 4).await.unwrap();
+        assert!(!resolving.is_finished());
+        drop(reader);
+
+        assert!(resolving.await.unwrap().unwrap());
+        assert_eq!(root.active_version().unwrap(), 4);
+        assert_eq!(root.all_versions().unwrap(), [3, 4]);
+        assert!(root.replaced().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn resolving_fails_rather_than_waits_while_a_stage_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        let (data, _hold) = kept_on_overwrite(tmp.path());
+        overwrite(&data, "g", 20, false).await;
+        // A stage holds the claim and the graph for as long as it runs.
+        let claim = data.claim_stage("g").unwrap();
+        let staged_from = data.get_graph_unchecked("g").await.unwrap();
+        let resolving = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
+        let resolved = timeout(Duration::from_secs(10), resolving).await;
+        let error = resolved.expect("not waited for").unwrap_err().to_string();
+        assert!(error.contains("stage already in progress"), "{error}");
+        assert_eq!(root.all_versions().unwrap(), [1, 3]);
+        assert!(root.replaced().unwrap().is_some());
+
+        drop((claim, staged_from));
+        let resolved = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
+        assert!(resolved.await.unwrap());
+        assert_eq!(root.all_versions().unwrap(), [1]);
+    }
+
+    #[tokio::test]
+    async fn many_readers_many_versions_back_to_back_swaps() {
+        const LAST: u32 = 11;
+        const CAPACITY: usize = 4;
+        const READERS: usize = 16;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        write_versions(&root, LAST, 0);
+        // Everything but the active pointer must stay unchanged.
+        let version_files = || {
+            let mut files = hash_files(&root);
+            files.remove(&root.join(ROOT_RAPH_PATH));
+            files
+        };
+        let before = version_files();
+        let data = read_only_data(tmp.path(), CAPACITY as u64);
+        let schema = App::create_schema()
+            .extension(VersionsExtension)
+            .data(data.clone())
+            .finish()
+            .unwrap();
+        let held = data.get_graph_for_test("g").await.unwrap();
+
+        let readers = (0..READERS)
+            .map(|task| {
+                let schema = schema.clone();
+                tokio::spawn(async move {
+                    for i in 0..40 {
+                        let version = (task * 7 + i * 13) as u32 % (LAST + 1);
+                        let query = if i % 2 == 0 {
+                            format!(
+                                r#"{{ graph(path: "g", version: {version}) {{ countNodes }} }}"#
+                            )
+                        } else {
+                            r#"{ graph(path: "g") { countNodes } }"#.to_string()
+                        };
+                        let response = run_query(&schema, &query).await;
+                        assert!(response.errors.is_empty(), "{:?}", response.errors);
+                        let served = response.extensions["versions"].clone().into_json().unwrap()
+                            ["g"]
+                            .as_u64()
+                            .unwrap();
+                        if i % 2 == 0 {
+                            assert_eq!(served, version as u64);
+                        }
+                        let nodes = response.data.into_json().unwrap()["graph"]["countNodes"]
+                            .as_u64()
+                            .unwrap();
+                        assert_eq!(nodes, 10 + served);
+                    }
+                })
+            })
+            .collect_vec();
+
+        let swapper = {
+            let data = data.clone();
+            tokio::spawn(async move {
+                for i in 0..60u32 {
+                    let version = (i * 5 + 3) % (LAST + 1);
+                    timeout(
+                        Duration::from_secs(2),
+                        data.set_active_version("g", version),
+                    )
+                    .await
+                    .expect("a read-only swap must not wait for readers")
+                    .unwrap();
+                }
+            })
+        };
+
+        let sampler = {
+            let data = data.clone();
+            tokio::spawn(async move {
+                loop {
+                    // Entries in use are pinned, so in-flight readers can overshoot the capacity.
+                    assert!(data.inner.cache.iter().count() <= CAPACITY + READERS);
+                    sleep(Duration::from_millis(50)).await;
+                }
+            })
+        };
+
+        swapper.await.unwrap();
+        for reader in readers {
+            reader.await.unwrap();
+        }
+        assert!(!sampler.is_finished(), "the sampler failed");
+        sampler.abort();
+        assert_eq!(held.graph().count_nodes(), 10);
+        drop(held);
+
+        assert!(data.inner.cache.iter().count() <= CAPACITY);
+        assert_eq!(version_files(), before);
+    }
+
+    #[tokio::test]
+    async fn stage_lock_is_one_per_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("ns/g"), 0, 0);
+        let data = read_only_data(tmp.path(), 8);
+
+        let claim = data.claim_stage("ns/g").unwrap();
+        let second = data.claim_stage("ns/g").unwrap_err();
+        assert_eq!(second.to_string(), "stage already in progress");
+        drop(claim);
+        let claim = data.claim_stage("ns/g").unwrap();
+
+        let namespace = data.get_namespace("ns").await.unwrap();
+        let descendants = namespace.get_all_children().collect();
+        let error = data
+            .delete_namespace(namespace, &descendants)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("stage already in progress"));
+        assert!(tmp.path().join("ns/g").join(ROOT_RAPH_PATH).is_file());
+        drop(descendants); // they hold the work dir read lock
+
+        let replacing = data.clone();
+        let replace =
+            tokio::spawn(async move { drop(replacing.write_work_dir_replacing("ns/g").await) });
+        sleep(Duration::from_millis(300)).await;
+        assert!(
+            !replace.is_finished(),
+            "a delete or overwrite waits for the stage"
+        );
+        drop(claim);
+        timeout(Duration::from_secs(5), replace)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // A replace waiting for a reader holds no claim, so a stage is not refused meanwhile.
+        let reader = data.get_graph_for_test("ns/g").await.unwrap();
+        let replacing = data.clone();
+        let replace =
+            tokio::spawn(async move { drop(replacing.write_work_dir_replacing("ns/g").await) });
+        sleep(Duration::from_millis(300)).await;
+        assert!(!replace.is_finished(), "the replace waits for the reader");
+        drop(data.claim_stage("ns/g").unwrap());
+        drop(reader);
+        timeout(Duration::from_secs(5), replace)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // A gate that starts to refuse during the wait ends it, with the graph still in use.
+        let refuse = Arc::new(AtomicBool::new(false));
+        let refused = refuse.clone();
+        data.work_dir().set_write_gate(move |_, _| {
+            match refused.load(Ordering::Relaxed) {
+                true => Err(WriteRefused::Unsupported),
+                false => Ok(()),
+            }
+        });
+        let reader = data.get_graph_for_test("ns/g").await.unwrap();
+        let claim = data.claim_stage("ns/g").unwrap();
+        let replacing = data.clone();
+        let delete = tokio::spawn(async move { replacing.delete_graph_checked("ns/g").await });
+        sleep(Duration::from_millis(300)).await;
+        assert!(!delete.is_finished(), "the delete waits for the stage");
+        refuse.store(true, Ordering::Relaxed);
+        drop(claim);
+        let deleted = timeout(Duration::from_secs(5), delete).await.unwrap();
+        assert!(matches!(
+            deleted.unwrap(),
+            Err(GQLError::WriteUnsupported { .. })
+        ));
+        assert!(data.get_cached_graph("ns/g").await.is_some());
+        let namespace = data.get_namespace("ns").await.unwrap();
+        let descendants = namespace.get_all_children().collect();
+        let deleted = data.delete_namespace(namespace, &descendants).await;
+        assert!(matches!(deleted, Err(GQLError::WriteUnsupported { .. })));
+        assert!(tmp.path().join("ns/g").join(ROOT_RAPH_PATH).is_file());
+        drop(reader);
+    }
+
+    #[cfg(feature = "vectors")]
+    #[tokio::test]
+    async fn index_folder_rejects_a_swapped_graph() {
+        fn fake_embedding(text: &str) -> Vec<f32> {
+            vec![text.len() as f32, 1.0]
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 1, 0);
+        let data = read_only_data(tmp.path(), 8);
+        let port = 1768;
+        let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
+        let model = data
+            .inner
+            .vector_cache
+            .resolve()
+            .await
+            .unwrap()
+            .openai(
+                OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
+                None,
+            )
+            .await
+            .unwrap();
+        let template = DocumentTemplate {
+            node_template: Some("node".to_owned()),
+            edge_template: None,
+        };
+
+        let swapping = data.clone();
+        let result = data
+            .index_folder("g", move |graph, path| async move {
+                // The swap lands while version 0 is being indexed.
+                swapping.set_active_version("g", 1).await.unwrap();
+                Ok(graph.vectorise(model, template, Some(&path), true).await?)
+            })
+            .await;
+        let error = result.expect_err("vectors of version 0 must not be attached");
+        assert!(
+            error.to_string().contains("simultaneous mutation"),
+            "{error}"
+        );
+
+        let kept = data
+            .inner
+            .cache
+            .get("g")
+            .expect("the swapped-in entry is kept");
+        assert_eq!(kept.folder().version(), 1);
+
+        let active = data.get_graph_for_test("g").await.unwrap();
+        assert_eq!(active.folder().version(), 1);
+        assert!(active.vectors().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_graph_made_writable_serves_no_old_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 1, 1);
+        let data = read_only_data(tmp.path(), 8);
+        data.get_graph_version("g", Some(0)).await.unwrap();
+        data.set_writable("g", true);
+        assert!(matches!(
+            data.get_graph_version("g", Some(0)).await,
+            Err(GQLError::VersionUnsupported { version: 0, .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn set_writable_flips_a_served_graph_from_its_next_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_graph_folder(&tmp.path().join("g"));
+        let data = read_only_data(tmp.path(), 8);
+        let version = data
+            .get_graph_for_test("g")
+            .await
+            .unwrap()
+            .folder()
+            .version();
+        let writable = |data: Data| async move {
+            let served = data.get_graph_for_test("g").await.unwrap();
+            let served = served.graph().clone().into_events().unwrap();
+            served.add_node(1, 3, NO_PROPS, None, None).is_ok()
+        };
+        assert!(!writable(data.clone()).await);
+
+        data.set_writable("g", true);
+        assert!(
+            !writable(data.clone()).await,
+            "an open handle keeps its mode"
+        );
+        data.set_active_version("g", version).await.unwrap();
+        assert!(writable(data.clone()).await);
+
+        data.set_writable("g", false);
+        data.set_active_version("g", version).await.unwrap();
+        assert!(!writable(data.clone()).await);
+        let served = data.get_graph_for_test("g").await.unwrap();
+        assert_eq!(
+            served.graph().count_nodes(),
+            1,
+            "the writable handle's write is kept"
+        );
+    }
+
+    type Rule = fn(&str, GraphWrite) -> Result<(), WriteRefused>;
+
+    /// Mutation root fields, each with a call and the path the gate is asked about (aliases included).
+    const MUTATIONS: &[(&str, &str, &str)] = &[
+        (
+            "newGraph",
+            r#"newGraph(path: "new", graphType: EVENT)"#,
+            "new",
+        ),
+        ("deleteGraph", r#"deleteGraph(path: "g/")"#, "g"),
+        (
+            "moveGraph",
+            r#"moveGraph(path: "g/", newPath: "moved")"#,
+            "g",
+        ),
+        (
+            "copyGraph",
+            r#"copyGraph(path: "g", newPath: "copy")"#,
+            "copy",
+        ),
+        (
+            "uploadGraph",
+            r#"uploadGraph(path: "up", graph: $file, overwrite: false)"#,
+            "up",
+        ),
+        (
+            "createNamespace",
+            r#"createNamespace(path: "newns")"#,
+            "newns",
+        ),
+        ("deleteNamespace", r#"deleteNamespace(path: "ns")"#, "ns"),
+        (
+            "createSubgraph",
+            r#"createSubgraph(parentPath: "g", nodes: ["a"], newPath: "sub", overwrite: false)"#,
+            "sub",
+        ),
+        ("flush", r#"flush(graphPath: "g/")"#, "g"),
+    ];
+
+    /// `MutableGraph` fields, each with a call made through `updateGraph(path: "g")`.
+    const UPDATES: &[(&str, &str)] = &[
+        ("graph", "graph { countNodes }"),
+        ("node", r#"node(name: "a") { success }"#),
+        ("addNode", r#"addNode(time: 1, name: "b") { success }"#),
+        (
+            "createNode",
+            r#"createNode(time: 1, name: "b") { success }"#,
+        ),
+        ("addNodes", r#"addNodes(nodes: [{name: "b"}])"#),
+        ("edge", r#"edge(src: "a", dst: "b") { success }"#),
+        (
+            "addEdge",
+            r#"addEdge(time: 1, src: "a", dst: "b") { success }"#,
+        ),
+        ("addEdges", r#"addEdges(edges: [{src: "a", dst: "b"}])"#),
+        (
+            "deleteEdge",
+            r#"deleteEdge(time: 1, src: "a", dst: "b") { success }"#,
+        ),
+        (
+            "addProperties",
+            r#"addProperties(t: 1, properties: [{key: "k", value: {i64: 1}}])"#,
+        ),
+        (
+            "addMetadata",
+            r#"addMetadata(properties: [{key: "k", value: {i64: 1}}])"#,
+        ),
+        (
+            "updateMetadata",
+            r#"updateMetadata(properties: [{key: "k", value: {i64: 1}}])"#,
+        ),
+        ("flush", "flush"),
+        ("indexedProperties", "indexedProperties"),
+    ];
+
+    async fn run_with_upload(schema: &Schema, query: &str) -> serde_json::Value {
+        let mut request = Request::new(query).data(Access::Rw);
+        if query.contains("$file") {
+            let content = tempfile::tempfile().unwrap();
+            let file = UploadValue {
+                filename: "g".into(),
+                content_type: None,
+                content,
+            };
+            request = request.variables(Variables::from_json(serde_json::json!({ "file": null })));
+            request.set_upload("variables.file", file);
+        }
+        serde_json::to_value(schema.execute(request).await).unwrap()
+    }
+
+    async fn field_names(schema: &Schema, type_name: &str) -> Vec<String> {
+        let query = format!(r#"{{ __type(name: "{type_name}") {{ fields {{ name }} }} }}"#);
+        let response = run_with_upload(schema, &query).await;
+        let fields = response["data"]["__type"]["fields"].as_array().unwrap();
+        let names = fields
+            .iter()
+            .map(|f| f["name"].as_str().unwrap().to_owned());
+        names.sorted().collect()
+    }
+
+    #[tokio::test]
+    async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Graph::new();
+        g.add_node(0, "a", NO_PROPS, None, None).unwrap();
+        let graphs = [
+            ("g", g.into()),
+            ("dst", Graph::new().into()),
+            ("ns/h", Graph::new().into()),
+        ];
+        let setup = setup_with_graphs(&graphs, tmp.path()).await;
+        let (data, schema) = (setup.data, setup.schema);
+        let refuse_all: Rule = |_, write| {
+            Err(match write {
+                GraphWrite::Update => WriteRefused::Elsewhere,
+                GraphWrite::Other => WriteRefused::Unsupported,
+            })
+        };
+        let rule = Arc::new(parking_lot::Mutex::new(refuse_all));
+        let calls = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let (gate_rule, gate_calls) = (rule.clone(), calls.clone());
+        data.work_dir().set_write_gate(move |path, write| {
+            gate_calls.lock().push((path.to_owned(), write));
+            (gate_rule.lock())(path, write)
+        });
+        let take_calls = || std::mem::take(&mut *calls.lock());
+        let before = hash_files(tmp.path());
+
+        // A new field fails here until it is listed.
+        let listed = |names: Vec<&str>| names.into_iter().map(str::to_owned).sorted().collect_vec();
+        let mutations = MUTATIONS.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(field_names(&schema, "MutRoot").await, listed(mutations));
+        let updates = UPDATES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(field_names(&schema, "MutableGraph").await, listed(updates));
+
+        for (name, call, path) in MUTATIONS {
+            let operation = if call.contains("$file") {
+                "mutation($file: Upload!)"
+            } else {
+                "mutation"
+            };
+            let response = run_with_upload(&schema, &format!("{operation} {{ {call} }}")).await;
+            let code = &response["errors"][0]["extensions"]["code"];
+            assert_eq!(code, "WRITE_UNSUPPORTED", "{name}: {response}");
+            assert_eq!(
+                take_calls(),
+                vec![(path.to_string(), GraphWrite::Other)],
+                "{name}"
+            );
+        }
+        for (name, call) in UPDATES {
+            let query = format!(r#"{{ updateGraph(path: "g") {{ {call} }} }}"#);
+            let response = run_with_upload(&schema, &query).await;
+            let code = &response["errors"][0]["extensions"]["code"];
+            assert_eq!(code, "WRITE_ELSEWHERE", "{name}: {response}");
+            assert_eq!(
+                take_calls(),
+                vec![("g".to_owned(), GraphWrite::Update)],
+                "{name}"
+            );
+        }
+        let response =
+            run_with_upload(&schema, r#"{ graph(path: "g") { exportTo(path: "dst") } }"#).await;
+        assert_eq!(
+            response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
+            "{response}"
+        );
+        assert_eq!(take_calls(), vec![("dst".to_owned(), GraphWrite::Other)]);
+        assert_eq!(hash_files(tmp.path()), before);
+        assert_eq!(
+            data.get_graph_for_test("g")
+                .await
+                .unwrap()
+                .graph()
+                .count_nodes(),
+            1
+        );
+
+        // Updates pass while every other write is refused: the nested flush is asked too.
+        *rule.lock() = |_, write| match write {
+            GraphWrite::Update => Ok(()),
+            GraphWrite::Other => Err(WriteRefused::Unsupported),
+        };
+        let added = r#"{ updateGraph(path: "g") { addNode(time: 1, name: "b") { success } } }"#;
+        let response = run_with_upload(&schema, added).await;
+        assert_eq!(
+            response["data"]["updateGraph"]["addNode"]["success"], true,
+            "{response}"
+        );
+        assert_eq!(take_calls(), vec![("g".to_owned(), GraphWrite::Update)]);
+        let response = run_with_upload(&schema, r#"{ updateGraph(path: "g") { flush } }"#).await;
+        assert_eq!(
+            response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
+            "{response}"
+        );
+        let asked = take_calls();
+        assert_eq!(
+            asked,
+            [("g", GraphWrite::Update), ("g", GraphWrite::Other)].map(|(p, w)| (p.to_owned(), w))
+        );
+
+        // A namespace delete asks about every graph in it before anything is removed.
+        *rule.lock() = |path, _| match path {
+            "ns/h" => Err(WriteRefused::Unsupported),
+            _ => Ok(()),
+        };
+        let response =
+            run_with_upload(&schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
+        assert_eq!(
+            response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
+            "{response}"
+        );
+        assert_eq!(
+            take_calls().last(),
+            Some(&("ns/h".to_owned(), GraphWrite::Other))
+        );
+        assert!(tmp.path().join("ns/h").exists());
+        assert!(data.get_graph_for_test("ns/h").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn check_write_runs_the_write_gate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = Data::new(
+            tmp.path(),
+            &AppConfigBuilder::new().build(),
+            Default::default(),
+        );
+        assert!(data.check_write("g", GraphWrite::Update).is_ok());
+        data.work_dir()
+            .set_write_gate(|_, _| Err(WriteRefused::Elsewhere));
+        assert!(matches!(
+            data.check_write("g", GraphWrite::Update),
+            Err(GQLError::WriteElsewhere { graph }) if graph == "g"
+        ));
     }
 }

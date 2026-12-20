@@ -27,6 +27,11 @@ struct Version {
     version: String,
 }
 
+#[derive(Serialize)]
+struct Ready {
+    ready: bool,
+}
+
 #[derive(Deserialize)]
 struct HealthQuery {
     timeout: Option<u64>, // seconds
@@ -48,6 +53,15 @@ pub(crate) async fn health(Query(params): Query<HealthQuery>) -> impl IntoRespon
             Json(Health { healthy: false }),
         ),
     }
+}
+
+pub(crate) fn ready(ready: bool) -> impl IntoResponse {
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, Json(Ready { ready }))
 }
 
 #[handler]

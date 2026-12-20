@@ -56,6 +56,7 @@ pub struct GraphStore<
     ext: EXT,
     /// Write-held during a bulk load or stage; regular updates and vacuum hold a read guard.
     bulk_load_lock: Arc<RwLock<GraphState>>,
+    read_only: bool,
 }
 
 /// Graph state guarded by the bulk load lock.
@@ -72,6 +73,12 @@ impl<
     EXT: PersistenceStrategy<NS = NS, ES = ES, GS = GS>,
 > GraphStore<NS, ES, GS, EXT>
 {
+    /// Mark this handle read-only: dropping it writes nothing to its folder.
+    pub fn into_read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
     pub fn flush(&self) -> Result<(), StorageError> {
         self.save_config()?;
 
@@ -196,6 +203,7 @@ impl<
             graph_dir: graph_dir.map(|dir| dir.path().to_path_buf()),
             ext,
             bulk_load_lock,
+            read_only: false,
         })
     }
 
@@ -234,6 +242,7 @@ impl<
             graph_dir: Some(graph_dir.path().to_path_buf()),
             ext,
             bulk_load_lock,
+            read_only: false,
         })
     }
 
@@ -315,6 +324,11 @@ impl<
         self.bulk_load_lock
             .try_read()
             .ok_or(StorageError::BulkLoadInProgress)
+    }
+
+    /// Read guard that waits out a bulk load or stage instead of failing.
+    pub fn bulk_load_shared(&self) -> RwLockReadGuard<'_, GraphState> {
+        self.bulk_load_lock.read_recursive()
     }
 
     /// Owned write guard, held during a bulk load or stage.
@@ -405,6 +419,10 @@ impl<
 > Drop for GraphStore<NS, ES, GS, EXT>
 {
     fn drop(&mut self) {
+        // A read-only open may share its folder with a writer or another version: it never writes.
+        if self.read_only {
+            return;
+        }
         let wal = self.ext.wal();
         let control_file = self.ext.control_file();
 

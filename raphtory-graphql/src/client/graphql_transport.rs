@@ -113,6 +113,10 @@ impl Transport for GraphqlTransport {
 
 impl GraphqlTransport {
     async fn apply_write(&self, op: &WriteOp) -> Result<(), ClientError> {
+        self.send_write(op).await
+    }
+
+    async fn send_write(&self, op: &WriteOp) -> Result<(), ClientError> {
         match op {
             WriteOp::AddNode(args) => self.apply_add_node(args).await,
             WriteOp::CreateNode(args) => self.apply_create_node(args).await,
@@ -155,7 +159,7 @@ impl GraphqlTransport {
             "nodeType": args.node_type,
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
 
         expect_update_success(&res, "addNode")?;
         Ok(())
@@ -182,7 +186,7 @@ impl GraphqlTransport {
             "nodeType": args.node_type,
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
 
         expect_update_success(&res, "createNode")?;
         Ok(())
@@ -209,7 +213,7 @@ impl GraphqlTransport {
             "properties": opt_properties_var(&args.properties)?,
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
 
         expect_update_success(&res, "addEdge")?;
         Ok(())
@@ -229,7 +233,7 @@ impl GraphqlTransport {
             "t": input_time_var(&args.time),
             "properties": properties_var(&args.properties)?,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
 
         expect_update_bool(&res, "addProperties")?;
         Ok(())
@@ -248,7 +252,7 @@ impl GraphqlTransport {
             "path": args.path,
             "properties": properties_var(&args.properties)?,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
 
         expect_update_bool(&res, "addMetadata")?;
         Ok(())
@@ -270,7 +274,7 @@ impl GraphqlTransport {
             "path": args.path,
             "properties": properties_var(&args.properties)?,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
 
         expect_update_bool(&res, "updateMetadata")?;
         Ok(())
@@ -295,7 +299,7 @@ impl GraphqlTransport {
             "dst": gid_var(&args.dst),
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
 
         expect_update_success(&res, "deleteEdge")?;
         Ok(())
@@ -317,7 +321,7 @@ impl GraphqlTransport {
             "name": gid_var(&args.id),
             "newType": args.new_type,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         ensure_write_target_present(&res, "node", format!("node '{}'", args.id))?;
         Ok(())
     }
@@ -341,7 +345,7 @@ impl GraphqlTransport {
             "properties": opt_properties_var(&args.properties)?,
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         ensure_write_target_present(&res, "node", format!("node '{}'", args.id))?;
         Ok(())
     }
@@ -362,7 +366,7 @@ impl GraphqlTransport {
             "name": gid_var(&args.id),
             "properties": properties_var(&args.properties)?,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         ensure_write_target_present(&res, "node", format!("node '{}'", args.id))?;
         Ok(())
     }
@@ -386,7 +390,7 @@ impl GraphqlTransport {
             "name": gid_var(&args.id),
             "properties": properties_var(&args.properties)?,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         ensure_write_target_present(&res, "node", format!("node '{}'", args.id))?;
         Ok(())
     }
@@ -411,7 +415,7 @@ impl GraphqlTransport {
             "properties": opt_properties_var(&args.properties)?,
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         ensure_write_target_present(
             &res,
             "edge",
@@ -439,7 +443,7 @@ impl GraphqlTransport {
             "time": input_time_var(&args.time),
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         ensure_write_target_present(
             &res,
             "edge",
@@ -467,7 +471,7 @@ impl GraphqlTransport {
             "properties": properties_var(&args.properties)?,
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         ensure_write_target_present(
             &res,
             "edge",
@@ -498,7 +502,7 @@ impl GraphqlTransport {
             "properties": properties_var(&args.properties)?,
             "layer": args.layer,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         ensure_write_target_present(
             &res,
             "edge",
@@ -522,7 +526,7 @@ impl GraphqlTransport {
             "path": args.path,
             "nodes": to_var(&args.nodes)?,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         expect_update_bool(&res, "addNodes")?;
         Ok(())
     }
@@ -540,7 +544,7 @@ impl GraphqlTransport {
             "path": args.path,
             "edges": to_var(&args.edges)?,
         });
-        let res = self.client.query(query, variables).await?;
+        let res = self.client.write(query, variables).await?;
         expect_update_bool(&res, "addEdges")?;
         Ok(())
     }

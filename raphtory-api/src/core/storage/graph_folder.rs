@@ -5,6 +5,7 @@
 //! GraphFolder
 //! ├── raph.json    # Metadata file (json: {path: "data{id}"}) pointing at the active data folder
 //! ├── (dirty.json) # Optional, has same format as raph.json; present only during atomic swap of data folders
+//! ├── (replaced.json) # Optional, names the version an overwrite kept on disk (see [`Replaced`])
 //! └── data{id}/    # DataFolder (incremental id for atomic replacement)
 //!     ├── meta.json     # Metadata file (json: {path: "graph{id}", meta: {}}) pointing at the active graph folder
 //!     ├── graph{id}/    # Graph data (incremental id for atomic replacement)
@@ -39,6 +40,68 @@ pub const DEFAULT_GRAPH_PATH: &str = "graph0";
 pub const VECTORS_PATH: &str = "vectors";
 /// Temporary metadata file for atomic replacement.
 pub const DIRTY_PATH: &str = "dirty.json";
+/// Marker an overwrite that keeps the version it replaced leaves until it is resolved.
+pub(crate) const REPLACED_PATH: &str = "replaced.json";
+
+/// Makes a rename or removal inside `dir` durable. Does nothing where a directory cannot be synced.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        match File::open(dir)?.sync_all() {
+            Err(error) if cannot_sync(&error) => {}
+            synced => synced?,
+        }
+    }
+    Ok(())
+}
+
+/// What syncing a directory fails with on a file system that cannot sync one.
+fn cannot_sync(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::InvalidInput | ErrorKind::Unsupported
+    )
+}
+
+fn remove_dir_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Prefix of a data folder being removed: no longer a version, and not named `data*`, which
+/// would be read as one.
+const REMOVING: &str = "removing";
+
+/// Removes what a removal cut short left in `root`.
+fn remove_leftovers(root: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(REMOVING) {
+            remove_dir_if_present(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes `data{version}` from `root`, renamed first so that a removal cut short leaves no
+/// partial version. What an earlier removal left goes first.
+fn remove_version(root: &Path, version: u32) -> io::Result<()> {
+    remove_leftovers(root)?;
+    let data = Raph::from_version(version).path;
+    let removing = root.join(format!("{REMOVING}{version}"));
+    match fs::rename(root.join(data), &removing) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(()) => {
+            #[cfg(test)]
+            if tests::CUT_REMOVAL_SHORT.take() {
+                return Err(io::Error::other("removal cut short"));
+            }
+            remove_dir_if_present(&removing)
+        }
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Raph {
@@ -73,8 +136,30 @@ impl Raph {
         serde_json::to_writer(&mut tmp_file, self).map_err(std::io::Error::other)?;
         tmp_file.as_file().sync_all()?;
         tmp_file.persist(raph_path).map_err(io::Error::from)?;
+        sync_dir(parent_path)?;
 
         Ok(())
+    }
+}
+
+/// The version an overwrite left on disk, and the first version of that overwrite.
+/// Neither is assumed to be above the other.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Replaced {
+    pub kept: u32,
+    pub by: u32,
+}
+
+impl Replaced {
+    /// Atomically write this marker into the graph folder at `root`.
+    fn write(&self, root: &Path) -> io::Result<()> {
+        let mut tmp_file = NamedTempFile::new_in(root)?;
+        serde_json::to_writer(&mut tmp_file, self).map_err(io::Error::other)?;
+        tmp_file.as_file().sync_all()?;
+        tmp_file
+            .persist(root.join(REPLACED_PATH))
+            .map_err(io::Error::from)?;
+        sync_dir(root)
     }
 }
 
@@ -161,6 +246,9 @@ pub enum GraphFolderError {
 
     #[error("version {0} is being modified and not available")]
     VersionInProgress(u32),
+
+    #[error("version {0} was replaced by an overwrite")]
+    VersionReplaced(u32),
 }
 
 /// Parses and validates a path pointer of the form `{prefix}{version}`.
@@ -364,8 +452,8 @@ pub trait GraphPaths {
 
     fn relative_graph_path(&self) -> Result<String, GraphFolderError> {
         if self.is_zip() {
+            let data_path = self.relative_data_path()?;
             let mut zip = self.read_zip()?;
-            let data_path = get_zip_data_path(&mut zip)?;
             get_zip_graph_path_name(&mut zip, data_path)
         } else {
             let data_path = self.data_path()?;
@@ -389,7 +477,11 @@ pub trait GraphPaths {
 
     fn read_graph_meta(&self) -> Result<Metadata, GraphFolderError> {
         if self.is_zip() {
-            return read_zip_graph_meta(&mut self.read_zip()?);
+            // At the pinned version's data path, not the one the zip points to now.
+            let path = format!("{}/{GRAPH_META_PATH}", self.relative_data_path()?);
+            let mut json = String::new();
+            self.read_zip()?.by_name(&path)?.read_to_string(&mut json)?;
+            return Ok(serde_json::from_str(&json)?);
         }
         let mut json = String::new();
         File::open(self.graph_meta_path()?)?.read_to_string(&mut json)?;
@@ -468,8 +560,8 @@ pub trait GraphPaths {
                     continue;
                 };
 
-                if data_dir.starts_with(DATA_PATH) {
-                    versions.insert(parse_path_pointer(data_dir, DATA_PATH)?);
+                if let Ok(version) = parse_path_pointer(data_dir, DATA_PATH) {
+                    versions.insert(version);
                 }
             }
 
@@ -491,10 +583,12 @@ pub trait GraphPaths {
                     continue;
                 }
 
-                if let Some(name) = entry.file_name().to_str() {
-                    if name.starts_with(DATA_PATH) {
-                        versions.insert(parse_path_pointer(name, DATA_PATH)?);
-                    }
+                if let Some(Ok(version)) = entry
+                    .file_name()
+                    .to_str()
+                    .map(|name| parse_path_pointer(name, DATA_PATH))
+                {
+                    versions.insert(version);
                 }
             }
 
@@ -513,7 +607,36 @@ pub trait GraphPaths {
         if self.is_zip() {
             return Err(GraphFolderError::ZippedGraphCannotBeSwapped);
         }
+        self.check_not_replaced(version)?;
+        self.check_version(version)?;
+        Raph::from_version(version).write(&self.root().join(ROOT_RAPH_PATH))?;
+        Ok(())
+    }
 
+    /// The marker of an overwrite that kept the version it replaced, if one is unresolved.
+    fn replaced(&self) -> Result<Option<Replaced>, GraphFolderError> {
+        if self.is_zip() {
+            return Ok(None);
+        }
+        match fs::read(self.root().join(REPLACED_PATH)) {
+            Ok(json) => Ok(Some(serde_json::from_slice(&json)?)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Fails if `version` is the one an unresolved overwrite kept: it cannot be made active.
+    fn check_not_replaced(&self, version: u32) -> Result<(), GraphFolderError> {
+        match self.replaced()? {
+            Some(replaced) if replaced.kept == version => {
+                Err(GraphFolderError::VersionReplaced(version))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Fails unless `version` is a finished version of this graph.
+    fn check_version(&self, version: u32) -> Result<(), GraphFolderError> {
         if let Some(dirty_path) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
             let dirty_version = parse_path_pointer(&dirty_path, DATA_PATH)?;
             if version == dirty_version {
@@ -524,9 +647,6 @@ pub trait GraphPaths {
         if !self.all_versions()?.contains(&version) {
             return Err(GraphFolderError::VersionNotFound(version));
         }
-
-        Raph::from_version(version).write(&self.root().join(ROOT_RAPH_PATH))?;
-
         Ok(())
     }
 }
@@ -541,15 +661,35 @@ impl<P: AsRef<Path> + ?Sized> GraphPaths for P {
 pub struct GraphFolder {
     root: PathBuf,
     pub write_as_zip_format: bool,
+    /// Pins every data path to data{version}; None follows raph.json.
+    version: Option<u32>,
 }
 
 impl GraphPaths for GraphFolder {
     fn root(&self) -> &Path {
         &self.root
     }
+
+    fn relative_data_path(&self) -> Result<String, GraphFolderError> {
+        match self.version {
+            Some(version) => Ok(Raph::from_version(version).path),
+            None => self.root.relative_data_path(),
+        }
+    }
 }
 
 impl GraphFolder {
+    pub fn at_version(self, version: u32) -> Self {
+        Self {
+            version: Some(version),
+            ..self
+        }
+    }
+
+    pub fn version(&self) -> Option<u32> {
+        self.version
+    }
+
     pub fn new_as_zip(path: impl AsRef<Path>) -> Self {
         let folder: GraphFolder = path.into();
         Self {
@@ -575,6 +715,7 @@ impl GraphFolder {
         Ok(Self {
             root: root.to_path_buf(),
             write_as_zip_format: false,
+            version: None,
         })
     }
 
@@ -608,6 +749,7 @@ impl GraphFolder {
 
         let old_swap = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)?;
         fs::create_dir_all(self.root())?;
+        remove_leftovers(self.root())?;
 
         let swap_path = match old_swap {
             Some(relative_path) => {
@@ -634,6 +776,57 @@ impl GraphFolder {
         fs::create_dir_all(swap_path)?;
 
         Ok(WriteableGraphFolder { path: self.root })
+    }
+
+    /// Makes the next [`init_swap`](Self::init_swap) write `data{version}`, which must not exist.
+    /// An interrupted swap's folder is removed, as `init_swap` would clear it.
+    pub fn swap_at(&self, version: u32) -> Result<(), GraphFolderError> {
+        if let Some(interrupted) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
+            let interrupted = self.root.join(interrupted);
+            if interrupted.exists() {
+                fs::remove_dir_all(interrupted)?;
+            }
+        }
+        let data_path = self.root.join(Raph::from_version(version).path);
+        if data_path.exists() {
+            return Err(GraphFolderError::NonEmptyGraphFolder(data_path));
+        }
+        Raph::from_version(version).write(&self.root.join(DIRTY_PATH))?;
+        Ok(())
+    }
+
+    /// Resolves the overwrite that kept `kept`: serves `active`, then removes the finished versions
+    /// `remove` picks from the list it is given, never `active`, and the marker last. Returns
+    /// false, changing nothing, unless the marker names `kept`. Safe to repeat after a crash.
+    /// A write left by a crash is cleared, so no write may run meanwhile.
+    pub fn resolve_replaced(
+        &self,
+        kept: u32,
+        active: u32,
+        remove: impl Fn(&[u32]) -> Vec<u32>,
+    ) -> Result<bool, GraphFolderError> {
+        if self.replaced()?.map(|replaced| replaced.kept) != Some(kept) {
+            return Ok(false);
+        }
+        if let Some(dirty) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
+            remove_dir_if_present(&self.root.join(dirty))?;
+            fs::remove_file(self.root.join(DIRTY_PATH))?;
+        }
+        if self.root.active_version()? != active {
+            if !self.root.join(Raph::from_version(active).path).is_dir() {
+                return Err(GraphFolderError::VersionNotFound(active));
+            }
+            Raph::from_version(active).write(&self.root_raph_path())?;
+        }
+        let listed = self.root.all_versions()?;
+        for version in remove(&listed) {
+            if version != active {
+                remove_version(&self.root, version)?;
+            }
+        }
+        fs::remove_file(self.root.join(REPLACED_PATH))?;
+        sync_dir(&self.root)?;
+        Ok(true)
     }
 
     /// Clears the folder of any contents.
@@ -739,23 +932,22 @@ impl GraphPaths for WriteableGraphFolder {
 
 impl WriteableGraphFolder {
     /// Finalise an in-progress write by atomically renaming the `dirty` file to `raph`.
-    /// Removes the previous `data{id}` folder if `cleanup_old` is true.
+    /// Removes every other `data{id}` folder (all earlier versions) if `cleanup_old` is true.
     ///
     /// Returns an error if there is no write in progress.
     pub fn finish(self, cleanup_old: bool) -> Result<GraphFolder, GraphFolderError> {
-        let old_data_folder = read_path_pointer(self.root(), ROOT_RAPH_PATH, DATA_PATH)?;
-
         fs::rename(
             self.root().join(DIRTY_PATH),
             self.root().join(ROOT_RAPH_PATH),
         )?;
+        sync_dir(self.root())?;
 
         if cleanup_old {
-            if let Some(old_data_folder) = old_data_folder {
-                let old_data_path = self.root().join(old_data_folder);
-
-                if old_data_path.is_dir() {
-                    fs::remove_dir_all(old_data_path)?;
+            let root = self.root();
+            let new = root.active_version()?;
+            for version in root.all_versions()? {
+                if version != new {
+                    remove_version(root, version)?;
                 }
             }
         }
@@ -763,6 +955,50 @@ impl WriteableGraphFolder {
         Ok(GraphFolder {
             root: self.path,
             write_as_zip_format: false,
+            version: None,
+        })
+    }
+
+    /// [`finish(true)`](Self::finish), except that `data{kept}` stays, listed in a [`Replaced`]
+    /// marker written before the pointer moves, until [`GraphFolder::resolve_replaced`]. A
+    /// marker that already names `kept` keeps its `by`.
+    pub fn finish_keeping(self, kept: u32) -> Result<GraphFolder, GraphFolderError> {
+        // A writeable folder's data path is the one being written.
+        let new = self.active_version()?;
+        if new == kept || !self.root().join(Raph::from_version(kept).path).is_dir() {
+            return self.finish(true);
+        }
+        let previous = self.root().replaced()?;
+        let by = match previous {
+            Some(replaced) if replaced.kept == kept => replaced.by,
+            _ => new,
+        };
+        Replaced { kept, by }.write(self.root())?;
+        let moved = fs::rename(
+            self.root().join(DIRTY_PATH),
+            self.root().join(ROOT_RAPH_PATH),
+        );
+        if let Err(error) = moved {
+            // The pointer did not move: the marker goes back to what it was.
+            let _ = match previous {
+                Some(previous) => previous.write(self.root()),
+                None => fs::remove_file(self.root().join(REPLACED_PATH)),
+            };
+            return Err(error.into());
+        }
+        sync_dir(self.root())?;
+
+        let root = self.root();
+        for version in root.all_versions()? {
+            if version != new && version != kept {
+                remove_version(root, version)?;
+            }
+        }
+
+        Ok(GraphFolder {
+            root: self.path,
+            write_as_zip_format: false,
+            version: None,
         })
     }
 
@@ -776,10 +1012,12 @@ impl WriteableGraphFolder {
         }
 
         fs::remove_file(dirty_path)?;
+        sync_dir(self.root())?;
 
         Ok(GraphFolder {
             root: self.path,
             write_as_zip_format: false,
+            version: None,
         })
     }
 
@@ -963,6 +1201,7 @@ impl<P: AsRef<Path>> From<P> for GraphFolder {
         Self {
             root: path.to_path_buf(),
             write_as_zip_format: false,
+            version: None,
         }
     }
 }
@@ -970,5 +1209,214 @@ impl<P: AsRef<Path>> From<P> for GraphFolder {
 impl From<&GraphFolder> for GraphFolder {
     fn from(value: &GraphFolder) -> Self {
         value.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use tempfile::TempDir;
+
+    thread_local! {
+        /// Set to make the next removal on this thread fail once its folder is renamed: no
+        /// file permission can do that for every user, root included.
+        pub(super) static CUT_REMOVAL_SHORT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// A graph folder with empty finished `versions`, the last one active.
+    fn folder_with(versions: &[u32]) -> (TempDir, GraphFolder) {
+        let dir = tempfile::tempdir().unwrap();
+        for version in versions {
+            fs::create_dir(dir.path().join(Raph::from_version(*version).path)).unwrap();
+        }
+        let active = Raph::from_version(*versions.last().unwrap());
+        active.write(&dir.path().join(ROOT_RAPH_PATH)).unwrap();
+        let folder = GraphFolder::from(dir.path());
+        (dir, folder)
+    }
+
+    fn swap(folder: &GraphFolder, version: u32) -> WriteableGraphFolder {
+        folder.swap_at(version).unwrap();
+        folder.clone().init_swap().unwrap()
+    }
+
+    fn state(folder: &GraphFolder) -> (u32, Vec<u32>, Option<Replaced>) {
+        let root = folder.root();
+        (
+            root.active_version().unwrap(),
+            root.all_versions().unwrap(),
+            root.replaced().unwrap(),
+        )
+    }
+
+    fn marker(kept: u32, by: u32) -> Option<Replaced> {
+        Some(Replaced { kept, by })
+    }
+
+    #[test]
+    fn finish_keeping_puts_the_marker_back_when_the_pointer_does_not_move() {
+        let (_dir, folder) = folder_with(&[0, 1]);
+        let writing = swap(&folder, 3);
+        // A directory in place of raph.json makes the pointer move fail.
+        fs::remove_file(folder.root_raph_path()).unwrap();
+        fs::create_dir(folder.root_raph_path()).unwrap();
+
+        assert!(writing.finish_keeping(1).is_err());
+        assert_eq!(folder.root().replaced().unwrap(), None);
+        assert!(folder.root().join(DIRTY_PATH).is_file());
+        assert_eq!(folder.root().all_versions().unwrap(), [0, 1]);
+    }
+
+    #[test]
+    fn finish_keeping_leaves_an_earlier_marker_when_the_pointer_does_not_move() {
+        let (_dir, folder) = folder_with(&[0, 1]);
+        swap(&folder, 3).finish_keeping(1).unwrap();
+        let writing = swap(&folder, 4);
+        fs::remove_file(folder.root_raph_path()).unwrap();
+        fs::create_dir(folder.root_raph_path()).unwrap();
+
+        assert!(writing.finish_keeping(1).is_err());
+        assert_eq!(folder.root().replaced().unwrap(), marker(1, 3));
+    }
+
+    #[test]
+    fn finish_keeping_keeps_by_for_the_same_kept_and_rewrites_it_for_another() {
+        let (_dir, folder) = folder_with(&[0, 1]);
+        swap(&folder, 3).finish_keeping(1).unwrap();
+        assert_eq!(state(&folder), (3, vec![1, 3], marker(1, 3)));
+
+        swap(&folder, 4).finish_keeping(1).unwrap();
+        assert_eq!(state(&folder), (4, vec![1, 4], marker(1, 3)));
+
+        swap(&folder, 5).finish_keeping(4).unwrap();
+        assert_eq!(state(&folder), (5, vec![4, 5], marker(4, 5)));
+    }
+
+    #[test]
+    fn finish_keeping_a_version_above_the_new_one() {
+        let (_dir, folder) = folder_with(&[7]);
+        swap(&folder, 2).finish_keeping(7).unwrap();
+        assert_eq!(state(&folder), (2, vec![2, 7], marker(7, 2)));
+    }
+
+    #[test]
+    fn finish_keeping_a_missing_version_is_finish() {
+        let (_dir, folder) = folder_with(&[0, 1]);
+        swap(&folder, 3).finish_keeping(9).unwrap();
+        assert_eq!(state(&folder), (3, vec![3], None));
+    }
+
+    #[test]
+    fn finish_never_writes_a_marker() {
+        let (_dir, folder) = folder_with(&[0, 1]);
+        swap(&folder, 3).finish(true).unwrap();
+        assert_eq!(state(&folder), (3, vec![3], None));
+        assert!(!folder.root().join(REPLACED_PATH).exists());
+    }
+
+    #[test]
+    fn set_active_version_refuses_the_kept_version_but_reads_still_find_it() {
+        let (_dir, folder) = folder_with(&[0, 1]);
+        swap(&folder, 3).finish_keeping(1).unwrap();
+        assert!(matches!(
+            folder.root().set_active_version(1),
+            Err(GraphFolderError::VersionReplaced(1))
+        ));
+        folder.root().check_version(1).unwrap();
+        folder.root().set_active_version(3).unwrap();
+        assert_eq!(state(&folder), (3, vec![1, 3], marker(1, 3)));
+    }
+
+    /// Kept 1, overwritten by 3, then staged to 4, inactive.
+    fn overwritten_and_staged() -> (TempDir, GraphFolder) {
+        let (dir, folder) = folder_with(&[0, 1]);
+        swap(&folder, 3).finish_keeping(1).unwrap();
+        swap(&folder, 4).finish_inactive().unwrap();
+        (dir, folder)
+    }
+
+    #[test]
+    fn resolve_removes_only_what_it_is_told_and_never_the_active_version() {
+        let (_dir, folder) = overwritten_and_staged();
+        let resolved = folder.resolve_replaced(1, 3, |listed| {
+            assert_eq!(listed, [1, 3, 4]);
+            vec![1, 3]
+        });
+        assert!(resolved.unwrap());
+        assert_eq!(state(&folder), (3, vec![3, 4], None));
+
+        // Idempotent: the marker is gone, so nothing is asked or removed.
+        let again = folder.resolve_replaced(1, 3, |_| unreachable!());
+        assert!(!again.unwrap());
+        assert_eq!(state(&folder), (3, vec![3, 4], None));
+    }
+
+    #[test]
+    fn resolve_back_to_the_kept_version_moves_the_pointer() {
+        let (_dir, folder) = overwritten_and_staged();
+        assert!(folder.resolve_replaced(1, 1, |_| vec![3, 4]).unwrap());
+        assert_eq!(state(&folder), (1, vec![1], None));
+    }
+
+    #[test]
+    fn resolve_clears_a_write_a_crash_left_between_the_marker_and_the_rename() {
+        let (_dir, folder) = folder_with(&[1]);
+        let writing = swap(&folder, 3);
+        Replaced { kept: 1, by: 3 }.write(folder.root()).unwrap();
+        drop(writing);
+
+        let resolved = folder.resolve_replaced(1, 1, |listed| {
+            assert_eq!(listed, [1]);
+            vec![]
+        });
+        assert!(resolved.unwrap());
+        assert_eq!(state(&folder), (1, vec![1], None));
+        assert!(!folder.root().join(DIRTY_PATH).exists());
+        assert!(!folder.root().join("data3").exists());
+    }
+
+    #[test]
+    fn resolve_ignores_a_marker_naming_another_version() {
+        let (_dir, folder) = overwritten_and_staged();
+        assert!(!folder.resolve_replaced(4, 4, |_| unreachable!()).unwrap());
+        assert_eq!(state(&folder), (3, vec![1, 3, 4], marker(1, 3)));
+    }
+
+    #[test]
+    fn resolve_refuses_an_active_version_with_no_folder() {
+        let (_dir, folder) = overwritten_and_staged();
+        assert!(matches!(
+            folder.resolve_replaced(1, 9, |_| unreachable!()),
+            Err(GraphFolderError::VersionNotFound(9))
+        ));
+        assert_eq!(state(&folder), (3, vec![1, 3, 4], marker(1, 3)));
+    }
+
+    #[test]
+    fn a_directory_that_cannot_be_synced_is_not_an_error() {
+        assert!(cannot_sync(&io::Error::from(io::ErrorKind::InvalidInput)));
+        assert!(!cannot_sync(&io::Error::from(io::ErrorKind::PermissionDenied)));
+    }
+
+    #[test]
+    fn a_removal_cut_short_leaves_no_partial_version() {
+        let (_dir, folder) = folder_with(&[0, 1]);
+        File::create(folder.root().join("data0").join("file")).unwrap();
+        // Stops the removal of data0 once it is renamed, before any of it is removed.
+        CUT_REMOVAL_SHORT.set(true);
+        assert!(swap(&folder, 2).finish(true).is_err());
+        assert_eq!(state(&folder), (2, vec![1, 2], None));
+        assert!(matches!(
+            folder.root().check_version(0),
+            Err(GraphFolderError::VersionNotFound(0))
+        ));
+        let left = folder.root().join("removing0");
+        assert!(left.join("file").exists());
+
+        // The next removal takes what is left.
+        swap(&folder, 3).finish(true).unwrap();
+        assert_eq!(state(&folder), (3, vec![3], None));
+        assert!(!left.exists());
     }
 }

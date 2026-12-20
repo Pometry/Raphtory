@@ -180,19 +180,31 @@ impl GraphStorage {
         let src_event_id = src_graph.graph().read_event_id() as u64;
 
         let staged_folder = src_folder.clone().init_swap().map_err(StageError::Init)?;
-        let staged_graph_path = staged_folder.graph_path().map_err(StageError::Init)?;
+        // A stage that fails from here on leaves no folder and no marker behind.
+        let load = || -> Result<_, StageError> {
+            let staged_graph_path = staged_folder.graph_path().map_err(StageError::Init)?;
 
-        // Copy existing flushed data to the staged graph to create a fork.
-        src_graph.graph().copy_to(&staged_graph_path)?;
+            // Copy existing flushed data to the staged graph to create a fork.
+            src_graph.graph().copy_to(&staged_graph_path)?;
 
-        // Load a fresh extension so that the staged graph has its own WAL, control file, etc.
-        let config = Config::load_from_dir(&staged_graph_path)?;
-        let extension = Extension::load(&staged_graph_path, config)?;
-        let temporal_graph = TemporalGraph::load(staged_graph_path, extension)?;
+            // Load a fresh extension so that the staged graph has its own WAL, control file, etc.
+            let config = Config::load_from_dir(&staged_graph_path)?;
+            let extension = Extension::load(&staged_graph_path, config)?;
 
-        // There is nothing to recover because of the checkpoint, but the new WAL needs to point
-        // to the end of the WAL stream for future writes.
-        temporal_graph.run_recovery()?;
+            let temporal_graph = TemporalGraph::load(staged_graph_path, extension)?;
+
+            // There is nothing to recover because of the checkpoint, but the new WAL needs to
+            // point to the end of the WAL stream for future writes.
+            temporal_graph.run_recovery()?;
+            Ok(temporal_graph)
+        };
+        let temporal_graph = match load() {
+            Ok(temporal_graph) => temporal_graph,
+            Err(error) => {
+                let _ = staged_folder.discard();
+                return Err(error);
+            }
+        };
         let graph = G::from_storage(src, GraphStorage::from(temporal_graph));
 
         Ok(Stage {
