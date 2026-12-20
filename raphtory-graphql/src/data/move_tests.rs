@@ -4,7 +4,7 @@ use super::{Data, DeletionError};
 use crate::{
     auth_policy::{AuthPolicyError, AuthorizationPolicy, GraphPermission, NamespacePermission},
     config::app_config::AppConfigBuilder,
-    paths::PathValidationError,
+    paths::{ExistingGraphFolder, PathValidationError},
     test_support::{
         assert_is_namespace_dir, run_query_as_user, setup_with_graphs, setup_with_policy, TestSetup,
     },
@@ -140,6 +140,7 @@ async fn opposite_overwriting_moves_at_once_do_not_deadlock() {
     let tmp = tempfile::tempdir().unwrap();
     let graphs = [("a", graph(2)), ("b", graph(5))];
     let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    drop(graphs);
     let (there, back) = queue_both(
         &data,
         moving(data.clone(), "a", "b", true),
@@ -159,6 +160,7 @@ async fn a_refused_move_keeps_every_graph_and_unsaved_writes() {
     let tmp = tempfile::tempdir().unwrap();
     let graphs = [("g", graph(3)), ("h", graph(5)), ("ns/inner", graph(1))];
     let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    drop(graphs);
     add_unsaved_node(&data, "h").await;
 
     let no_source = data.move_graph("nope", "h", true, || Ok(())).await;
@@ -192,6 +194,7 @@ async fn a_move_makes_namespaces_replaces_and_keeps_unsaved_writes() {
     let tmp = tempfile::tempdir().unwrap();
     let graphs = [("g", graph(3)), ("h", graph(5))];
     let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    drop(graphs);
     add_unsaved_node(&data, "g").await;
 
     data.move_graph("g", "a/b/g", false, || Ok(()))
@@ -217,6 +220,7 @@ async fn a_refused_overwriting_move_puts_back_the_graph_it_replaced() {
     let tmp = tempfile::tempdir().unwrap();
     let graphs = [("g", graph(3)), ("h", graph(5))];
     let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    drop(graphs);
     add_unsaved_node(&data, "h").await;
     let refused = || Err(GQLError::InvalidFilter("refused".into()));
     let moved = data.move_graph("g", "h", true, refused).await;
@@ -251,6 +255,7 @@ async fn a_graph_left_set_aside_by_a_crash_is_cleaned_up() {
     let tmp = tempfile::tempdir().unwrap();
     let graphs = [("g", graph(3)), ("h", graph(5))];
     let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    drop(graphs);
     fs::create_dir(tmp.path().join(".replaced")).unwrap();
     fs::write(tmp.path().join(".replaced/left"), "").unwrap();
     fs::write(
@@ -355,4 +360,80 @@ async fn a_move_dropped_while_waiting_keeps_unsaved_writes() {
 
     assert_eq!(count_nodes(&data, "g").await, 4);
     assert!(graphs_at(tmp.path(), &["m"]).is_empty());
+}
+
+/// A move waits for a query still reading the graph, as a delete does.
+#[tokio::test]
+async fn a_move_waits_for_a_reader_of_the_graph() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graphs = [("g", graph(3)), ("h", graph(5))];
+    let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    drop(graphs);
+    let read_g = data.get_graph_for_test("g").await.unwrap().graph().clone();
+    let read_h = data.get_graph_for_test("h").await.unwrap().graph().clone();
+
+    let moved = tokio::spawn(moving(data.clone(), "g", "h", true));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!moved.is_finished());
+    drop(read_h);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!moved.is_finished());
+    assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["g", "h"]);
+    assert_eq!(read_g.count_nodes(), 3);
+    drop(read_g);
+
+    timeout(Duration::from_secs(60), moved)
+        .await
+        .expect("the move never finished")
+        .unwrap()
+        .unwrap();
+    assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["h"]);
+    assert_eq!(count_nodes(&data, "h").await, 3);
+}
+
+/// A request that reloads the graph just before the move locks can still take the lock itself.
+#[tokio::test]
+async fn a_move_does_not_wait_under_the_lock_for_a_graph_loaded_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let TestSetup { data, .. } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
+    let reading = data.work_dir().read().await;
+    let moved = tokio::spawn(moving(data.clone(), "g", "h", false));
+    queued(&data, 1).await;
+    let folder = ExistingGraphFolder::try_from(reading.clone().into(), "g").unwrap();
+    let loaded = data.inner.cache.get_or_insert("g", data.read_graph_from_disk(folder));
+    let loaded = loaded.await.unwrap();
+    drop(reading);
+
+    let locked = timeout(Duration::from_secs(60), data.work_dir().read())
+        .await
+        .expect("the move held the lock while it waited for the graph");
+    drop(locked);
+    drop(loaded);
+    timeout(Duration::from_secs(60), moved)
+        .await
+        .expect("the move never finished")
+        .unwrap()
+        .unwrap();
+    assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["h"]);
+}
+
+/// A move into its own folder, or under another graph, is refused and keeps the graph.
+#[tokio::test]
+async fn a_move_under_a_graph_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graphs = [("g", graph(3)), ("h", graph(5))];
+    let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
+    drop(graphs);
+    for under in ["g/inner", "h/inner"] {
+        let refused = data.move_graph("g", under, true, || Ok(())).await;
+        assert!(
+            matches!(
+                refused,
+                Err(GQLError::Validation(PathValidationError::InvalidPath { .. }))
+            ),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["g", "h"]);
+    assert_eq!(count_nodes(&data, "g").await, 3);
 }

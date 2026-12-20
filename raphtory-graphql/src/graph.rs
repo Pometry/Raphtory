@@ -154,10 +154,10 @@ impl GraphWithVectors {
         }
     }
 
-    /// [`Self::into_inner`], given back as the only handle.
-    pub(crate) async fn into_sole(self) -> Self {
+    /// The only handle to a graph that [`Self::into_inner`] gave up.
+    pub(crate) fn from_inner(inner: GraphWithVectorsInner) -> Self {
         Self {
-            inner: Arc::new(self.into_inner().await),
+            inner: Arc::new(inner),
             released: Released::default(),
         }
     }

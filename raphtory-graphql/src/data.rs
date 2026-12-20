@@ -753,30 +753,36 @@ impl Data {
         overwrite: bool,
         granted: impl FnOnce() -> Result<(), GQLError>,
     ) -> Result<(), GQLError> {
-        if overwrite {
-            self.take_out_saved(new_path).await?;
-        }
-        self.take_out_saved(path).await?;
-        let work_dir = self.inner.work_dir.write().await;
-        let src = ExistingGraphFolder::try_from(work_dir.clone().into(), path)?
-            .root()
-            .to_path_buf();
-        let dst = ValidPath::try_new(work_dir.to_path_buf(), new_path)?;
-        let (is_graph, is_namespace) = (dst.is_graph(), dst.is_namespace());
-        let dst = dst.into_path();
         let io_err = |e: io::Error| InsertionError::from_inner(new_path, e.into());
-        let same = is_graph
-            && fs::canonicalize(&dst).map_err(io_err)? == fs::canonicalize(&src).map_err(io_err)?;
-        if is_namespace {
-            return Err(PathValidationError::NamespaceExistsError(new_path.into()).into());
-        }
-        if is_graph && !same && !overwrite {
-            return Err(PathValidationError::GraphExistsError(new_path.into()).into());
-        }
-        let replace = is_graph && !same;
+        let mut release_dst = overwrite;
+        // Readers are waited for outside the lock, so the lock is retaken until none came back.
+        let (work_dir, src, dst, replace) = loop {
+            if release_dst {
+                self.take_out_saved(new_path).await?;
+            }
+            self.take_out_saved(path).await?;
+            let work_dir = self.inner.work_dir.write().await;
+            let src = ExistingGraphFolder::try_from(work_dir.clone().into(), path)?
+                .root()
+                .to_path_buf();
+            let dst = ValidPath::try_new(work_dir.to_path_buf(), new_path)?;
+            let (is_graph, is_namespace) = (dst.is_graph(), dst.is_namespace());
+            let dst = dst.into_path();
+            let same = is_graph
+                && fs::canonicalize(&dst).map_err(io_err)?
+                    == fs::canonicalize(&src).map_err(io_err)?;
+            if is_namespace {
+                return Err(PathValidationError::NamespaceExistsError(new_path.into()).into());
+            }
+            if is_graph && !same && !overwrite {
+                return Err(PathValidationError::GraphExistsError(new_path.into()).into());
+            }
+            if !self.is_cached(path) && !self.is_cached(new_path) {
+                break (work_dir, src, dst, is_graph && !same);
+            }
+            release_dst = true;
+        };
 
-        self.take_out_saved(path).await?;
-        self.take_out_saved(new_path).await?;
         let internal_err =
             |e: InternalPathValidationError| InsertionError::from_inner(new_path, e.into());
         let (held, parent) = (work_dir.clone(), dst.parent().map(Path::to_path_buf));
@@ -816,12 +822,15 @@ impl Data {
         Ok(())
     }
 
-    /// Spawned, so a dropped request still saves what the graph holds only in memory.
+    /// Waits for the graph's users, then saves it; spawned, so a dropped request still saves it.
     async fn take_out_saved(&self, path: &str) -> Result<(), InsertionError> {
         let (data, key) = (self.clone(), path.to_owned());
         let taken = tokio::spawn(async move {
-            let taken = data.inner.cache.remove_with(&key, |graph| async move {
-                let graph = graph.into_sole().await;
+            let (data, key) = (&data, &key);
+            let taken = data.inner.cache.remove_with(key, |graph| async move {
+                let inner = graph.into_inner().await;
+                data.wait_for_readers(key, &inner).await;
+                let graph = GraphWithVectors::from_inner(inner);
                 save_graph(graph.clone()).await.map_err(|err| {
                     graph.set_dirty(true);
                     (err, graph)
