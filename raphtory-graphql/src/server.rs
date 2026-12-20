@@ -20,6 +20,7 @@ use crate::{
     sparql::{endpoint::SparqlEndpoint, jobs::RdfJobs},
 };
 use async_graphql::dynamic::{Schema, SchemaBuilder};
+use futures_util::{future::BoxFuture, FutureExt};
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_sdk::{
@@ -40,7 +41,6 @@ use poem::{
     Endpoint, EndpointExt, Route, Server,
 };
 use raphtory::db::api::storage::storage::Args;
-use futures_util::{future::BoxFuture, FutureExt};
 use raphtory_api::core::utils::logging::{
     add_global_log_layers, install_global_logger, GlobalLogger, LogLayer,
 };
@@ -386,7 +386,8 @@ impl GraphServer {
                 .with(filter)
                 .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
             let traced = tp.clone().map(|(span, log)| {
-                let spans = tracing_opentelemetry::layer().with_tracer(span.tracer(tracer_name.clone()));
+                let spans =
+                    tracing_opentelemetry::layer().with_tracer(span.tracer(tracer_name.clone()));
                 spans.and_then(OpenTelemetryTracingBridge::new(&log))
             });
             registry.with(traced)
