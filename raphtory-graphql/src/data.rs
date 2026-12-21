@@ -756,11 +756,21 @@ impl Data {
         let io_err = |e: io::Error| InsertionError::from_inner(new_path, e.into());
         let mut release_dst = overwrite;
         // Readers are waited for outside the lock, so the lock is retaken until none came back.
+        let mut came_back = None;
         let (work_dir, src, dst, replace) = loop {
-            if release_dst {
-                self.take_out_saved(new_path).await?;
+            // The graph that came back is taken out last, with queries kept from loading it again.
+            let (first, last) = match came_back {
+                Some(held) if held == new_path => (path, new_path),
+                _ => (new_path, path),
+            };
+            if first == path || release_dst {
+                self.take_out_saved(first).await?;
             }
-            self.take_out_saved(path).await?;
+            // Held for this round only: a query that has one graph may be waiting to load the other.
+            let _hold = came_back.map(|held| self.hold_reloads(held));
+            if last == path || release_dst {
+                self.take_out_saved(last).await?;
+            }
             let work_dir = self.inner.work_dir.write().await;
             let src = ExistingGraphFolder::try_from(work_dir.clone().into(), path)?
                 .root()
@@ -781,6 +791,7 @@ impl Data {
                 break (work_dir, src, dst, is_graph && !same);
             }
             release_dst = true;
+            came_back = Some(if self.is_cached(path) { path } else { new_path });
         };
 
         let internal_err =
