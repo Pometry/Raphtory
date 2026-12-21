@@ -634,7 +634,10 @@ impl GqlMutableGraph {
         let graph = self.graph.graph().clone();
         let index_gid = index_gid.unwrap_or(false);
         blocking_write(move || {
-            graph.core_graph().build_node_prop_index(props, index_gid)?;
+            graph
+                .core_graph()
+                .build_node_prop_index(props, index_gid)
+                .map_err(GraphError::from)?;
             Ok(true)
         })
         .await?

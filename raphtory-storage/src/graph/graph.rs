@@ -2,10 +2,13 @@ use super::{
     edges::{edge_entry::EdgeStorageEntry, unlocked::UnlockedEdges},
     nodes::node_entry::NodeStorageEntry,
 };
-use crate::graph::{
-    edges::edges::{EdgesStorage, EdgesStorageRef},
-    locked::ReadLockedGraph,
-    nodes::{nodes::NodesStorage, nodes_ref::NodesStorageEntry},
+use crate::{
+    graph::{
+        edges::edges::{EdgesStorage, EdgesStorageRef},
+        locked::ReadLockedGraph,
+        nodes::{nodes::NodesStorage, nodes_ref::NodesStorageEntry},
+    },
+    mutation::MutationError,
 };
 use db4_graph::TemporalGraph;
 use itertools::Either;
@@ -97,6 +100,13 @@ impl GraphStorage {
         match self {
             GraphStorage::Locked(_) => true,
             GraphStorage::Unlocked(_) => false,
+        }
+    }
+
+    fn refuse_if_immutable(&self) -> Result<(), Immutable> {
+        match self {
+            GraphStorage::Locked(_) => Err(Immutable::ReadLockedImmutable),
+            GraphStorage::Unlocked(_) => Ok(()),
         }
     }
 
@@ -210,7 +220,8 @@ impl GraphStorage {
         &self,
         props: Option<Vec<String>>,
         index_gid: bool,
-    ) -> Result<(), StorageError> {
+    ) -> Result<(), MutationError> {
+        self.refuse_if_immutable()?;
         let storage = self.temporal_graph().storage();
         // `None` keeps the stored names; the flag is explicit every time
         let names = props.or_else(|| storage.extension().indexed_node_props());
@@ -240,7 +251,8 @@ impl GraphStorage {
             nodes.segments_iter(),
             nodes.max_segment_len(),
             &selected,
-        )
+        )?;
+        Ok(())
     }
 
     /// Replace the persisted selection without building. `props: None`
@@ -250,11 +262,13 @@ impl GraphStorage {
         &self,
         props: Option<Vec<String>>,
         index_gid: bool,
-    ) -> Result<(), StorageError> {
+    ) -> Result<(), MutationError> {
+        self.refuse_if_immutable()?;
         self.temporal_graph()
             .storage()
             .extension()
-            .set_indexed_node_props(props, index_gid)
+            .set_indexed_node_props(props, index_gid)?;
+        Ok(())
     }
 
     /// The persisted node property names index builds consider, or `None` when

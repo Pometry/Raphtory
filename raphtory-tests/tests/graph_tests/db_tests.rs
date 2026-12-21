@@ -4002,3 +4002,30 @@ fn auto_event_id_follows_explicit_event_id() {
     let event_ids: Vec<_> = g.node("a").unwrap().history().event_id().collect();
     assert_eq!(event_ids, [5, 6]);
 }
+
+#[test]
+fn read_only_graph_refuses_property_index_build() {
+    use raphtory_storage::core_ops::CoreGraphOps;
+    let graph = Graph::new();
+    graph.add_node(0, 1, [("name", "a")], None, None).unwrap();
+    let read_only = graph.read_only();
+
+    let (done, built) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let storage = read_only.core_graph();
+        let build = storage.build_node_prop_index(None, false);
+        let select = storage.set_indexed_node_props(Some(vec!["name".into()]), false);
+        let add = read_only.add_node(1, 2, NO_PROPS, None, None);
+        let _ = done.send((build, select, add.map(|_| ())));
+    });
+    let (build, select, add) = built
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("building a property index on a read-only graph never returned");
+
+    let locked = "The graph is locked and cannot be mutated";
+    assert_eq!(build.unwrap_err().to_string(), locked);
+    assert_eq!(select.unwrap_err().to_string(), locked);
+    assert_eq!(add.unwrap_err().to_string(), locked);
+
+    graph.core_graph().build_node_prop_index(None, false).unwrap();
+}

@@ -1248,6 +1248,40 @@ pub(crate) mod data_tests {
     }
 
     #[tokio::test]
+    async fn test_read_only_graph_refuses_property_index_build() {
+        async fn errors(schema: &async_graphql::dynamic::Schema, field: &str) -> String {
+            let query = format!(r#"{{ updateGraph(path: "g") {{ {field} }} }}"#);
+            let res = tokio::time::timeout(
+                Duration::from_secs(30),
+                crate::test_support::run_query(schema, &query),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{field} on a read-only graph never answered"));
+            res.errors.iter().map(|e| e.message.clone()).join("; ")
+        }
+
+        let tmp_work_dir = tempfile::tempdir().unwrap();
+        let graph = Graph::new();
+        graph.add_node(0, 1, [("name", "a")], None, None).unwrap();
+        let path = tmp_work_dir.path().join("g");
+        fs::create_dir_all(&path).unwrap();
+        graph.encode(&path).unwrap();
+
+        let config = AppConfigBuilder::new().with_cache_read_only(true).build();
+        let data = Data::new(tmp_work_dir.path(), &config, Default::default());
+        let schema = crate::model::App::create_schema()
+            .data(data)
+            .finish()
+            .unwrap();
+
+        let locked = "The graph is locked and cannot be mutated";
+        let built = errors(&schema, "buildPropertyIndex").await;
+        assert!(built.contains(locked), "got: {built:?}");
+        let added = errors(&schema, "addNode(time: 1, name: 7) { success }").await;
+        assert!(added.contains(locked), "got: {added:?}");
+    }
+
+    #[tokio::test]
     async fn test_read_only_graphs_list_supersedes_read_only() {
         let tmp_work_dir = tempfile::tempdir().unwrap();
         for name in ["locked", "ns/locked", "open"] {
