@@ -2,14 +2,14 @@
 #![allow(clippy::result_large_err)]
 
 use crate::{
-    auth::Roles,
+    auth::{EmbeddingApiKey, Roles},
     auth_policy::AuthorizationPolicy,
     data::Data,
     model::graph::{
         collection::GqlCollection,
         graph::GqlGraph,
         meta_graph::MetaGraph,
-        mutable_graph::GqlMutableGraph,
+        mutable_graph::{GqlMutableGraph, MutationContext},
         namespace::{is_namespace_visible, Namespace},
         namespaced_item::NamespacedItem,
         node_id::GqlNodeId,
@@ -21,10 +21,14 @@ use crate::{
     url_encode::url_encode_graph,
     GQLError,
 };
-use async_graphql::{dynamic::SchemaBuilder, Context};
+use async_graphql::{
+    dynamic::{Schema, SchemaBuilder},
+    Context,
+};
 use dynamic_graphql::{
-    internal::Registry, App, Mutation, MutationFields, MutationRoot, OneOfInput, ResolvedObject,
-    ResolvedObjectFields, Result, Upload,
+    internal::{Registry, TypeName},
+    App, Mutation, MutationFields, MutationRoot, OneOfInput, ResolvedObject, ResolvedObjectFields,
+    Result, Upload,
 };
 use itertools::Itertools;
 use raphtory::{
@@ -169,7 +173,8 @@ impl QueryRoot {
     ) -> Result<GqlMutableGraph, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let graph = data.get_graph_with_write_permission(ctx, &path).await?;
-        Ok(GqlMutableGraph::new(graph, data.mutation_notifier(&path)))
+        let context = MutationContext::new(data.mutation_notifier(&path), EmbeddingApiKey::of(ctx));
+        Ok(GqlMutableGraph::new(graph, context))
     }
 
     /// Returns every namespace under the root, searched recursively, that the
@@ -534,11 +539,23 @@ impl App {
     pub fn create_schema_with_plugins(
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
+        Self::registry(plugins).create_schema()
+    }
+
+    /// As [`Self::create_schema_with_plugins`], with no mutation root.
+    pub fn create_query_schema_with_plugins(
+        plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
+    ) -> SchemaBuilder {
+        let schema = Schema::build(QueryRoot::get_type_name().as_ref(), None, None);
+        Self::registry(plugins).apply_into_schema_builder(schema)
+    }
+
+    fn registry(plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>) -> Registry {
         let mut registry = Registry::new();
         registry = registry.register::<Self>();
         for plugin in plugins {
             registry = plugin.as_ref().register(registry);
         }
-        registry.create_schema()
+        registry
     }
 }

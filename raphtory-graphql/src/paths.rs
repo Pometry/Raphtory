@@ -562,12 +562,14 @@ impl ValidWriteableGraphFolder {
     ) -> Result<(), PathValidationError> {
         self.with_internal_errors(|| {
             let mut zip = ZipArchive::new(bytes)?;
-            let disk = Extension::disk_storage_enabled();
-            let native = read_zip_graph_meta(&mut zip)?.meta.is_diskgraph;
-            if native && !disk {
+            let disk_storage_enabled = Extension::disk_storage_enabled();
+            let is_diskgraph = read_zip_graph_meta(&mut zip)?.meta.is_diskgraph;
+
+            if is_diskgraph && !disk_storage_enabled {
                 return Err(GraphError::DiskGraphNotEnabled);
             }
-            if native || !disk {
+
+            if is_diskgraph || !disk_storage_enabled {
                 // already in the format this server stores: extract with no re-ingest
                 self.global_path
                     .data_path()?
@@ -575,6 +577,7 @@ impl ValidWriteableGraphFolder {
             } else {
                 MaterializedGraph::decode_from_zip_at(zip, self.graph_folder(), args)?.flush()?;
             }
+
             Ok::<_, GraphError>(())
         })
     }
@@ -767,7 +770,12 @@ pub(crate) fn ensure_clean_folder(base_path: &Path) -> Result<(), InternalPathVa
                 if let Some(path) = path {
                     let full_path = base_path.join(path);
                     warn!("Found dirty path {}, cleaning...", full_path.display());
-                    fs::remove_dir_all(full_path)?;
+                    // a crash can leave the marker after the folder is removed, or before it is made
+                    if let Err(error) = fs::remove_dir_all(full_path) {
+                        if error.kind() != ErrorKind::NotFound {
+                            return Err(error.into());
+                        }
+                    }
                 }
             }
             Err(error) => {

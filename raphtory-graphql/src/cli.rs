@@ -306,6 +306,14 @@ pub struct ConfigArgs {
     )]
     pub(crate) base_path: Option<String>,
 
+    #[arg(
+        long,
+        env = "RAPHTORY_PLUGIN_ORDER",
+        value_delimiter = ',',
+        help = "Server extensions to apply first, in order, e.g. a,b. One can use what those before it added"
+    )]
+    pub(crate) plugin_order: Option<Vec<String>>,
+
     #[command(flatten)]
     pub(crate) extensions: ArgExtensions,
 }

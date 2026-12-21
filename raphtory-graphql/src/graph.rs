@@ -237,32 +237,34 @@ impl GraphWithVectors {
         }
     }
 
-    /// Generates and stores embeddings for a batch of nodes.
+    /// Generates and stores embeddings for a batch of nodes, using the caller's `api_key` if given.
     pub(crate) async fn update_node_embeddings<T: AsNodeRef>(
         &self,
         nodes: Vec<T>,
+        api_key: Option<String>,
     ) -> GraphResult<()> {
         #[cfg(feature = "vectors")]
         if let Some(vectors) = &self.inner.vectors {
-            vectors.update_nodes(nodes).await?;
+            vectors.with_api_key(api_key).update_nodes(nodes).await?;
         }
         #[cfg(not(feature = "vectors"))]
-        let _ = nodes;
+        let _ = (nodes, api_key);
 
         Ok(())
     }
 
-    /// Generates and stores embeddings for a batch of edges.
+    /// Generates and stores embeddings for a batch of edges, using the caller's `api_key` if given.
     pub(crate) async fn update_edge_embeddings<T: AsNodeRef>(
         &self,
         edges: Vec<(T, T)>,
+        api_key: Option<String>,
     ) -> GraphResult<()> {
         #[cfg(feature = "vectors")]
         if let Some(vectors) = &self.inner.vectors {
-            vectors.update_edges(edges).await?;
+            vectors.with_api_key(api_key).update_edges(edges).await?;
         }
         #[cfg(not(feature = "vectors"))]
-        let _ = edges;
+        let _ = (edges, api_key);
 
         Ok(())
     }
@@ -343,19 +345,21 @@ impl InheritMutationOps for GraphWithVectors {}
 impl InheritStorageOps for GraphWithVectors {}
 
 pub(crate) trait UpdateEmbeddings {
-    async fn update_embeddings(&self) -> GraphResult<()>;
+    async fn update_embeddings(&self, api_key: Option<String>) -> GraphResult<()>;
 }
 
 impl UpdateEmbeddings for NodeView<'static, GraphWithVectors> {
-    async fn update_embeddings(&self) -> GraphResult<()> {
-        self.graph.update_node_embeddings(vec![self.node]).await
+    async fn update_embeddings(&self, api_key: Option<String>) -> GraphResult<()> {
+        self.graph
+            .update_node_embeddings(vec![self.node], api_key)
+            .await
     }
 }
 
 impl UpdateEmbeddings for EdgeView<GraphWithVectors> {
-    async fn update_embeddings(&self) -> GraphResult<()> {
+    async fn update_embeddings(&self, api_key: Option<String>) -> GraphResult<()> {
         self.graph
-            .update_edge_embeddings(vec![(self.src().node, self.dst().node)])
+            .update_edge_embeddings(vec![(self.src().node, self.dst().node)], api_key)
             .await
     }
 }

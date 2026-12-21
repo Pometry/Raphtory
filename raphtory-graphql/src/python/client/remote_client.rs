@@ -99,6 +99,25 @@ impl PyRaphtoryClient {
         }
     }
 
+    /// Return a new client identical to this one but sending `key` as the
+    /// caller's embedding API key with every query.
+    ///
+    /// The server uses it, instead of its own key, for the embedding calls the
+    /// query makes: similarity searches, vectorising, and re-embedding updated
+    /// entities. Purely client-side: no server round-trip is made, so a
+    /// short-lived key can be swapped for a fresh one by calling this again.
+    ///
+    /// Arguments:
+    ///     key (str): the embedding API key the returned client should send.
+    ///
+    /// Returns:
+    ///     RaphtoryClient: a new client sending the given key.
+    fn with_embedding_api_key(&self, key: String) -> Self {
+        Self {
+            client: self.client.with_embedding_api_key(key),
+        }
+    }
+
     /// Check if the server is online.
     ///
     /// Returns:
@@ -149,8 +168,8 @@ impl PyRaphtoryClient {
     fn upload_graph(&self, path: String, graph: PyGraphSource, overwrite: bool) -> PyResult<()> {
         self.run_async(move |client| async move {
             let graph = match &graph {
-                PyGraphSource::Loaded(graph) => GraphSource::Loaded(graph),
-                PyGraphSource::Saved(saved) => GraphSource::Saved(saved),
+                PyGraphSource::Loaded(graph) => GraphSource::Graph(graph),
+                PyGraphSource::Saved(saved) => GraphSource::Path(saved),
             };
             client.upload_graph(&path, graph, overwrite).await
         })
