@@ -187,8 +187,9 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
             model,
             node_db,
             edge_db,
-            // documents aren't rendered on load, so the first write to each node after it saves
+            // documents aren't rendered on load, so the first write to each entity after it saves
             node_hashes: Default::default(),
+            edge_hashes: Default::default(),
         })
     }
 }

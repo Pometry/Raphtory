@@ -198,11 +198,15 @@ impl<G: StaticGraphViewOps + IntoDynamic + Send> IndexEntities<G> for G {
             info!("computing embeddings for edges");
         }
         let edges = self.edges();
+        let edge_hashes = DocHashes::default();
         let edge_docs = edges
             .iter()
             .map(|edge| (edge.edge.pid().0 as u64, edge))
             .filter(|(id, _)| !skip_edges.contains(*id))
-            .filter_map(|(id, edge)| template.edge(edge).map(|doc| (id, doc)));
+            .filter_map(|(id, edge)| template.edge(edge).map(|doc| (id, doc)))
+            .inspect(|(id, doc)| {
+                edge_hashes.lock().insert(*id, doc_hash(doc));
+            });
         edge_db
             .insert_vector_stream(compute_embeddings(edge_docs, &model))
             .await?;
@@ -225,6 +229,7 @@ impl<G: StaticGraphViewOps + IntoDynamic + Send> IndexEntities<G> for G {
             node_db,
             edge_db,
             node_hashes,
+            edge_hashes,
         })
     }
 }

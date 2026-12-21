@@ -26,6 +26,7 @@ pub struct VectorisedGraph<G: StaticGraphViewOps> {
     pub(super) node_db: NodeDb<LanceDbCollection>,
     pub(super) edge_db: EdgeDb<LanceDbCollection>,
     pub(super) node_hashes: DocHashes,
+    pub(super) edge_hashes: DocHashes,
 }
 
 impl<G: StaticGraphViewOps> VectorisedGraph<G> {
@@ -45,6 +46,7 @@ impl<G: StaticGraphViewOps + IntoDynamic> VectorisedGraph<G> {
             node_db: self.node_db,
             edge_db: self.edge_db,
             node_hashes: self.node_hashes,
+            edge_hashes: self.edge_hashes,
         }
     }
 }
@@ -52,18 +54,39 @@ impl<G: StaticGraphViewOps + IntoDynamic> VectorisedGraph<G> {
 impl<G: StaticGraphViewOps> VectorisedGraph<G> {
     /// Generates and stores embeddings for a batch of nodes
     pub async fn update_nodes<T: AsNodeRef>(&self, nodes: Vec<T>) -> VectorResult<()> {
-        let rendered: Vec<_> = nodes
-            .iter()
-            .filter_map(|node| {
-                self.source_graph.node(node).and_then(|node| {
-                    let id = node.node.index() as u64;
-                    self.template.node(node).map(|doc| (id, doc_hash(&doc), doc))
-                })
+        let docs = nodes.iter().filter_map(|node| {
+            self.source_graph.node(node).and_then(|node| {
+                let id = node.node.index() as u64;
+                self.template.node(node).map(|doc| (id, doc))
             })
-            .collect();
-        let (ids, hashes, docs): (Vec<_>, Vec<_>, Vec<_>) = {
-            let saved = self.node_hashes.lock();
-            rendered
+        });
+        self.save_changed(&self.node_db, &self.node_hashes, docs)
+            .await
+    }
+
+    /// Generates and stores embeddings for a batch of edges
+    pub async fn update_edges<T: AsNodeRef>(&self, edges: Vec<(T, T)>) -> VectorResult<()> {
+        let docs = edges.iter().filter_map(|(src, dst)| {
+            self.source_graph.edge(src, dst).and_then(|edge| {
+                let id = edge.edge.pid().0 as u64;
+                self.template.edge(edge).map(|doc| (id, doc))
+            })
+        });
+        self.save_changed(&self.edge_db, &self.edge_hashes, docs)
+            .await
+    }
+
+    /// Embeds and saves the documents whose hash differs from the last one saved for their id.
+    async fn save_changed(
+        &self,
+        db: &LanceDbCollection,
+        hashes: &DocHashes,
+        docs: impl Iterator<Item = (u64, String)>,
+    ) -> VectorResult<()> {
+        let hashed: Vec<_> = docs.map(|(id, doc)| (id, doc_hash(&doc), doc)).collect();
+        let (ids, hashes_to_save, docs): (Vec<_>, Vec<_>, Vec<_>) = {
+            let saved = hashes.lock();
+            hashed
                 .into_iter()
                 .filter(|(id, hash, _)| saved.get(id) != Some(hash))
                 .multiunzip()
@@ -71,26 +94,10 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
         if ids.is_empty() {
             return Ok(());
         }
-        let saved: Vec<_> = ids.iter().copied().zip(hashes).collect();
+        let new_hashes: Vec<_> = ids.iter().copied().zip(hashes_to_save).collect();
         let vectors = self.model.get_embeddings(docs).await?;
-        self.node_db.insert_vectors(ids, vectors).await?;
-        self.node_hashes.lock().extend(saved);
-        Ok(())
-    }
-
-    /// Generates and stores embeddings for a batch of edges
-    pub async fn update_edges<T: AsNodeRef>(&self, edges: Vec<(T, T)>) -> VectorResult<()> {
-        let (ids, docs): (Vec<_>, Vec<_>) = edges
-            .iter()
-            .filter_map(|(src, dst)| {
-                self.source_graph.edge(src, dst).and_then(|edge| {
-                    let id = edge.edge.pid().0 as u64;
-                    self.template.edge(edge).map(|doc| (id, doc))
-                })
-            })
-            .unzip();
-        let vectors = self.model.get_embeddings(docs).await?;
-        self.edge_db.insert_vectors(ids, vectors).await?;
+        db.insert_vectors(ids, vectors).await?;
+        hashes.lock().extend(new_hashes);
         Ok(())
     }
 
