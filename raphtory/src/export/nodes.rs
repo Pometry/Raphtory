@@ -1,7 +1,4 @@
-use super::{
-    encode_chunks, exported_columns_idx, lazy_chunks, schema_for_export, select_columns,
-    ArrowExportTable,
-};
+use super::{encode_chunks, lazy_chunks, schema_for_export, ArrowExportTable};
 use crate::{
     core::entities::VID,
     db::{
@@ -10,8 +7,8 @@ use crate::{
     },
     errors::GraphError,
     parquet_encoder::{
-        node_cprop_fixed_fields, node_cprop_schema, node_metadata_rows, node_tprop_fixed_fields,
-        node_tprop_schema, node_update_rows, LAYER_ID_COL, NODE_VID_COL, TYPE_ID_COL,
+        node_cprop_schema, node_metadata_rows, node_tprop_schema, node_update_rows, LAYER_ID_COL,
+        NODE_VID_COL, TYPE_ID_COL,
     },
     prelude::GraphViewOps,
 };
@@ -78,9 +75,11 @@ where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>> + Send,
 {
-    let encoded_schema = schema_for_export(node_tprop_schema(graph)?, convert_datetime)?;
-    let num_fixed = node_tprop_fixed_fields(encoded_schema.field(0).data_type()).len();
-    let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
+    let schema = schema_for_export(
+        node_tprop_schema(graph)?,
+        &NODE_INTERNAL_COLS,
+        convert_datetime,
+    );
 
     // get read locks on the mappers once
     let cols = graph.node_meta().temporal_prop_mapper().all_keys();
@@ -97,8 +96,8 @@ where
         let rows = node_update_rows(nodes, latest_only, cols, node_types, layers, prop_ids);
         (chunk, rows)
     });
-    let batches = encode_chunks(&encoded_schema, chunks)?;
-    select_columns(&encoded_schema, batches, &columns)
+    let batches = encode_chunks(&schema, chunks)?;
+    Ok(ArrowExportTable { schema, batches })
 }
 
 /// Builds the node metadata table of `nodes`: one row per node, in the order of the collection.
@@ -140,9 +139,7 @@ where
     G: GraphViewOps<'graph>,
     I: Iterator<Item = NodeView<'a, &'a G>> + Send,
 {
-    let encoded_schema = schema_for_export(node_cprop_schema(graph)?, false)?;
-    let num_fixed = node_cprop_fixed_fields(encoded_schema.field(0).data_type()).len();
-    let columns = exported_columns_idx(&encoded_schema, num_fixed, &NODE_INTERNAL_COLS);
+    let schema = schema_for_export(node_cprop_schema(graph)?, &NODE_INTERNAL_COLS, false);
 
     // get read locks on the mappers once
     let cols = graph.node_meta().metadata_mapper().all_keys();
@@ -153,8 +150,8 @@ where
         let rows = node_metadata_rows(nodes, cols, node_types, metadata_ids);
         (chunk, rows)
     });
-    let batches = encode_chunks(&encoded_schema, chunks)?;
-    select_columns(&encoded_schema, batches, &columns)
+    let batches = encode_chunks(&schema, chunks)?;
+    Ok(ArrowExportTable { schema, batches })
 }
 
 /// Splits `nodes` into chunks for parallel encoding. Chunks are numbered in the order of the

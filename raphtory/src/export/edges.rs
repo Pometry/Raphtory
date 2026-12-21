@@ -1,14 +1,10 @@
-use super::{
-    encode_chunks, exported_columns_idx, lazy_chunks, schema_for_export, select_columns,
-    ArrowExportTable,
-};
+use super::{encode_chunks, lazy_chunks, schema_for_export, ArrowExportTable};
 use crate::{
     db::graph::edges::{EdgeItem, Edges},
     errors::GraphError,
     parquet_encoder::{
-        edge_cprop_fixed_fields, edge_cprop_schema, edge_metadata_rows, edge_tprop_fixed_fields,
-        edge_tprop_schema, edge_update_rows, DST_VID_COL, EDGE_COL_ID, LAYER_ID_COL, SRC_GID_COL,
-        SRC_VID_COL,
+        edge_cprop_schema, edge_metadata_rows, edge_tprop_schema, edge_update_rows, DST_VID_COL,
+        EDGE_COL_ID, LAYER_ID_COL, SRC_VID_COL,
     },
     prelude::GraphViewOps,
 };
@@ -37,10 +33,11 @@ where
 {
     let graph = &edges.base_graph;
 
-    let encoded_schema = schema_for_export(edge_tprop_schema(graph)?, convert_datetime)?;
-    let num_fixed =
-        edge_tprop_fixed_fields(encoded_schema.field_with_name(SRC_GID_COL)?.data_type()).len();
-    let columns = exported_columns_idx(&encoded_schema, num_fixed, &EDGE_INTERNAL_COLS);
+    let schema = schema_for_export(
+        edge_tprop_schema(graph)?,
+        &EDGE_INTERNAL_COLS,
+        convert_datetime,
+    );
 
     // get read locks on the mappers once
     let cols = graph.edge_meta().temporal_prop_mapper().all_keys();
@@ -51,8 +48,8 @@ where
         let rows = edge_update_rows(edges, latest_only, cols, layers, prop_ids);
         (chunk, rows)
     });
-    let batches = encode_chunks(&encoded_schema, chunks)?;
-    select_columns(&encoded_schema, batches, &columns)
+    let batches = encode_chunks(&schema, chunks)?;
+    Ok(ArrowExportTable { schema, batches })
 }
 
 /// Builds the edge metadata table of `edges`: one row per layer of each edge, in the order of the
@@ -69,10 +66,7 @@ where
 {
     let graph = &edges.base_graph;
 
-    let encoded_schema = schema_for_export(edge_cprop_schema(graph)?, false)?;
-    let num_fixed =
-        edge_cprop_fixed_fields(encoded_schema.field_with_name(SRC_GID_COL)?.data_type()).len();
-    let columns = exported_columns_idx(&encoded_schema, num_fixed, &EDGE_INTERNAL_COLS);
+    let schema = schema_for_export(edge_cprop_schema(graph)?, &EDGE_INTERNAL_COLS, false);
 
     // get read locks on the mappers once
     let cols = graph.edge_meta().metadata_mapper().all_keys();
@@ -83,6 +77,6 @@ where
         let rows = edge_metadata_rows(edges, cols, layers, metadata_ids);
         (chunk, rows)
     });
-    let batches = encode_chunks(&encoded_schema, chunks)?;
-    select_columns(&encoded_schema, batches, &columns)
+    let batches = encode_chunks(&schema, chunks)?;
+    Ok(ArrowExportTable { schema, batches })
 }

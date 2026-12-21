@@ -88,62 +88,28 @@ fn field_without_string_views(field: &FieldRef) -> FieldRef {
     )
 }
 
-/// The schema the export encodes `schema`'s rows with. Every string view in it becomes a string,
-/// because string views don't interact well with pandas in Python since the column dtypes are
-/// backed by arrow. When `convert_datetime` is set, the time column holds UTC datetimes, which the
-/// encoder builds straight from the epoch milliseconds.
-fn schema_for_export(schema: SchemaRef, convert_datetime: bool) -> Result<SchemaRef, GraphError> {
-    let mut fields: Vec<Field> = schema
+/// Returns the schema that the export encodes `schema`'s rows with.
+///
+/// It leaves out the `internal` columns. The rows still have those fields, but the decoder's
+/// strict mode is off, so it skips fields that aren't in the schema and never builds the columns.
+/// Every string view becomes a string, because string views don't interact well with pandas in
+/// Python since the column dtypes are backed by arrow. When `convert_datetime` is set, the time
+/// column holds UTC datetimes, which the encoder builds straight from the epoch milliseconds.
+fn schema_for_export(schema: SchemaRef, internal: &[&str], convert_datetime: bool) -> SchemaRef {
+    let fields: Vec<Field> = schema
         .fields()
         .iter()
+        .filter(|field| !internal.contains(&field.name().as_str()))
         .map(|field| {
-            field
-                .as_ref()
-                .clone()
-                .with_data_type(datatype_without_string_views(field.data_type()))
+            let data_type = if convert_datetime && field.name() == TIME_COL {
+                datetime_type()
+            } else {
+                datatype_without_string_views(field.data_type())
+            };
+            field.as_ref().clone().with_data_type(data_type)
         })
         .collect();
-    if convert_datetime {
-        let time = schema.index_of(TIME_COL)?;
-        fields[time].set_data_type(datetime_type());
-    }
-    Ok(Arc::new(Schema::new_with_metadata(
-        fields,
-        schema.metadata().clone(),
-    )))
-}
-
-/// The columns of the encoder schema `encoded_schema` to export: its first `num_fixed` columns
-/// without the `internal_excluded` ones, followed by all of its property columns, so
-/// `encoded_schema` should hold only the property columns to export.
-fn exported_columns_idx(
-    encoded_schema: &Schema,
-    num_fixed: usize,
-    internal_excluded: &[&str],
-) -> Vec<usize> {
-    (0..encoded_schema.fields().len())
-        .filter(|&i| {
-            let is_property = i >= num_fixed;
-            is_property || !internal_excluded.contains(&encoded_schema.field(i).name().as_str())
-        })
-        .collect()
-}
-
-/// Keeps the columns at `indices` of `batches`, which follow the encoder schema `encoded_schema`.
-fn select_columns(
-    encoded_schema: &Schema,
-    batches: Vec<RecordBatch>,
-    indices: &[usize],
-) -> Result<ArrowExportTable, GraphError> {
-    let schema = Arc::new(encoded_schema.project(indices)?);
-    let batches = batches
-        .into_iter()
-        .map(|batch| {
-            let columns = indices.iter().map(|&i| batch.column(i).clone()).collect();
-            Ok(RecordBatch::try_new(schema.clone(), columns)?)
-        })
-        .collect::<Result<_, GraphError>>()?;
-    Ok(ArrowExportTable { schema, batches })
+    Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone()))
 }
 
 /// Splits `items` into chunks of up to [`ROW_GROUP_SIZE`] for parallel encoding. At most one chunk

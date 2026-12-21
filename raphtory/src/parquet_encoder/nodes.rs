@@ -96,7 +96,7 @@ pub(crate) fn get_nodes_par_iter<'a, G: GraphView>(
 }
 
 /// The columns every node update row starts with; one column per temporal property follows.
-pub(crate) fn node_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
+fn node_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     vec![
         Field::new(NODE_GID_COL, id_type.clone(), false),
         Field::new(NODE_VID_COL, DataType::UInt64, false),
@@ -193,7 +193,7 @@ where
 }
 
 /// The columns every node metadata row starts with; one column per metadata key follows.
-pub(crate) fn node_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
+fn node_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     vec![
         Field::new(NODE_GID_COL, id_type.clone(), false),
         Field::new(NODE_VID_COL, DataType::UInt64, false),

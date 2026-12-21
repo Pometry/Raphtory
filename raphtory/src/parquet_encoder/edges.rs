@@ -80,7 +80,7 @@ fn active_layers<G: GraphView>(g: &G) -> Vec<LayerId> {
 }
 
 /// The columns every edge update row starts with; one column per temporal property follows.
-pub(crate) fn edge_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
+fn edge_tprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     vec![
         Field::new(TIME_COL, DataType::Int64, false),
         Field::new(EVENT_ID_COL, DataType::UInt64, true),
@@ -251,7 +251,7 @@ pub(crate) fn encode_edge_deletions<G: GraphView, S: RecordBatchSink>(
 }
 
 /// The columns every edge metadata row starts with; one column per metadata key follows.
-pub(crate) fn edge_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
+fn edge_cprop_fixed_fields(id_type: &DataType) -> Vec<Field> {
     vec![
         Field::new(SRC_VID_COL, DataType::UInt64, false),
         Field::new(SRC_GID_COL, id_type.clone(), false),

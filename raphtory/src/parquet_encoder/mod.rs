@@ -24,14 +24,13 @@ mod nodes;
 mod graph;
 
 pub(crate) use edges::{
-    edge_cprop_fixed_fields, edge_cprop_schema, edge_metadata_rows, edge_tprop_fixed_fields,
-    edge_tprop_schema, edge_update_rows, encode_edge_cprop, encode_edge_deletions,
-    encode_edge_tprop,
+    edge_cprop_schema, edge_metadata_rows, edge_tprop_schema, edge_update_rows, encode_edge_cprop,
+    encode_edge_deletions, encode_edge_tprop,
 };
 pub(crate) use graph::{encode_graph_cprop, encode_graph_tprop};
 pub(crate) use nodes::{
-    encode_nodes_cprop, encode_nodes_tprop, node_cprop_fixed_fields, node_cprop_schema,
-    node_metadata_rows, node_tprop_fixed_fields, node_tprop_schema, node_update_rows,
+    encode_nodes_cprop, encode_nodes_tprop, node_cprop_schema, node_metadata_rows,
+    node_tprop_schema, node_update_rows,
 };
 
 // IMPORTANT: All fixed internal column names we use must start with "_",
@@ -97,7 +96,11 @@ pub(crate) fn encode_rows<T: Serialize>(
     schema: SchemaRef,
     mut rows: impl Iterator<Item = T>,
 ) -> Result<impl Iterator<Item = Result<RecordBatch, GraphError>>, GraphError> {
-    let mut decoder = ReaderBuilder::new(schema).build_decoder()?;
+    // with strict mode off, row fields that aren't in `schema` are skipped, so a schema without
+    // some of the columns (as in the export) means those columns are never built
+    let mut decoder = ReaderBuilder::new(schema)
+        .with_strict_mode(false)
+        .build_decoder()?;
     Ok(iter::from_fn(move || {
         let chunk: Vec<T> = rows.by_ref().take(ROW_GROUP_SIZE).collect();
         if chunk.is_empty() {
