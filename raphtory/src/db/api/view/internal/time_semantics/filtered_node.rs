@@ -7,7 +7,7 @@ use crate::{
 use either::Either;
 use itertools::Itertools;
 use raphtory_api::core::{
-    entities::{edges::edge_ref::EdgeRef, LayerIds, ELID, VID},
+    entities::{edges::edge_ref::EdgeRef, LayerId, LayerIds, ELID, VID},
     storage::timeindex::{EventTime, TimeIndexOps},
     Direction,
 };
@@ -293,15 +293,14 @@ pub trait FilteredNodeStorageOps<'a>:
             .dedup()
     }
 
-    /// `node`'s values for `prop_id` in each layer of `view` that holds it.
+    /// `node`'s values for `prop_id` in each layer of `view` that holds it, with the id of the layer.
     fn filtered_tprops<G: GraphView + 'a>(
         self,
         view: &'a G,
         prop_id: usize,
-    ) -> impl Iterator<Item = storage::NodeTProps<'a>> + Send + Sync + 'a {
+    ) -> impl Iterator<Item = (LayerId, storage::NodeTProps<'a>)> + Send + Sync + 'a {
         self.t_prop_iter_layers(WithStatic(view.layer_ids()), prop_id)
             .filter(move |(layer_id, _)| view.node_layer_has_temporal_prop(*layer_id, prop_id))
-            .map(|(_, prop)| prop)
     }
 }
 

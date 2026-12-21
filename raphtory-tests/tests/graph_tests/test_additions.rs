@@ -1,7 +1,18 @@
 use ahash::HashSet;
 use proptest::proptest;
-use raphtory::prelude::*;
-use raphtory_storage::mutation::addition_ops::InternalAdditionOps;
+use raphtory::{
+    errors::GraphError,
+    parquet_encoder::{
+        DST_GID_COL, DST_VID_COL, EDGE_COL_ID, EVENT_ID_COL, LAYER_COL, LAYER_ID_COL, NODE_GID_COL,
+        NODE_VID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+    },
+    prelude::*,
+};
+use raphtory_api::core::entities::properties::meta::{RESERVED_PROP_PREFIX, UI_PROP_PREFIX};
+use raphtory_storage::{
+    core_ops::CoreGraphOps,
+    mutation::{addition_ops::InternalAdditionOps, MutationError},
+};
 use raphtory_tests::utils::{assert_valid_graph, generate_mutations, handle_update, TestInput};
 use rayon::{prelude::*, ThreadPoolBuilder};
 use storage::{
@@ -74,6 +85,63 @@ fn test_concurrent_additions() {
             }
         }
     });
+}
+
+fn is_reserved_name_error<T>(result: Result<T, GraphError>) -> bool {
+    matches!(
+        result,
+        Err(GraphError::MutationError(MutationError::ReservedPropName(
+            _
+        )))
+    )
+}
+
+#[test]
+fn test_reserved_property_names() {
+    let g = Graph::new();
+    let reserved = [("_timestamp", 1i64)];
+    assert!(is_reserved_name_error(
+        g.add_node(1, 1, reserved, None, None)
+    ));
+    assert!(is_reserved_name_error(g.add_edge(1, 1, 2, reserved, None)));
+    assert!(is_reserved_name_error(g.add_properties(1, reserved)));
+    assert!(is_reserved_name_error(g.add_metadata(reserved)));
+    let node = g.add_node(1, 1, NO_PROPS, None, None).unwrap();
+    assert!(is_reserved_name_error(node.add_metadata(reserved)));
+    let edge = g.add_edge(1, 1, 2, NO_PROPS, None).unwrap();
+    assert!(is_reserved_name_error(edge.add_metadata(reserved, None)));
+    assert!(g.node_meta().temporal_prop_mapper().keys().is_empty());
+
+    // the UI stores its settings under "_ui_", so those are allowed
+    let ui = [("_ui_style", 1i64)];
+    g.add_node(1, 1, ui, None, None).unwrap();
+    g.add_edge(1, 1, 2, ui, None).unwrap();
+    g.add_properties(1, ui).unwrap();
+    g.add_metadata(ui).unwrap();
+    node.add_metadata([("_ui_pos", 1i64)]).unwrap();
+    edge.add_metadata([("_ui_pos", 1i64)], None).unwrap();
+}
+
+#[test]
+fn test_fixed_columns_use_reserved_prefix() {
+    let columns = [
+        NODE_GID_COL,
+        NODE_VID_COL,
+        TYPE_COL,
+        TYPE_ID_COL,
+        TIME_COL,
+        EVENT_ID_COL,
+        SRC_VID_COL,
+        DST_VID_COL,
+        SRC_GID_COL,
+        DST_GID_COL,
+        EDGE_COL_ID,
+        LAYER_COL,
+        LAYER_ID_COL,
+    ];
+    assert!(columns
+        .iter()
+        .all(|col| col.starts_with(RESERVED_PROP_PREFIX) && !col.starts_with(UI_PROP_PREFIX)));
 }
 
 mod event_id_counter {

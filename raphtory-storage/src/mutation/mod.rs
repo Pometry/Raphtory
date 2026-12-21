@@ -3,7 +3,10 @@ use crate::{
 };
 use raphtory_api::{
     core::entities::{
-        properties::prop::{InvalidBigDecimal, PropError},
+        properties::{
+            meta::RESERVED_PROP_PREFIX,
+            prop::{InvalidBigDecimal, PropError},
+        },
         GID,
     },
     inherit::Base,
@@ -50,6 +53,11 @@ pub enum MutationError {
     InvalidNodeId(#[from] InvalidNodeId),
     #[error(transparent)]
     PropError(#[from] PropError),
+    #[error(
+        "Property name '{0}' can't start with '{prefix}', which is reserved for internal columns",
+        prefix = RESERVED_PROP_PREFIX
+    )]
+    ReservedPropName(String),
     #[error(transparent)]
     TPropError(#[from] TPropError),
     #[error(transparent)]

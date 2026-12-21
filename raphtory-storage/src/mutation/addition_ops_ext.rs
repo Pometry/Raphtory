@@ -16,7 +16,10 @@ use raphtory_api::{
         entities::{
             edges::edge_ref::{Dir, EdgeRef},
             properties::{
-                meta::{Meta, DEFAULT_NODE_TYPE_ID, NODE_TYPE_PROP_ID, STATIC_GRAPH_LAYER_ID},
+                meta::{
+                    Meta, DEFAULT_NODE_TYPE_ID, NODE_TYPE_PROP_ID, RESERVED_PROP_PREFIX,
+                    STATIC_GRAPH_LAYER_ID, UI_PROP_PREFIX,
+                },
                 prop::{AsPropEntry, Prop, PropType, PropUnwrap},
             },
             GidType, LayerId,
@@ -938,11 +941,15 @@ impl GraphMutationOps for TemporalGraph {
         props: impl IntoIterator<Item = (PN, P)>,
     ) -> Result<PropsMetaWriter<'a, PN>, MutationError> {
         let props = props.into_iter().map(|(name, prop)| (name, prop.into()));
-        if is_static {
-            Ok(PropsMetaWriter::constant(meta, props)?)
+        let writer = if is_static {
+            PropsMetaWriter::constant(meta, props)?
         } else {
-            Ok(PropsMetaWriter::temporal(meta, props)?)
+            PropsMetaWriter::temporal(meta, props)?
+        };
+        for name in writer.new_names() {
+            check_new_prop_name(name.as_ref())?;
         }
+        Ok(writer)
     }
 
     fn set_node(&self, gid: GidRef, vid: VID) -> Result<(), MutationError> {
@@ -955,9 +962,7 @@ impl GraphMutationOps for TemporalGraph {
         dtype: PropType,
         is_static: bool,
     ) -> Result<MaybeNew<usize>, MutationError> {
-        Ok(self
-            .graph_props_meta()
-            .resolve_prop_id(prop, dtype, is_static)?)
+        resolve_prop(self.graph_props_meta(), prop, dtype, is_static)
     }
 
     fn resolve_node_property(
@@ -966,7 +971,7 @@ impl GraphMutationOps for TemporalGraph {
         dtype: PropType,
         is_static: bool,
     ) -> Result<MaybeNew<usize>, MutationError> {
-        Ok(self.node_meta().resolve_prop_id(prop, dtype, is_static)?)
+        resolve_prop(self.node_meta(), prop, dtype, is_static)
     }
 
     fn resolve_edge_property(
@@ -975,7 +980,7 @@ impl GraphMutationOps for TemporalGraph {
         dtype: PropType,
         is_static: bool,
     ) -> Result<MaybeNew<usize>, MutationError> {
-        Ok(self.edge_meta().resolve_prop_id(prop, dtype, is_static)?)
+        resolve_prop(self.edge_meta(), prop, dtype, is_static)
     }
 
     fn atomic_update_graph_props(&self) -> GraphPropWriterT<'_> {
@@ -984,6 +989,29 @@ impl GraphMutationOps for TemporalGraph {
 
     fn id_type(&self) -> Option<GidType> {
         self.gid_resolver.dtype()
+    }
+}
+
+/// The id of property `prop` in `meta`, which is created if it doesn't exist yet.
+fn resolve_prop(
+    meta: &Meta,
+    prop: &str,
+    dtype: PropType,
+    is_static: bool,
+) -> Result<MaybeNew<usize>, MutationError> {
+    if meta.get_prop_id(prop, is_static).is_none() {
+        check_new_prop_name(prop)?;
+    }
+    Ok(meta.resolve_prop_id(prop, dtype, is_static)?)
+}
+
+/// Errors if `name`, the name of a property to create, has the reserved prefix and isn't a UI
+/// property.
+fn check_new_prop_name(name: &str) -> Result<(), MutationError> {
+    if name.starts_with(RESERVED_PROP_PREFIX) && !name.starts_with(UI_PROP_PREFIX) {
+        Err(MutationError::ReservedPropName(name.to_owned()))
+    } else {
+        Ok(())
     }
 }
 

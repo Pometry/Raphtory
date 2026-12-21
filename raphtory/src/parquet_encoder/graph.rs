@@ -1,7 +1,7 @@
 use crate::{
     db::api::state::ops::GraphView,
     errors::GraphError,
-    parquet_encoder::{run_encode, RecordBatchSink, SECONDARY_INDEX_COL, TIME_COL},
+    parquet_encoder::{run_encode, RecordBatchSink, EVENT_ID_COL, TIME_COL},
     prelude::{GraphViewOps, Prop, PropertiesOps},
 };
 use arrow::datatypes::{DataType, Field, SchemaRef};
@@ -25,7 +25,7 @@ pub fn encode_graph_tprop<G: GraphView, S: RecordBatchSink>(
         |_| {
             vec![
                 Field::new(TIME_COL, DataType::Int64, false),
-                Field::new(SECONDARY_INDEX_COL, DataType::UInt64, true),
+                Field::new(EVENT_ID_COL, DataType::UInt64, true),
             ]
         },
         |_, g, decoder, sink| {
@@ -88,7 +88,7 @@ impl Serialize for Row {
         }
 
         state.serialize_entry(TIME_COL, &self.t.0)?;
-        state.serialize_entry(SECONDARY_INDEX_COL, &self.t.1)?;
+        state.serialize_entry(EVENT_ID_COL, &self.t.1)?;
 
         state.end()
     }

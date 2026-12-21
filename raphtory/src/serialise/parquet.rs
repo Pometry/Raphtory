@@ -13,8 +13,8 @@ use crate::{
     parquet_encoder::{
         encode_edge_cprop, encode_edge_deletions, encode_edge_tprop, encode_graph_cprop,
         encode_graph_tprop, encode_nodes_cprop, encode_nodes_tprop, RecordBatchSink, DST_GID_COL,
-        DST_VID_COL, EDGE_COL_ID, LAYER_COL, LAYER_ID_COL, NODE_GID_COL, NODE_VID_COL,
-        SECONDARY_INDEX_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
+        DST_VID_COL, EDGE_COL_ID, EVENT_ID_COL, LAYER_COL, LAYER_ID_COL, NODE_GID_COL,
+        NODE_VID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
     },
     prelude::*,
 };
@@ -224,6 +224,98 @@ const GRAPH_TYPE: &str = "graph_type";
 const EVENT_GRAPH_TYPE: &str = "rap_event_graph";
 const PERSISTENT_GRAPH_TYPE: &str = "rap_persistent_graph";
 
+/// Names of the fixed columns in a saved graph.
+struct FixedCols {
+    node_gid: &'static str,
+    node_vid: &'static str,
+    node_type: &'static str,
+    node_type_id: &'static str,
+    time: &'static str,
+    event_id: &'static str,
+    src_vid: &'static str,
+    dst_vid: &'static str,
+    src_gid: &'static str,
+    dst_gid: &'static str,
+    edge_id: &'static str,
+    layer: &'static str,
+    layer_id: &'static str,
+}
+
+const FIXED_COLS: FixedCols = FixedCols {
+    node_gid: NODE_GID_COL,
+    node_vid: NODE_VID_COL,
+    node_type: TYPE_COL,
+    node_type_id: TYPE_ID_COL,
+    time: TIME_COL,
+    event_id: EVENT_ID_COL,
+    src_vid: SRC_VID_COL,
+    dst_vid: DST_VID_COL,
+    src_gid: SRC_GID_COL,
+    dst_gid: DST_GID_COL,
+    edge_id: EDGE_COL_ID,
+    layer: LAYER_COL,
+    layer_id: LAYER_ID_COL,
+};
+
+/// The names graphs were saved with before the fixed columns moved to the "_" prefix.
+/// We still load them, but never save them.
+const LEGACY_FIXED_COLS: FixedCols = FixedCols {
+    node_gid: "rap_node_gid",
+    node_vid: "rap_node_vid",
+    node_type: "rap_node_type",
+    node_type_id: "rap_node_type_id",
+    time: "rap_time",
+    event_id: "rap_secondary_index",
+    src_vid: "rap_src_vid",
+    dst_vid: "rap_dst_vid",
+    src_gid: "rap_src_gid",
+    dst_gid: "rap_dst_gid",
+    edge_id: "rap_edge_id",
+    layer: "rap_layer",
+    layer_id: "rap_layer_id",
+};
+
+impl FixedCols {
+    fn names(&self) -> [&'static str; 13] {
+        [
+            self.node_gid,
+            self.node_vid,
+            self.node_type,
+            self.node_type_id,
+            self.time,
+            self.event_id,
+            self.src_vid,
+            self.dst_vid,
+            self.src_gid,
+            self.dst_gid,
+            self.edge_id,
+            self.layer,
+            self.layer_id,
+        ]
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.names().contains(&name)
+    }
+}
+
+/// The fixed column names used by the parquet files in `dir`, which are the legacy ones
+/// if the graph was saved before the rename.
+fn fixed_cols(dir: &Path) -> Result<&'static FixedCols, GraphError> {
+    let Some(file) = ls_parquet_files(dir)?.next() else {
+        return Ok(&FIXED_COLS);
+    };
+    let reader = ArrowReaderMetadata::load(&File::open(file)?, Default::default())?;
+    let fields = reader.schema().fields();
+    let has_current = fields.iter().any(|f| FIXED_COLS.contains(f.name()));
+    let has_legacy = fields.iter().any(|f| LEGACY_FIXED_COLS.contains(f.name()));
+    if has_legacy && !has_current {
+        Ok(&LEGACY_FIXED_COLS)
+    } else {
+        Ok(&FIXED_COLS)
+    }
+}
+
 impl<W> RecordBatchSink for ArrowWriter<W>
 where
     W: Write + Seek + Send,
@@ -363,14 +455,15 @@ fn decode_graph_storage(
     let c_graph_path = path.as_ref().join(GRAPH_C_PATH);
 
     {
-        let exclude = vec![TIME_COL];
+        let cols = fixed_cols(&c_graph_path)?;
+        let exclude = vec![cols.time];
         let (c_props, _) = collect_prop_columns(&c_graph_path, &exclude)?;
         let c_props = c_props.iter().map(|s| s.as_str()).collect::<Vec<_>>();
 
         load_graph_props_from_parquet(
             &graph,
             &c_graph_path,
-            TIME_COL,
+            cols.time,
             None,
             &[],
             &c_props,
@@ -382,15 +475,16 @@ fn decode_graph_storage(
     let t_graph_path = path.as_ref().join(GRAPH_T_PATH);
 
     if std::fs::exists(&t_graph_path)? {
-        let exclude = vec![TIME_COL, SECONDARY_INDEX_COL];
+        let cols = fixed_cols(&t_graph_path)?;
+        let exclude = vec![cols.time, cols.event_id];
         let (t_props, _) = collect_prop_columns(&t_graph_path, &exclude)?;
         let t_props = t_props.iter().map(|s| s.as_str()).collect::<Vec<_>>();
 
         load_graph_props_from_parquet(
             &graph,
             &t_graph_path,
-            TIME_COL,
-            Some(SECONDARY_INDEX_COL),
+            cols.time,
+            Some(cols.event_id),
             &t_props,
             &[],
             batch_size,
@@ -401,7 +495,13 @@ fn decode_graph_storage(
     let c_node_path = path.as_ref().join(NODES_C_PATH);
 
     if std::fs::exists(&c_node_path)? {
-        let exclude = vec![NODE_GID_COL, NODE_VID_COL, TYPE_COL, TYPE_ID_COL];
+        let cols = fixed_cols(&c_node_path)?;
+        let exclude = vec![
+            cols.node_gid,
+            cols.node_vid,
+            cols.node_type,
+            cols.node_type_id,
+        ];
         let (c_prop_columns, _) = collect_prop_columns(&c_node_path, &exclude)?;
         let c_prop_columns = c_prop_columns
             .iter()
@@ -411,11 +511,11 @@ fn decode_graph_storage(
         load_node_metadata_from_parquet(
             &graph,
             &c_node_path,
-            NODE_GID_COL,
+            cols.node_gid,
             None,
-            Some(TYPE_COL),
-            Some(NODE_VID_COL),
-            Some(TYPE_ID_COL),
+            Some(cols.node_type),
+            Some(cols.node_vid),
+            Some(cols.node_type_id),
             &c_prop_columns,
             None,
             None,
@@ -428,14 +528,15 @@ fn decode_graph_storage(
     let t_node_path = path.as_ref().join(NODES_T_PATH);
 
     if std::fs::exists(&t_node_path)? {
+        let cols = fixed_cols(&t_node_path)?;
         let exclude = vec![
-            NODE_GID_COL,
-            NODE_VID_COL,
-            TYPE_COL,
-            TIME_COL,
-            SECONDARY_INDEX_COL,
-            LAYER_COL,
-            LAYER_ID_COL,
+            cols.node_gid,
+            cols.node_vid,
+            cols.node_type,
+            cols.time,
+            cols.event_id,
+            cols.layer,
+            cols.layer_id,
         ];
         let (t_prop_columns, _) = collect_prop_columns(&t_node_path, &exclude)?;
         let t_prop_columns = t_prop_columns
@@ -446,17 +547,17 @@ fn decode_graph_storage(
         load_nodes_from_parquet(
             &graph,
             &t_node_path,
-            TIME_COL,
-            Some(SECONDARY_INDEX_COL),
-            NODE_VID_COL,
+            cols.time,
+            Some(cols.event_id),
+            cols.node_vid,
             None,
             None,
             &t_prop_columns,
             &[],
             None,
             None,
-            Some(LAYER_COL),
-            Some(LAYER_ID_COL),
+            Some(cols.layer),
+            Some(cols.layer_id),
             batch_size,
             false,
             None,
@@ -466,16 +567,17 @@ fn decode_graph_storage(
     let t_edge_path = path.as_ref().join(EDGES_T_PATH);
 
     if std::fs::exists(&t_edge_path)? {
+        let cols = fixed_cols(&t_edge_path)?;
         let exclude = vec![
-            TIME_COL,
-            SECONDARY_INDEX_COL,
-            SRC_VID_COL,
-            SRC_GID_COL,
-            DST_VID_COL,
-            DST_GID_COL,
-            LAYER_COL,
-            LAYER_ID_COL,
-            EDGE_COL_ID,
+            cols.time,
+            cols.event_id,
+            cols.src_vid,
+            cols.src_gid,
+            cols.dst_vid,
+            cols.dst_gid,
+            cols.layer,
+            cols.layer_id,
+            cols.edge_id,
         ];
         let (t_prop_columns, _) = collect_prop_columns(&t_edge_path, &exclude)?;
         let t_prop_columns = t_prop_columns
@@ -487,14 +589,14 @@ fn decode_graph_storage(
             &graph,
             &t_edge_path,
             ColumnNames::new(
-                TIME_COL,
-                Some(SECONDARY_INDEX_COL),
-                SRC_VID_COL,
-                DST_VID_COL,
-                Some(LAYER_COL),
+                cols.time,
+                Some(cols.event_id),
+                cols.src_vid,
+                cols.dst_vid,
+                Some(cols.layer),
             )
-            .with_layer_id_col(LAYER_ID_COL)
-            .with_edge_id_col(EDGE_COL_ID),
+            .with_layer_id_col(cols.layer_id)
+            .with_edge_id_col(cols.edge_id),
             false,
             &t_prop_columns,
             &[],
@@ -508,18 +610,19 @@ fn decode_graph_storage(
     let d_edge_path = path.as_ref().join(EDGES_D_PATH);
 
     if std::fs::exists(&d_edge_path)? {
+        let cols = fixed_cols(&d_edge_path)?;
         load_edge_deletions_from_parquet(
             graph.core_graph(),
             &d_edge_path,
             ColumnNames::new(
-                TIME_COL,
-                Some(SECONDARY_INDEX_COL),
-                SRC_VID_COL,
-                DST_VID_COL,
-                Some(LAYER_COL),
+                cols.time,
+                Some(cols.event_id),
+                cols.src_vid,
+                cols.dst_vid,
+                Some(cols.layer),
             )
-            .with_layer_id_col(LAYER_ID_COL)
-            .with_edge_id_col(EDGE_COL_ID),
+            .with_layer_id_col(cols.layer_id)
+            .with_edge_id_col(cols.edge_id),
             None,
             false,
             batch_size,
@@ -530,13 +633,14 @@ fn decode_graph_storage(
     let c_edge_path = path.as_ref().join(EDGES_C_PATH);
 
     if std::fs::exists(&c_edge_path)? {
+        let cols = fixed_cols(&c_edge_path)?;
         let exclude = vec![
-            SRC_VID_COL,
-            SRC_GID_COL,
-            DST_VID_COL,
-            DST_GID_COL,
-            LAYER_COL,
-            EDGE_COL_ID,
+            cols.src_vid,
+            cols.src_gid,
+            cols.dst_vid,
+            cols.dst_gid,
+            cols.layer,
+            cols.edge_id,
         ];
         let (c_prop_columns, _) = collect_prop_columns(&c_edge_path, &exclude)?;
         let metadata = c_prop_columns
@@ -547,12 +651,12 @@ fn decode_graph_storage(
         load_edge_metadata_from_parquet(
             &graph,
             &c_edge_path,
-            SRC_VID_COL,
-            DST_VID_COL,
+            cols.src_vid,
+            cols.dst_vid,
             &metadata,
             None,
             None,
-            Some(LAYER_COL),
+            Some(cols.layer),
             batch_size,
             None,
             false,
@@ -566,7 +670,7 @@ pub fn decode_graph_metadata(
     path: &impl GraphPaths,
 ) -> Result<Vec<(String, Option<Prop>)>, GraphError> {
     let c_graph_path = path.graph_path()?.join(GRAPH_C_PATH);
-    let exclude = vec![TIME_COL];
+    let exclude = vec![fixed_cols(&c_graph_path)?.time];
     let (c_props, _) = collect_prop_columns(&c_graph_path, &exclude)?;
     let c_props = c_props.iter().map(|s| s.as_str()).collect::<Vec<_>>();
     let mut result: Vec<(String, Option<Prop>)> =

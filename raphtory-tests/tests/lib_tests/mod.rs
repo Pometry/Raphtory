@@ -20,6 +20,7 @@ mod db_graph_views_deletion_graph;
 mod db_graph_views_property_redacted_graph;
 mod db_task;
 mod errors;
+mod export;
 mod graph_loader;
 mod graph_loader_karate_club;
 mod graphgen_erdos_renyi;
