@@ -150,6 +150,9 @@ class GraphServer(object):
                                  * `base_path` (str): the path prefix the server is reached
                                    under behind a reverse proxy, e.g. `/proxy/1736`; the UI
                                    then builds its routes and requests under it
+                                 * `plugin_order` (list[str]): server extensions to apply
+                                   first, in order; one can use what those before it added.
+                                   Default: empty
 
                                  A section naming none of the above is taken as a server
                                  extension's settings, so which further sections are accepted
@@ -438,6 +441,23 @@ class RaphtoryClient(object):
 
         Returns:
             None:
+        """
+
+    def with_embedding_api_key(self, key: str) -> RaphtoryClient:
+        """
+        Return a new client identical to this one but sending `key` as the
+        caller's embedding API key with every query.
+
+        The server uses it, instead of its own key, for the embedding calls the
+        query makes: similarity searches, vectorising, and re-embedding updated
+        entities. Purely client-side: no server round-trip is made, so a
+        short-lived key can be swapped for a fresh one by calling this again.
+
+        Arguments:
+            key (str): the embedding API key the returned client should send.
+
+        Returns:
+            RaphtoryClient: a new client sending the given key.
         """
 
     def with_token(self, token: str) -> RaphtoryClient:

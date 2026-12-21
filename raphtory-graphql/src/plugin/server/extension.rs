@@ -30,6 +30,11 @@ pub trait ServerExtension: Debug + Send + Sync + 'static {
     /// hook that gets called on the parsed arguments during server creation
     fn apply(&self, server: GraphServer) -> Result<GraphServer, ServerError>;
 
+    /// Whether to apply this extension after the others when `plugin_order` does not list it.
+    fn apply_last(&self) -> bool {
+        false
+    }
+
     /// hook that gets called when deserialising config
     ///
     /// When parsing command-line arguments with the `--config-file` option specified, this hook is
@@ -144,10 +149,41 @@ impl PartialEq for ArgExtensions {
 
 impl ArgExtensions {
     pub fn process(&self, mut server: GraphServer) -> Result<GraphServer, ServerError> {
-        for plugin in self.iter() {
+        for plugin in self.in_order(&server.config().plugin_order)? {
             server = plugin.apply(server)?;
         }
         Ok(server)
+    }
+
+    /// The extensions `order` lists, in that order, then the rest.
+    fn in_order(&self, order: &[String]) -> Result<Vec<ExtensionRef<'_>>, ServerError> {
+        let mut listed = vec![false; self.0.len()];
+        let mut extensions = Vec::with_capacity(self.0.len());
+        for name in order {
+            match self.0.get_full(name) {
+                Some((index, _, ext)) if !listed[index] => {
+                    listed[index] = true;
+                    extensions.push(ext.as_ref());
+                }
+                Some(_) => {}
+                None => {
+                    get_plugin(name)?;
+                }
+            }
+        }
+        let mut last = Vec::new();
+        for (ext, listed) in self.iter().zip(listed) {
+            if listed {
+                continue;
+            }
+            if ext.apply_last() {
+                last.push(ext);
+            } else {
+                extensions.push(ext);
+            }
+        }
+        extensions.extend(last);
+        Ok(extensions)
     }
 
     pub fn push(&mut self, extension: impl ServerExtensionImpl) {

@@ -27,7 +27,10 @@ pub fn create_graph_for_vector_bench(size: usize) -> Graph {
 pub async fn vectorise_graph_for_bench_async(graph: Graph) -> VectorisedGraph<Graph> {
     let cache = VectorCache::in_memory();
     let model = cache
-        .openai(OpenAIEmbeddings::new("whatever", "localhost://1783").into())
+        .openai(
+            OpenAIEmbeddings::new("whatever", "localhost://1783").into(),
+            None,
+        )
         .await
         .unwrap();
     let template = DocumentTemplate {
