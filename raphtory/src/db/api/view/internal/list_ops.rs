@@ -109,7 +109,7 @@ impl<I> From<Index<I>> for List<I> {
 /// The nodes of `types`, as a node id set.
 fn node_type_vids(g: &GraphStorage, types: &[usize]) -> SegmentedBitset {
     let vids = g.node_type_index().entry(types);
-    SegmentedBitset::from_sorted(g.node_stride(), vids.iter().map(|vid| vid.0))
+    SegmentedBitset::frozen_from_sorted(g.node_stride(), vids.iter().map(|vid| vid.0))
 }
 
 fn has_node_type<I: Into<usize>>(g: &GraphStorage, types: &[usize], key: I) -> bool {

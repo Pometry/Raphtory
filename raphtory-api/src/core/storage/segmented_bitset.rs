@@ -171,18 +171,18 @@ impl SegmentedBitset<Vec<RoaringBitmap>> {
 }
 
 /// A finished set: shared, with positions.
-impl SegmentedBitset {
+impl SegmentedBitset<Frozen> {
     /// Segment `s` of `segments` holds the positions of ids `s * stride..(s + 1) * stride`.
-    pub fn new(stride: usize, segments: Vec<RoaringBitmap>) -> Self {
+    pub fn new_frozen(stride: usize, segments: Vec<RoaringBitmap>) -> Self {
         SegmentedBitsetMut::from_segments(stride, segments).freeze()
     }
 
-    pub fn empty(stride: usize) -> Self {
-        Self::new(stride, Vec::new())
+    pub fn empty_frozen(stride: usize) -> Self {
+        Self::new_frozen(stride, Vec::new())
     }
 
     /// The set of `ids`, which must ascend.
-    pub fn from_sorted(stride: usize, ids: impl IntoIterator<Item = usize>) -> Self {
+    pub fn frozen_from_sorted(stride: usize, ids: impl IntoIterator<Item = usize>) -> Self {
         let mut set = SegmentedBitsetMut::empty(stride);
         let mut last = None;
         for id in ids {
@@ -246,7 +246,7 @@ impl SegmentedBitset {
     pub fn intersection(&self, other: &Self) -> Self {
         self.assert_stride(other.stride);
         let segments = self.segments().iter().zip(other.segments());
-        Self::new(self.stride, segments.map(|(a, b)| a & b).collect())
+        Self::new_frozen(self.stride, segments.map(|(a, b)| a & b).collect())
     }
 
     pub fn union(&self, other: &Self) -> Self {
@@ -262,7 +262,7 @@ impl SegmentedBitset {
             let kept = segment.iter().filter(|pos| keep(start + *pos as usize));
             RoaringBitmap::from_sorted_iter(kept).expect("a bitmap ascends")
         });
-        Self::new(self.stride, segments.collect())
+        Self::new_frozen(self.stride, segments.collect())
     }
 }
 
@@ -389,7 +389,7 @@ mod test {
     }
 
     fn set(stride: usize, ids: &BTreeSet<usize>) -> SegmentedBitset {
-        SegmentedBitset::from_sorted(stride, ids.iter().copied())
+        SegmentedBitset::frozen_from_sorted(stride, ids.iter().copied())
     }
 
     #[test]
@@ -493,16 +493,16 @@ mod test {
 
     #[test]
     fn clones_share_their_bitmaps() {
-        let a = SegmentedBitset::from_sorted(4, [1, 5, 9]);
+        let a = SegmentedBitset::frozen_from_sorted(4, [1, 5, 9]);
         assert!(a.ptr_eq(&a.clone()));
-        assert!(!a.ptr_eq(&SegmentedBitset::from_sorted(4, [1, 5, 9])));
+        assert!(!a.ptr_eq(&SegmentedBitset::frozen_from_sorted(4, [1, 5, 9])));
     }
 
     #[test]
     #[should_panic(expected = "different strides")]
     fn different_strides_do_not_combine() {
-        let a = SegmentedBitset::from_sorted(4, [1]);
-        let b = SegmentedBitset::from_sorted(8, [1]);
+        let a = SegmentedBitset::frozen_from_sorted(4, [1]);
+        let b = SegmentedBitset::frozen_from_sorted(8, [1]);
         a.intersection(&b);
     }
 }

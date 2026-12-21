@@ -696,7 +696,7 @@ fn nodes_with_ids<'a>(
     let vids = vids.into_iter().map(|vid| vid.0);
     NodeList::List {
         elems: Index::from_segmented(
-            SegmentedBitset::from_sorted(graph.core_graph().node_stride(), vids),
+            SegmentedBitset::frozen_from_sorted(graph.core_graph().node_stride(), vids),
             false,
         ),
     }

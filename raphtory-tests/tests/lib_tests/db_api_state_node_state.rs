@@ -126,7 +126,7 @@ mod index_subset_test {
 
     fn segmented(keys: &[usize], stride: usize) -> Index<VID> {
         let keys = model(keys).into_iter().map(|vid| vid.0);
-        Index::from_segmented(SegmentedBitset::from_sorted(stride, keys), true)
+        Index::from_segmented(SegmentedBitset::frozen_from_sorted(stride, keys), true)
     }
 
     fn partial(keys: &[usize]) -> Index<VID> {
@@ -305,7 +305,7 @@ mod index_par_iter_test {
         )));
         let keys: Vec<usize> = full.iter().collect();
         let segmented = |stride| {
-            let keys = SegmentedBitset::from_sorted(stride, keys.iter().copied());
+            let keys = SegmentedBitset::frozen_from_sorted(stride, keys.iter().copied());
             Index::from_segmented(keys, false)
         };
         vec![

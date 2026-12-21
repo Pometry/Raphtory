@@ -532,17 +532,17 @@ impl<'graph, G: GraphViewOps<'graph>> ListOps for CachedView<G> {
                     IndexIds::Nodes => nodes.clone(),
                     IndexIds::Edges => edges.clone(),
                 })
-                .unwrap_or_else(|| SegmentedBitset::empty(stride))
+                .unwrap_or_else(|| SegmentedBitset::empty_frozen(stride))
         };
         Some(match layer_ids {
             LayerIds::None => layer(STATIC_GRAPH_LAYER_ID.0),
             LayerIds::All => all.clone(),
             LayerIds::One(id) => layer(id.0),
-            LayerIds::Multiple(ids) => {
-                ids.iter().fold(SegmentedBitset::empty(stride), |rows, id| {
+            LayerIds::Multiple(ids) => ids
+                .iter()
+                .fold(SegmentedBitset::empty_frozen(stride), |rows, id| {
                     rows.union(&layer(id.0))
-                })
-            }
+                }),
         })
     }
 }
