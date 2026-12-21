@@ -104,7 +104,7 @@ impl<S: Segments> SegmentedBitset<S> {
 /// A set being built.
 impl SegmentedBitset<Vec<RoaringBitmap>> {
     /// The empty set.
-    pub fn with_stride(stride: usize) -> Self {
+    pub fn empty(stride: usize) -> Self {
         Self::from_segments(stride, Vec::new())
     }
 
@@ -183,7 +183,7 @@ impl SegmentedBitset {
 
     /// The set of `ids`, which must ascend.
     pub fn from_sorted(stride: usize, ids: impl IntoIterator<Item = usize>) -> Self {
-        let mut set = SegmentedBitsetMut::with_stride(stride);
+        let mut set = SegmentedBitsetMut::empty(stride);
         let mut last = None;
         for id in ids {
             debug_assert!(last.is_none_or(|last| last < id), "ids must ascend");
@@ -468,7 +468,7 @@ mod test {
             let turn = order.index(ids.len().max(1)) % ids.len().max(1);
             ids.rotate_left(turn);
             ids.reverse();
-            let mut built = SegmentedBitsetMut::with_stride(stride);
+            let mut built = SegmentedBitsetMut::empty(stride);
             for id in &ids {
                 built.insert(*id);
                 built.insert(*id);
@@ -485,7 +485,7 @@ mod test {
             let either: Vec<usize> = a.union(&b).copied().collect();
             prop_assert_eq!(merged.len(), either.len());
             prop_assert_eq!(merged.freeze().iter().collect::<Vec<_>>(), either);
-            let mut empty = SegmentedBitsetMut::with_stride(stride);
+            let mut empty = SegmentedBitsetMut::empty(stride);
             empty.union_with(&built);
             prop_assert_eq!(empty, built);
         });

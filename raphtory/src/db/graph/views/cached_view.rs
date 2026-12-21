@@ -135,7 +135,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
             .iter()
             .enumerate()
             .map(|(id, layer)| match layer {
-                None => Some(SegmentedBitsetMut::with_stride(storage.node_stride())),
+                None => Some(SegmentedBitsetMut::empty(storage.node_stride())),
                 // the static layer has no answer of its own: its nodes have static properties,
                 // which is cheap to check first
                 Some(layer) if !indexed || id == STATIC_GRAPH_LAYER_ID.0 => {
@@ -160,7 +160,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
             return None;
         }
 
-        let mut global_edges_mask = SegmentedBitsetMut::with_stride(storage.edge_stride());
+        let mut global_edges_mask = SegmentedBitsetMut::empty(storage.edge_stride());
         layered_edge_masks
             .iter()
             .for_each(|edges| global_edges_mask.union_with(edges));
@@ -202,7 +202,7 @@ struct Build<'a, G, C> {
 
 impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
     fn node_mask(&self) -> SegmentedBitsetMut {
-        SegmentedBitsetMut::with_stride(self.storage.node_stride())
+        SegmentedBitsetMut::empty(self.storage.node_stride())
     }
 
     /// The ids of `nodes` that `keep` keeps, checked in parallel.
@@ -295,7 +295,7 @@ impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
             };
             let (Some(layer), Some((EdgeList::List { elems }, exact))) = (layer, answer) else {
                 // the static layer holds no edges, and a missing layer is not in the view
-                masks.push(SegmentedBitsetMut::with_stride(stride));
+                masks.push(SegmentedBitsetMut::empty(stride));
                 events.push(RoaringTreemap::new());
                 continue;
             };
@@ -304,12 +304,7 @@ impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
             let (mask, exploded_ids) = elems
                 .into_par_iter()
                 .try_fold(
-                    || {
-                        (
-                            SegmentedBitsetMut::with_stride(stride),
-                            RoaringTreemap::new(),
-                        )
-                    },
+                    || (SegmentedBitsetMut::empty(stride), RoaringTreemap::new()),
                     |(mut mask, mut exploded_ids), eid| {
                         if (self.cancel)() {
                             return None;
@@ -328,12 +323,7 @@ impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
                     },
                 )
                 .try_reduce(
-                    || {
-                        (
-                            SegmentedBitsetMut::with_stride(stride),
-                            RoaringTreemap::new(),
-                        )
-                    },
+                    || (SegmentedBitsetMut::empty(stride), RoaringTreemap::new()),
                     |(mut mask, mut exploded_ids), (other, other_ids)| {
                         mask.union_with(&other);
                         exploded_ids |= other_ids;
@@ -357,7 +347,7 @@ impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
     ) -> Option<EdgeMasks> {
         let layers = self.layered_graphs.len();
         let stride = self.storage.edge_stride();
-        let edge_masks = || vec![SegmentedBitsetMut::with_stride(stride); layers];
+        let edge_masks = || vec![SegmentedBitsetMut::empty(stride); layers];
         let event_masks = || vec![RoaringTreemap::new(); layers];
         let edges = self.storage.owned_edges();
         let nodes = self.storage.core_nodes();

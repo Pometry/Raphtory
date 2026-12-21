@@ -30,22 +30,22 @@ pub struct WindowBitmaps {
 impl WindowBitmaps {
     /// Segment `i`'s answer is the `i`th of `rows`.
     pub fn from_segments(
-        stride: u32,
+        max_segment_len: u32,
         rows: impl IndexedParallelIterator<Item = WindowRows>,
     ) -> Self {
         let (sure, maybe) = rows.map(|rows| (rows.sure, rows.maybe)).unzip();
-        let stride = stride as usize;
+        let max_segment_len = max_segment_len as usize;
         Self {
-            sure: SegmentedBitsetMut::from_segments(stride, sure),
-            maybe: SegmentedBitsetMut::from_segments(stride, maybe),
+            sure: SegmentedBitsetMut::from_segments(max_segment_len, sure),
+            maybe: SegmentedBitsetMut::from_segments(max_segment_len, maybe),
         }
     }
 
     /// No ids, over segments of `stride` ids.
     pub fn empty(stride: usize) -> Self {
         Self {
-            sure: SegmentedBitsetMut::with_stride(stride),
-            maybe: SegmentedBitsetMut::with_stride(stride),
+            sure: SegmentedBitsetMut::empty(stride),
+            maybe: SegmentedBitsetMut::empty(stride),
         }
     }
 
@@ -53,8 +53,8 @@ impl WindowBitmaps {
     pub fn union(mut self, other: &Self) -> Self {
         self.sure.union_with(&other.sure);
         self.maybe.union_with(&other.maybe);
-        let sure = self.sure.segments().to_vec();
-        for (maybe, sure) in self.maybe.segments_mut().iter_mut().zip(&sure) {
+        let sure = self.sure.segments();
+        for (maybe, sure) in self.maybe.segments_mut().iter_mut().zip(sure) {
             *maybe -= sure;
         }
         self
