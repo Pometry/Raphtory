@@ -142,7 +142,8 @@ impl Raph {
     }
 }
 
-/// The version an overwrite left on disk, and the first version of that overwrite.
+/// The version an overwrite replaced, left on disk with the rest of its graph, and the first
+/// version of that overwrite.
 /// Neither is assumed to be above the other.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Replaced {
@@ -150,8 +151,24 @@ pub struct Replaced {
     pub by: u32,
 }
 
-impl Replaced {
-    /// Atomically write this marker into the graph folder at `root`.
+/// What replaced.json holds: the marker and every version the replaced graph had.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct ReplacedRecord {
+    kept: u32,
+    by: u32,
+    whole: Vec<u32>,
+}
+
+impl ReplacedRecord {
+    fn read(root: &Path) -> Result<Option<Self>, GraphFolderError> {
+        match fs::read(root.join(REPLACED_PATH)) {
+            Ok(json) => Ok(Some(serde_json::from_slice(&json)?)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Atomically write this record into the graph folder at `root`.
     fn write(&self, root: &Path) -> io::Result<()> {
         let mut tmp_file = NamedTempFile::new_in(root)?;
         serde_json::to_writer(&mut tmp_file, self).map_err(io::Error::other)?;
@@ -959,21 +976,23 @@ impl WriteableGraphFolder {
         })
     }
 
-    /// [`finish(true)`](Self::finish), except that `data{kept}` stays, listed in a [`Replaced`]
-    /// marker written before the pointer moves, until [`GraphFolder::resolve_replaced`]. A
-    /// marker that already names `kept` keeps its `by`.
+    /// [`finish(true)`](Self::finish), except that every version the graph has stays, under a
+    /// [`Replaced`] marker written before the pointer moves, until
+    /// [`GraphFolder::resolve_replaced`]. A marker that already names `kept` keeps its `by`, and
+    /// only the versions written since that marker are removed.
     pub fn finish_keeping(self, kept: u32) -> Result<GraphFolder, GraphFolderError> {
         // A writeable folder's data path is the one being written.
         let new = self.active_version()?;
         if new == kept || !self.root().join(Raph::from_version(kept).path).is_dir() {
             return self.finish(true);
         }
-        let previous = self.root().replaced()?;
-        let by = match previous {
-            Some(replaced) if replaced.kept == kept => replaced.by,
-            _ => new,
+        let previous = ReplacedRecord::read(self.root())?;
+        let (by, whole) = match &previous {
+            Some(replaced) if replaced.kept == kept => (replaced.by, replaced.whole.clone()),
+            _ => (new, self.root().all_versions()?),
         };
-        Replaced { kept, by }.write(self.root())?;
+        let record = ReplacedRecord { kept, by, whole };
+        record.write(self.root())?;
         let moved = fs::rename(
             self.root().join(DIRTY_PATH),
             self.root().join(ROOT_RAPH_PATH),
@@ -990,7 +1009,7 @@ impl WriteableGraphFolder {
 
         let root = self.root();
         for version in root.all_versions()? {
-            if version != new && version != kept {
+            if version != new && !record.whole.contains(&version) {
                 remove_version(root, version)?;
             }
         }
@@ -1284,13 +1303,20 @@ mod tests {
     fn finish_keeping_keeps_by_for_the_same_kept_and_rewrites_it_for_another() {
         let (_dir, folder) = folder_with(&[0, 1]);
         swap(&folder, 3).finish_keeping(1).unwrap();
-        assert_eq!(state(&folder), (3, vec![1, 3], marker(1, 3)));
+        assert_eq!(state(&folder), (3, vec![0, 1, 3], marker(1, 3)));
 
         swap(&folder, 4).finish_keeping(1).unwrap();
-        assert_eq!(state(&folder), (4, vec![1, 4], marker(1, 3)));
+        assert_eq!(state(&folder), (4, vec![0, 1, 4], marker(1, 3)));
 
         swap(&folder, 5).finish_keeping(4).unwrap();
-        assert_eq!(state(&folder), (5, vec![4, 5], marker(4, 5)));
+        assert_eq!(state(&folder), (5, vec![0, 1, 4, 5], marker(4, 5)));
+    }
+
+    #[test]
+    fn finish_keeping_again_removes_only_what_was_written_since_the_marker() {
+        let (_dir, folder) = overwritten_and_staged();
+        swap(&folder, 5).finish_keeping(1).unwrap();
+        assert_eq!(state(&folder), (5, vec![0, 1, 5], marker(1, 3)));
     }
 
     #[test]
@@ -1325,7 +1351,7 @@ mod tests {
         ));
         folder.root().check_version(1).unwrap();
         folder.root().set_active_version(3).unwrap();
-        assert_eq!(state(&folder), (3, vec![1, 3], marker(1, 3)));
+        assert_eq!(state(&folder), (3, vec![0, 1, 3], marker(1, 3)));
     }
 
     /// Kept 1, overwritten by 3, then staged to 4, inactive.
@@ -1340,8 +1366,8 @@ mod tests {
     fn resolve_removes_only_what_it_is_told_and_never_the_active_version() {
         let (_dir, folder) = overwritten_and_staged();
         let resolved = folder.resolve_replaced(1, 3, |listed| {
-            assert_eq!(listed, [1, 3, 4]);
-            vec![1, 3]
+            assert_eq!(listed, [0, 1, 3, 4]);
+            vec![0, 1, 3]
         });
         assert!(resolved.unwrap());
         assert_eq!(state(&folder), (3, vec![3, 4], None));
@@ -1356,14 +1382,19 @@ mod tests {
     fn resolve_back_to_the_kept_version_moves_the_pointer() {
         let (_dir, folder) = overwritten_and_staged();
         assert!(folder.resolve_replaced(1, 1, |_| vec![3, 4]).unwrap());
-        assert_eq!(state(&folder), (1, vec![1], None));
+        assert_eq!(state(&folder), (1, vec![0, 1], None));
     }
 
     #[test]
     fn resolve_clears_a_write_a_crash_left_between_the_marker_and_the_rename() {
         let (_dir, folder) = folder_with(&[1]);
         let writing = swap(&folder, 3);
-        Replaced { kept: 1, by: 3 }.write(folder.root()).unwrap();
+        let record = ReplacedRecord {
+            kept: 1,
+            by: 3,
+            whole: vec![1],
+        };
+        record.write(folder.root()).unwrap();
         drop(writing);
 
         let resolved = folder.resolve_replaced(1, 1, |listed| {
@@ -1380,7 +1411,7 @@ mod tests {
     fn resolve_ignores_a_marker_naming_another_version() {
         let (_dir, folder) = overwritten_and_staged();
         assert!(!folder.resolve_replaced(4, 4, |_| unreachable!()).unwrap());
-        assert_eq!(state(&folder), (3, vec![1, 3, 4], marker(1, 3)));
+        assert_eq!(state(&folder), (3, vec![0, 1, 3, 4], marker(1, 3)));
     }
 
     #[test]
@@ -1390,7 +1421,7 @@ mod tests {
             folder.resolve_replaced(1, 9, |_| unreachable!()),
             Err(GraphFolderError::VersionNotFound(9))
         ));
-        assert_eq!(state(&folder), (3, vec![1, 3, 4], marker(1, 3)));
+        assert_eq!(state(&folder), (3, vec![0, 1, 3, 4], marker(1, 3)));
     }
 
     #[test]

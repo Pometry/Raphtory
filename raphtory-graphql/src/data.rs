@@ -3708,7 +3708,7 @@ pub(crate) mod data_tests {
             let (data, hold) = kept_on_overwrite(tmp.path());
 
             overwrite(&data, "g", 20, as_bytes).await;
-            assert_eq!(root.all_versions().unwrap(), [1, 3]);
+            assert_eq!(root.all_versions().unwrap(), [0, 1, 2, 3]);
             assert_eq!(root.active_version().unwrap(), 3);
             let held = data.get_graph_version("g", None).await.unwrap();
             assert_eq!(held.folder().version(), 1);
@@ -3723,8 +3723,8 @@ pub(crate) mod data_tests {
 
             *hold.lock() = None;
             let resolved = data.resolve_replaced("g", 1, Some(3), |listed| {
-                assert_eq!(listed, [1, 3]);
-                vec![1]
+                assert_eq!(listed, [0, 1, 2, 3]);
+                vec![0, 1, 2]
             });
             assert!(resolved.await.unwrap());
             assert_eq!(root.all_versions().unwrap(), [3]);
@@ -3734,6 +3734,57 @@ pub(crate) mod data_tests {
             let read = data.get_graph_version("g", None).await.unwrap();
             assert_eq!(read.graph().count_nodes(), 20);
         }
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_that_is_abandoned_leaves_the_replaced_graph_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        let (data, _hold) = kept_on_overwrite(tmp.path());
+        let before = hash_files(&root);
+        assert_eq!(root.all_versions().unwrap(), [0, 1, 2]);
+
+        overwrite(&data, "g", 20, false).await;
+        for version in [0, 1, 2] {
+            assert!(root.join(format!("data{version}")).is_dir(), "{version}");
+        }
+
+        let abandoned = data.resolve_replaced("g", 1, Some(1), |listed| {
+            listed.iter().copied().filter(|v| *v > 2).collect()
+        });
+        assert!(abandoned.await.unwrap());
+        assert_eq!(root.active_version().unwrap(), 1);
+        assert_eq!(root.all_versions().unwrap(), [0, 1, 2]);
+        assert_eq!(hash_files(&root), before);
+        assert!(root.replaced().unwrap().is_none());
+        for version in [0, 1, 2] {
+            let read = data.get_graph_version("g", Some(version)).await.unwrap();
+            assert_eq!(read.graph().count_nodes(), 10 + version as usize);
+        }
+        let active = data.get_graph_unchecked("g").await.unwrap();
+        assert_eq!(active.folder().version(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_overwrite_that_is_accepted_removes_the_replaced_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        let (data, hold) = kept_on_overwrite(tmp.path());
+        overwrite(&data, "g", 20, false).await;
+        assert_eq!(root.all_versions().unwrap(), [0, 1, 2, 3]);
+
+        *hold.lock() = None;
+        let accepted = data.resolve_replaced("g", 1, Some(3), |listed| {
+            listed.iter().copied().filter(|v| *v < 3).collect()
+        });
+        assert!(accepted.await.unwrap());
+        assert_eq!(root.all_versions().unwrap(), [3]);
+        for version in [0, 1, 2] {
+            assert!(!root.join(format!("data{version}")).exists(), "{version}");
+        }
+        assert!(root.replaced().unwrap().is_none());
+        let read = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(read.graph().count_nodes(), 20);
     }
 
     #[tokio::test]
@@ -3773,7 +3824,8 @@ pub(crate) mod data_tests {
         });
         overwrite(&data, "g", 20, false).await;
         assert_eq!(asked.load(Ordering::Acquire), 2);
-        assert_eq!(root.all_versions().unwrap(), [2, 3]);
+        assert_eq!(root.replaced().unwrap().map(|replaced| replaced.kept), Some(2));
+        assert_eq!(root.all_versions().unwrap(), [0, 1, 2, 3]);
     }
 
     #[tokio::test]
@@ -3785,13 +3837,13 @@ pub(crate) mod data_tests {
         let staged = GraphFolder::from(&root).init_swap().unwrap();
         replace_graph_in_folder(&staged.data_path().unwrap(), graph_with_nodes(30)).unwrap();
         staged.finish_inactive().unwrap();
-        assert_eq!(root.all_versions().unwrap(), [1, 3, 4]);
+        assert_eq!(root.all_versions().unwrap(), [0, 1, 2, 3, 4]);
         drop(data.get_graph_unchecked("g").await.unwrap());
 
         let resolved = data.resolve_replaced("g", 1, Some(1), |_| vec![3, 4]);
         assert!(resolved.await.unwrap());
         assert_eq!(root.active_version().unwrap(), 1);
-        assert_eq!(root.all_versions().unwrap(), [1]);
+        assert_eq!(root.all_versions().unwrap(), [0, 1, 2]);
         assert!(root.replaced().unwrap().is_none());
         let active = data.get_graph_unchecked("g").await.unwrap();
         assert_eq!(active.folder().version(), 1);
@@ -3821,7 +3873,7 @@ pub(crate) mod data_tests {
 
         assert!(resolving.await.unwrap().unwrap());
         assert_eq!(root.active_version().unwrap(), 4);
-        assert_eq!(root.all_versions().unwrap(), [3, 4]);
+        assert_eq!(root.all_versions().unwrap(), [0, 2, 3, 4]);
         assert!(root.replaced().unwrap().is_none());
     }
 
@@ -3838,13 +3890,13 @@ pub(crate) mod data_tests {
         let resolved = timeout(Duration::from_secs(10), resolving).await;
         let error = resolved.expect("not waited for").unwrap_err();
         assert!(matches!(error, GQLError::GraphClaimed { .. }), "{error}");
-        assert_eq!(root.all_versions().unwrap(), [1, 3]);
+        assert_eq!(root.all_versions().unwrap(), [0, 1, 2, 3]);
         assert!(root.replaced().unwrap().is_some());
 
         drop((claim, staged_from));
         let resolved = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
         assert!(resolved.await.unwrap());
-        assert_eq!(root.all_versions().unwrap(), [1]);
+        assert_eq!(root.all_versions().unwrap(), [0, 1, 2]);
     }
 
     #[tokio::test]
