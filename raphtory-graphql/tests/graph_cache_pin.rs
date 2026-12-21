@@ -789,6 +789,67 @@ async fn deleting_a_namespace_does_not_deadlock_with_a_query_reading_one_of_its_
     assert_eq!(deleted.unwrap(), json!({ "deleteNamespace": true }));
 }
 
+/// Runs `mutation`, which replaces or deletes ns/g1, while queries read ns/g1 with no gap.
+async fn mutate_under_constant_reads(mutation: &str) -> Value {
+    let work_dir = tempfile::tempdir().unwrap();
+    let (_, schema) = serve_caching(work_dir.path(), &Gate::default(), 2);
+    for g in ["ns/g1", "g2"] {
+        run(
+            schema.clone(),
+            format!(r#"mutation {{ newGraph(path: "{g}", graphType: EVENT) }}"#),
+        )
+        .await;
+    }
+    run(
+        schema.clone(),
+        r#"{ updateGraph(path: "g2") { addNode(time: 1, name: "a") { success } } }"#.to_string(),
+    )
+    .await;
+
+    let readers: Vec<_> = (0..4)
+        .map(|_| {
+            let schema = schema.clone();
+            tokio::spawn(async move {
+                loop {
+                    // errors once the graph is deleted, which is fine here
+                    let query = r#"{ graph(path: "ns/g1") { countNodes } }"#;
+                    schema.execute(Request::new(query).data(Access::Rw)).await;
+                }
+            })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let mutated =
+        tokio::time::timeout(Duration::from_secs(10), run(schema, mutation.to_string())).await;
+    for reader in readers {
+        reader.abort();
+        let _ = reader.await;
+    }
+    mutated.expect("the mutation answers while queries keep reading the graph")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overwriting_a_graph_answers_while_queries_keep_reading_it() {
+    let copied = mutate_under_constant_reads(
+        r#"mutation { copyGraph(path: "g2", newPath: "ns/g1", overwrite: true) }"#,
+    )
+    .await;
+    assert_eq!(copied, json!({ "copyGraph": true }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_graph_answers_while_queries_keep_reading_it() {
+    let deleted = mutate_under_constant_reads(r#"mutation { deleteGraph(path: "ns/g1") }"#).await;
+    assert_eq!(deleted, json!({ "deleteGraph": true }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_namespace_answers_while_queries_keep_reading_one_of_its_graphs() {
+    let deleted = mutate_under_constant_reads(r#"mutation { deleteNamespace(path: "ns") }"#).await;
+    assert_eq!(deleted, json!({ "deleteNamespace": true }));
+}
+
 #[cfg(feature = "vectors")]
 mod vector_index {
     use super::*;

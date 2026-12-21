@@ -43,14 +43,14 @@ use raphtory::{
 use raphtory_api::core::storage::graph_folder::GraphPaths;
 use std::{
     cmp::Ordering,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     io::{Read, Seek},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tracing::{error, warn};
 use walkdir::WalkDir;
 
@@ -303,6 +303,57 @@ impl WorkDirGuard {
     }
 }
 
+/// Graphs whose queries wait before loading them from disk, as something is replacing them.
+#[derive(Default)]
+pub(crate) struct HeldReloads {
+    held: parking_lot::Mutex<HashMap<String, usize>>,
+    freed: Notify,
+}
+
+impl HeldReloads {
+    fn hold(&self, path: &str) -> ReloadHold<'_> {
+        *self.held.lock().entry(path.to_owned()).or_default() += 1;
+        ReloadHold {
+            reloads: self,
+            path: path.to_owned(),
+        }
+    }
+
+    /// Returns once nothing holds the graph at `path`.
+    async fn wait(&self, path: &str) {
+        let mut freed = std::pin::pin!(self.freed.notified());
+        loop {
+            // Listening before the check, so a hold dropped between the two is not missed.
+            freed.as_mut().enable();
+            if !self.held.lock().contains_key(path) {
+                return;
+            }
+            freed.as_mut().await;
+            freed.set(self.freed.notified());
+        }
+    }
+}
+
+/// Keeps queries from loading a graph from disk until dropped.
+pub(crate) struct ReloadHold<'a> {
+    reloads: &'a HeldReloads,
+    path: String,
+}
+
+impl Drop for ReloadHold<'_> {
+    fn drop(&mut self) {
+        let mut held = self.reloads.held.lock();
+        if let Some(count) = held.get_mut(&self.path) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.path);
+            }
+        }
+        drop(held);
+        self.reloads.freed.notify_waiters();
+    }
+}
+
 /// Inner struct with a drop implementation that cleans up the graphs.
 pub struct DataInner {
     /// The server working directory. Operations that modify the underlying server
@@ -319,6 +370,8 @@ pub struct DataInner {
     pub(crate) work_dir: Arc<WorkDir>,
     /// Cache holding graphs loaded from disk.
     pub(crate) cache: GraphCache,
+    /// Graphs being replaced or deleted that queries may not load again yet.
+    pub(crate) held_reloads: HeldReloads,
     #[cfg(feature = "vectors")]
     pub(crate) vector_cache: LazyDiskVectorCache,
     pub(crate) graph_args: Args,
@@ -350,6 +403,7 @@ impl Data {
             inner: Arc::new(DataInner {
                 work_dir: WorkDir::new(work_dir),
                 cache,
+                held_reloads: HeldReloads::default(),
                 #[cfg(feature = "vectors")]
                 vector_cache: LazyDiskVectorCache::new(work_dir.join(".vector-cache")),
                 graph_args,
@@ -429,6 +483,9 @@ impl Data {
             return Ok(graph);
         }
 
+        // Waited for before the work_dir guard, which whatever replaces the graph needs.
+        self.inner.held_reloads.wait(path).await;
+
         // Acquire the work_dir guard to read the graph from disk.
         let work_dir = self.inner.work_dir.read().await;
         let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
@@ -485,6 +542,7 @@ impl Data {
     ///
     /// The caller must not hold the graph at `path` or a view of it, or this waits forever.
     pub(crate) async fn write_work_dir_replacing(&self, path: &str) -> WorkDirWriteGuard {
+        let mut hold = None;
         loop {
             self.release_graph(path).await;
             let work_dir = self.inner.work_dir.write().await;
@@ -493,7 +551,14 @@ impl Data {
             if !self.is_cached(path) {
                 return work_dir;
             }
+            // Later queries now wait instead of reloading it, so this cannot go round forever.
+            hold.get_or_insert_with(|| self.hold_reloads(path));
         }
+    }
+
+    /// Makes queries that find the graph at `path` out of the cache wait, until the hold drops.
+    pub(crate) fn hold_reloads(&self, path: &str) -> ReloadHold<'_> {
+        self.inner.held_reloads.hold(path)
     }
 
     /// Takes the graph at `path` out of the cache and flushes it, which waits for queries still
