@@ -709,7 +709,11 @@ fn test_cache_view_keeps_deletions_persistent() {
 
     // the cached view must agree
     let e = cached.edge("a", "b").unwrap();
-    assert_eq!(e.deletions().t().collect(), vec![5], "cache_view lost the deletion");
+    assert_eq!(
+        e.deletions().t().collect(),
+        vec![5],
+        "cache_view lost the deletion"
+    );
     assert!(e.is_deleted(), "cache_view keeps a deleted edge alive");
     assert_eq!(
         cached.window(6, 10).count_edges(),
