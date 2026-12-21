@@ -1,9 +1,13 @@
 //! A graph a query is reading stays in the graph cache until the query is done.
 
-use async_graphql::{dynamic::Schema, Request};
+use async_graphql::{dynamic::Schema, Request, UploadValue, Variables};
 use dynamic_graphql::{internal::Registry, ExpandObject, ExpandObjectFields};
 use futures_util::future::BoxFuture;
-use raphtory::{db::api::storage::storage::Args, prelude::GraphViewOps};
+use raphtory::{
+    db::api::storage::storage::Args,
+    prelude::{AdditionOps, Graph, GraphViewOps, StableEncode, NO_PROPS},
+};
+use raphtory_api::core::storage::graph_folder::GraphFolder;
 use raphtory_graphql::{
     auth::Access,
     auth_policy::{
@@ -791,6 +795,10 @@ async fn deleting_a_namespace_does_not_deadlock_with_a_query_reading_one_of_its_
 
 /// Runs `mutation`, which replaces or deletes ns/g1, while queries read ns/g1 with no gap.
 async fn mutate_under_constant_reads(mutation: &str) -> Value {
+    request_under_constant_reads(Request::new(mutation)).await
+}
+
+async fn request_under_constant_reads(mutation: Request) -> Value {
     let work_dir = tempfile::tempdir().unwrap();
     let (_, schema) = serve_caching(work_dir.path(), &Gate::default(), 2);
     for g in ["ns/g1", "g2"] {
@@ -820,13 +828,18 @@ async fn mutate_under_constant_reads(mutation: &str) -> Value {
         .collect();
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    let mutated =
-        tokio::time::timeout(Duration::from_secs(10), run(schema, mutation.to_string())).await;
+    let mutated = tokio::time::timeout(
+        Duration::from_secs(10),
+        schema.execute(mutation.data(Access::Rw)),
+    )
+    .await;
     for reader in readers {
         reader.abort();
         let _ = reader.await;
     }
-    mutated.expect("the mutation answers while queries keep reading the graph")
+    let res = mutated.expect("the mutation answers while queries keep reading the graph");
+    assert_eq!(res.errors, []);
+    res.data.into_json().unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -848,6 +861,47 @@ async fn deleting_a_graph_answers_while_queries_keep_reading_it() {
 async fn deleting_a_namespace_answers_while_queries_keep_reading_one_of_its_graphs() {
     let deleted = mutate_under_constant_reads(r#"mutation { deleteNamespace(path: "ns") }"#).await;
     assert_eq!(deleted, json!({ "deleteNamespace": true }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_a_graph_over_another_answers_while_queries_keep_reading_that_one() {
+    let moved = mutate_under_constant_reads(
+        r#"mutation { moveGraph(path: "g2", newPath: "ns/g1", overwrite: true) }"#,
+    )
+    .await;
+    assert_eq!(moved, json!({ "moveGraph": true }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_a_graph_away_answers_while_queries_keep_reading_it() {
+    let moved =
+        mutate_under_constant_reads(r#"mutation { moveGraph(path: "ns/g1", newPath: "g3") }"#)
+            .await;
+    assert_eq!(moved, json!({ "moveGraph": true }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uploading_over_a_graph_answers_while_queries_keep_reading_it() {
+    let upload_dir = tempfile::tempdir().unwrap();
+    let zip = upload_dir.path().join("graph.zip");
+    let graph = Graph::new();
+    graph.add_node(1, "a", NO_PROPS, None, None).unwrap();
+    graph.encode(GraphFolder::new_as_zip(&zip)).unwrap();
+
+    let mut upload = Request::new(
+        r#"mutation($file: Upload!) { uploadGraph(path: "ns/g1", graph: $file, overwrite: true) }"#,
+    )
+    .variables(Variables::from_json(json!({ "file": null })));
+    upload.set_upload(
+        "variables.file",
+        UploadValue {
+            filename: "graph.zip".into(),
+            content_type: None,
+            content: std::fs::File::open(&zip).unwrap(),
+        },
+    );
+    let uploaded = request_under_constant_reads(upload).await;
+    assert_eq!(uploaded, json!({ "uploadGraph": "ns/g1" }));
 }
 
 #[cfg(feature = "vectors")]
