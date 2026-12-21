@@ -25,7 +25,7 @@ use lancedb::{
         Index, IndexType,
     },
     query::{ExecutableQuery, QueryBase, Select},
-    table::{OptimizeAction, OptimizeOptions},
+    table::{CompactionOptions, OptimizeAction, OptimizeOptions},
     Connection, DistanceType, Table,
 };
 use roaring::RoaringTreemap;
@@ -353,7 +353,7 @@ impl VectorCollection for LanceDbCollection {
 
             if ideal_type_already_exists {
                 self.table
-                    .optimize(OptimizeAction::Index(OptimizeOptions::default()))
+                    .optimize(OptimizeAction::Index(OptimizeOptions::merge(usize::MAX)))
                     .await?;
             } else {
                 if let Some(vector_index) = vector_index {
@@ -371,6 +371,14 @@ impl VectorCollection for LanceDbCollection {
                     .execute()
                     .await?;
             }
+            // every save is a new fragment and search slows with each one. After the index step,
+            // as lance won't merge fragments the index covers with ones it doesn't
+            self.table
+                .optimize(OptimizeAction::Compact {
+                    options: CompactionOptions::default(),
+                    remap_options: None,
+                })
+                .await?;
         }
         Ok(())
     }
