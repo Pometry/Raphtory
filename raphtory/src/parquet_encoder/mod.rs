@@ -35,7 +35,9 @@ pub(crate) use nodes::{
 };
 
 // IMPORTANT: All fixed internal column names we use must start with "_",
-// as defined in [`raphtory_api::core::entities::properties::meta::RESERVED_PROP_PREFIX`]
+// as defined in [`raphtory_api::core::entities::properties::meta::RESERVED_PROP_PREFIX`],
+// but not with "_ui_" ([`raphtory_api::core::entities::properties::meta::UI_PROP_PREFIX`]),
+// which properties are allowed to use
 pub(crate) const ROW_GROUP_SIZE: usize = 100_000;
 pub const NODE_GID_COL: &str = "_node_id";
 pub const NODE_VID_COL: &str = "_node_vid";

@@ -8,7 +8,7 @@ use raphtory::{
     },
     prelude::*,
 };
-use raphtory_api::core::entities::properties::meta::RESERVED_PROP_PREFIX;
+use raphtory_api::core::entities::properties::meta::{RESERVED_PROP_PREFIX, UI_PROP_PREFIX};
 use raphtory_storage::{
     core_ops::CoreGraphOps,
     mutation::{addition_ops::InternalAdditionOps, MutationError},
@@ -111,6 +111,15 @@ fn test_reserved_property_names() {
     let edge = g.add_edge(1, 1, 2, NO_PROPS, None).unwrap();
     assert!(is_reserved_name_error(edge.add_metadata(reserved, None)));
     assert!(g.node_meta().temporal_prop_mapper().keys().is_empty());
+
+    // the UI stores its settings under "_ui_", so those are allowed
+    let ui = [("_ui_style", 1i64)];
+    g.add_node(1, 1, ui, None, None).unwrap();
+    g.add_edge(1, 1, 2, ui, None).unwrap();
+    g.add_properties(1, ui).unwrap();
+    g.add_metadata(ui).unwrap();
+    node.add_metadata([("_ui_pos", 1i64)]).unwrap();
+    edge.add_metadata([("_ui_pos", 1i64)], None).unwrap();
 }
 
 #[test]
@@ -132,7 +141,7 @@ fn test_fixed_columns_use_reserved_prefix() {
     ];
     assert!(columns
         .iter()
-        .all(|col| col.starts_with(RESERVED_PROP_PREFIX)));
+        .all(|col| col.starts_with(RESERVED_PROP_PREFIX) && !col.starts_with(UI_PROP_PREFIX)));
 }
 
 mod event_id_counter {

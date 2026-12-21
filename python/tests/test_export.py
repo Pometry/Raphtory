@@ -1725,3 +1725,6 @@ def test_reserved_property_names():
     with pytest.raises(Exception, match="reserved"):
         g.load_nodes(data=df, time="time", id="id", properties=["_layer"])
     assert g.nodes.properties.keys() == []
+    # the UI stores its settings under "_ui_", so those are allowed
+    g.add_node(1, "a", properties={"_ui_style": 1})
+    assert g.nodes.properties.keys() == ["_ui_style"]

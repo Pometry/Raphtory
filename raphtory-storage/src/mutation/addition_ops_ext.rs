@@ -18,7 +18,7 @@ use raphtory_api::{
             properties::{
                 meta::{
                     Meta, DEFAULT_NODE_TYPE_ID, NODE_TYPE_PROP_ID, RESERVED_PROP_PREFIX,
-                    STATIC_GRAPH_LAYER_ID,
+                    STATIC_GRAPH_LAYER_ID, UI_PROP_PREFIX,
                 },
                 prop::{AsPropEntry, Prop, PropType, PropUnwrap},
             },
@@ -1005,9 +1005,10 @@ fn resolve_prop(
     Ok(meta.resolve_prop_id(prop, dtype, is_static)?)
 }
 
-/// Errors if `name`, the name of a property to create, has the reserved prefix.
+/// Errors if `name`, the name of a property to create, has the reserved prefix and isn't a UI
+/// property.
 fn check_new_prop_name(name: &str) -> Result<(), MutationError> {
-    if name.starts_with(RESERVED_PROP_PREFIX) {
+    if name.starts_with(RESERVED_PROP_PREFIX) && !name.starts_with(UI_PROP_PREFIX) {
         Err(MutationError::ReservedPropName(name.to_owned()))
     } else {
         Ok(())

@@ -1349,13 +1349,22 @@ mod io_tests {
 }
 
 mod parquet_tests {
+    use arrow::{array::RecordBatch, datatypes::Schema};
     use bigdecimal::BigDecimal;
     use chrono::{DateTime, Utc};
+    use parquet::{
+        arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter},
+        file::properties::WriterProperties,
+    };
     use proptest::prelude::*;
     use raphtory::{
         db::graph::{
             assertions::{assert_graph_equal, assert_graph_equal_timestamps},
             views::deletion_graph::PersistentGraph,
+        },
+        parquet_encoder::{
+            DST_GID_COL, DST_VID_COL, EDGE_COL_ID, EVENT_ID_COL, LAYER_COL, LAYER_ID_COL,
+            NODE_GID_COL, NODE_VID_COL, SRC_GID_COL, SRC_VID_COL, TIME_COL, TYPE_COL, TYPE_ID_COL,
         },
         prelude::*,
     };
@@ -1365,7 +1374,14 @@ mod parquet_tests {
         NodeUpdatesFixture, PropUpdatesFixture,
     };
     use serde_json::json;
-    use std::{io::Cursor, str::FromStr};
+    use std::{
+        collections::HashMap,
+        fs::{self, File},
+        io::Cursor,
+        path::Path,
+        str::FromStr,
+        sync::Arc,
+    };
     use storage::Args;
     use zip::{ZipArchive, ZipWriter};
 
@@ -2012,5 +2028,100 @@ mod parquet_tests {
 
             assert_graph_equal(&g, &g2);
         })
+    }
+
+    /// Renames the fixed columns of the parquet files in `dir` to the names graphs were saved with
+    /// before the columns moved to the "_" prefix.
+    fn rename_to_legacy_columns(dir: &Path) {
+        let legacy_names = HashMap::from([
+            (NODE_GID_COL, "rap_node_gid"),
+            (NODE_VID_COL, "rap_node_vid"),
+            (TYPE_COL, "rap_node_type"),
+            (TYPE_ID_COL, "rap_node_type_id"),
+            (TIME_COL, "rap_time"),
+            (EVENT_ID_COL, "rap_secondary_index"),
+            (SRC_VID_COL, "rap_src_vid"),
+            (DST_VID_COL, "rap_dst_vid"),
+            (SRC_GID_COL, "rap_src_gid"),
+            (DST_GID_COL, "rap_dst_gid"),
+            (EDGE_COL_ID, "rap_edge_id"),
+            (LAYER_COL, "rap_layer"),
+            (LAYER_ID_COL, "rap_layer_id"),
+        ]);
+        for folder in fs::read_dir(dir).unwrap() {
+            for file in fs::read_dir(folder.unwrap().path()).unwrap() {
+                let path = file.unwrap().path();
+                let reader =
+                    ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap()).unwrap();
+
+                let fields = reader
+                    .schema()
+                    .fields()
+                    .iter()
+                    .map(|field| {
+                        let name = field.name().as_str();
+                        let name = legacy_names.get(name).copied().unwrap_or(name);
+                        field.as_ref().clone().with_name(name)
+                    })
+                    .collect::<Vec<_>>();
+                assert!(fields.iter().any(|field| field.name().starts_with("rap_")));
+                let schema = Arc::new(Schema::new(fields));
+
+                // keep the graph type, but not the stored arrow schema, which has the new names
+                let key_value_metadata = reader
+                    .metadata()
+                    .file_metadata()
+                    .key_value_metadata()
+                    .map(|kvs| {
+                        kvs.iter()
+                            .filter(|kv| kv.key != "ARROW:schema")
+                            .cloned()
+                            .collect()
+                    });
+                let batches = reader
+                    .build()
+                    .unwrap()
+                    .map(|batch| {
+                        RecordBatch::try_new(schema.clone(), batch.unwrap().columns().to_vec())
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+
+                let props = WriterProperties::builder()
+                    .set_key_value_metadata(key_value_metadata)
+                    .build();
+                let mut writer =
+                    ArrowWriter::try_new(File::create(&path).unwrap(), schema, Some(props))
+                        .unwrap();
+                for batch in batches {
+                    writer.write(&batch).unwrap();
+                }
+                writer.close().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn test_decode_legacy_column_names() {
+        let g = PersistentGraph::new();
+        g.add_metadata([("name", "legacy"), ("_ui_layout", "grid")])
+            .unwrap();
+        g.add_properties(1, [("count", 1i64)]).unwrap();
+        g.add_node(1, "a", [("weight", 1.0)], Some("person"), None)
+            .unwrap()
+            .add_metadata([("age", 30i64)])
+            .unwrap();
+        g.add_node(2, "b", NO_PROPS, None, Some("x")).unwrap();
+        g.add_edge(1, "a", "b", [("weight", 2.0)], Some("knows"))
+            .unwrap()
+            .add_metadata([("since", 2020i64)], Some("knows"))
+            .unwrap();
+        g.delete_edge(3, "a", "b", Some("knows")).unwrap();
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        g.encode_parquet(&temp_dir).unwrap();
+        rename_to_legacy_columns(temp_dir.path());
+        let g2 = PersistentGraph::decode_parquet(&temp_dir, None, Args::default()).unwrap();
+        assert_graph_equal_timestamps(&g, &g2);
     }
 }
