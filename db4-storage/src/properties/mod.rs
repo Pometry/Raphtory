@@ -35,6 +35,19 @@ pub enum WriteMode {
     Bulk,
 }
 
+/// One of a head's reverse time indexes, as [`Properties::positions_in`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReverseIndex {
+    /// Property updates: a node's temporal property updates; an edge's additions.
+    PropUpdates,
+    /// Every event: a node's edge additions and deletions; an edge's deletions.
+    Events,
+    /// The events that are not deletions: a node's edge additions.
+    EventAdditions,
+    /// A node's edge deletions.
+    NodeDeletions,
+}
+
 /// Contains the properties of a `SegmentContainer` (which corresponds to one layer in a Mem(Edge/Node)Segment)
 #[derive(Debug, Default)]
 pub struct Properties {
@@ -349,38 +362,33 @@ impl Properties {
         self.deletions_count
     }
 
-    /// `(position, time)` of property updates and edge events at a time in `window`.
-    pub fn positions_updated_in(
+    /// Positions with an update in `window` in one of the reverse time indexes, repeated once
+    /// per update.
+    pub fn positions_in(
         &self,
-        props: bool,
-        events: bool,
-        window: Range<EventTime>,
-    ) -> impl Iterator<Item = (LocalPOS, EventTime)> + '_ {
-        debug_assert!(!self.unsorted, "reverse time index read during a bulk load");
-        let open = window.start < window.end;
-        let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
-        let props = (props && open).then(|| self.prop_update_positions.range(range.clone()));
-        let events = (events && open).then(|| self.event_positions.range(range));
-        let props = props.into_iter().flatten().map(|(entry, _)| entry);
-        let events = events.into_iter().flatten().map(|(entry, _)| entry);
-        props.chain(events).map(|&(t, pos)| (pos, t))
-    }
-
-    /// Positions with a deletion in `window`: an edge's (`edges`) from its event index, which
-    /// holds only deletions; a node's from its index of edge deletions.
-    pub fn positions_deleted_in(
-        &self,
-        edges: bool,
+        index: ReverseIndex,
         window: Range<EventTime>,
     ) -> impl Iterator<Item = LocalPOS> + '_ {
         debug_assert!(!self.unsorted, "reverse time index read during a bulk load");
         let open = window.start < window.end;
         let range = (window.start, LocalPOS(0))..(window.end, LocalPOS(0));
-        let edge_deletions = (open && edges).then(|| self.event_positions.range(range.clone()));
-        let node_deletions = (open && !edges).then(|| self.deletion_positions.range(range));
-        let edge_deletions = edge_deletions.into_iter().flatten().map(|(entry, _)| entry);
-        let node_deletions = node_deletions.into_iter().flatten().map(|(entry, _)| entry);
-        edge_deletions.chain(node_deletions).map(|&(_, pos)| pos)
+        let (props, events, deletions) = match index {
+            ReverseIndex::PropUpdates => (open, None, false),
+            ReverseIndex::Events => (false, open.then_some(None), false),
+            ReverseIndex::EventAdditions => (false, open.then_some(Some(false)), false),
+            ReverseIndex::NodeDeletions => (false, None, open),
+        };
+        let props = props.then(|| self.prop_update_positions.range(range.clone()));
+        let props = props.into_iter().flatten().map(|(entry, _)| entry);
+        let deletions = deletions.then(|| self.deletion_positions.range(range.clone()));
+        let deletions = deletions.into_iter().flatten().map(|(entry, _)| entry);
+        let events = events.map(|keep| {
+            let events = self.event_positions.range(range);
+            events
+                .filter(move |(_, edge)| keep.is_none_or(|deletion| edge.is_deletion() == deletion))
+        });
+        let events = events.into_iter().flatten().map(|(entry, _)| entry);
+        props.chain(deletions).chain(events).map(|&(_, pos)| pos)
     }
 
     /// The reverse time index of property updates, `(time, position)` in order.
@@ -603,8 +611,8 @@ mod tests {
 
     fn events(props: &Properties) -> Vec<(LocalPOS, i64)> {
         props
-            .positions_updated_in(false, true, EventTime::MIN..EventTime::MAX)
-            .map(|(pos, t)| (pos, t.0))
+            .reverse_tindex_events()
+            .map(|(t, pos, _)| (pos, t.0))
             .collect()
     }
 

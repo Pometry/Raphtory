@@ -25,7 +25,7 @@ use std::{collections::HashSet, fmt::Debug, iter, sync::Arc};
 use storage::{
     api::{
         nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
-        time_index::{TimeWindow, WindowBitmaps},
+        time_index::{EdgeIndexRows, NodeIndexRows, WindowBitmaps, WindowRows},
     },
     error::StorageError,
     pages::SegmentCounts,
@@ -201,7 +201,8 @@ impl GraphStorage {
         )
     }
 
-    /// Whether [`Self::window_nodes`] and [`Self::window_edges`] answer over `layers`.
+    /// Whether the time index answers over `layers`: [`Self::node_index_rows`] and
+    /// [`Self::edge_index_rows`].
     pub fn time_index_answers(&self, layers: &LayerIds) -> bool {
         let reads = self
             .temporal_graph()
@@ -211,25 +212,25 @@ impl GraphStorage {
         reads && !layers.is_none()
     }
 
-    /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
-    pub fn window_nodes(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
-        if !self.time_index_answers(layers) {
-            return None;
-        }
-        Some(match self {
+    /// The nodes `rows` takes from each node segment's time index, segments in parallel.
+    pub fn node_index_rows(
+        &self,
+        rows: impl Fn(&dyn NodeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
+        match self {
             // the snapshot this graph already holds
-            GraphStorage::Locked(storage) => storage.nodes().window_rows(window, layers),
+            GraphStorage::Locked(storage) => storage.nodes().index_rows(rows),
             // one segment locked at a time
-            GraphStorage::Unlocked(storage) => {
-                storage.storage().nodes().window_rows(window, layers)
-            }
-        })
+            GraphStorage::Unlocked(storage) => storage.storage().nodes().index_rows(rows),
+        }
     }
 
-    /// The edges in `window` over `layers`, answered by each segment; `None` means scan.
-    pub fn window_edges(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
-        self.time_index_answers(layers)
-            .then(|| self.edges().window_rows(window, layers))
+    /// The edges `rows` takes from each edge segment's time index, segments in parallel.
+    pub fn edge_index_rows(
+        &self,
+        rows: impl Fn(&dyn EdgeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
+        self.edges().index_rows(rows)
     }
 
     /// Rebuild the node property indexes. A no-op for backends

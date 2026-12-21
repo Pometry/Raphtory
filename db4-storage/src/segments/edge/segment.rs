@@ -2,7 +2,10 @@ use crate::{
     LocalPOS,
     api::{
         edges::{EdgeSegmentOps, LockedESegment},
-        time_index::{TimeWindow, WindowRows},
+        time_index::{
+            EdgeIndexRows, EdgeUpdates, RowQuery, WindowRows, combine_live, head_edge_rows,
+            head_live_source,
+        },
     },
     error::StorageError,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
@@ -488,17 +491,22 @@ impl LockedESegment for ArcLockedSegmentView {
     fn num_edges(&self) -> u32 {
         self.num_edges
     }
+}
 
-    fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowRows {
-        window.segment_rows(
-            false,
-            layers,
-            self.inner.num_layers(),
-            |layer, updates, _| {
-                let head = self.inner.get_layer(layer);
-                window.layer_rows(std::iter::empty(), head, false, updates, updates)
-            },
-        )
+impl EdgeIndexRows for ArcLockedSegmentView {
+    fn num_layers(&self) -> usize {
+        self.inner.num_layers()
+    }
+
+    fn edge_rows(&self, updates: EdgeUpdates, layer: LayerId, query: &RowQuery) -> WindowRows {
+        let head = self.inner.get_layer(layer);
+        head.map(|head| head_edge_rows(head, updates, query))
+            .unwrap_or_default()
+    }
+
+    fn edges_live(&self, layer: LayerId, t: EventTime) -> WindowRows {
+        let head = self.inner.get_layer(layer);
+        combine_live(head.map(|head| head_live_source(head, t)))
     }
 }
 
@@ -741,12 +749,12 @@ mod test {
         assert_eq!(deletions, vec![(3, LocalPOS(4))]);
     }
 
-    /// A memory segment answers a window from its reverse time indexes, additions and
-    /// deletions alike: an event window exactly by event time, a persistent one exactly too,
-    /// but for a row deleted before the start, which may have been added again.
+    /// A memory segment answers from its reverse time indexes, exactly: additions,
+    /// deletions or both in a window or before a time. Liveness is exact for a row without a
+    /// deletion, and left to the check for one with both.
     #[test]
-    fn memory_segment_answers_a_window() {
-        use crate::api::time_index::{TimeWindow, WindowRows};
+    fn memory_segment_answers_the_edge_primitives() {
+        use crate::api::time_index::{EdgeIndexRows, EdgeUpdates, RowQuery, WindowRows};
         use roaring::RoaringBitmap;
 
         let mut segment = create_test_segment();
@@ -763,27 +771,33 @@ mod test {
             inner: Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
             num_edges: 7,
         };
-        let rows = |persistent, layers: LayerIds| {
-            let window = TimeWindow {
-                persistent,
-                start: EventTime::start(2),
-                end: EventTime::start(6),
-            };
-            locked.window_rows(&window, &layers)
-        };
         let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
+        let exact = |sure: &[u32]| WindowRows::exact(set(sure));
+        let window = RowQuery::In(EventTime::start(2)..EventTime::start(6));
+        let rows = |updates, layer, query: &RowQuery| locked.edge_rows(updates, layer, query);
+        // the update at the start is in, the one at the end is not
+        assert_eq!(rows(EdgeUpdates::Any, layer, &window), exact(&[1, 2, 4]));
+        assert_eq!(rows(EdgeUpdates::Additions, layer, &window), exact(&[1, 2]));
+        assert_eq!(rows(EdgeUpdates::Deletions, layer, &window), exact(&[4]));
+        assert_eq!(rows(EdgeUpdates::Any, LayerId(0), &window), exact(&[]));
+        let before = RowQuery::Before(EventTime::start(3));
+        assert_eq!(
+            rows(EdgeUpdates::Additions, layer, &before),
+            exact(&[2, 3, 4])
+        );
+        assert_eq!(rows(EdgeUpdates::Deletions, layer, &before), exact(&[3]));
+        // 3 is added and deleted before 3: which is last is left to the check
+        let live = |t| locked.edges_live(layer, EventTime::start(t));
         let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
             sure: set(sure),
             maybe: set(maybe),
         };
-        // the update at the start is in, the one at the end is not
-        assert_eq!(rows(false, LayerIds::One(layer)), expected(&[1, 2, 4], &[]));
-        assert_eq!(rows(false, LayerIds::One(LayerId(0))), expected(&[], &[]));
-        // all layers past the static one: here only layer 1
-        assert_eq!(rows(false, LayerIds::All), expected(&[1, 2, 4], &[]));
-        // 4 is alive at the start and deleted inside, 2 is added at the start's timestamp,
-        // 3 is deleted before the start
-        assert_eq!(rows(true, LayerIds::One(layer)), expected(&[1, 2, 4], &[3]));
+        assert_eq!(live(3), expected(&[2, 4], &[3]));
+        assert_eq!(live(5), expected(&[1, 2], &[3, 4]));
+        assert_eq!(
+            locked.edges_live(LayerId(0), EventTime::start(5)),
+            expected(&[], &[])
+        );
     }
 
     #[test]

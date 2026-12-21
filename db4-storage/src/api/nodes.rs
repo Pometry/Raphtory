@@ -1,6 +1,6 @@
 use crate::{
     LocalPOS,
-    api::time_index::{TimeWindow, WindowRows},
+    api::time_index::NodeIndexRows,
     error::StorageError,
     generic_time_ops::LayerIter,
     pages::node_store::increment_and_clamp,
@@ -309,15 +309,12 @@ pub trait NodeSegmentOps: Send + Sync + Debug + 'static {
     ) -> Result<(), StorageError>;
 }
 
-pub trait LockedNSSegment: Debug + Send + Sync {
+pub trait LockedNSSegment: NodeIndexRows + Debug + Send + Sync {
     type EntryRef<'a>: NodeRefOps<'a>
     where
         Self: 'a;
 
     fn num_nodes(&self) -> u32;
-
-    /// Positions of this snapshot's nodes in `window`.
-    fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowRows;
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a>;
 

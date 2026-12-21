@@ -3,7 +3,7 @@ use crate::{
     LocalPOS,
     api::{
         edges::{EdgeEntryOps, EdgeRefOps, EdgeSegmentOps, LockedESegment},
-        time_index::{TimeWindow, WindowBitmaps, WindowRows},
+        time_index::{EdgeIndexRows, WindowBitmaps, WindowRows},
     },
     error::StorageError,
     pages::{
@@ -68,10 +68,12 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         &self.segments
     }
 
-    /// The edges in `window` over the selected `layers`, each segment answering for itself.
-    pub fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowBitmaps {
-        let rows = self.segments.par_iter();
-        let rows = rows.map(|segment| segment.window_rows(window, layers));
+    /// The edges `rows` takes from each segment's time index, segments in parallel.
+    pub fn index_rows(
+        &self,
+        rows: impl Fn(&dyn EdgeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
+        let rows = self.segments.par_iter().map(|segment| rows(segment));
         WindowBitmaps::from_segments(self.storage.max_page_len(), rows)
     }
 
@@ -190,13 +192,14 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
         &self.segments
     }
 
-    /// The edges in `window` over the selected `layers`, from a snapshot of each segment.
-    pub fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowBitmaps {
+    /// The edges `rows` takes from each segment's time index, from a snapshot of each segment.
+    pub fn index_rows(
+        &self,
+        rows: impl Fn(&dyn EdgeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
         let rows = (0..self.segments.count()).into_par_iter().map(|id| {
             let segment = self.segments.get(id);
-            segment.map_or_else(WindowRows::default, |segment| {
-                segment.locked().window_rows(window, layers)
-            })
+            segment.map_or_else(WindowRows::default, |segment| rows(&segment.locked()))
         });
         WindowBitmaps::from_segments(self.max_page_len(), rows)
     }

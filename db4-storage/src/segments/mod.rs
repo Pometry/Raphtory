@@ -1,4 +1,4 @@
-use super::properties::{PropEntry, Properties};
+use super::properties::{PropEntry, Properties, ReverseIndex};
 use crate::{LocalPOS, error::StorageError};
 use raphtory_api::core::{
     entities::properties::{
@@ -15,6 +15,7 @@ use raphtory_core::{
     storage::timeindex::EventTime,
 };
 use rayon::prelude::*;
+use roaring::RoaringBitmap;
 use std::{
     fmt::{Debug, Formatter},
     iter,
@@ -397,23 +398,11 @@ impl<T: HasRow> SegmentContainer<T> {
             .map(|(l_pos, entry)| (l_pos, entry, self.properties().get_entry(entry.row())))
     }
 
-    /// `(position, time)` of property updates and edge events at a time in `window`.
-    pub fn updated_in(
-        &self,
-        props: bool,
-        events: bool,
-        window: Range<EventTime>,
-    ) -> impl Iterator<Item = (LocalPOS, EventTime)> + '_ {
-        self.properties.positions_updated_in(props, events, window)
-    }
-
-    /// Positions with a deletion in `window`; see [`Properties::positions_deleted_in`].
-    pub fn deleted_in(
-        &self,
-        edges: bool,
-        window: Range<EventTime>,
-    ) -> impl Iterator<Item = LocalPOS> + '_ {
-        self.properties.positions_deleted_in(edges, window)
+    /// The positions with an update in `index` in `window`, exactly: a head holds every
+    /// update's event time.
+    pub fn rows_in(&self, index: ReverseIndex, window: Range<EventTime>) -> RoaringBitmap {
+        let positions = self.properties.positions_in(index, window);
+        positions.map(|pos| pos.0).collect()
     }
 
     /// return filled entries ordered by index

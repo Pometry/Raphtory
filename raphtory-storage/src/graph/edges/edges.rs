@@ -7,7 +7,7 @@ use raphtory_core::entities::edges::edge_ref::EdgeRef;
 use rayon::iter::ParallelIterator;
 use std::sync::Arc;
 use storage::{
-    api::time_index::{TimeWindow, WindowBitmaps},
+    api::time_index::{EdgeIndexRows, WindowBitmaps, WindowRows},
     utils::Iter2,
     EdgeEntryRef, Extension, ReadLockedEdges,
 };
@@ -76,11 +76,14 @@ impl<'a> EdgesStorageRef<'a> {
         }
     }
 
-    /// The edges in `window` over the selected `layers`, each segment answering for itself.
-    pub fn window_rows(self, window: &TimeWindow, layers: &LayerIds) -> WindowBitmaps {
+    /// The edges `rows` takes from each segment's time index, segments in parallel.
+    pub fn index_rows(
+        self,
+        rows: impl Fn(&dyn EdgeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
         match self {
-            EdgesStorageRef::Mem(storage) => storage.window_rows(window, layers),
-            EdgesStorageRef::Unlocked(edges) => edges.storage().window_rows(window, layers),
+            EdgesStorageRef::Mem(storage) => storage.index_rows(rows),
+            EdgesStorageRef::Unlocked(edges) => edges.storage().index_rows(rows),
         }
     }
 

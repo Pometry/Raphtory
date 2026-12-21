@@ -1,25 +1,38 @@
-use crate::segments::{HasRow, SegmentContainer};
+//! The time index's primitives. A segment answers, per layer, which of its rows have an update
+//! of one stream in a time range or before a time, and which edges are live at a time. It does
+//! not know about event or persistent windows: the caller builds those from these answers.
+//!
+//! Four streams are indexed, each on its own:
+//!
+//! - [`NodeStream::Props`]: a node's temporal property updates (`NodeHistory::prop_history`);
+//! - [`NodeStream::EdgeAdditions`] and [`NodeStream::EdgeDeletions`]: the additions and the
+//!   deletions in a node's edge log (`NodeHistory::edge_history`). They are separate because a
+//!   node's liveness cannot be merged from them by the index: it depends on which edge each
+//!   event is of, which only the edge log holds;
+//! - edges ([`EdgeIndexRows`]): an edge's additions and deletions, with the liveness each source
+//!   holds for its own updates.
+//!
+//! Every answer is a `sure` and a `maybe` set ([`WindowRows`]): `sure` rows have an update the
+//! question asks for, nothing outside `sure ∪ maybe` has one, and the two are disjoint. A
+//! segment's answer combines its flushed parts, which bucket their times and so leave the rows
+//! of a bound bucket `maybe`, and its heads, which hold every update's time and answer exactly.
+
+use crate::{
+    properties::ReverseIndex,
+    segments::{HasRow, SegmentContainer},
+};
 use raphtory_api::core::{
-    entities::{LayerId, LayerIds, LayerVariants, properties::meta::STATIC_GRAPH_LAYER_ID},
+    entities::LayerId,
     storage::{
         segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
-        timeindex::{AsTime, EventTime},
+        timeindex::EventTime,
     },
 };
 use rayon::prelude::*;
 use roaring::RoaringBitmap;
-use std::ops::Range;
+use std::ops::{BitOrAssign, Range};
 
-/// A window `[start, end)` by event time; an unbounded side is `EventTime::MIN` or
-/// `EventTime::MAX`.
-#[derive(Debug, Clone, Copy)]
-pub struct TimeWindow {
-    pub persistent: bool,
-    pub start: EventTime,
-    pub end: EventTime,
-}
-
-/// The ids in a window, as per-segment bitmaps: `sure` are in it, nothing outside
+/// The ids of an answer, as per-segment bitmaps: `sure` are in it, nothing outside
 /// `sure ∪ maybe` is, and the two are disjoint.
 #[derive(Debug, Clone)]
 pub struct WindowBitmaps {
@@ -49,7 +62,7 @@ impl WindowBitmaps {
         }
     }
 
-    /// The ids in either window: sure in either is sure.
+    /// The ids in either answer: sure in either is sure.
     pub fn union(mut self, other: &Self) -> Self {
         self.sure.union_with(&other.sure);
         self.maybe.union_with(&other.maybe);
@@ -60,7 +73,7 @@ impl WindowBitmaps {
         self
     }
 
-    /// The ids in the window: `sure`, plus the ids of `maybe` that pass `check`, checked
+    /// The ids in the answer: `sure`, plus the ids of `maybe` that pass `check`, checked
     /// segment by segment in parallel.
     pub fn verified(self, check: impl Fn(usize) -> bool + Sync) -> SegmentedBitset {
         let Self { mut sure, maybe } = self;
@@ -76,7 +89,7 @@ impl WindowBitmaps {
         sure.freeze()
     }
 
-    /// The ids sure to be in the window. For tests.
+    /// The ids sure to be in the answer. For tests.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn sure(&self) -> &SegmentedBitsetMut {
         &self.sure
@@ -89,8 +102,8 @@ impl WindowBitmaps {
     }
 }
 
-/// A segment's answer for a window, as positions in that segment: `sure` are in the window,
-/// nothing outside `sure ∪ maybe` is, and the two are disjoint.
+/// An answer as positions in one segment: `sure` rows are in it, nothing outside
+/// `sure ∪ maybe` is, and the two are disjoint.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WindowRows {
     pub sure: RoaringBitmap,
@@ -98,201 +111,189 @@ pub struct WindowRows {
 }
 
 impl WindowRows {
-    fn union(&mut self, other: WindowRows) {
-        self.sure |= other.sure;
-        self.maybe |= other.maybe;
+    /// An exact answer.
+    pub fn exact(sure: RoaringBitmap) -> Self {
+        Self {
+            sure,
+            maybe: RoaringBitmap::new(),
+        }
     }
 
-    /// Keep `maybe` disjoint from `sure`.
-    fn settle(mut self) -> Self {
+    /// `sure ∪ maybe`: every row that may be in the answer.
+    pub fn any(&self) -> RoaringBitmap {
+        &self.sure | &self.maybe
+    }
+
+    /// Keeps `maybe` disjoint from `sure`.
+    pub fn settled(mut self) -> Self {
         self.maybe -= &self.sure;
         self
     }
 }
 
-/// One part's answer for a window, as segment-local positions of one layer.
+/// The rows in either answer; [`WindowRows::settled`] keeps the result disjoint.
+impl BitOrAssign for WindowRows {
+    fn bitor_assign(&mut self, other: WindowRows) {
+        self.sure |= other.sure;
+        self.maybe |= other.maybe;
+    }
+}
+
+/// A stream of a node segment's time index: the rows with an event, by time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NodeStream {
+    /// Temporal property updates.
+    Props,
+    /// Additions of the node's edges, from its edge log.
+    EdgeAdditions,
+    /// Deletions of the node's edges, from its edge log.
+    EdgeDeletions,
+}
+
+impl NodeStream {
+    pub const ALL: [NodeStream; 3] = [Self::Props, Self::EdgeAdditions, Self::EdgeDeletions];
+
+    /// The stream's place in [`Self::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Which of an edge's updates a question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EdgeUpdates {
+    Additions,
+    Deletions,
+    Any,
+}
+
+/// A time question about a stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowQuery {
+    /// The rows with an update in the range: a window.
+    In(Range<EventTime>),
+    /// The rows with an update before the time: a cumulative question.
+    Before(EventTime),
+}
+
+impl RowQuery {
+    /// The times whose updates answer the question.
+    pub fn range(&self) -> Range<EventTime> {
+        match self {
+            RowQuery::In(range) => range.clone(),
+            RowQuery::Before(t) => EventTime::MIN..*t,
+        }
+    }
+}
+
+/// A node segment's time index.
+pub trait NodeIndexRows: Send + Sync {
+    /// The layers the segment holds, the static layer included.
+    fn num_layers(&self) -> usize;
+
+    /// The positions with an event of `stream` in `layer` that answers `query`.
+    fn node_rows(&self, stream: NodeStream, layer: LayerId, query: &RowQuery) -> WindowRows;
+}
+
+/// An edge segment's time index.
+pub trait EdgeIndexRows: Send + Sync {
+    /// The layers the segment holds, the static layer included.
+    fn num_layers(&self) -> usize;
+
+    /// The positions with an update of kind `updates` in `layer` that answers `query`.
+    fn edge_rows(&self, updates: EdgeUpdates, layer: LayerId, query: &RowQuery) -> WindowRows;
+
+    /// The positions live in `layer` at `t`: their last update before `t` is an addition.
+    fn edges_live(&self, layer: LayerId, t: EventTime) -> WindowRows;
+}
+
+/// One source's answers about edge liveness at a time: its rows with an addition and with a
+/// deletion before it, and the rows live by its own updates alone.
 #[derive(Debug, Clone, Default)]
-pub struct PartAnswer {
-    /// Updated inside the window.
-    pub sure: RoaringBitmap,
-    /// Updated in a bound bucket; disjoint from `sure`.
-    pub maybe: RoaringBitmap,
-    /// Persistent: alive at the window start by this part alone.
-    pub alive: RoaringBitmap,
-    /// Persistent: updated at or before the start bucket; holds `alive`.
-    pub touched: RoaringBitmap,
-    /// Persistent: of `touched`, every row with a deletion before the start bucket, and maybe
-    /// some deleted later.
-    pub deleted: RoaringBitmap,
-    /// Persistent: updated in the start bucket, so whether before or after the start is
-    /// unknown.
-    pub at_start: RoaringBitmap,
+pub struct LiveSource {
+    pub added: WindowRows,
+    pub deleted: WindowRows,
+    pub live: WindowRows,
 }
 
-impl TimeWindow {
-    /// The answer of a segment over the selected `layers`; the segment holds `num_layers`
-    /// layers (the static layer included), which `LayerIds::All` selects past the static one.
-    /// `layer(layer, act, prop)` answers one layer. Node history always reads the static
-    /// layer's properties. A graph without edge layers selects none, and its nodes are still
-    /// answered from the static layer.
-    pub fn segment_rows(
-        &self,
-        nodes: bool,
-        layers: &LayerIds,
-        num_layers: usize,
-        layer: impl Fn(LayerId, bool, bool) -> WindowRows,
-    ) -> WindowRows {
-        let mut has_static = false;
-        let mut rows = WindowRows::default();
-        let ids = match layers {
-            LayerIds::None => LayerVariants::None(std::iter::empty()),
-            LayerIds::All => LayerVariants::All((1..num_layers).map(LayerId)),
-            LayerIds::One(id) => LayerVariants::One(std::iter::once(*id)),
-            LayerIds::Multiple(ids) => LayerVariants::Multiple(ids.iter()),
-        };
-        for id in ids {
-            has_static |= id == STATIC_GRAPH_LAYER_ID;
-            rows.union(layer(id, true, nodes));
-        }
-        if nodes && !has_static {
-            rows.union(layer(STATIC_GRAPH_LAYER_ID, false, true));
-        }
-        rows.settle()
-    }
-
-    /// One layer's answer from its `parts`' answers (a part without times has none) and its
-    /// rows in `heads`, the mutable and frozen heads. `nodes` says whose heads they are;
-    /// `props` and `events` pick the heads' reverse time indexes (edges: both).
-    pub fn layer_rows<'a, T: HasRow + 'a>(
-        &self,
-        parts: impl IntoIterator<Item = PartAnswer>,
-        heads: impl IntoIterator<Item = &'a SegmentContainer<T>>,
-        nodes: bool,
-        props: bool,
-        events: bool,
-    ) -> WindowRows {
-        let mut rows = LayerRows::new(self.persistent, &RoaringBitmap::new());
-        for head in heads {
-            rows.add(self.head_answer(head, nodes, props, events));
-        }
-        parts.into_iter().for_each(|part| rows.add(part));
-        rows.finish()
-    }
-
-    /// The answer of one head. The heads hold every update's event time, so an event window
-    /// is answered exactly. A persistent window folds the updates at its start's timestamp
-    /// into the state at the start: those after are sure, node properties before the end are
-    /// sure, and those before decide which rows are alive at the start, unless a deletion
-    /// does.
-    fn head_answer<T: HasRow>(
-        &self,
-        head: &SegmentContainer<T>,
-        nodes: bool,
-        props: bool,
-        events: bool,
-    ) -> PartAnswer {
-        let positions = |props: bool, events: bool, window: Range<EventTime>| {
-            let updates = head.updated_in(props, events, window);
-            updates.map(|(pos, _)| pos.0).collect::<RoaringBitmap>()
-        };
-        let mut answer = PartAnswer::default();
-        if !self.persistent {
-            answer.sure = positions(props, events, self.start..self.end);
-            return answer;
-        }
-        let after = EventTime::start(self.start.t().saturating_add(1)).max(self.start);
-        // node history: any property update before the end
-        let (history, activity) = match nodes {
-            true => (props, events),
-            false => (false, props || events),
-        };
-        answer.sure = positions(history, false, EventTime::MIN..self.end);
-        if activity {
-            answer.sure |= positions(props && !nodes, events, after..self.end);
-            answer.touched = positions(props && !nodes, events, EventTime::MIN..after);
-            let deleted = head.deleted_in(!nodes, EventTime::MIN..after);
-            answer.deleted = deleted.map(|pos| pos.0).collect();
-            answer.deleted &= &answer.touched;
-            // re-added after a deletion or not: the row's own check decides
-            answer.maybe = answer.deleted.clone();
-            answer.alive = &answer.touched - &answer.deleted;
-        }
-        answer
-    }
-}
-
-/// [`combine_layer`] fed one part at a time.
-struct LayerRows {
-    persistent: bool,
-    sure: RoaringBitmap,
-    maybe: RoaringBitmap,
-    /// Persistent: touched by an earlier part or a head.
-    seen: RoaringBitmap,
-    /// Persistent: touched twice, so which update is last is unknown.
-    multi: RoaringBitmap,
-    /// Persistent: alive at the start by one part.
-    alive: RoaringBitmap,
-    /// Persistent: deleted before the start by one part.
-    deleted: RoaringBitmap,
-    /// Persistent: updated in some part's start bucket.
-    at_start: RoaringBitmap,
-}
-
-impl LayerRows {
-    /// `heads`: rows of heads whose times are unknown, so that are `maybe` and may hold a
-    /// deletion.
-    fn new(persistent: bool, heads: &RoaringBitmap) -> Self {
+impl LiveSource {
+    /// A source whose only liveness answer is its additions and deletions: a row with an
+    /// addition and no deletion is live, one with both may be.
+    pub fn from_updates(added: WindowRows, deleted: WindowRows) -> Self {
+        let sure = &added.sure - &deleted.any();
+        let maybe = added.any() - &sure;
         Self {
-            persistent,
-            sure: RoaringBitmap::new(),
-            maybe: heads.clone(),
-            seen: heads.clone(),
-            multi: RoaringBitmap::new(),
-            alive: RoaringBitmap::new(),
-            deleted: heads.clone(),
-            at_start: RoaringBitmap::new(),
-        }
-    }
-
-    fn add(&mut self, part: PartAnswer) {
-        self.sure |= part.sure;
-        self.maybe |= part.maybe;
-        if self.persistent {
-            self.multi |= &self.seen & &part.touched;
-            self.seen |= part.touched;
-            self.alive |= part.alive;
-            self.deleted |= part.deleted;
-            self.at_start |= part.at_start;
-        }
-    }
-
-    /// A row alive by some part is alive at the start unless an update another part holds
-    /// may come later and be a deletion: one in a start bucket, or one of a row some part
-    /// deleted. A row never deleted is alive whichever of its updates is last.
-    fn finish(mut self) -> WindowRows {
-        if self.persistent {
-            let unsure = (&self.multi & &self.deleted) | &self.at_start;
-            self.sure |= self.alive - unsure;
-            self.maybe |= self.multi;
-        }
-        self.maybe -= &self.sure;
-        WindowRows {
-            sure: self.sure,
-            maybe: self.maybe,
+            live: WindowRows { sure, maybe },
+            added,
+            deleted,
         }
     }
 }
 
-/// `(sure, maybe)` of one segment in one layer. `parts` are the layer's part answers, in any
-/// order; `heads` are the positions with a row in the frozen or mutable head.
-pub fn combine_layer(
-    persistent: bool,
-    parts: impl IntoIterator<Item = PartAnswer>,
-    heads: &RoaringBitmap,
+/// A node head's answer for `stream`, exactly.
+pub fn head_node_rows<T: HasRow>(
+    head: &SegmentContainer<T>,
+    stream: NodeStream,
+    query: &RowQuery,
 ) -> WindowRows {
-    let mut rows = LayerRows::new(persistent, heads);
-    parts.into_iter().for_each(|part| rows.add(part));
-    rows.finish()
+    let index = match stream {
+        NodeStream::Props => ReverseIndex::PropUpdates,
+        NodeStream::EdgeAdditions => ReverseIndex::EventAdditions,
+        NodeStream::EdgeDeletions => ReverseIndex::NodeDeletions,
+    };
+    WindowRows::exact(head.rows_in(index, query.range()))
+}
+
+/// An edge head's answer for `updates`, exactly.
+pub fn head_edge_rows<T: HasRow>(
+    head: &SegmentContainer<T>,
+    updates: EdgeUpdates,
+    query: &RowQuery,
+) -> WindowRows {
+    let range = query.range();
+    let rows = match updates {
+        // an edge's additions are its property updates, its deletions its events
+        EdgeUpdates::Additions => head.rows_in(ReverseIndex::PropUpdates, range),
+        EdgeUpdates::Deletions => head.rows_in(ReverseIndex::Events, range),
+        EdgeUpdates::Any => {
+            head.rows_in(ReverseIndex::PropUpdates, range.clone())
+                | head.rows_in(ReverseIndex::Events, range)
+        }
+    };
+    WindowRows::exact(rows)
+}
+
+/// An edge head as a source of liveness at `t`: its additions and deletions before `t` are
+/// exact, and a row with both is left to the check.
+pub fn head_live_source<T: HasRow>(head: &SegmentContainer<T>, t: EventTime) -> LiveSource {
+    let before = RowQuery::Before(t);
+    LiveSource::from_updates(
+        head_edge_rows(head, EdgeUpdates::Additions, &before),
+        head_edge_rows(head, EdgeUpdates::Deletions, &before),
+    )
+}
+
+/// Edge liveness at a time from the answers of every source that holds updates of a segment's
+/// layer. Which of two sources' updates of a row comes last is unknown, so a source's liveness
+/// decides only the rows no other source updated before the time. Across sources, a row with
+/// an addition and no deletion anywhere is live whichever update is last.
+pub fn combine_live(sources: impl IntoIterator<Item = LiveSource>) -> WindowRows {
+    let mut seen = RoaringBitmap::new();
+    let mut multi = RoaringBitmap::new();
+    let mut added = WindowRows::default();
+    let mut deleted = RoaringBitmap::new();
+    let mut live = WindowRows::default();
+    for source in sources {
+        let touched = source.added.any() | source.deleted.any();
+        multi |= &seen & &touched;
+        seen |= touched;
+        deleted |= source.deleted.any();
+        added |= source.added;
+        live |= source.live;
+    }
+    let sure = (&added.sure - &deleted) | (live.sure - &multi);
+    let maybe = (live.maybe - &multi) | (multi & added.any());
+    WindowRows { sure, maybe }.settled()
 }
 
 #[cfg(test)]
@@ -325,5 +326,31 @@ mod tests {
         assert_eq!(checked, [2, 3, 9]);
         assert_eq!(verified.iter().collect::<Vec<_>>(), [1, 3, 8, 9]);
         assert_eq!(verified.stride(), 4);
+    }
+
+    /// A source decides the rows only it updated; rows two sources updated are live when no
+    /// source deleted them, and to be checked otherwise.
+    #[test]
+    fn combine_live_trusts_a_source_only_for_its_own_rows() {
+        // row 0: added by a, deleted by b; row 1: added by both; row 2: added and deleted by a,
+        // dead by a; row 3: added and deleted by a, live by a; row 4: deleted by b only
+        let a = LiveSource {
+            added: rows(&[0, 1, 2, 3], &[]),
+            deleted: rows(&[2, 3], &[]),
+            live: rows(&[0, 1, 3], &[]),
+        };
+        let b = LiveSource::from_updates(rows(&[1], &[]), rows(&[0, 4], &[]));
+        assert_eq!(combine_live([a, b]), rows(&[1, 3], &[0]));
+    }
+
+    /// A row a source is unsure about stays unsure, and a source's `maybe` additions count as
+    /// touching the row.
+    #[test]
+    fn combine_live_keeps_unsure_rows() {
+        let a = LiveSource::from_updates(rows(&[], &[5]), rows(&[], &[]));
+        let b = LiveSource::from_updates(rows(&[6], &[]), rows(&[], &[]));
+        assert_eq!(combine_live([a.clone()]), rows(&[], &[5]));
+        let c = LiveSource::from_updates(rows(&[5], &[]), rows(&[], &[5]));
+        assert_eq!(combine_live([a, b, c]), rows(&[6], &[5]));
     }
 }

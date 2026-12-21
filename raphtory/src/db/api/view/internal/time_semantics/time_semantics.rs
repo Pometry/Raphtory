@@ -1,9 +1,13 @@
 use crate::db::api::view::internal::{
     time_semantics::{
-        base_time_semantics::BaseTimeSemantics, event_semantics::EventSemantics,
+        base_time_semantics::BaseTimeSemantics,
+        event_semantics::EventSemantics,
+        index_windows::{window_edges, window_nodes},
         multi_window_time_semantics::MultiWindowTimeSemantics,
-        persistent_semantics::PersistentSemantics, time_ranges::TimeRanges,
-        time_semantics_ops::NodeTimeSemanticsOps, window_time_semantics::WindowTimeSemantics,
+        persistent_semantics::PersistentSemantics,
+        time_ranges::TimeRanges,
+        time_semantics_ops::NodeTimeSemanticsOps,
+        window_time_semantics::WindowTimeSemantics,
     },
     EdgeTimeSemanticsOps, GraphView,
 };
@@ -14,10 +18,7 @@ use raphtory_api::core::{
 };
 use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
-use storage::{
-    api::time_index::{TimeWindow, WindowBitmaps},
-    EdgeEntryRef,
-};
+use storage::{api::time_index::WindowBitmaps, EdgeEntryRef};
 
 /// Which ids a time index answer holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -494,14 +495,9 @@ impl TimeSemantics {
         let mut rows = WindowBitmaps::empty(stride);
         // an empty range keeps nothing
         for range in windows.into_iter().filter(|range| range.start < range.end) {
-            let window = TimeWindow {
-                persistent,
-                start: range.start,
-                end: range.end,
-            };
             let answer = match ids {
-                IndexIds::Nodes => core.window_nodes(&window, layers)?,
-                IndexIds::Edges => core.window_edges(&window, layers)?,
+                IndexIds::Nodes => window_nodes(core, persistent, layers, range),
+                IndexIds::Edges => window_edges(core, persistent, layers, range),
             };
             rows = rows.union(&answer);
         }

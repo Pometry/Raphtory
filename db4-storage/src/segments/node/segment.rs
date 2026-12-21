@@ -2,7 +2,7 @@ use crate::{
     LocalPOS,
     api::{
         nodes::{LockedNSSegment, NodeSegmentOps},
-        time_index::{TimeWindow, WindowRows},
+        time_index::{NodeIndexRows, NodeStream, RowQuery, WindowRows, head_node_rows},
     },
     error::StorageError,
     loop_lock_write, loop_lock_write_arc,
@@ -21,7 +21,7 @@ use raphtory_api::{
     core::{
         Direction,
         entities::{
-            EID, LayerId, LayerIds, VID,
+            EID, LayerId, VID,
             properties::{
                 meta::Meta,
                 prop::{AsPropRef, Prop, PropRef},
@@ -483,18 +483,23 @@ impl ArcLockedSegmentView {
     }
 }
 
+impl NodeIndexRows for ArcLockedSegmentView {
+    fn num_layers(&self) -> usize {
+        self.inner.num_layers()
+    }
+
+    fn node_rows(&self, stream: NodeStream, layer: LayerId, query: &RowQuery) -> WindowRows {
+        let head = self.inner.get_layer(layer);
+        head.map(|head| head_node_rows(head, stream, query))
+            .unwrap_or_default()
+    }
+}
+
 impl LockedNSSegment for ArcLockedSegmentView {
     type EntryRef<'a> = MemNodeRef<'a>;
 
     fn num_nodes(&self) -> u32 {
         self.num_nodes
-    }
-
-    fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowRows {
-        window.segment_rows(true, layers, self.inner.num_layers(), |layer, act, prop| {
-            let head = self.inner.get_layer(layer);
-            window.layer_rows(std::iter::empty(), head, true, prop, act)
-        })
     }
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a> {
@@ -770,22 +775,16 @@ mod test {
         assert_eq!(events, vec![(3, LocalPOS(7)), (4, LocalPOS(3))]);
     }
 
-    /// A memory segment answers a window from its reverse time indexes: positions updated
-    /// inside are sure, at a bound time maybe, outside absent.
+    /// A memory segment answers each node stream from its reverse time indexes, exactly:
+    /// property updates, and the edge log's additions and deletions apart.
     #[test]
-    fn memory_segment_answers_a_window() {
+    fn memory_segment_answers_the_node_streams() {
         use super::{ArcLockedSegmentView, MemNodeSegment};
         use crate::{
-            api::{
-                nodes::LockedNSSegment,
-                time_index::{TimeWindow, WindowRows},
-            },
+            api::time_index::{NodeIndexRows, NodeStream, RowQuery, WindowRows},
             properties::WriteMode,
         };
-        use raphtory_api::core::{
-            entities::{LayerId, LayerIds},
-            storage::timeindex::EventTime,
-        };
+        use raphtory_api::core::{entities::LayerId, storage::timeindex::EventTime};
         use roaring::RoaringBitmap;
 
         let meta = Arc::new(Meta::default());
@@ -810,7 +809,7 @@ mod test {
             edge(1, Dir::Into),
             WriteMode::Online,
         );
-        // node 1's only edge is added and deleted before the start
+        // node 1's only edge is added and deleted
         for (t, update) in [
             (0, edge(2, Dir::Out)),
             (1, ELID::new_deletion(EID(2), LayerId(1), Dir::Out)),
@@ -820,37 +819,27 @@ mod test {
         }
         let locked =
             ArcLockedSegmentView::new(Arc::new(parking_lot::RwLock::new(segment)).read_arc(), 8);
-        let rows = |persistent, layers: LayerIds| {
-            let window = TimeWindow {
-                persistent,
-                start: EventTime::start(2),
-                end: EventTime::start(6),
-            };
-            locked.window_rows(&window, &layers)
-        };
-        let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
-        let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
-            sure: set(sure),
-            maybe: set(maybe),
-        };
+        let exact =
+            |rows: &[u32]| WindowRows::exact(rows.iter().copied().collect::<RoaringBitmap>());
+        let window = RowQuery::In(EventTime::start(2)..EventTime::start(6));
+        let before = |t| RowQuery::Before(EventTime::start(t));
+        let rows =
+            |stream, layer, query: &RowQuery| locked.node_rows(stream, LayerId(layer), query);
+        // properties: the update at the start is in, the one at the end is not
+        assert_eq!(rows(NodeStream::Props, 0, &window), exact(&[2, 4]));
+        assert_eq!(rows(NodeStream::Props, 0, &before(6)), exact(&[2, 4, 5]));
+        assert_eq!(rows(NodeStream::Props, 1, &window), exact(&[]));
+        // the edge log, by kind
+        assert_eq!(rows(NodeStream::EdgeAdditions, 1, &window), exact(&[7]));
+        assert_eq!(rows(NodeStream::EdgeAdditions, 1, &before(2)), exact(&[1]));
         assert_eq!(
-            rows(false, LayerIds::One(LayerId(1))),
-            expected(&[2, 4, 7], &[])
+            rows(NodeStream::EdgeAdditions, 1, &before(8)),
+            exact(&[1, 3, 7])
         );
-        // layer 1 holds the edge events; the static layer's properties are always read
-        assert_eq!(
-            rows(false, LayerIds::One(LayerId(0))),
-            expected(&[2, 4], &[])
-        );
-        // all layers past the static one: here only layer 1
-        assert_eq!(rows(false, LayerIds::All), expected(&[2, 4, 7], &[]));
-        // properties before the end and edges added before the end, never deleted
-        assert_eq!(
-            rows(true, LayerIds::One(LayerId(1))),
-            expected(&[2, 4, 5, 7], &[1])
-        );
-        // no layer selected, as in a graph without edge layers: the static layer answers
-        assert_eq!(rows(false, LayerIds::None), expected(&[2, 4], &[]));
+        assert_eq!(rows(NodeStream::EdgeDeletions, 1, &before(2)), exact(&[1]));
+        assert_eq!(rows(NodeStream::EdgeDeletions, 1, &before(1)), exact(&[]));
+        assert_eq!(rows(NodeStream::EdgeDeletions, 1, &window), exact(&[]));
+        assert_eq!(rows(NodeStream::EdgeAdditions, 0, &before(8)), exact(&[]));
     }
 
     #[test]

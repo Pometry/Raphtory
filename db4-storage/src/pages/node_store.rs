@@ -4,7 +4,7 @@ use crate::{
     api::{
         node_type_index::NodeTypeIndexOps,
         nodes::{LockedNSSegment, NodeEntryOps, NodeSegmentOps},
-        time_index::{TimeWindow, WindowBitmaps, WindowRows},
+        time_index::{NodeIndexRows, WindowBitmaps, WindowRows},
     },
     error::StorageError,
     pages::{
@@ -22,7 +22,7 @@ use crate::{
 use parking_lot::RwLock;
 use raphtory_api::{
     ArcRwLockWriteGuard,
-    core::entities::{GidType, LayerId, LayerIds, properties::meta::Meta},
+    core::entities::{GidType, LayerId, properties::meta::Meta},
 };
 use raphtory_core::{
     entities::{EID, VID},
@@ -162,10 +162,12 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         &self.segments
     }
 
-    /// The nodes in `window` over the selected `layers`, each segment answering for itself.
-    pub fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowBitmaps {
-        let rows = self.segments.par_iter();
-        let rows = rows.map(|segment| segment.window_rows(window, layers));
+    /// The nodes `rows` takes from each segment's time index, segments in parallel.
+    pub fn index_rows(
+        &self,
+        rows: impl Fn(&dyn NodeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
+        let rows = self.segments.par_iter().map(|segment| rows(segment));
         WindowBitmaps::from_segments(self.storage.max_segment_len(), rows)
     }
 }
@@ -198,14 +200,15 @@ impl<NS: NodeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<NS = NS>>
         &self.stats
     }
 
-    /// The nodes in `window` over the selected `layers`, from a snapshot of each segment
+    /// The nodes `rows` takes from each segment's time index, from a snapshot of each segment
     /// taken and released in turn.
-    pub fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowBitmaps {
+    pub fn index_rows(
+        &self,
+        rows: impl Fn(&dyn NodeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
         let rows = (0..self.segments.count()).into_par_iter().map(|id| {
             let segment = self.segments.get(id);
-            segment.map_or_else(WindowRows::default, |segment| {
-                segment.locked().window_rows(window, layers)
-            })
+            segment.map_or_else(WindowRows::default, |segment| rows(&segment.locked()))
         });
         WindowBitmaps::from_segments(self.max_segment_len(), rows)
     }
