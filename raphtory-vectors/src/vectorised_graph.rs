@@ -76,7 +76,7 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
             .await
     }
 
-    /// Embeds and saves the documents whose hash differs from the last one saved for their id.
+    /// Embeds and buffers the documents whose hash differs from the last one saved for their id.
     async fn save_changed(
         &self,
         db: &LanceDbCollection,
@@ -96,9 +96,15 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
         }
         let new_hashes: Vec<_> = ids.iter().copied().zip(hashes_to_save).collect();
         let vectors = self.model.get_embeddings(docs).await?;
-        db.insert_vectors(ids, vectors).await?;
+        db.buffer_vectors(ids, vectors).await?;
         hashes.lock().extend(new_hashes);
         Ok(())
+    }
+
+    /// Saves the vectors buffered by updates now instead of waiting for their scheduled save
+    pub async fn flush(&self) -> VectorResult<()> {
+        self.node_db.flush().await?;
+        self.edge_db.flush().await
     }
 
     /// Optmize the vector index

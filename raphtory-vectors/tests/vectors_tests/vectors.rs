@@ -357,23 +357,7 @@ mod vector_tests {
 
         let before = fragments(dir.path(), "nodes").await;
         add_nodes_one_by_one(&g, &vectors).await;
-        let single = fragments(dir.path(), "nodes").await - before;
-
-        let names: Vec<_> = (0..30).map(|i| format!("batch{i}")).collect();
-        names.iter().for_each(|name| add_doc_node(&g, name));
-        let before = fragments(dir.path(), "nodes").await;
-        vectors
-            .update_nodes(names.iter().map(String::as_str).collect())
-            .await
-            .unwrap();
-        let batched = fragments(dir.path(), "nodes").await - before;
-
-        assert!(
-            single <= batched,
-            "30 single-node writes added {single} fragments, one batch of 30 added {batched}"
-        );
-
-        // whatever buffers the writes, searches still have to see every node
+        // a search has to see buffered vectors too: reads save the buffer first
         let embedding = vectors.embed_text("doc").await.unwrap();
         let docs = vectors
             .nodes_by_similarity(&embedding, 100, None)
@@ -383,7 +367,23 @@ mod vector_tests {
             .get_documents()
             .await
             .unwrap();
-        assert_eq!(docs.len(), 90);
+        assert_eq!(docs.len(), 60);
+        let single = fragments(dir.path(), "nodes").await - before;
+
+        let names: Vec<_> = (0..30).map(|i| format!("batch{i}")).collect();
+        names.iter().for_each(|name| add_doc_node(&g, name));
+        let before = fragments(dir.path(), "nodes").await;
+        vectors
+            .update_nodes(names.iter().map(String::as_str).collect())
+            .await
+            .unwrap();
+        vectors.flush().await.unwrap();
+        let batched = fragments(dir.path(), "nodes").await - before;
+
+        assert!(
+            single <= batched,
+            "30 single-node writes added {single} fragments, one batch of 30 added {batched}"
+        );
     }
 
     #[tokio::test]
@@ -427,6 +427,7 @@ mod vector_tests {
         g.add_edge(2, "a", "b", [("doc", Prop::str("second"))], None)
             .unwrap();
         vectors.update_edges(vec![("a", "b")]).await.unwrap();
+        vectors.flush().await.unwrap();
         assert_eq!(fragments(dir.path(), "edges").await, before + 1);
     }
 
