@@ -1137,6 +1137,41 @@ async fn a_policy_loading_the_graph_it_refines_is_served_while_the_graph_is_dele
     deleted.unwrap().unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn queries_are_answered_while_their_graph_is_overwritten_with_no_gap() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let (_, schema) = serve_two_cached_graphs(work_dir.path(), &Gate::default()).await;
+    let mut writers = JoinSet::new();
+    for _ in 0..4 {
+        let schema = schema.clone();
+        writers.spawn(async move {
+            loop {
+                run(schema.clone(), COPY_OVER_G1.to_string()).await;
+            }
+        });
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let mut readers = JoinSet::new();
+    for _ in 0..4 {
+        let schema = schema.clone();
+        readers.spawn(async move {
+            for _ in 0..25 {
+                let query = r#"{ graph(path: "g1") { countNodes } }"#.to_string();
+                let read = tokio::time::timeout(Duration::from_secs(5), run(schema.clone(), query))
+                    .await
+                    .expect("a query answers while overwrites of its graph keep coming");
+                assert_eq!(read, json!({ "graph": { "countNodes": 1 } }));
+            }
+        });
+    }
+    while let Some(reader) = readers.join_next().await {
+        reader.unwrap();
+    }
+    // stopped before the work dir is removed
+    writers.shutdown().await;
+}
+
 #[cfg(feature = "vectors")]
 mod vector_index {
     use super::*;

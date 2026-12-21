@@ -303,26 +303,42 @@ impl WorkDirGuard {
 /// Graphs whose queries wait before loading them from disk, as something is replacing them.
 #[derive(Default)]
 pub(crate) struct HeldReloads {
-    held: parking_lot::Mutex<HashMap<String, usize>>,
+    held: parking_lot::Mutex<Holds>,
     freed: Notify,
+}
+
+/// The holds in place, each numbered in the order it was taken.
+#[derive(Default)]
+struct Holds {
+    taken: u64,
+    by_path: HashMap<String, Vec<u64>>,
 }
 
 impl HeldReloads {
     fn hold(&self, path: &str) -> ReloadHold<'_> {
-        *self.held.lock().entry(path.to_owned()).or_default() += 1;
+        let mut held = self.held.lock();
+        let number = held.taken;
+        held.taken += 1;
+        held.by_path
+            .entry(path.to_owned())
+            .or_default()
+            .push(number);
         ReloadHold {
             reloads: self,
             path: path.to_owned(),
+            number,
         }
     }
 
-    /// Returns once nothing holds the graph at `path`.
+    /// Returns once the holds that were on the graph at `path` at the first poll are gone.
     async fn wait(&self, path: &str) {
+        let arrived = self.held.lock().taken;
         let mut freed = std::pin::pin!(self.freed.notified());
         loop {
             // Listening before the check, so a hold dropped between the two is not missed.
             freed.as_mut().enable();
-            if !self.held.lock().contains_key(path) {
+            let oldest = self.held.lock().by_path.get(path).map(|holds| holds[0]);
+            if oldest.is_none_or(|oldest| oldest >= arrived) {
                 return;
             }
             freed.as_mut().await;
@@ -335,15 +351,16 @@ impl HeldReloads {
 pub(crate) struct ReloadHold<'a> {
     reloads: &'a HeldReloads,
     path: String,
+    number: u64,
 }
 
 impl Drop for ReloadHold<'_> {
     fn drop(&mut self) {
         let mut held = self.reloads.held.lock();
-        if let Some(count) = held.get_mut(&self.path) {
-            *count -= 1;
-            if *count == 0 {
-                held.remove(&self.path);
+        if let Some(holds) = held.by_path.get_mut(&self.path) {
+            holds.retain(|number| *number != self.number);
+            if holds.is_empty() {
+                held.by_path.remove(&self.path);
             }
         }
         drop(held);
@@ -1320,6 +1337,28 @@ pub(crate) mod data_tests {
             data.insert_graph(folder, graph.clone()).await?;
         }
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_waiting_load_is_not_held_by_a_hold_taken_after_it_arrived() {
+        let reloads = super::HeldReloads::default();
+        let first = reloads.hold("g");
+        let mut waiting = std::pin::pin!(reloads.wait("g"));
+        let poll = Duration::from_millis(50);
+        assert!(tokio::time::timeout(poll, waiting.as_mut()).await.is_err());
+
+        let second = reloads.hold("g");
+        drop(first);
+        tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .expect("the load goes ahead once the holds it found are gone");
+        // a load arriving now does wait for the second hold
+        let mut later = std::pin::pin!(reloads.wait("g"));
+        assert!(tokio::time::timeout(poll, later.as_mut()).await.is_err());
+        drop(second);
+        tokio::time::timeout(Duration::from_secs(2), later)
+            .await
+            .expect("the later load goes ahead once the second hold is gone");
     }
 
     #[tokio::test]
