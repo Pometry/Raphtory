@@ -223,6 +223,8 @@ pub enum ReadHold {
 
 type ReadHoldFn = Box<dyn Fn(&str, u32) -> Option<ReadHold> + Send + Sync>;
 
+type ReadGate = Box<dyn Fn(&str, u32) -> bool + Send + Sync>;
+
 type OverwriteKeepFn = Box<dyn Fn(&str) -> io::Result<Option<u32>> + Send + Sync>;
 
 type ServedObserver = Box<dyn Fn(&Context<'_>, &str, u32) + Send + Sync>;
@@ -236,6 +238,7 @@ pub struct WorkDir {
     version_picker: OnceLock<VersionPicker>,
     write_gate: OnceLock<WriteGate>,
     read_hold: OnceLock<ReadHoldFn>,
+    read_gate: OnceLock<ReadGate>,
     overwrite_keep: OnceLock<OverwriteKeepFn>,
     served_observer: OnceLock<ServedObserver>,
 }
@@ -263,6 +266,7 @@ impl WorkDir {
             version_picker: OnceLock::new(),
             write_gate: OnceLock::new(),
             read_hold: OnceLock::new(),
+            read_gate: OnceLock::new(),
             overwrite_keep: OnceLock::new(),
             served_observer: OnceLock::new(),
         })
@@ -299,6 +303,18 @@ impl WorkDir {
     pub(crate) fn hold(&self, path: &str, active: u32) -> Option<ReadHold> {
         let hold = self.read_hold.get()?;
         hold(&graph_name(path), active)
+    }
+
+    /// Asks `gate`, with a graph's path and a version, before a read that names that version: one
+    /// it answers false for reads as if the version did not exist. Set once.
+    pub fn set_read_gate(&self, gate: impl Fn(&str, u32) -> bool + Send + Sync + 'static) {
+        let _ = self.read_gate.set(Box::new(gate));
+    }
+
+    /// Whether a read may name `version` of the graph at `path`.
+    pub(crate) fn reads(&self, path: &str, version: u32) -> bool {
+        let gate = self.read_gate.get();
+        gate.is_none_or(|gate| gate(&graph_name(path), version))
     }
 
     /// Asked when an overwrite of a graph starts, where an error refuses it, and again as it
@@ -793,6 +809,7 @@ impl Data {
         if let Some(graph) = refining_graph(path, version) {
             return Ok(graph);
         }
+        let named = version;
         if self.inner.work_dir.read_hold.get().is_some() {
             let active = match self.inner.cache.get(path) {
                 Some(graph) => graph.folder().version(),
@@ -809,6 +826,9 @@ impl Data {
                 Some(ReadHold::At(held)) => version = version.or(Some(held)),
                 None => {}
             }
+        }
+        if let Some(named) = named.filter(|named| !self.inner.work_dir.reads(path, *named)) {
+            return Err(GraphError::from(GraphFolderError::VersionNotFound(named)).into());
         }
         let Some(version) = version else {
             return self.get_graph_unchecked(path).await;
@@ -3440,6 +3460,40 @@ pub(crate) mod data_tests {
         assert_eq!(root.active_version().unwrap(), 0);
         data.delete_graph("g").await.unwrap();
         assert!(!root.exists());
+    }
+
+    #[tokio::test]
+    async fn a_read_gate_refuses_a_named_version_as_if_it_did_not_exist() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 3, 3);
+        let data = read_only_data(tmp.path(), 8);
+        let refused = Arc::new(parking_lot::Mutex::new(vec![2, 3]));
+        let asked = refused.clone();
+        data.work_dir().set_read_gate(move |path, version| {
+            assert_eq!(path, "g");
+            !asked.lock().contains(&version)
+        });
+
+        for version in [2, 3] {
+            assert!(matches!(
+                data.get_graph_version("g", Some(version)).await,
+                Err(GQLError::GraphError(GraphError::GraphFolder(
+                    GraphFolderError::VersionNotFound(v)
+                ))) if v == version
+            ));
+        }
+        let old = data.get_graph_version("g", Some(1)).await.unwrap();
+        assert_eq!(old.folder().version(), 1);
+        // a read that names no version is not asked about
+        let active = data.get_graph_version("g", None).await.unwrap();
+        assert_eq!(active.folder().version(), 3);
+        drop((old, active));
+
+        refused.lock().clear();
+        for version in [2, 3] {
+            let read = data.get_graph_version("g", Some(version)).await.unwrap();
+            assert_eq!(read.folder().version(), version);
+        }
     }
 
     #[tokio::test]
