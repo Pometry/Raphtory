@@ -46,11 +46,8 @@ pub trait IndexListOps: GraphView {
         {
             return None;
         }
-        // hiding a deletion can keep an edge alive past it, so the view could hold rows the
-        // unfiltered window does not
-        if semantics.is_persistent() && self.internal_exploded_edge_filtered() {
-            return None;
-        }
+        // an exploded filter never hides a deletion, it only turns hidden additions into
+        // deletions, so a filtered view's rows stay within the unfiltered window's
         let exact = !(self.internal_nodes_filtered()
             || self.internal_edge_filtered()
             || self.internal_edge_layer_filtered()

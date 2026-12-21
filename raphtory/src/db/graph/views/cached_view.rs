@@ -7,8 +7,9 @@ use crate::{
             },
             state::Index,
             view::internal::{
-                EdgeList, EdgeTimeSemanticsOps, FilterOps, GraphTimeSemanticsOps, GraphView,
-                Immutable, IndexIds, IndexListOps, InheritEdgeHistoryFilter, InheritLayerOps,
+                time_semantics::filtered_edge::FilteredEdgeStorageOps, EdgeList,
+                EdgeTimeSemanticsOps, FilterOps, GraphTimeSemanticsOps, GraphView, Immutable,
+                IndexIds, IndexListOps, InheritEdgeHistoryFilter, InheritLayerOps,
                 InheritMaterialize, InheritNodeHistoryFilter, InheritStorageOps,
                 InheritTimeSemantics, InternalEdgeFilterOps, InternalEdgeLayerFilterOps,
                 InternalExplodedEdgeFilterOps, InternalLayerOps, InternalNodeFilterOps, ListOps,
@@ -28,7 +29,7 @@ use raphtory_api::{
         },
         storage::{
             segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
-            timeindex::{AsTime, EventTime},
+            timeindex::{AsTime, EventTime, TimeIndexOps},
         },
         Direction,
     },
@@ -111,7 +112,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
         // One view per layer of `graph`, indexed by layer id. Slot 0 is the private static layer,
         // which is viewed with no layers.
         let num_slots = graph.edge_meta().layer_meta().num_all_fields();
-        let mut layered_graphs = vec![Some(LayeredGraph::new(graph.clone(), LayerIds::None))];
+        let mut layered_graphs = vec![Some(LayeredGraph::new(&graph, LayerIds::None))];
         for id in graph.layer_ids().iter(num_slots) {
             if id == STATIC_GRAPH_LAYER_ID {
                 continue;
@@ -119,7 +120,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
             if layered_graphs.len() <= id.0 {
                 layered_graphs.resize_with(id.0 + 1, || None);
             }
-            layered_graphs[id.0] = Some(LayeredGraph::new(graph.clone(), LayerIds::One(id)));
+            layered_graphs[id.0] = Some(LayeredGraph::new(&graph, LayerIds::One(id)));
         }
         // One snapshot for both passes, so the edges are those of the nodes just found.
         let storage = graph.core_graph().lock();
@@ -195,12 +196,12 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
 /// What building a cached view reads.
 struct Build<'a, G, C> {
     graph: &'a G,
-    layered_graphs: &'a [Option<LayeredGraph<G>>],
+    layered_graphs: &'a [Option<LayeredGraph<&'a G>>],
     storage: &'a GraphStorage,
     cancel: &'a C,
 }
 
-impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
+impl<'graph, G: GraphView, C: Fn() -> bool + Sync> Build<'graph, G, C> {
     fn node_mask(&self) -> SegmentedBitsetMut {
         SegmentedBitsetMut::empty(self.storage.node_stride())
     }
@@ -253,7 +254,7 @@ impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
     /// A layer's nodes, each node of the whole view checked in the layer.
     fn layer_nodes_scanned(
         &self,
-        layer: &LayeredGraph<G>,
+        layer: &LayeredGraph<&G>,
         global: &SegmentedBitset,
     ) -> Option<SegmentedBitsetMut> {
         let nodes = NodeList::List {
@@ -266,7 +267,7 @@ impl<'graph, G: GraphViewOps<'graph>, C: Fn() -> bool + Sync> Build<'_, G, C> {
     /// shows nodes the whole view shows.
     fn layer_nodes_indexed(
         &self,
-        layer: &LayeredGraph<G>,
+        layer: &LayeredGraph<&G>,
         global: &SegmentedBitset,
     ) -> Option<SegmentedBitsetMut> {
         let Some((list, exact)) = layer.index_node_list() else {
@@ -441,18 +442,22 @@ fn widest(a: TimeBounds, b: TimeBounds) -> TimeBounds {
 /// Per layer, its edges and its exploded edges' event ids.
 type EdgeMasks = (Vec<SegmentedBitsetMut>, Vec<RoaringTreemap>);
 
-/// The event ids of `edge`'s exploded edges in `layer`; they are not in storage order.
-fn exploded_events<'graph, G: GraphViewOps<'graph>>(
-    graph: &G,
-    layer: &LayeredGraph<G>,
-    edge: EdgeEntryRef,
-) -> impl Iterator<Item = u64> {
-    graph
+/// The event ids of `edge`'s exploded edges and deletions in `layer`; they are not in storage
+/// order. The deletions are kept explicitly: `edge_exploded` lists additions only, and a
+/// persistent view that lost them would keep the edge alive past its deletions.
+fn exploded_events<'a, G: GraphView>(
+    graph: &'a G,
+    layer: &'a LayeredGraph<&'a G>,
+    edge: EdgeEntryRef<'a>,
+) -> impl Iterator<Item = u64> + 'a {
+    let additions = graph
         .edge_time_semantics()
         .edge_exploded(edge, layer, layer.layer_ids())
-        .map(|(t, _)| t.i() as u64)
-        .collect::<Vec<_>>()
-        .into_iter()
+        .map(|(t, _)| t.i() as u64);
+    let deletions = edge
+        .filtered_deletions_iter(layer, layer.layer_ids())
+        .flat_map(|(_, deletions)| deletions.iter().map(|t| t.i() as u64));
+    additions.chain(deletions)
 }
 
 impl<G> CachedView<G> {
