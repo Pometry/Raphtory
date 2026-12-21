@@ -317,7 +317,7 @@ pub trait LockedNSSegment: Debug + Send + Sync {
     fn num_nodes(&self) -> u32;
 
     /// Positions of this snapshot's nodes in `window`.
-    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows;
+    fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowRows;
 
     fn entry_ref<'a>(&'a self, pos: impl Into<LocalPOS>) -> Self::EntryRef<'a>;
 

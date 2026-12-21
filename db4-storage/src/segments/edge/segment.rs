@@ -489,11 +489,16 @@ impl LockedESegment for ArcLockedSegmentView {
         self.num_edges
     }
 
-    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows {
-        window.segment_rows(false, layers, |layer, updates, _| {
-            let head = self.inner.get_layer(layer);
-            window.layer_rows(std::iter::empty(), head, false, updates, updates)
-        })
+    fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowRows {
+        window.segment_rows(
+            false,
+            layers,
+            self.inner.num_layers(),
+            |layer, updates, _| {
+                let head = self.inner.get_layer(layer);
+                window.layer_rows(std::iter::empty(), head, false, updates, updates)
+            },
+        )
     }
 }
 
@@ -758,13 +763,12 @@ mod test {
             inner: Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
             num_edges: 7,
         };
-        let rows = |persistent, layers: &[usize]| {
+        let rows = |persistent, layers: LayerIds| {
             let window = TimeWindow {
                 persistent,
                 start: EventTime::start(2),
                 end: EventTime::start(6),
             };
-            let layers: Vec<_> = layers.iter().copied().map(LayerId).collect();
             locked.window_rows(&window, &layers)
         };
         let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
@@ -773,11 +777,13 @@ mod test {
             maybe: set(maybe),
         };
         // the update at the start is in, the one at the end is not
-        assert_eq!(rows(false, &[1]), expected(&[1, 2, 4], &[]));
-        assert_eq!(rows(false, &[0]), expected(&[], &[]));
+        assert_eq!(rows(false, LayerIds::One(layer)), expected(&[1, 2, 4], &[]));
+        assert_eq!(rows(false, LayerIds::One(LayerId(0))), expected(&[], &[]));
+        // all layers past the static one: here only layer 1
+        assert_eq!(rows(false, LayerIds::All), expected(&[1, 2, 4], &[]));
         // 4 is alive at the start and deleted inside, 2 is added at the start's timestamp,
         // 3 is deleted before the start
-        assert_eq!(rows(true, &[1]), expected(&[1, 2, 4], &[3]));
+        assert_eq!(rows(true, LayerIds::One(layer)), expected(&[1, 2, 4], &[3]));
     }
 
     #[test]

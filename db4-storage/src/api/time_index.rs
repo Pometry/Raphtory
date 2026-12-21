@@ -1,6 +1,6 @@
 use crate::segments::{HasRow, SegmentContainer};
 use raphtory_api::core::{
-    entities::{LayerId, properties::meta::STATIC_GRAPH_LAYER_ID},
+    entities::{LayerId, LayerIds, LayerVariants, properties::meta::STATIC_GRAPH_LAYER_ID},
     storage::{
         segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
         timeindex::{AsTime, EventTime},
@@ -134,19 +134,27 @@ pub struct PartAnswer {
 }
 
 impl TimeWindow {
-    /// The answer of a segment over the selected `layers`. `layer(layer, act, prop)` answers
-    /// one layer. Node history always reads the static layer's properties. Nothing is sure
-    /// when the window is empty. A graph without edge layers selects none, and its nodes are
-    /// still answered from the static layer.
+    /// The answer of a segment over the selected `layers`; the segment holds `num_layers`
+    /// layers (the static layer included), which `LayerIds::All` selects past the static one.
+    /// `layer(layer, act, prop)` answers one layer. Node history always reads the static
+    /// layer's properties. Nothing is sure when the window is empty. A graph without edge
+    /// layers selects none, and its nodes are still answered from the static layer.
     pub fn segment_rows(
         &self,
         nodes: bool,
-        layers: &[LayerId],
+        layers: &LayerIds,
+        num_layers: usize,
         layer: impl Fn(LayerId, bool, bool) -> WindowRows,
     ) -> WindowRows {
         let mut has_static = false;
         let mut rows = WindowRows::default();
-        for &id in layers {
+        let ids = match layers {
+            LayerIds::None => LayerVariants::None(std::iter::empty()),
+            LayerIds::All => LayerVariants::All((1..num_layers).map(LayerId)),
+            LayerIds::One(id) => LayerVariants::One(std::iter::once(*id)),
+            LayerIds::Multiple(ids) => LayerVariants::Multiple(ids.iter()),
+        };
+        for id in ids {
             has_static |= id == STATIC_GRAPH_LAYER_ID;
             rows.union(layer(id, true, nodes));
         }

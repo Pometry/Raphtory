@@ -21,7 +21,7 @@ use raphtory_api::{
     core::{
         Direction,
         entities::{
-            EID, LayerId, VID,
+            EID, LayerId, LayerIds, VID,
             properties::{
                 meta::Meta,
                 prop::{AsPropRef, Prop, PropRef},
@@ -490,8 +490,8 @@ impl LockedNSSegment for ArcLockedSegmentView {
         self.num_nodes
     }
 
-    fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowRows {
-        window.segment_rows(true, layers, |layer, act, prop| {
+    fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowRows {
+        window.segment_rows(true, layers, self.inner.num_layers(), |layer, act, prop| {
             let head = self.inner.get_layer(layer);
             window.layer_rows(std::iter::empty(), head, true, prop, act)
         })
@@ -782,7 +782,10 @@ mod test {
             },
             properties::WriteMode,
         };
-        use raphtory_api::core::{entities::LayerId, storage::timeindex::EventTime};
+        use raphtory_api::core::{
+            entities::{LayerId, LayerIds},
+            storage::timeindex::EventTime,
+        };
         use roaring::RoaringBitmap;
 
         let meta = Arc::new(Meta::default());
@@ -817,26 +820,37 @@ mod test {
         }
         let locked =
             ArcLockedSegmentView::new(Arc::new(parking_lot::RwLock::new(segment)).read_arc(), 8);
-        let rows = |persistent, layers: &[LayerId]| {
+        let rows = |persistent, layers: LayerIds| {
             let window = TimeWindow {
                 persistent,
                 start: EventTime::start(2),
                 end: EventTime::start(6),
             };
-            locked.window_rows(&window, layers)
+            locked.window_rows(&window, &layers)
         };
         let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
         let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
             sure: set(sure),
             maybe: set(maybe),
         };
-        assert_eq!(rows(false, &[LayerId(1)]), expected(&[2, 4, 7], &[]));
+        assert_eq!(
+            rows(false, LayerIds::One(LayerId(1))),
+            expected(&[2, 4, 7], &[])
+        );
         // layer 1 holds the edge events; the static layer's properties are always read
-        assert_eq!(rows(false, &[LayerId(0)]), expected(&[2, 4], &[]));
+        assert_eq!(
+            rows(false, LayerIds::One(LayerId(0))),
+            expected(&[2, 4], &[])
+        );
+        // all layers past the static one: here only layer 1
+        assert_eq!(rows(false, LayerIds::All), expected(&[2, 4, 7], &[]));
         // properties before the end and edges added before the end, never deleted
-        assert_eq!(rows(true, &[LayerId(1)]), expected(&[2, 4, 5, 7], &[1]));
+        assert_eq!(
+            rows(true, LayerIds::One(LayerId(1))),
+            expected(&[2, 4, 5, 7], &[1])
+        );
         // no layer selected, as in a graph without edge layers: the static layer answers
-        assert_eq!(rows(false, &[]), expected(&[2, 4], &[]));
+        assert_eq!(rows(false, LayerIds::None), expected(&[2, 4], &[]));
     }
 
     #[test]

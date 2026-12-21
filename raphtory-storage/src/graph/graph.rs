@@ -201,13 +201,6 @@ impl GraphStorage {
         )
     }
 
-    /// The layers the time index answers windows over, as `layers` selects them; `None` when
-    /// the scan answers (index reads off, or no layers).
-    pub fn time_index_layers(&self, layers: &LayerIds) -> Option<Vec<LayerId>> {
-        self.time_index_answers(layers)
-            .then(|| self.layer_ids_iter(layers).collect())
-    }
-
     /// Whether [`Self::window_nodes`] and [`Self::window_edges`] answer over `layers`.
     pub fn time_index_answers(&self, layers: &LayerIds) -> bool {
         let reads = self
@@ -220,21 +213,23 @@ impl GraphStorage {
 
     /// The nodes in `window` over `layers`, answered by each segment; `None` means scan.
     pub fn window_nodes(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
-        let layers = self.time_index_layers(layers)?;
+        if !self.time_index_answers(layers) {
+            return None;
+        }
         Some(match self {
             // the snapshot this graph already holds
-            GraphStorage::Locked(storage) => storage.nodes().window_rows(window, &layers),
+            GraphStorage::Locked(storage) => storage.nodes().window_rows(window, layers),
             // one segment locked at a time
             GraphStorage::Unlocked(storage) => {
-                storage.storage().nodes().window_rows(window, &layers)
+                storage.storage().nodes().window_rows(window, layers)
             }
         })
     }
 
     /// The edges in `window` over `layers`, answered by each segment; `None` means scan.
     pub fn window_edges(&self, window: &TimeWindow, layers: &LayerIds) -> Option<WindowBitmaps> {
-        let layers = self.time_index_layers(layers)?;
-        Some(self.edges().window_rows(window, &layers))
+        self.time_index_answers(layers)
+            .then(|| self.edges().window_rows(window, layers))
     }
 
     /// Rebuild the node property indexes. A no-op for backends

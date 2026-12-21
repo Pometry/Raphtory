@@ -1,7 +1,7 @@
 use super::{edge_entry::EdgeStorageEntry, unlocked::UnlockedEdges};
 use either::Either;
 use raphtory_api::core::entities::{
-    edges::edge_ref::Dir, properties::meta::STATIC_GRAPH_LAYER_ID, LayerId, LayerIds, EID,
+    edges::edge_ref::Dir, properties::meta::STATIC_GRAPH_LAYER_ID, LayerIds, EID,
 };
 use raphtory_core::entities::edges::edge_ref::EdgeRef;
 use rayon::iter::ParallelIterator;
@@ -77,7 +77,7 @@ impl<'a> EdgesStorageRef<'a> {
     }
 
     /// The edges in `window` over the selected `layers`, each segment answering for itself.
-    pub fn window_rows(self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
+    pub fn window_rows(self, window: &TimeWindow, layers: &LayerIds) -> WindowBitmaps {
         match self {
             EdgesStorageRef::Mem(storage) => storage.window_rows(window, layers),
             EdgesStorageRef::Unlocked(edges) => edges.storage().window_rows(window, layers),

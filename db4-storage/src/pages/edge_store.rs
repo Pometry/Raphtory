@@ -69,7 +69,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     }
 
     /// The edges in `window` over the selected `layers`, each segment answering for itself.
-    pub fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
+    pub fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowBitmaps {
         let rows = self.segments.par_iter();
         let rows = rows.map(|segment| segment.window_rows(window, layers));
         WindowBitmaps::from_segments(self.storage.max_page_len(), rows)
@@ -191,7 +191,7 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     }
 
     /// The edges in `window` over the selected `layers`, from a snapshot of each segment.
-    pub fn window_rows(&self, window: &TimeWindow, layers: &[LayerId]) -> WindowBitmaps {
+    pub fn window_rows(&self, window: &TimeWindow, layers: &LayerIds) -> WindowBitmaps {
         let rows = (0..self.segments.count()).into_par_iter().map(|id| {
             let segment = self.segments.get(id);
             segment.map_or_else(WindowRows::default, |segment| {
