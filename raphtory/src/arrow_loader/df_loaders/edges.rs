@@ -22,7 +22,7 @@ use crate::{
 use arrow::{array::AsArray, datatypes::UInt64Type};
 use bytemuck::checked::cast_slice_mut;
 use db4_graph::{TemporalGraph, WriteLockedGraph};
-use itertools::{izip, Itertools};
+use itertools::izip;
 use raphtory_api::{
     atomic_extra::{atomic_usize_from_mut_slice, atomic_vid_from_mut_slice},
     core::{
