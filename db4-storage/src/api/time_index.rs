@@ -103,13 +103,9 @@ impl WindowRows {
         self.maybe |= other.maybe;
     }
 
-    /// `unsure`: nothing is sure.
-    fn settle(mut self, unsure: bool) -> Self {
-        if unsure {
-            self.maybe |= std::mem::take(&mut self.sure);
-        } else {
-            self.maybe -= &self.sure;
-        }
+    /// Keep `maybe` disjoint from `sure`.
+    fn settle(mut self) -> Self {
+        self.maybe -= &self.sure;
         self
     }
 }
@@ -137,8 +133,8 @@ impl TimeWindow {
     /// The answer of a segment over the selected `layers`; the segment holds `num_layers`
     /// layers (the static layer included), which `LayerIds::All` selects past the static one.
     /// `layer(layer, act, prop)` answers one layer. Node history always reads the static
-    /// layer's properties. Nothing is sure when the window is empty. A graph without edge
-    /// layers selects none, and its nodes are still answered from the static layer.
+    /// layer's properties. A graph without edge layers selects none, and its nodes are still
+    /// answered from the static layer.
     pub fn segment_rows(
         &self,
         nodes: bool,
@@ -161,7 +157,7 @@ impl TimeWindow {
         if nodes && !has_static {
             rows.union(layer(STATIC_GRAPH_LAYER_ID, false, true));
         }
-        rows.settle(self.start == self.end)
+        rows.settle()
     }
 
     /// One layer's answer from its `parts`' answers (a part without times has none) and its
