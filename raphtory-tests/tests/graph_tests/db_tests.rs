@@ -4027,5 +4027,8 @@ fn read_only_graph_refuses_property_index_build() {
     assert_eq!(select.unwrap_err().to_string(), locked);
     assert_eq!(add.unwrap_err().to_string(), locked);
 
-    graph.core_graph().build_node_prop_index(None, false).unwrap();
+    graph
+        .core_graph()
+        .build_node_prop_index(None, false)
+        .unwrap();
 }
