@@ -30,7 +30,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{runtime::Handle, sync::Semaphore};
+use tokio::{runtime::Handle, sync::Semaphore, task::JoinSet};
 
 /// Holds a query open at its `hold` field until the test releases it.
 #[derive(Clone)]
@@ -793,12 +793,12 @@ async fn deleting_a_namespace_does_not_deadlock_with_a_query_reading_one_of_its_
     assert_eq!(deleted.unwrap(), json!({ "deleteNamespace": true }));
 }
 
-/// Runs `mutation`, which replaces or deletes ns/g1, while queries read ns/g1 with no gap.
-async fn mutate_under_constant_reads(mutation: &str) -> Value {
-    request_under_constant_reads(Request::new(mutation)).await
-}
+const READ_G1: &str = r#"{ graph(path: "ns/g1") { countNodes } }"#;
 
-async fn request_under_constant_reads(mutation: Request) -> Value {
+/// A server with ns/g1 and g2, and four clients running `query` with no gap until dropped.
+async fn serve_under_constant_reads(
+    query: &'static str,
+) -> (tempfile::TempDir, Arc<Schema>, JoinSet<()>) {
     let work_dir = tempfile::tempdir().unwrap();
     let (_, schema) = serve_caching(work_dir.path(), &Gate::default(), 2);
     for g in ["ns/g1", "g2"] {
@@ -814,30 +814,33 @@ async fn request_under_constant_reads(mutation: Request) -> Value {
     )
     .await;
 
-    let readers: Vec<_> = (0..4)
-        .map(|_| {
-            let schema = schema.clone();
-            tokio::spawn(async move {
-                loop {
-                    // errors once the graph is deleted, which is fine here
-                    let query = r#"{ graph(path: "ns/g1") { countNodes } }"#;
-                    schema.execute(Request::new(query).data(Access::Rw)).await;
-                }
-            })
-        })
-        .collect();
+    let mut readers = JoinSet::new();
+    for _ in 0..4 {
+        let schema = schema.clone();
+        readers.spawn(async move {
+            loop {
+                // errors once the graph is deleted, which is fine here
+                schema.execute(Request::new(query).data(Access::Rw)).await;
+            }
+        });
+    }
     tokio::time::sleep(Duration::from_millis(100)).await;
+    (work_dir, schema, readers)
+}
 
-    let mutated = tokio::time::timeout(
+/// Runs `mutation`, which replaces or deletes ns/g1, while queries read ns/g1 with no gap.
+async fn mutate_under_constant_reads(mutation: &str) -> Value {
+    request_under_constant_reads(Request::new(mutation), READ_G1).await
+}
+
+async fn request_under_constant_reads(mutation: Request, query: &'static str) -> Value {
+    let (_work_dir, schema, _readers) = serve_under_constant_reads(query).await;
+    let res = tokio::time::timeout(
         Duration::from_secs(10),
         schema.execute(mutation.data(Access::Rw)),
     )
-    .await;
-    for reader in readers {
-        reader.abort();
-        let _ = reader.await;
-    }
-    let res = mutated.expect("the mutation answers while queries keep reading the graph");
+    .await
+    .expect("the mutation answers while queries keep reading the graph");
     assert_eq!(res.errors, []);
     res.data.into_json().unwrap()
 }
@@ -900,8 +903,238 @@ async fn uploading_over_a_graph_answers_while_queries_keep_reading_it() {
             content: std::fs::File::open(&zip).unwrap(),
         },
     );
-    let uploaded = request_under_constant_reads(upload).await;
+    let uploaded = request_under_constant_reads(upload, READ_G1).await;
     assert_eq!(uploaded, json!({ "uploadGraph": "ns/g1" }));
+}
+
+const COPY_OVER_G1: &str = r#"mutation { copyGraph(path: "g2", newPath: "g1", overwrite: true) }"#;
+
+/// A server that caches both of g1 and g2, clean and with one node each.
+async fn serve_two_cached_graphs(work_dir: &Path, gate: &Gate) -> (Data, Arc<Schema>) {
+    drop(serve_two_clean_graphs(work_dir, gate).await);
+    serve_caching(work_dir, gate, 2)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_arriving_while_its_graph_is_replaced_is_answered() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let (_, schema) = serve_two_cached_graphs(work_dir.path(), &gate).await;
+    let reading = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { hold } }"#.to_string(),
+    ));
+    gate.entered.acquire().await.unwrap().forget();
+    // waits for the query reading g1
+    let replaced = tokio::spawn(run(schema.clone(), COPY_OVER_G1.to_string()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let arriving = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { countNodes } }"#.to_string(),
+    ));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    gate.release.add_permits(1);
+    let all = async { tokio::join!(reading, replaced, arriving) };
+    let (reading, replaced, arriving) = tokio::time::timeout(Duration::from_secs(20), all)
+        .await
+        .expect("the replacement and the query that arrived during it both answer");
+    assert_eq!(reading.unwrap(), json!({ "graph": { "hold": 1 } }));
+    assert_eq!(replaced.unwrap(), json!({ "copyGraph": true }));
+    assert_eq!(arriving.unwrap(), json!({ "graph": { "countNodes": 1 } }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_overwrites_of_one_graph_at_once_answer_while_queries_keep_reading_it() {
+    let (_work_dir, schema, _readers) = serve_under_constant_reads(READ_G1).await;
+    let copy = || {
+        run(
+            schema.clone(),
+            r#"mutation { copyGraph(path: "g2", newPath: "ns/g1", overwrite: true) }"#.to_string(),
+        )
+    };
+    for _ in 0..5 {
+        let both = async { tokio::join!(copy(), copy()) };
+        tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .expect("both overwrites answer while queries keep reading the graph");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overwriting_a_graph_answers_while_queries_keep_reading_it_twice_each() {
+    let copied = request_under_constant_reads(
+        Request::new(r#"mutation { copyGraph(path: "g2", newPath: "ns/g1", overwrite: true) }"#),
+        r#"{ a: graph(path: "ns/g1") { countNodes } b: graph(path: "ns/g1") { countNodes } }"#,
+    )
+    .await;
+    assert_eq!(copied, json!({ "copyGraph": true }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_reading_one_graph_can_load_another_that_is_being_replaced() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let (_, schema) = serve_two_cached_graphs(work_dir.path(), &gate).await;
+    let reading = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g1") { hold } }"#.to_string(),
+    ));
+    gate.entered.acquire().await.unwrap().forget();
+    // waits for the query reading g1
+    let replaced = tokio::spawn(run(schema.clone(), COPY_OVER_G1.to_string()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let crossing = tokio::spawn(run(
+        schema.clone(),
+        r#"{ graph(path: "g2") { held { exportTo(path: "g1") } } }"#.to_string(),
+    ));
+    gate.entered.acquire().await.unwrap().forget();
+
+    // the crossing query now holds a view of g2 and asks for g1, which is out of the cache
+    gate.release.add_permits(2);
+    let all = async { tokio::join!(reading, replaced, crossing) };
+    let (reading, replaced, crossing) = tokio::time::timeout(Duration::from_secs(20), all)
+        .await
+        .expect("the replacement and the query that loads the replaced graph both answer");
+    assert_eq!(reading.unwrap(), json!({ "graph": { "hold": 1 } }));
+    assert_eq!(replaced.unwrap(), json!({ "copyGraph": true }));
+    assert_eq!(
+        crossing.unwrap(),
+        json!({ "graph": { "held": { "exportTo": true } } })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_overwrite_leaves_its_graph_readable() {
+    let work_dir = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let (_, schema) = serve_two_cached_graphs(work_dir.path(), &gate).await;
+    let hold_g1 = || {
+        tokio::spawn(run(
+            schema.clone(),
+            r#"{ graph(path: "g1") { hold } }"#.to_string(),
+        ))
+    };
+    let count_g1 = || {
+        tokio::spawn(run(
+            schema.clone(),
+            r#"{ graph(path: "g1") { countNodes } }"#.to_string(),
+        ))
+    };
+
+    let first = hold_g1();
+    gate.entered.acquire().await.unwrap().forget();
+    let replaced = tokio::spawn(run(schema.clone(), COPY_OVER_G1.to_string()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // loads g1 again once the overwrite has let it go, so the overwrite has to start over
+    let second = hold_g1();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    gate.release.add_permits(1);
+    first.await.unwrap();
+    gate.entered.acquire().await.unwrap().forget();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // the overwrite now waits for the second query, and makes later ones wait for it
+    let mut waiting = count_g1();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut waiting)
+            .await
+            .is_err(),
+        "a query loaded the graph again while the overwrite was starting over"
+    );
+    replaced.abort();
+    assert!(replaced.await.unwrap_err().is_cancelled());
+
+    let answers = async { (waiting.await.unwrap(), count_g1().await.unwrap()) };
+    let (waiting, later) = tokio::time::timeout(Duration::from_secs(20), answers)
+        .await
+        .expect("queries are answered once the overwrite is cancelled");
+    assert_eq!(waiting, json!({ "graph": { "countNodes": 1 } }));
+    assert_eq!(later, json!({ "graph": { "countNodes": 1 } }));
+    gate.release.add_permits(1);
+    assert_eq!(second.await.unwrap(), json!({ "graph": { "hold": 1 } }));
+}
+
+/// Grants read on every graph, and loads it again to refine the read once the test lets it.
+#[derive(Default)]
+struct LoadsToRefine {
+    data: OnceLock<Data>,
+    gate: Gate,
+}
+
+impl AuthorizationPolicy for LoadsToRefine {
+    fn graph_permissions(
+        &self,
+        _ctx: &async_graphql::Context<'_>,
+        _path: &str,
+    ) -> Result<Option<GraphPermission>, AuthPolicyError> {
+        Ok(Some(GraphPermission::Read { filter: None }))
+    }
+
+    fn namespace_permissions(
+        &self,
+        _ctx: &async_graphql::Context<'_>,
+        _path: &str,
+    ) -> Result<Option<NamespacePermission>, AuthPolicyError> {
+        Ok(Some(NamespacePermission::Read))
+    }
+
+    fn refine_permission<'a>(
+        &'a self,
+        _ctx: &'a async_graphql::Context<'_>,
+        path: &'a str,
+        graph_type: Option<GqlGraphType>,
+        _perm: GraphPermission,
+    ) -> BoxFuture<'a, Result<MaybeCachedFilteredRead, AuthPolicyError>> {
+        Box::pin(async move {
+            self.gate.entered.add_permits(1);
+            self.gate.release.acquire().await.unwrap().forget();
+            let (view, _) = self
+                .data
+                .get()
+                .unwrap()
+                .load_filtered_pinned(path, graph_type, None)
+                .await
+                .map_err(AuthPolicyError::read_failed)?;
+            Ok(MaybeCachedFilteredRead::FromCache(view))
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policy_loading_the_graph_it_refines_is_served_while_the_graph_is_deleted() {
+    let work_dir = tempfile::tempdir().unwrap();
+    drop(serve_two_clean_graphs(work_dir.path(), &Gate::default()).await);
+    let policy = Arc::new(LoadsToRefine::default());
+    let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
+        .unwrap()
+        .with_auth_policy(policy.clone());
+    let data = server.data().clone();
+    let unrestricted = Data {
+        inner: data.inner.clone(),
+        auth_policy: None,
+    };
+    assert!(policy.data.set(unrestricted).is_ok());
+    let schema = server.build_schema(None).unwrap();
+
+    let reading = tokio::spawn(async move {
+        let query = r#"{ graph(path: "g1") { countNodes } }"#;
+        let res = schema.execute(Request::new(query)).await;
+        assert_eq!(res.errors, []);
+        res.data.into_json().unwrap()
+    });
+    // the query has loaded g1, and its policy is about to load it again
+    policy.gate.entered.acquire().await.unwrap().forget();
+    let deleted = tokio::spawn(async move { data.delete_graph("g1").await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    policy.gate.release.add_permits(1);
+    let both = async { tokio::join!(reading, deleted) };
+    let (reading, deleted) = tokio::time::timeout(Duration::from_secs(20), both)
+        .await
+        .expect("the query is served from the graph it holds, and the delete follows it");
+    assert_eq!(reading.unwrap(), json!({ "graph": { "countNodes": 1 } }));
+    deleted.unwrap().unwrap();
 }
 
 #[cfg(feature = "vectors")]

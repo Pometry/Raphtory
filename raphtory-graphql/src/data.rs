@@ -3,8 +3,8 @@
 
 use crate::{
     auth_policy::{
-        AuthorizationPolicy, DynGraphWithFolder, GraphPin, MaybeCachedFilteredRead,
-        MutationNotifier, PermissionLevel,
+        AuthorizationPolicy, DynGraphWithFolder, GraphPermission, GraphPin,
+        MaybeCachedFilteredRead, MutationNotifier, PermissionLevel,
     },
     cache::GraphCache,
     config::{app_config::AppConfig, cache_config::CacheConfig},
@@ -57,10 +57,7 @@ use walkdir::WalkDir;
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
 #[cfg(feature = "vectors")]
 use {
-    crate::{
-        auth_policy::GraphPermission, error_chain,
-        model::graph::vectorised_graph::GqlVectorisedGraph,
-    },
+    crate::{error_chain, model::graph::vectorised_graph::GqlVectorisedGraph},
     raphtory_vectors::{
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
@@ -354,6 +351,11 @@ impl Drop for ReloadHold<'_> {
     }
 }
 
+tokio::task_local! {
+    /// The path and graph of a read whose policy is refining it.
+    static REFINING: (String, GraphWithVectors);
+}
+
 /// Inner struct with a drop implementation that cleans up the graphs.
 pub struct DataInner {
     /// The server working directory. Operations that modify the underlying server
@@ -478,6 +480,12 @@ impl Data {
     /// Use `get_graph_with_read_permission`, `get_raw_graph_with_read_permission`, or
     /// `get_graph_with_write_permission` instead.
     async fn get_graph_unchecked(&self, path: &str) -> Result<GraphWithVectors, GQLError> {
+        // A policy refining a read of this graph gets the graph that read holds, not a reload.
+        let refining = REFINING.try_with(|(held, graph)| (held == path).then(|| graph.clone()));
+        if let Ok(Some(graph)) = refining {
+            return Ok(graph);
+        }
+
         // Fast path without the work_dir guard if the graph is in the cache.
         if let Some(graph) = self.inner.cache.get(path) {
             return Ok(graph);
@@ -1018,6 +1026,26 @@ impl Data {
         Ok((folder, graph, plugin_data))
     }
 
+    /// Refines a read of `loaded`, the graph at `path`, which the policy gets if it loads it again.
+    async fn refine_loaded(
+        &self,
+        ctx: &Context<'_>,
+        path: &str,
+        graph_type: Option<GqlGraphType>,
+        perm: GraphPermission,
+        loaded: &Result<GraphWithVectors, GQLError>,
+    ) -> Result<MaybeCachedFilteredRead, GQLError> {
+        let refining = refine(ctx, &self.auth_policy, path, graph_type, perm);
+        match loaded {
+            Ok(graph) => {
+                REFINING
+                    .scope((path.to_owned(), graph.clone()), refining)
+                    .await
+            }
+            Err(_) => refining.await,
+        }
+    }
+
     /// For the `graph()` resolver: permission denial → `Ok(None)` (null to client, hides
     /// existence and access level). Load failure → `Err` (graph was deleted, etc.).
     /// Comes with the plugin data of the served graph the view is of.
@@ -1033,7 +1061,10 @@ impl Data {
                 // A load error waits for the refinement, so a caller it denies cannot tell a
                 // missing graph from a hidden one.
                 let loaded = self.get_graph_unchecked(path).await;
-                match refine(ctx, &self.auth_policy, path, graph_type, perm).await {
+                let refined = self
+                    .refine_loaded(ctx, path, graph_type, perm, &loaded)
+                    .await;
+                match refined {
                     Ok(refined) => Self::load_refined(loaded?, refined, graph_type)
                         .await
                         .map(Some),
@@ -1059,7 +1090,9 @@ impl Data {
     ) -> Result<(UnlockedGraphFolder, DynamicGraph), GQLError> {
         let perm = require_at_least_read(ctx, &self.auth_policy, path)?;
         let loaded = self.get_graph_unchecked(path).await;
-        let refined = refine(ctx, &self.auth_policy, path, graph_type, perm).await?;
+        let refined = self
+            .refine_loaded(ctx, path, graph_type, perm, &loaded)
+            .await?;
         let (folder, graph, _) = Self::load_refined(loaded?, refined, graph_type).await?;
         Ok((folder, graph))
     }
