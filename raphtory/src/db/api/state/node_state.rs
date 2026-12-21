@@ -554,12 +554,30 @@ impl<K: From<usize>> Iterator for SegmentedIndexIntoIter<K> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.walk.borrow_iter().size_hint()
     }
+
+    fn count(self) -> usize {
+        self.walk.borrow_iter().len()
+    }
+
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.walk.with_iter_mut(|iter| iter.nth(n)).map(K::from)
+    }
 }
 
 impl<K: From<usize>> DoubleEndedIterator for SegmentedIndexIntoIter<K> {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.walk
             .with_iter_mut(|iter| iter.next_back())
+            .map(K::from)
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.walk
+            .with_iter_mut(|iter| iter.nth_back(n))
             .map(K::from)
     }
 }

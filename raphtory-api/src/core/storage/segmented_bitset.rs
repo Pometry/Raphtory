@@ -340,9 +340,45 @@ impl Iterator for Iter<'_> {
         let len = self.end - self.start;
         (len, Some(len))
     }
+
+    fn count(self) -> usize {
+        self.end - self.start
+    }
+
+    fn last(mut self) -> Option<usize> {
+        self.next_back()
+    }
+
+    /// Jumps by position: the walk is placed afresh, not stepped `n` times.
+    fn nth(&mut self, n: usize) -> Option<usize> {
+        if n == 0 {
+            return self.next();
+        }
+        if n >= self.end - self.start {
+            self.start = self.end;
+            return None;
+        }
+        self.start += n;
+        self.front = None;
+        self.next()
+    }
 }
 
 impl DoubleEndedIterator for Iter<'_> {
+    /// Jumps by position: the walk is placed afresh, not stepped `n` times.
+    fn nth_back(&mut self, n: usize) -> Option<usize> {
+        if n == 0 {
+            return self.next_back();
+        }
+        if n >= self.end - self.start {
+            self.end = self.start;
+            return None;
+        }
+        self.end -= n;
+        self.back = None;
+        self.next_back()
+    }
+
     fn next_back(&mut self) -> Option<usize> {
         if self.start >= self.end {
             return None;
@@ -436,6 +472,30 @@ mod test {
             }
             front.extend(back.into_iter().rev());
             prop_assert_eq!(front, model[start..end].to_vec());
+        });
+    }
+
+    /// `nth` and `nth_back` jump, mixed with steps from either end, as a slice iterator does.
+    #[test]
+    fn jumps_match_the_model() {
+        proptest!(|(
+            (stride, ids) in sets(),
+            moves in prop::collection::vec((any::<bool>(), 0usize..8), 0..20),
+        )| {
+            let bitset = set(stride, &ids);
+            let model: Vec<usize> = ids.iter().copied().collect();
+            let mut iter = bitset.iter();
+            let mut expected = model.iter().copied();
+            for (back, n) in moves {
+                prop_assert_eq!(iter.len(), expected.len());
+                match back {
+                    false => prop_assert_eq!(iter.nth(n), expected.nth(n)),
+                    true => prop_assert_eq!(iter.nth_back(n), expected.nth_back(n)),
+                }
+            }
+            prop_assert_eq!(iter.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+            prop_assert_eq!(bitset.iter().count(), model.len());
+            prop_assert_eq!(bitset.iter().last(), model.last().copied());
         });
     }
 
