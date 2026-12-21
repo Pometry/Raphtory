@@ -2,10 +2,13 @@ use super::{
     edges::{edge_entry::EdgeStorageEntry, unlocked::UnlockedEdges},
     nodes::node_entry::NodeStorageEntry,
 };
-use crate::graph::{
-    edges::edges::{EdgesStorage, EdgesStorageRef},
-    locked::ReadLockedGraph,
-    nodes::{nodes::NodesStorage, nodes_ref::NodesStorageEntry},
+use crate::{
+    graph::{
+        edges::edges::{EdgesStorage, EdgesStorageRef},
+        locked::ReadLockedGraph,
+        nodes::{nodes::NodesStorage, nodes_ref::NodesStorageEntry},
+    },
+    mutation::{addition_ops::InternalAdditionOps, MutationError},
 };
 use db4_graph::TemporalGraph;
 use itertools::Either;
@@ -210,8 +213,8 @@ impl GraphStorage {
         &self,
         props: Option<Vec<String>>,
         index_gid: bool,
-    ) -> Result<(), StorageError> {
-        let storage = self.temporal_graph().storage();
+    ) -> Result<(), MutationError> {
+        let storage = self.mutable()?.storage();
         // `None` keeps the stored names; the flag is explicit every time
         let names = props.or_else(|| storage.extension().indexed_node_props());
         storage
@@ -240,7 +243,8 @@ impl GraphStorage {
             nodes.segments_iter(),
             nodes.max_segment_len(),
             &selected,
-        )
+        )?;
+        Ok(())
     }
 
     /// Replace the persisted selection without building. `props: None`
@@ -250,11 +254,12 @@ impl GraphStorage {
         &self,
         props: Option<Vec<String>>,
         index_gid: bool,
-    ) -> Result<(), StorageError> {
-        self.temporal_graph()
+    ) -> Result<(), MutationError> {
+        self.mutable()?
             .storage()
             .extension()
-            .set_indexed_node_props(props, index_gid)
+            .set_indexed_node_props(props, index_gid)?;
+        Ok(())
     }
 
     /// The persisted node property names index builds consider, or `None` when
