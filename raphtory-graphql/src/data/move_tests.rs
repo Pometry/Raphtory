@@ -1,18 +1,19 @@
 //! Moves of a graph: races with other moves and deletes, refusals, and what a move keeps.
 
-use super::{Data, DeletionError};
+use super::{data_tests::kept_on_overwrite, Data, DeletionError};
 use crate::{
     auth_policy::{AuthPolicyError, AuthorizationPolicy, GraphPermission, NamespacePermission},
     config::app_config::AppConfigBuilder,
     paths::{ExistingGraphFolder, PathValidationError},
     test_support::{
-        assert_is_namespace_dir, run_query_as_user, setup_with_graphs, setup_with_policy, TestSetup,
+        assert_is_namespace_dir, hash_files, run_query_as_user, setup_with_graphs,
+        setup_with_policy, write_versions, TestSetup,
     },
     GQLError,
 };
 use async_graphql::Context;
 use raphtory::{db::api::view::MaterializedGraph, prelude::*};
-use raphtory_api::core::storage::graph_folder::ROOT_RAPH_PATH;
+use raphtory_api::core::storage::graph_folder::{GraphPaths, ROOT_RAPH_PATH};
 use std::{fs, future::Future, path::Path, sync::Arc, time::Duration};
 use tokio::{task::yield_now, time::timeout};
 
@@ -233,6 +234,30 @@ async fn a_refused_overwriting_move_puts_back_the_graph_it_replaced() {
     assert_eq!(count_nodes(&data, "h").await, 6);
     assert!(!tmp.path().join(".replaced").exists());
     assert!(!tmp.path().join(".dirty_directory").exists());
+}
+
+/// Where an overwrite keeps the replaced version, an overwriting move does too.
+#[tokio::test]
+async fn an_overwriting_move_keeps_the_version_an_overwrite_keeps() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_versions(&tmp.path().join("h"), 0, 0);
+    let (data, hold) = kept_on_overwrite(tmp.path());
+    let root = tmp.path().join("g");
+    let before = hash_files(&root);
+
+    data.move_graph("h", "g", true, || Ok(())).await.unwrap();
+    assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["g"]);
+    assert!(!tmp.path().join("h").exists());
+    assert_eq!(root.all_versions().unwrap(), [0, 1, 2, 3]);
+    assert_eq!(root.active_version().unwrap(), 3);
+    let held = data.get_graph_version("g", None).await.unwrap();
+    assert_eq!(held.graph().count_nodes(), 11);
+    drop(held);
+
+    *hold.lock() = None;
+    let abandoned = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
+    assert!(abandoned.await.unwrap());
+    assert_eq!(hash_files(&root), before);
 }
 
 /// An overwriting move to another case of its own name keeps the graph.

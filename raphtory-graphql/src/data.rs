@@ -1219,6 +1219,7 @@ impl Data {
     }
 
     /// One rename under the work dir write lock; `granted` runs under it and its failure renames back.
+    /// Onto a graph whose overwrites keep the replaced version, only the active version is moved.
     pub(crate) async fn move_graph(
         &self,
         path: &str,
@@ -1295,6 +1296,20 @@ impl Data {
         });
         made.await.map_err(internal_err)?;
         // No await from here on: a dropped request cannot stop part way.
+        // Where an overwrite keeps the replaced version, the moved graph is written as the next one.
+        if replace && self.inner.work_dir.overwrite_keep.get().is_some() {
+            let folder = work_dir.clone().validate_path_for_insert(new_path, true)?;
+            granted()?;
+            folder.move_graph_from(&src)?;
+            folder.finish()?;
+            let dirty = mark_dirty(&src).map_err(internal_err)?;
+            fs::remove_dir_all(&src).map_err(io_err)?;
+            fs::remove_file(dirty).map_err(io_err)?;
+            drop(work_dir);
+            self.notify_graph_mutated(path);
+            self.notify_graph_mutated(new_path);
+            return Ok(());
+        }
         let replaced = replace
             .then(|| set_aside(&dst))
             .transpose()
