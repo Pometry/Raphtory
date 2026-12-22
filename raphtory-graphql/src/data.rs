@@ -848,6 +848,8 @@ impl Data {
         if let Some(graph) = self.inner.cache.get_version(path, version) {
             return Ok(graph);
         }
+        // A replace that holds reloads would otherwise find the graph loaded again each time.
+        self.inner.held_reloads.wait(path).await;
         let work_dir = self.inner.work_dir.read().await;
         let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
         let mut active = folder.version();
@@ -3749,6 +3751,19 @@ pub(crate) mod data_tests {
             let read = data.get_graph_version("g", None).await.unwrap();
             assert_eq!(read.graph().count_nodes(), 20);
         }
+    }
+
+    /// A read given a version by a read hold waits, like any other, while reloads are held.
+    #[tokio::test]
+    async fn a_read_at_a_held_version_waits_while_reloads_are_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, _hold) = kept_on_overwrite(tmp.path());
+        let reloads = data.hold_reloads("g");
+        let mut read = std::pin::pin!(data.get_graph_version("g", None));
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(100), &mut read);
+        assert!(waited.await.is_err());
+        drop(reloads);
+        assert_eq!(read.await.unwrap().folder().version(), 1);
     }
 
     #[tokio::test]
