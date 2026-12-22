@@ -55,8 +55,8 @@ use std::{
     fmt::{self, Debug, Formatter},
     fs, io,
     io::{Read, Seek},
-    path::{Component, Path, PathBuf},
-    sync::{Arc, OnceLock},
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{
@@ -64,6 +64,11 @@ use tokio::sync::{
 };
 use tracing::{error, warn};
 use walkdir::WalkDir;
+
+mod hooks;
+mod retained_move;
+use hooks::graph_name;
+pub use hooks::{GraphWrite, ReadHold, VersionPicker, WriteRefused};
 
 #[cfg(test)]
 mod claim_tests;
@@ -197,72 +202,13 @@ impl ReadOnlyGraphs {
     }
 }
 
-mod hooks;
-mod retained_move;
-use retained_move::MoveRetention;
-
-/// Picks the version of the next data folder of the graph whose root folder it is given.
-pub type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
-
-/// What a request is about to do to a graph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphWrite {
-    /// Add or change nodes, edges or properties.
-    Update,
-    /// Any other write: flush, export, stage, create, replace, move, delete, change the active version.
-    Other,
-}
-
-/// Why a write gate turned a write away.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WriteRefused {
-    /// This server does not take the write now.
-    Elsewhere,
-    /// This kind of write is not available for this graph.
-    Unsupported,
-}
-
-type WriteGate = Box<dyn Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync>;
-
-/// An extension can hide a new graph or keep reads on a previously published version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadHold {
-    /// Readers that name no version get this finished version.
-    At(u32),
-    /// The graph reads as if it did not exist.
-    Hidden,
-}
-
-type ReadHoldFn = Box<dyn Fn(&str, u32) -> Option<ReadHold> + Send + Sync>;
-
-type ReadGate = Box<dyn Fn(&str, u32) -> bool + Send + Sync>;
-
-type OverwriteKeepFn = Box<dyn Fn(&str) -> io::Result<Option<u32>> + Send + Sync>;
-
-type ServedObserver = Box<dyn Fn(&Context<'_>, &str, u32) + Send + Sync>;
-
 /// The server working directory.
 pub struct WorkDir {
     /// Path to the working directory.
     path: PathBuf,
     /// Lock for filesystem operations.
     lock: Arc<RwLock<()>>,
-    version_picker: OnceLock<VersionPicker>,
-    write_gate: OnceLock<WriteGate>,
-    read_hold: OnceLock<ReadHoldFn>,
-    read_gate: OnceLock<ReadGate>,
-    overwrite_keep: OnceLock<OverwriteKeepFn>,
-    move_retention: OnceLock<MoveRetention>,
-    served_observer: OnceLock<ServedObserver>,
-}
-
-/// "g/", "g/." and "ns//h" open the same folders as "g" and "ns/h": hooks see one name.
-pub(crate) fn graph_name(path: &str) -> String {
-    let names = Path::new(path).components().filter_map(|c| match c {
-        Component::Normal(name) => name.to_str(),
-        _ => None,
-    });
-    names.collect::<Vec<_>>().join("/")
+    hooks: hooks::Hooks,
 }
 
 impl Debug for WorkDir {
@@ -276,13 +222,7 @@ impl WorkDir {
         Arc::new(Self {
             path: path.into(),
             lock: Arc::new(RwLock::new(())),
-            version_picker: OnceLock::new(),
-            write_gate: OnceLock::new(),
-            read_hold: OnceLock::new(),
-            read_gate: OnceLock::new(),
-            overwrite_keep: OnceLock::new(),
-            move_retention: OnceLock::new(),
-            served_observer: OnceLock::new(),
+            hooks: hooks::Hooks::default(),
         })
     }
 
@@ -609,20 +549,6 @@ impl Data {
         !self.inner.writable.read().contains(path) && self.inner.read_only.is_read_only(path)
     }
 
-    /// Runs the write gate, if one is set.
-    pub fn check_write(&self, path: &str, write: GraphWrite) -> Result<(), GQLError> {
-        let Some(gate) = self.inner.work_dir.write_gate.get() else {
-            return Ok(());
-        };
-        gate(&graph_name(path), write).map_err(|refused| {
-            let graph = path.to_owned();
-            match refused {
-                WriteRefused::Elsewhere => GQLError::WriteElsewhere { graph },
-                WriteRefused::Unsupported => GQLError::WriteUnsupported { graph },
-            }
-        })
-    }
-
     fn claim_lock(&self, path: &str) -> Arc<Mutex<()>> {
         self.inner
             .claims
@@ -654,13 +580,6 @@ impl Data {
         let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, path)?;
         Ok(folder.graph_folder().root().to_owned())
-    }
-
-    /// Tells the served observer, if one is set, that a request was served `version` of `path`.
-    fn served(&self, ctx: &Context<'_>, path: &str, version: u32) {
-        if let Some(observer) = self.inner.work_dir.served_observer.get() {
-            observer(ctx, path, version)
-        }
     }
 
     /// A nested read may have used a different version from its write handle.
@@ -730,7 +649,7 @@ impl Data {
     /// It follows the active version, never a read hold.
     pub async fn get_graph_unchecked(&self, path: &str) -> Result<GraphWithVectors, GQLError> {
         // With no read hold, a read that names no version holds the active one.
-        if self.inner.work_dir.read_hold.get().is_none() {
+        if !self.work_dir().has_read_hold() {
             if let Some(graph) = refining_graph(path, None) {
                 return Ok(graph);
             }
@@ -755,8 +674,8 @@ impl Data {
             .await?)
     }
 
-    /// [`Self::get_graph_unchecked`] at `version`; `None` is the active version, or what a read
-    /// hold gives. Old versions are served only for read-only graphs.
+    /// Resolve a read against the extension's visibility rules. Explicit versions
+    /// must pass the read gate. Only read-only graphs can serve historical versions.
     async fn get_graph_version(
         &self,
         path: &str,
@@ -767,7 +686,7 @@ impl Data {
             return Ok(graph);
         }
         let named = version;
-        if self.inner.work_dir.read_hold.get().is_some() {
+        if self.work_dir().has_read_hold() {
             let active = match self.inner.cache.get(path) {
                 Some(graph) => graph.folder().version(),
                 None => {
@@ -887,7 +806,7 @@ impl Data {
         folder: &UnlockedGraphFolder,
     ) -> Result<u32, GQLError> {
         // With no hook, raph.json as before: no work dir lock.
-        if self.inner.work_dir.read_hold.get().is_none() {
+        if !self.work_dir().has_read_hold() {
             let folder = folder.clone();
             let active = blocking_compute(move || folder.graph_folder().root().active_version());
             return Ok(active.await??);
@@ -897,7 +816,7 @@ impl Data {
         Ok(folder.served()?.version())
     }
 
-    /// The plugin data of the served graph at `path` and `version` (`None`: the active version).
+    /// Plugin data for the requested version. With `None`, use the version visible to readers.
     pub async fn plugin_data(
         &self,
         path: &str,
@@ -1330,7 +1249,7 @@ impl Data {
             let same = is_graph
                 && fs::canonicalize(&dst).map_err(io_err)?
                     == fs::canonicalize(&src).map_err(io_err)?;
-            if same && self.inner.work_dir.move_retention.get().is_some() {
+            if same && self.work_dir().move_retention().is_some() {
                 return Err(PathValidationError::GraphExistsError(new_path.into()).into());
             }
             if is_namespace {
@@ -1380,7 +1299,7 @@ impl Data {
         })
         .await
         .map_err(internal_err)?;
-        if let Some(hooks) = self.inner.work_dir.move_retention.get() {
+        if let Some(hooks) = self.work_dir().move_retention() {
             let source = graph_name(path);
             let target = graph_name(new_path);
             hooks.move_graph(locked, &source, &target, granted).await?;
@@ -1395,7 +1314,7 @@ impl Data {
             dst,
             replace,
         } = locked;
-        if replace && self.inner.work_dir.overwrite_keep.get().is_some() {
+        if replace && self.work_dir().retains_overwrites() {
             let folder = work_dir.clone().validate_path_for_insert(new_path, true)?;
             // A cancelled request must leave the claims with the worker until copying stops.
             let (folder, src, _claims) = blocking_io(move || {
@@ -1975,10 +1894,11 @@ impl Data {
         // A held read can start before a commit and refine after the policy cache was
         // invalidated. Cache its view under the version actually loaded, so the next
         // current read cannot reuse the old view.
-        let version = version.or_else(|| {
-            self.inner.work_dir.read_hold.get()?;
-            Some(loaded.as_ref().ok()?.folder().version())
-        });
+        let version = if self.work_dir().has_read_hold() {
+            version.or_else(|| loaded.as_ref().ok().map(|graph| graph.folder().version()))
+        } else {
+            version
+        };
         let refining = refine(ctx, &self.auth_policy, path, version, graph_type, perm);
         match loaded {
             Ok(graph) => {

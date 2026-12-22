@@ -1,18 +1,121 @@
 //! Server extensions register callbacks once per work directory. The first registration
 //! wins for each callback. A standalone server can leave every hook unset.
 
-use super::{
-    graph_name, Context, GraphFolder, GraphFolderError, GraphWrite, ReadHold, WorkDir, WriteRefused,
+use super::{retained_move::MoveRetention, Data, WorkDir};
+use crate::GQLError;
+use async_graphql::Context;
+use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphFolderError};
+use std::{
+    collections::BTreeSet,
+    io,
+    path::{Component, Path},
+    sync::OnceLock,
 };
-use std::{collections::BTreeSet, io, path::Path};
+
+/// Allocate the next version number for a graph root.
+pub type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
+
+/// What a request is about to do to a graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphWrite {
+    /// Add or change nodes, edges or properties.
+    Update,
+    /// Whole-graph operations, including staging, activation and deletion.
+    Other,
+}
+
+/// Why a write gate turned a write away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteRefused {
+    /// This server does not take the write now.
+    Elsewhere,
+    /// This kind of write is not available for this graph.
+    Unsupported,
+}
+
+type WriteGate = Box<dyn Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync>;
+
+/// An extension can hide a new graph or keep reads on a previously published version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadHold {
+    /// Readers that name no version get this finished version.
+    At(u32),
+    /// The graph reads as if it did not exist.
+    Hidden,
+}
+
+type ReadHoldFn = Box<dyn Fn(&str, u32) -> Option<ReadHold> + Send + Sync>;
+
+type ReadGate = Box<dyn Fn(&str, u32) -> bool + Send + Sync>;
+
+type OverwriteKeepFn = Box<dyn Fn(&str) -> io::Result<Option<u32>> + Send + Sync>;
+
+type ServedObserver = Box<dyn Fn(&Context<'_>, &str, u32) + Send + Sync>;
+
+/// Keep each callback independently installable. Extensions can register in any order.
+#[derive(Default)]
+pub(super) struct Hooks {
+    version_picker: OnceLock<VersionPicker>,
+    write_gate: OnceLock<WriteGate>,
+    read_hold: OnceLock<ReadHoldFn>,
+    read_gate: OnceLock<ReadGate>,
+    overwrite_keep: OnceLock<OverwriteKeepFn>,
+    move_retention: OnceLock<MoveRetention>,
+    served_observer: OnceLock<ServedObserver>,
+}
+
+/// Gate and retention callbacks use a slash-separated graph key. This does
+/// not validate the path or grant access to the filesystem.
+pub(super) fn graph_name(path: &str) -> String {
+    let names = Path::new(path).components().filter_map(|c| match c {
+        Component::Normal(name) => name.to_str(),
+        _ => None,
+    });
+    names.collect::<Vec<_>>().join("/")
+}
+
+impl Data {
+    /// Check admission without acquiring a graph claim or a directory lock.
+    pub fn check_write(&self, path: &str, write: GraphWrite) -> Result<(), GQLError> {
+        let Some(gate) = self.work_dir().hooks.write_gate.get() else {
+            return Ok(());
+        };
+        gate(&graph_name(path), write).map_err(|refused| {
+            let graph = path.to_owned();
+            match refused {
+                WriteRefused::Elsewhere => GQLError::WriteElsewhere { graph },
+                WriteRefused::Unsupported => GQLError::WriteUnsupported { graph },
+            }
+        })
+    }
+
+    /// Report an accepted read using its original request path.
+    pub(super) fn served(&self, ctx: &Context<'_>, path: &str, version: u32) {
+        if let Some(observer) = self.work_dir().hooks.served_observer.get() {
+            observer(ctx, path, version)
+        }
+    }
+}
 
 impl WorkDir {
+    pub(super) fn has_read_hold(&self) -> bool {
+        self.hooks.read_hold.get().is_some()
+    }
+
+    pub(super) fn retains_overwrites(&self) -> bool {
+        self.hooks.overwrite_keep.get().is_some()
+    }
+
+    pub(super) fn move_retention(&self) -> Option<&MoveRetention> {
+        self.hooks.move_retention.get()
+    }
+
     /// Allocate a version before creating a data folder. A failed allocation aborts the write.
     pub fn set_version_picker(
         &self,
         picker: impl Fn(&Path) -> io::Result<u32> + Send + Sync + 'static,
     ) {
-        let _ = self.version_picker.set(Box::new(picker));
+        let _ = self.hooks.version_picker.set(Box::new(picker));
     }
 
     /// Check write admission after the caller has passed the permission check.
@@ -20,32 +123,33 @@ impl WorkDir {
         &self,
         gate: impl Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync + 'static,
     ) {
-        let _ = self.write_gate.set(Box::new(gate));
+        let _ = self.hooks.write_gate.set(Box::new(gate));
     }
 
-    /// Choose what an unversioned read sees while writes continue against the active graph.
+    /// Choose the default version for readers while writes use the local active version.
+    /// Returning [`ReadHold::Hidden`] hides even explicitly requested versions.
     /// Invalidate cached policy views via [`AuthorizationPolicy::on_graph_mutated`](crate::auth_policy::AuthorizationPolicy::on_graph_mutated) when this changes.
     pub fn set_read_hold(
         &self,
         hold: impl Fn(&str, u32) -> Option<ReadHold> + Send + Sync + 'static,
     ) {
-        let _ = self.read_hold.set(Box::new(hold));
+        let _ = self.hooks.read_hold.set(Box::new(hold));
     }
 
     /// Resolve the read policy using the canonical graph name.
     pub(crate) fn hold(&self, path: &str, active: u32) -> Option<ReadHold> {
-        let hold = self.read_hold.get()?;
+        let hold = self.hooks.read_hold.get()?;
         hold(&graph_name(path), active)
     }
 
     /// Control explicit version reads. A denied version appears absent to the caller.
     pub fn set_read_gate(&self, gate: impl Fn(&str, u32) -> bool + Send + Sync + 'static) {
-        let _ = self.read_gate.set(Box::new(gate));
+        let _ = self.hooks.read_gate.set(Box::new(gate));
     }
 
     /// Whether a read may name `version` of the graph at `path`.
     pub fn reads(&self, path: &str, version: u32) -> bool {
-        let gate = self.read_gate.get();
+        let gate = self.hooks.read_gate.get();
         gate.is_none_or(|gate| gate(&graph_name(path), version))
     }
 
@@ -56,7 +160,7 @@ impl WorkDir {
         &self,
         keep: impl Fn(&str) -> io::Result<Option<u32>> + Send + Sync + 'static,
     ) {
-        let _ = self.overwrite_keep.set(Box::new(keep));
+        let _ = self.hooks.overwrite_keep.set(Box::new(keep));
     }
 
     /// Keep the source of a successful move until the extension deletes it. For a new
@@ -69,7 +173,7 @@ impl WorkDir {
         prepare: impl Fn(&str, &str, Option<u32>) -> io::Result<BTreeSet<u32>> + Send + Sync + 'static,
         retained: impl Fn(&str, &str) + Send + Sync + 'static,
     ) {
-        let _ = self.move_retention.set(super::MoveRetention {
+        let _ = self.hooks.move_retention.set(MoveRetention {
             prepare: Box::new(prepare),
             retained: Box::new(retained),
         });
@@ -80,12 +184,12 @@ impl WorkDir {
         &self,
         observer: impl Fn(&Context<'_>, &str, u32) + Send + Sync + 'static,
     ) {
-        let _ = self.served_observer.set(Box::new(observer));
+        let _ = self.hooks.served_observer.set(Box::new(observer));
     }
 
     /// Return the version to retain until replacement recovery completes.
     pub(crate) fn overwrite_keeps(&self, path: &str) -> Result<Option<u32>, GraphFolderError> {
-        match self.overwrite_keep.get() {
+        match self.hooks.overwrite_keep.get() {
             Some(keep) => Ok(keep(&graph_name(path))?),
             None => Ok(None),
         }
@@ -93,7 +197,7 @@ impl WorkDir {
 
     /// Apply the extension’s allocation to the next swap. Without a picker, storage allocates locally.
     pub fn pick_version(&self, root: &Path) -> Result<(), GraphFolderError> {
-        if let Some(picker) = self.version_picker.get() {
+        if let Some(picker) = self.hooks.version_picker.get() {
             GraphFolder::from(root).swap_at(picker(root)?)?;
         }
         Ok(())

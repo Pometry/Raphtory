@@ -50,7 +50,7 @@ use raphtory_api::core::utils::logging::{
 use serde_json::json;
 use std::{
     any::{Any, TypeId},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     error::Error,
     fs::{create_dir_all, File, TryLockError},
     future::Future,
@@ -174,7 +174,7 @@ type StartHook = Box<
     dyn FnOnce(GraphServer) -> BoxFuture<'static, Result<GraphServer, ServerError>> + Send + Sync,
 >;
 
-type ReadyCheck = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+type ReadyCheck = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 type GraphqlWrapper = Box<dyn FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync>;
 
@@ -188,7 +188,7 @@ pub struct GraphServer {
     schema_data_by_type: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     key_resolver: Option<Arc<dyn KeyResolver>>,
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
-    start_hooks: Vec<StartHook>,
+    start_hooks: VecDeque<StartHook>,
     schema_extensions: Vec<SchemaExtension>,
     ready_checks: Vec<ReadyCheck>,
     graphql_wrappers: Vec<GraphqlWrapper>,
@@ -227,7 +227,7 @@ impl GraphServer {
             schema_data_by_type: HashMap::new(),
             key_resolver: None,
             schema_plugins: Vec::new(),
-            start_hooks: Vec::new(),
+            start_hooks: VecDeque::new(),
             schema_extensions: Vec::new(),
             ready_checks: Vec::new(),
             graphql_wrappers: Vec::new(),
@@ -313,7 +313,7 @@ impl GraphServer {
         Fut: Future<Output = Result<GraphServer, ServerError>> + Send + 'static,
     {
         self.start_hooks
-            .push(Box::new(move |server| hook(server).boxed()));
+            .push_back(Box::new(move |server| hook(server).boxed()));
         self
     }
 
@@ -328,12 +328,11 @@ impl GraphServer {
         mut self,
         check: impl Fn() -> Option<String> + Send + Sync + 'static,
     ) -> Self {
-        self.ready_checks.push(Arc::new(check));
+        self.ready_checks.push(Box::new(check));
         self
     }
 
-    /// Wrap the endpoint that answers GraphQL requests. `wrap` gets the endpoint that runs a
-    /// request on this server and returns the one that is served.
+    /// Wrap the GraphQL endpoint. The last wrapper added receives requests first.
     pub fn with_graphql_wrapper(
         mut self,
         wrap: impl FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync + 'static,
@@ -342,9 +341,8 @@ impl GraphServer {
         self
     }
 
-    /// Serve `endpoint` at `path`, beside the server's own routes. The route is served as it is:
-    /// no token is checked for it, and it stays at `path`, not under the server's base path. A
-    /// path the server already serves fails the start.
+    /// Register a route outside the GraphQL base path. The server skips token checks.
+    /// The endpoint handles authentication. Conflicts prevent startup.
     pub fn with_route(mut self, path: &str, endpoint: BoxEndpoint<'static>) -> Self {
         self.routes.push((path.to_owned(), endpoint));
         self
@@ -449,12 +447,12 @@ impl GraphServer {
         self.start_with_acceptor(acceptor).await
     }
     async fn start_with_acceptor(self, acceptor: TcpAcceptor) -> IoResult<RunningGraphServer> {
-        // taken first, so that a start refused for its working directory runs no hook
+        // Acquire the directory before running hooks. On failure, drop and flush
+        // the server before releasing the directory to another process.
         let work_dir_lock = self.lock_work_dir()?;
-        // declared after the lock, so that a failed start drops the server, flushing it, first
         let mut server = self;
-        while !server.start_hooks.is_empty() {
-            let hook = server.start_hooks.remove(0);
+        // A hook can append further hooks to the server it returns.
+        while let Some(hook) = server.start_hooks.pop_front() {
             server = hook(server).await?;
         }
         // Setup opentelemetry tracing and logging providers.
