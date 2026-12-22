@@ -19,7 +19,7 @@ use storage::{
         graph_props::{GraphPropEntryOps, GraphPropRefOps},
         nodes::NodeRefOps,
     },
-    generic_time_ops::ALL_LAYERS,
+    generic_time_ops::{LayerIter, ALL_LAYERS},
 };
 
 impl GraphTimeSemanticsOps for GraphStorage {
@@ -68,7 +68,7 @@ impl GraphTimeSemanticsOps for GraphStorage {
         self.nodes()
             .par_iter()
             .flat_map_iter(|node| {
-                node.node_additions(&LayerIds::All)
+                node.node_additions(LayerIter::WithStatic(&LayerIds::All))
                     .range(start..end)
                     .first_t()
                     .into_iter()
@@ -85,7 +85,7 @@ impl GraphTimeSemanticsOps for GraphStorage {
         self.nodes()
             .par_iter()
             .flat_map_iter(|node| {
-                node.node_additions(ALL_LAYERS.clone())
+                node.node_additions(LayerIter::WithStatic(&LayerIds::All))
                     .range(start..end)
                     .last_t()
                     .into_iter()

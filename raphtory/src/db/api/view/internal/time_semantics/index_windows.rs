@@ -21,13 +21,16 @@
 //! [`EdgeTimeSemanticsWindowOps::edge_index_rows_window`]: super::time_semantics_ops::EdgeTimeSemanticsWindowOps::edge_index_rows_window
 
 use raphtory_api::core::{
-    entities::{properties::meta::STATIC_GRAPH_LAYER_ID, LayerId, LayerIds},
+    entities::LayerIds,
     storage::timeindex::{AsTime, EventTime},
 };
 use raphtory_storage::graph::graph::GraphStorage;
-use std::{iter, ops::Range, slice};
-use storage::api::time_index::{
-    EdgeIndexRows, EdgeUpdates, NodeIndexRows, NodeStream, RowQuery, WindowBitmaps, WindowRows,
+use std::ops::Range;
+use storage::{
+    api::time_index::{
+        EdgeIndexRows, EdgeUpdates, NodeIndexRows, NodeStream, RowQuery, WindowBitmaps, WindowRows,
+    },
+    generic_time_ops::LayerIter,
 };
 
 /// The nodes over `layers` in `window` by the rows `rows` gives per segment; none in an empty
@@ -68,18 +71,6 @@ pub(super) fn after(start: EventTime) -> EventTime {
     EventTime::start(start.t().saturating_add(1)).max(start)
 }
 
-/// The layers `layers` selects of a segment of `num_layers` layers: every one but the static
-/// layer for `All`.
-fn layer_iter(layers: &LayerIds, num_layers: usize) -> impl Iterator<Item = LayerId> + '_ {
-    let (all, listed): (Range<usize>, &[LayerId]) = match layers {
-        LayerIds::None => (0..0, &[]),
-        LayerIds::All => (1..num_layers, &[]),
-        LayerIds::One(id) => (0..0, slice::from_ref(id)),
-        LayerIds::Multiple(ids) => (0..0, &ids.0),
-    };
-    all.map(LayerId).chain(listed.iter().copied())
-}
-
 /// The nodes with a property update in `query`, in the static layer and the ones `layers`
 /// selects: nodes added without a layer are in every layer's view.
 pub(super) fn node_props(
@@ -88,10 +79,7 @@ pub(super) fn node_props(
     query: &RowQuery,
 ) -> WindowRows {
     let mut rows = WindowRows::default();
-    let selected = layer_iter(layers, segment.num_layers());
-    let static_and_selected = iter::once(STATIC_GRAPH_LAYER_ID)
-        .chain(selected.filter(|layer| *layer != STATIC_GRAPH_LAYER_ID));
-    for layer in static_and_selected {
+    for layer in LayerIter::WithStatic(layers).into_iter(segment.num_layers()) {
         rows |= segment.node_rows(NodeStream::Props, layer, query);
     }
     rows
@@ -105,7 +93,7 @@ pub(super) fn node_edge_events(
     query: &RowQuery,
 ) -> WindowRows {
     let mut rows = WindowRows::default();
-    for layer in layer_iter(layers, segment.num_layers()) {
+    for layer in LayerIter::LayerRef(layers).into_iter(segment.num_layers()) {
         rows |= segment.node_rows(NodeStream::EdgeAdditions, layer, query);
         rows |= segment.node_rows(NodeStream::EdgeDeletions, layer, query);
     }
@@ -122,7 +110,7 @@ pub(super) fn node_live(
 ) -> WindowRows {
     let before = RowQuery::Before(t);
     let mut rows = WindowRows::default();
-    for layer in layer_iter(layers, segment.num_layers()) {
+    for layer in LayerIter::LayerRef(layers).into_iter(segment.num_layers()) {
         let added = segment.node_rows(NodeStream::EdgeAdditions, layer, &before);
         let deleted = segment.node_rows(NodeStream::EdgeDeletions, layer, &before);
         let sure = &added.sure - &deleted.any();
@@ -139,7 +127,7 @@ pub(super) fn edge_updates(
     query: &RowQuery,
 ) -> WindowRows {
     let mut rows = WindowRows::default();
-    for layer in layer_iter(layers, segment.num_layers()) {
+    for layer in LayerIter::LayerRef(layers).into_iter(segment.num_layers()) {
         rows |= segment.edge_rows(EdgeUpdates::Any, layer, query);
     }
     rows
@@ -152,7 +140,7 @@ pub(super) fn edges_live(
     t: EventTime,
 ) -> WindowRows {
     let mut rows = WindowRows::default();
-    for layer in layer_iter(layers, segment.num_layers()) {
+    for layer in LayerIter::LayerRef(layers).into_iter(segment.num_layers()) {
         rows |= segment.edges_live(layer, t);
     }
     rows

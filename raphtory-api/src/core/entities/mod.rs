@@ -1,13 +1,12 @@
 use super::input::input_node::parse_u64_strict;
-use crate::iter::IntoDynBoxed;
 use bytemuck::{Pod, Zeroable};
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
     fmt::{Debug, Display, Formatter},
-    iter,
+    iter, slice,
 };
 
 pub mod edges;
@@ -16,7 +15,10 @@ pub mod properties;
 
 use crate::core::entities::{
     edges::edge_ref::Dir,
-    properties::prop::{Prop, PropType},
+    properties::{
+        meta::STATIC_GRAPH_LAYER_ID,
+        prop::{Prop, PropType},
+    },
 };
 pub use layers::*;
 
@@ -684,9 +686,11 @@ impl LayerIds {
         }
     }
 
+    /// Whether `layer_id` is selected; `All` selects every layer but the static one, as
+    /// [`Self::iter`] does.
     pub fn contains(&self, layer_id: &LayerId) -> bool {
         match self {
-            LayerIds::All => true,
+            LayerIds::All => *layer_id != STATIC_GRAPH_LAYER_ID,
             LayerIds::One(id) => id == layer_id,
             LayerIds::Multiple(ids) => ids.contains(*layer_id),
             LayerIds::None => false,
@@ -705,22 +709,16 @@ impl LayerIds {
         matches!(self, LayerIds::All)
     }
 
+    /// The layers selected of a graph with `num_layers` layers. `All` selects every layer but
+    /// the static one; `LayerIter::WithStatic` adds it where it is wanted.
     pub fn iter(&self, num_layers: usize) -> impl Iterator<Item = LayerId> + use<'_> {
-        match self {
-            LayerIds::None => iter::empty().into_dyn_boxed(),
-            LayerIds::All => (0..num_layers).map(LayerId).into_dyn_boxed(),
-            LayerIds::One(id) => iter::once(*id).into_dyn_boxed(),
-            LayerIds::Multiple(ids) => ids.into_iter().into_dyn_boxed(),
-        }
-    }
-
-    pub fn into_iter(self, num_layers: usize) -> impl Iterator<Item = LayerId> {
-        match self {
-            LayerIds::None => iter::empty().into_dyn_boxed(),
-            LayerIds::All => (0..num_layers).map(LayerId).into_dyn_boxed(),
-            LayerIds::One(id) => iter::once(id).into_dyn_boxed(),
-            LayerIds::Multiple(ids) => ids.into_iter().into_dyn_boxed(),
-        }
+        let ids: &[LayerId] = match self {
+            LayerIds::All => return Either::Left((1..num_layers).map(LayerId)),
+            LayerIds::None => &[],
+            LayerIds::One(id) => slice::from_ref(id),
+            LayerIds::Multiple(ids) => &ids.0,
+        };
+        Either::Right(ids.iter().copied())
     }
 }
 
