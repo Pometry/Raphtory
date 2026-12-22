@@ -1365,7 +1365,7 @@ impl Data {
     pub async fn delete_namespace(
         &self,
         namespace: Namespace,
-        descendants: &Vec<NamespacedItem>,
+        descendants: &[NamespacedItem],
     ) -> Result<(), GQLError> {
         let path = namespace.local_path();
         if path.is_empty() {
@@ -1376,46 +1376,49 @@ impl Data {
             NamespacedItem::MetaGraph(g) => Some(g.local_path()),
             _ => None,
         });
-        let _claims = graphs
+        let claims = graphs
             .clone()
             .map(|graph| self.claim_graph(graph).ok_or_else(|| Self::claimed(graph)))
             .collect::<Result<Vec<_>, _>>()?;
-        // The answer the gate gave the caller may no longer hold, and cannot change under the claims.
-        for graph in graphs {
+        for graph in graphs.clone() {
             self.check_write(graph, GraphWrite::Other)?;
         }
-        let root = namespace.current_dir().to_path_buf();
-        let dirty_file = mark_dirty(&root).map_err(|err| {
-            DeletionError::from_inner(path, MutationErrorInner::InvalidInternal(err))
-        })?;
-
-        for item in descendants {
-            if let NamespacedItem::MetaGraph(g) = item {
-                self.release_graph(g.local_path()).await;
-            }
+        let mut notifications = Vec::new();
+        for graph in graphs {
+            self.release_graph(graph).await;
+            notifications.push(self.mutation_notifier(graph));
         }
 
+        // The worker owns the namespace write lock and graph claims until the
+        // shared directory marker is gone, even if the caller disconnects.
         blocking_io(move || {
-            fs::remove_dir_all(&root)?;
-            fs::remove_file(dirty_file)?;
-            Ok::<_, MutationErrorInner>(())
+            let _claims = claims;
+            let path = namespace.local_path();
+            let root = namespace.current_dir();
+            let remove = || {
+                let dirty_file = mark_dirty(root)?;
+                fs::remove_dir_all(root)?;
+                fs::remove_file(dirty_file)?;
+                Ok::<_, MutationErrorInner>(())
+            };
+            remove().map_err(|err| DeletionError::from_inner(path, err))?;
+            for notification in notifications {
+                notification.notify();
+            }
+            Ok(())
         })
         .await
-        .map_err(|err| DeletionError::from_inner(path, err))?;
-        for item in descendants {
-            if let NamespacedItem::MetaGraph(g) = item {
-                self.notify_graph_mutated(g.local_path());
-            }
-        }
-        Ok(())
     }
 
     pub async fn create_namespace(&self, path: &str) -> Result<(), InsertionError> {
         let work_dir = self.inner.work_dir.write().await;
         let target = validate_path_for_namespace_create(work_dir.to_path_buf(), path)?;
-        blocking_io(move || create_dir_all_marked(&target))
-            .await
-            .map_err(|err| InsertionError::from_inner(path, err.into()))
+        blocking_io(move || {
+            let _held = work_dir;
+            create_dir_all_marked(&target)
+        })
+        .await
+        .map_err(|err| InsertionError::from_inner(path, err.into()))
     }
 
     /// Rebuild the whole index for a graph.

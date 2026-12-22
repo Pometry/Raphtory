@@ -144,3 +144,49 @@ async fn a_read_during_an_undo_does_not_keep_the_undone_version_active() {
     );
     assert_eq!(active.graph().count_nodes(), 11);
 }
+
+/// Queue the namespace operation behind the only blocking worker and cancel the
+/// caller. The worker must retain the directory and descendant claims.
+#[test]
+fn cancelled_namespace_operations_keep_their_locks_until_io_finishes() {
+    use crate::{
+        config::app_config::AppConfig, model::graph::namespace::Namespace,
+        test_support::write_versions,
+    };
+    use futures_util::FutureExt;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = super::Data::new(tmp.path(), &AppConfig::default(), Default::default());
+        for create in [true, false] {
+            let (resume, paused) = tokio::sync::oneshot::channel();
+            let blocked = tokio::task::spawn_blocking(move || paused.blocking_recv());
+            if create {
+                assert!(data.create_namespace("ns").now_or_never().is_none());
+            } else {
+                write_versions(&tmp.path().join("ns/g"), 2, 1);
+                let guard = data.work_dir().write().await;
+                let ns = Namespace::try_new(guard.into(), "ns".into()).unwrap();
+                let children = ns.get_all_children().collect::<Vec<_>>();
+                assert!(data
+                    .delete_namespace(ns, &children)
+                    .now_or_never()
+                    .is_none());
+                assert!(data.claim_graph("ns/g").is_none());
+            }
+            assert!(data.work_dir().try_read().is_none());
+            resume.send(()).unwrap();
+            blocked.await.unwrap().unwrap();
+            let _guard = timeout(Duration::from_secs(5), data.work_dir().read())
+                .await
+                .unwrap();
+            assert_eq!(tmp.path().join("ns").exists(), create);
+            assert!(data.claim_graph("ns/g").is_some());
+        }
+    });
+}
