@@ -56,7 +56,7 @@ use std::{
     fs, io,
     io::{Read, Seek},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{
@@ -471,14 +471,57 @@ pub struct DataInner {
     writable: parking_lot::RwLock<HashSet<String>>,
     pub(crate) allowed_parquet_paths: Vec<PathBuf>,
     /// One claim per graph path; delete and overwrite wait for it.
-    /// Both lock registries retain their keys for the lifetime of this server.
-    claims: parking_lot::Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    claims: PathLocks,
     /// One replace or delete per graph path at a time waits to take the graph's claim.
-    replace_turns: parking_lot::Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    replace_turns: PathLocks,
 }
 
 /// Held by a server extension during long work on a graph's folder; see [`Data::claim_graph`].
-pub type GraphClaim = OwnedMutexGuard<()>;
+#[derive(Debug)]
+pub struct GraphClaim {
+    _guard: OwnedMutexGuard<PathLock>,
+}
+
+/// Holders and waiters own each mutex. The registry never keeps an idle path alive.
+#[derive(Clone, Debug, Default)]
+struct PathLocks {
+    paths: Arc<parking_lot::Mutex<HashMap<Arc<str>, Weak<Mutex<PathLock>>>>>,
+}
+
+#[derive(Debug)]
+struct PathLock {
+    path: Arc<str>,
+    registry: PathLocks,
+}
+
+impl PathLocks {
+    fn get(&self, path: &str) -> Arc<Mutex<PathLock>> {
+        let mut paths = self.paths.lock();
+        if let Some(lock) = paths.get(path).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let path: Arc<str> = path.into();
+        let lock = Arc::new(Mutex::new(PathLock {
+            path: path.clone(),
+            registry: self.clone(),
+        }));
+        paths.insert(path, Arc::downgrade(&lock));
+        lock
+    }
+}
+
+impl Drop for PathLock {
+    fn drop(&mut self) {
+        // Another caller may already have installed a new lock for this path.
+        let mut paths = self.registry.paths.lock();
+        if paths
+            .get(&self.path)
+            .is_some_and(|lock| lock.strong_count() == 0)
+        {
+            paths.remove(&self.path);
+        }
+    }
+}
 
 /// A validated move keeps both graph claims and the directory lock through publication.
 struct LockedMove {
@@ -548,26 +591,28 @@ impl Data {
         !self.inner.writable.read().contains(path) && self.inner.read_only.is_read_only(path)
     }
 
-    fn claim_lock(&self, path: &str) -> Arc<Mutex<()>> {
-        self.inner
-            .claims
-            .lock()
-            .entry(path.to_owned())
-            .or_default()
-            .clone()
+    fn claim_lock(&self, path: &str) -> Arc<Mutex<PathLock>> {
+        self.inner.claims.get(path)
     }
 
-    /// Requests waiting for a claim that another holds.
     #[cfg(test)]
     fn claim_waiters(&self) -> usize {
-        let waiting = |claim: &Arc<Mutex<()>>| Arc::strong_count(claim).saturating_sub(2);
-        self.inner.claims.lock().values().map(waiting).sum()
+        self.inner
+            .claims
+            .paths
+            .lock()
+            .values()
+            .map(|lock| lock.strong_count().saturating_sub(1))
+            .sum()
     }
 
     /// Claims the graph at `path` for long work on its folder, or None while another claim of it
     /// is held. A replace or delete of the graph waits until the claim is dropped.
     pub fn claim_graph(&self, path: &str) -> Option<GraphClaim> {
-        self.claim_lock(path).try_lock_owned().ok()
+        self.claim_lock(path)
+            .try_lock_owned()
+            .ok()
+            .map(|guard| GraphClaim { _guard: guard })
     }
 
     fn claimed(path: &str) -> GQLError {
@@ -884,13 +929,7 @@ impl Data {
         ask: impl Fn() -> Result<(), E>,
     ) -> Result<WorkDirWriteGuard, E> {
         let claim = self.claim_lock(path);
-        let turn = self
-            .inner
-            .replace_turns
-            .lock()
-            .entry(path.to_owned())
-            .or_default()
-            .clone();
+        let turn = self.inner.replace_turns.get(path);
         // Two that wait at once would hand the claim to each other and never keep it.
         let _turn = turn.lock_owned().await;
         let (mut hold, mut went_round) = (None, false);
