@@ -762,8 +762,10 @@ impl Data {
         {
             return Ok(graph);
         }
-        if let Some(graph) = self.inner.cache.get_version(path, version) {
-            return Ok(graph);
+        if self.is_read_only(path) {
+            if let Some(graph) = self.inner.cache.get_version(path, version) {
+                return Ok(graph);
+            }
         }
         // A replace that holds reloads would otherwise find the graph loaded again each time.
         self.inner.held_reloads.wait(path).await;
@@ -805,7 +807,7 @@ impl Data {
         Ok(self
             .inner
             .cache
-            .get_or_insert_version(path, version, self.read_graph_from_disk(folder))
+            .get_or_insert_version(path, version, self.open_folder(folder, true))
             .await?)
     }
 
@@ -828,8 +830,10 @@ impl Data {
 
         // Invalidation can hold both the active key and the reload barrier until this
         // write handle drops. A different held version needs only its own cache key.
-        if let Some(held) = self.inner.cache.get_version(path, version) {
-            return Ok(Some(held));
+        if self.is_read_only(path) {
+            if let Some(held) = self.inner.cache.get_version(path, version) {
+                return Ok(Some(held));
+            }
         }
         // A namespace writer may already be waiting for the invalidator's cache
         // guard. Never wait behind that writer while retaining the handle.

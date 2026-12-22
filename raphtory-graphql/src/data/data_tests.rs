@@ -2050,12 +2050,25 @@ async fn a_graph_made_writable_serves_no_old_version() {
     let tmp = tempfile::tempdir().unwrap();
     write_versions(&tmp.path().join("g"), 1, 1);
     let data = read_only_data(tmp.path(), 8);
-    data.get_graph_version("g", Some(0)).await.unwrap();
+    let reader = data.get_graph_version("g", Some(0)).await.unwrap();
     data.set_writable("g", true);
     assert!(matches!(
         data.get_graph_version("g", Some(0)).await,
         Err(GQLError::VersionUnsupported { version: 0, .. })
     ));
+    let delete = data.delete_graph("g");
+    tokio::pin!(delete);
+    assert!(timeout(Duration::from_millis(100), &mut delete)
+        .await
+        .is_err());
+    assert!(tmp.path().join("g/data0").is_dir());
+    assert_eq!(reader.graph().count_nodes(), 10);
+    drop(reader);
+    timeout(Duration::from_secs(5), delete)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!tmp.path().join("g").exists());
 }
 
 #[tokio::test]

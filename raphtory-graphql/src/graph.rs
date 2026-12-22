@@ -215,6 +215,10 @@ impl GraphWithVectors {
         self.inner.is_flushing.store(is_flushing, Ordering::Release)
     }
 
+    pub(crate) fn same_handle(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
     pub fn ref_count(&self) -> usize {
         Arc::strong_count(&self.inner)
     }

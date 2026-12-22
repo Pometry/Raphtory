@@ -181,8 +181,15 @@ impl GraphCache {
     /// Stop serving historical versions when a graph becomes writable.
     /// This does not wait for readers. Use `release_versions` before deleting files.
     pub(crate) fn forget_versions(&self, path: &str) {
-        self.cache
-            .retain(|(p, v), _| p != path || !matches!(v, Slot::Version(_)));
+        // Publish the retired handle before removing its lookup key. A concurrent
+        // delete must never miss a reader between those two operations.
+        for (key, graph) in self.cache.iter() {
+            if key.0 == path && matches!(key.1, Slot::Version(_)) {
+                self.retire(Some(&graph));
+                self.cache
+                    .remove_if(&key, |cached| cached.same_handle(&graph));
+            }
+        }
     }
 
     /// Remove idle historical versions atomically with the reader check. A cancelled
