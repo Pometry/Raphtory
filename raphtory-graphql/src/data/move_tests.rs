@@ -85,6 +85,102 @@ where
         .expect("the two requests never queued or never finished")
 }
 
+#[tokio::test]
+async fn retained_moves_keep_the_source_and_report_only_successful_grants() {
+    for (to, overwrite) in [("new", false), ("g", true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, _hold) = kept_on_overwrite(tmp.path());
+        let src = tmp.path().join("from");
+        let dst = tmp.path().join(to);
+        write_versions(&src, 2, 1);
+        fs::write(src.join("data0/shared"), "stage data").unwrap();
+        fs::hard_link(src.join("data0/shared"), src.join("data1/shared")).unwrap();
+        let original = hash_files(&src);
+        let moves = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let observed = moves.clone();
+        data.work_dir().set_move_retention(
+            |from, path, version| {
+                assert_eq!(from, "from");
+                assert!(matches!((path, version), ("new", Some(1)) | ("g", None)));
+                Ok([0, 1, 2].into())
+            },
+            move |from, to| observed.lock().push((from.to_owned(), to.to_owned())),
+        );
+        let refused = data.move_graph("from", to, overwrite, || {
+            Err(GQLError::InvalidFilter("refused".into()))
+        });
+        assert!(refused.await.is_err());
+        assert!(moves.lock().is_empty());
+        assert_eq!(hash_files(&src), original);
+        if overwrite {
+            assert_eq!(dst.active_version().unwrap(), 1);
+            assert_eq!(dst.all_versions().unwrap(), [0, 1, 2]);
+        } else {
+            assert!(!dst.exists());
+        }
+
+        moving(data, "from", to, overwrite).await.unwrap();
+        assert_eq!(*moves.lock(), [("from".to_owned(), to.to_owned())]);
+        assert_eq!(hash_files(&src), original);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let inode = |path| fs::metadata(path).unwrap().ino();
+            let a = dst.join(if overwrite {
+                "data3/shared"
+            } else {
+                "data1/shared"
+            });
+            let b = dst.join(if overwrite {
+                "data4/shared"
+            } else {
+                "data0/shared"
+            });
+            assert_eq!(inode(a.clone()), inode(b));
+            assert_ne!(inode(a), inode(src.join("data0/shared")));
+        }
+        if overwrite {
+            assert_eq!(dst.replaced().unwrap().unwrap().kept, 1);
+            assert_eq!(dst.active_version().unwrap(), 3);
+            assert_eq!(dst.all_versions().unwrap(), [0, 1, 2, 3, 4, 5]);
+        } else {
+            let copied = hash_files(&dst);
+            assert_eq!(copied.len(), original.len());
+            for (path, hash) in &original {
+                assert_eq!(&copied[&dst.join(path.strip_prefix(&src).unwrap())], hash);
+            }
+        }
+    }
+}
+
+/// One inactive version has already been added when the next reservation fails.
+#[tokio::test]
+async fn a_failed_history_reservation_restores_both_graphs() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let tmp = tempfile::tempdir().unwrap();
+    let (data, _hold) = kept_on_overwrite(tmp.path());
+    let src = tmp.path().join("from");
+    let dst = tmp.path().join("g");
+    write_versions(&src, 2, 1);
+    let original = (hash_files(&src), hash_files(&dst));
+    data.work_dir().set_move_retention(
+        |_, _, _| Ok([0, 1, 2].into()),
+        |_, _| panic!("a failed move must not be published"),
+    );
+    let next = AtomicU32::new(3);
+    data.work_dir()
+        .set_version_picker(move |_| match next.fetch_add(1, Ordering::Relaxed) {
+            5 => Err(std::io::Error::other("reservation failed")),
+            version => Ok(version),
+        });
+    let refused = data
+        .move_graph("from", "g", true, || panic!("no grant"))
+        .await;
+    let error = refused.unwrap_err().to_string();
+    assert!(error.contains("reservation failed"), "{error}");
+    assert_eq!((hash_files(&src), hash_files(&dst)), original);
+}
+
 /// Two moves of one graph at once leave it at one path.
 #[tokio::test]
 async fn two_moves_of_one_graph_at_once_leave_it_at_one_path() {

@@ -59,6 +59,25 @@ impl WorkDir {
         let _ = self.overwrite_keep.set(Box::new(keep));
     }
 
+    /// Keep the source of a successful move until the extension deletes it. For a new
+    /// destination, `prepare` gets its version for recovery. For overwrites it gets None.
+    /// Return the complete set of source versions to move, including the active one.
+    /// `retained` receives (source, destination) only after the grant succeeds. Both
+    /// callbacks run under the directory write lock and must not re-enter the server.
+    pub fn set_move_retention(
+        &self,
+        prepare: impl Fn(&str, &str, Option<u32>) -> io::Result<std::collections::BTreeSet<u32>>
+            + Send
+            + Sync
+            + 'static,
+        retained: impl Fn(&str, &str) + Send + Sync + 'static,
+    ) {
+        let _ = self.move_retention.set(super::MoveRetention {
+            prepare: Box::new(prepare),
+            retained: Box::new(retained),
+        });
+    }
+
     /// Report the graph path and version to an observer scoped to the GraphQL request.
     pub fn set_served_observer(
         &self,

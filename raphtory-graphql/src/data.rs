@@ -237,6 +237,9 @@ type ReadGate = Box<dyn Fn(&str, u32) -> bool + Send + Sync>;
 
 type OverwriteKeepFn = Box<dyn Fn(&str) -> io::Result<Option<u32>> + Send + Sync>;
 
+mod retained_move;
+use retained_move::MoveRetention;
+
 type ServedObserver = Box<dyn Fn(&Context<'_>, &str, u32) + Send + Sync>;
 
 /// The server working directory.
@@ -250,6 +253,7 @@ pub struct WorkDir {
     read_hold: OnceLock<ReadHoldFn>,
     read_gate: OnceLock<ReadGate>,
     overwrite_keep: OnceLock<OverwriteKeepFn>,
+    move_retention: OnceLock<MoveRetention>,
     served_observer: OnceLock<ServedObserver>,
 }
 
@@ -278,6 +282,7 @@ impl WorkDir {
             read_hold: OnceLock::new(),
             read_gate: OnceLock::new(),
             overwrite_keep: OnceLock::new(),
+            move_retention: OnceLock::new(),
             served_observer: OnceLock::new(),
         })
     }
@@ -1005,17 +1010,16 @@ impl Data {
             self.flush_graph(graph).await
         };
         self.inner.cache.invalidate_with(path, flush).await;
+        self.release_versions(path, |_| true).await;
         let claim = self.claim_graph(path)?;
-        let guard = self.replacing_claimed(path, claim).await;
+        let guard = self.replacing_claimed(claim).await;
         // Waiting for that query under the lock would deadlock if it then needs the lock.
         (!self.is_cached(path)).then_some(guard)
     }
 
     /// The work dir write lock, holding `claim` until it is let go.
-    async fn replacing_claimed(&self, path: &str, claim: GraphClaim) -> WorkDirWriteGuard {
+    async fn replacing_claimed(&self, claim: GraphClaim) -> WorkDirWriteGuard {
         let mut guard = self.inner.work_dir.write().await;
-        // Under the write guard: no open of an old version is in flight.
-        self.inner.cache.forget_versions(path);
         // Let go with the guard: a claim asked for before then is refused, never waited for.
         guard._claim = Some(Arc::new(claim));
         guard
@@ -1029,10 +1033,20 @@ impl Data {
             .cache
             .invalidate_with(path, |old_graph| self.flush_graph(old_graph))
             .await;
+        self.release_versions(path, |_| true).await;
+    }
+
+    /// As for active readers, wait outside the directory lock and recheck under it.
+    async fn release_versions(&self, path: &str, remove: impl Fn(u32) -> bool) {
+        let mut wait = READER_POLL_MIN;
+        while !self.inner.cache.release_versions(path, &remove) {
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(READER_POLL_MAX);
+        }
     }
 
     pub(crate) fn is_cached(&self, path: &str) -> bool {
-        self.inner.cache.contains_key(path)
+        self.inner.cache.iter().any(|((p, _), _)| p == path)
     }
 
     /// Inserts a copy of `view` at `path`, replacing the graph there if `overwrite`.
@@ -1257,8 +1271,9 @@ impl Data {
         Ok(())
     }
 
-    /// One rename under the work dir write lock; `granted` runs under it and its failure renames back.
-    /// Onto a graph whose overwrites keep the replaced version, only the active version is moved.
+    /// Rename under the directory lock, or copy when an extension retains the source.
+    /// A move-retention hook supplies the complete set of versions to transfer.
+    /// An overwrite hook alone retains only the previous destination and moves the active version.
     pub(crate) async fn move_graph(
         &self,
         path: &str,
@@ -1311,6 +1326,9 @@ impl Data {
             let same = is_graph
                 && fs::canonicalize(&dst).map_err(io_err)?
                     == fs::canonicalize(&src).map_err(io_err)?;
+            if same && self.inner.work_dir.move_retention.get().is_some() {
+                return Err(PathValidationError::GraphExistsError(new_path.into()).into());
+            }
             if is_namespace {
                 return Err(PathValidationError::NamespaceExistsError(new_path.into()).into());
             }
@@ -1318,8 +1336,6 @@ impl Data {
                 return Err(PathValidationError::GraphExistsError(new_path.into()).into());
             }
             if !self.is_cached(path) && !self.is_cached(new_path) {
-                self.inner.cache.forget_versions(path);
-                self.inner.cache.forget_versions(new_path);
                 break (
                     work_dir,
                     (low_claim, high_claim),
@@ -1340,6 +1356,16 @@ impl Data {
             create_dir_all_marked(&parent.ok_or(InternalPathValidationError::MissingParent)?)
         });
         made.await.map_err(internal_err)?;
+        if let Some(hooks) = self.inner.work_dir.move_retention.get() {
+            let source = graph_name(path);
+            let target = graph_name(new_path);
+            hooks
+                .move_graph(work_dir, _claims, &source, &target, replace, granted)
+                .await?;
+            self.notify_graph_mutated(path);
+            self.notify_graph_mutated(new_path);
+            return Ok(());
+        }
         if replace && self.inner.work_dir.overwrite_keep.get().is_some() {
             let folder = work_dir.clone().validate_path_for_insert(new_path, true)?;
             // A cancelled request must leave the claims with the worker until copying stops.
@@ -1416,7 +1442,9 @@ impl Data {
         });
         let taken = taken.await.map_err(io::Error::other);
         let err = |err: MutationErrorInner| InsertionError::from_inner(path, err);
-        taken.map_err(|e| err(e.into()))?.map_err(err)
+        taken.map_err(|e| err(e.into()))?.map_err(err)?;
+        self.release_versions(path, |_| true).await;
+        Ok(())
     }
 
     pub async fn delete_namespace(
@@ -1448,13 +1476,7 @@ impl Data {
 
         for item in descendants {
             if let NamespacedItem::MetaGraph(g) = item {
-                self.inner
-                    .cache
-                    .invalidate_with(g.local_path(), |old_graph| async {
-                        self.flush_graph(old_graph).await;
-                    })
-                    .await;
-                self.inner.cache.forget_versions(g.local_path());
+                self.release_graph(g.local_path()).await;
             }
         }
 
@@ -1735,16 +1757,11 @@ impl Data {
         // Readers of a doomed version are waited for unlocked, as a delete waits.
         let (listing, listed_root) = (remove.clone(), root.clone());
         let doomed = blocking_io(move || listed_root.all_versions().map(|listed| listing(&listed)));
-        for version in doomed.await.map_err(GraphError::from)? {
-            if version != unmoved {
-                self.inner
-                    .cache
-                    .invalidate_version_with(path, version, |old| self.flush_graph(old))
-                    .await;
-            }
-        }
+        let doomed = doomed.await.map_err(GraphError::from)?;
+        let removing = |version| version != unmoved && doomed.contains(&version);
         // With the claim too: the crash cleanup removes any write in progress.
         let (work_dir, active) = loop {
+            self.release_versions(path, removing).await;
             // Claimed before the flush, which would wait for the claim's holder to end.
             let claim = self.claim_graph(path).ok_or_else(|| Self::claimed(path))?;
             if evict {
@@ -1755,9 +1772,11 @@ impl Data {
                 #[cfg(test)]
                 pause::at(Gap::UndoEvicted).await;
             }
-            let work_dir = self.replacing_claimed(path, claim).await;
+            let work_dir = self.replacing_claimed(claim).await;
             // A read loaded the graph again since it was taken out: take it out again unlocked.
-            if evict && self.inner.cache.contains_key(path) {
+            if (evict && self.inner.cache.contains_key(path))
+                || !self.inner.cache.release_versions(path, removing)
+            {
                 continue;
             }
             let pointer = root.active_version().map_err(GraphError::from)?;
@@ -1924,6 +1943,13 @@ impl Data {
         perm: GraphPermission,
         loaded: &Result<GraphWithVectors, GQLError>,
     ) -> Result<MaybeCachedFilteredRead, GQLError> {
+        // A held read can start before a commit and refine after the policy cache was
+        // invalidated. Cache its view under the version actually loaded, so the next
+        // current read cannot reuse the old view.
+        let version = version.or_else(|| {
+            self.inner.work_dir.read_hold.get()?;
+            Some(loaded.as_ref().ok()?.folder().version())
+        });
         let refining = refine(ctx, &self.auth_policy, path, version, graph_type, perm);
         match loaded {
             Ok(graph) => {

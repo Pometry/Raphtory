@@ -160,6 +160,23 @@ impl GraphCache {
         self.cache.retain(|(p, v), _| p != path || v.is_none());
     }
 
+    /// Remove idle historical versions atomically with the reader check. A cancelled
+    /// delete must leave handles still in use discoverable by the next delete.
+    pub(crate) fn release_versions(&self, path: &str, remove: impl Fn(u32) -> bool) -> bool {
+        let released = std::cell::Cell::new(true);
+        self.cache.retain(|key, graph| {
+            if key.0 != path || !key.1.is_some_and(&remove) {
+                return true;
+            }
+            let pinned = self.evictions.is_pinned(key, graph);
+            if pinned {
+                released.set(false);
+            }
+            pinned
+        });
+        released.get()
+    }
+
     /// Get item for key. If the item is not found, insert it using the provided future
     pub async fn get_or_insert<E>(
         &self,

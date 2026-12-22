@@ -770,6 +770,15 @@ pub(crate) struct PendingGrant {
 
 impl PendingGrant {
     pub(crate) fn complete(self, granted: bool) -> Result<(), InternalPathValidationError> {
+        self.complete_move(granted, &[])
+    }
+
+    /// A move may install additional inactive versions before its grant is decided.
+    pub(crate) fn complete_move(
+        self,
+        granted: bool,
+        installed: &[u32],
+    ) -> Result<(), InternalPathValidationError> {
         let root = self.folder.root();
         let Some(previous) = self.previous else {
             if !granted {
@@ -789,11 +798,15 @@ impl PendingGrant {
         } else {
             let failed = root.active_version()?;
             if let Some(marker) = replaced {
-                self.folder
-                    .resolve_replaced(marker.kept, previous, |_| vec![failed])?;
+                self.folder.resolve_replaced(marker.kept, previous, |_| {
+                    std::iter::once(failed)
+                        .chain(installed.iter().copied())
+                        .collect()
+                })?;
             } else {
                 root.set_active_version(previous)?;
-                self.folder.remove_inactive_versions(|v| v == failed)?;
+                self.folder
+                    .remove_inactive_versions(|v| v == failed || installed.contains(&v))?;
             }
         }
         Ok(())

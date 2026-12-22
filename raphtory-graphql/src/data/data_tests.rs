@@ -1398,6 +1398,29 @@ async fn writable_graph_swap_unchanged() {
 }
 
 #[tokio::test]
+async fn delete_waits_for_a_reader_of_an_older_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("g");
+    write_versions(&root, 1, 1);
+    let data = read_only_data(tmp.path(), 8);
+    let reader = data.get_graph_version("g", Some(0)).await.unwrap();
+
+    let mut deleting = Box::pin(data.delete_graph("g"));
+    assert!(timeout(Duration::from_millis(200), &mut deleting)
+        .await
+        .is_err());
+    assert!(root.join("data0").is_dir());
+    assert_eq!(reader.graph().count_nodes(), 10);
+    drop(reader);
+
+    timeout(Duration::from_secs(5), deleting)
+        .await
+        .expect("the delete should resume once the reader finishes")
+        .unwrap();
+    assert!(!root.exists());
+}
+
+#[tokio::test]
 async fn delete_forgets_cached_versions() {
     let tmp = tempfile::tempdir().unwrap();
     let data = read_only_data(tmp.path(), 8);
