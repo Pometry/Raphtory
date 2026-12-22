@@ -3,8 +3,8 @@
 
 use crate::{
     auth_policy::{
-        AuthorizationPolicy, DynGraphWithFolder, GraphPin, MaybeCachedFilteredRead,
-        MutationNotifier, PermissionLevel,
+        AuthorizationPolicy, DynGraphWithFolder, GraphPermission, GraphPin,
+        MaybeCachedFilteredRead, MutationNotifier, PermissionLevel,
     },
     cache::GraphCache,
     config::{app_config::AppConfig, cache_config::CacheConfig},
@@ -43,24 +43,21 @@ use raphtory::{
 use raphtory_api::core::storage::graph_folder::GraphPaths;
 use std::{
     cmp::Ordering,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     io::{Read, Seek},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tracing::{error, warn};
 use walkdir::WalkDir;
 
 use crate::permissions::{refine, require_at_least_read, require_graph_write, PermissionError};
 #[cfg(feature = "vectors")]
 use {
-    crate::{
-        auth_policy::GraphPermission, error_chain,
-        model::graph::vectorised_graph::GqlVectorisedGraph,
-    },
+    crate::{error_chain, model::graph::vectorised_graph::GqlVectorisedGraph},
     raphtory_vectors::{
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
@@ -303,6 +300,79 @@ impl WorkDirGuard {
     }
 }
 
+/// Graphs whose queries wait before loading them from disk, as something is replacing them.
+#[derive(Default)]
+pub(crate) struct HeldReloads {
+    held: parking_lot::Mutex<Holds>,
+    freed: Notify,
+}
+
+/// The holds in place, each numbered in the order it was taken.
+#[derive(Default)]
+struct Holds {
+    taken: u64,
+    by_path: HashMap<String, Vec<u64>>,
+}
+
+impl HeldReloads {
+    fn hold(&self, path: &str) -> ReloadHold<'_> {
+        let mut held = self.held.lock();
+        let number = held.taken;
+        held.taken += 1;
+        held.by_path
+            .entry(path.to_owned())
+            .or_default()
+            .push(number);
+        ReloadHold {
+            reloads: self,
+            path: path.to_owned(),
+            number,
+        }
+    }
+
+    /// Returns once the holds that were on the graph at `path` at the first poll are gone.
+    async fn wait(&self, path: &str) {
+        let arrived = self.held.lock().taken;
+        let mut freed = std::pin::pin!(self.freed.notified());
+        loop {
+            // Listening before the check, so a hold dropped between the two is not missed.
+            freed.as_mut().enable();
+            let oldest = self.held.lock().by_path.get(path).map(|holds| holds[0]);
+            if oldest.is_none_or(|oldest| oldest >= arrived) {
+                return;
+            }
+            freed.as_mut().await;
+            freed.set(self.freed.notified());
+        }
+    }
+}
+
+/// Keeps queries from loading a graph from disk until dropped.
+pub(crate) struct ReloadHold<'a> {
+    reloads: &'a HeldReloads,
+    path: String,
+    number: u64,
+}
+
+impl Drop for ReloadHold<'_> {
+    fn drop(&mut self) {
+        let mut held = self.reloads.held.lock();
+        if let Some(holds) = held.by_path.get_mut(&self.path) {
+            holds.retain(|number| *number != self.number);
+            if holds.is_empty() {
+                held.by_path.remove(&self.path);
+            }
+        }
+        drop(held);
+        self.reloads.freed.notify_waiters();
+    }
+}
+
+tokio::task_local! {
+    /// The path and graph of a read whose policy is refining it.
+    static REFINING: (String, GraphWithVectors);
+}
+
 /// Inner struct with a drop implementation that cleans up the graphs.
 pub struct DataInner {
     /// The server working directory. Operations that modify the underlying server
@@ -319,6 +389,8 @@ pub struct DataInner {
     pub(crate) work_dir: Arc<WorkDir>,
     /// Cache holding graphs loaded from disk.
     pub(crate) cache: GraphCache,
+    /// Graphs being replaced or deleted that queries may not load again yet.
+    pub(crate) held_reloads: HeldReloads,
     #[cfg(feature = "vectors")]
     pub(crate) vector_cache: LazyDiskVectorCache,
     pub(crate) graph_args: Args,
@@ -350,6 +422,7 @@ impl Data {
             inner: Arc::new(DataInner {
                 work_dir: WorkDir::new(work_dir),
                 cache,
+                held_reloads: HeldReloads::default(),
                 #[cfg(feature = "vectors")]
                 vector_cache: LazyDiskVectorCache::new(work_dir.join(".vector-cache")),
                 graph_args,
@@ -424,10 +497,19 @@ impl Data {
     /// Use `get_graph_with_read_permission`, `get_raw_graph_with_read_permission`, or
     /// `get_graph_with_write_permission` instead.
     async fn get_graph_unchecked(&self, path: &str) -> Result<GraphWithVectors, GQLError> {
+        // A policy refining a read of this graph gets the graph that read holds, not a reload.
+        let refining = REFINING.try_with(|(held, graph)| (held == path).then(|| graph.clone()));
+        if let Ok(Some(graph)) = refining {
+            return Ok(graph);
+        }
+
         // Fast path without the work_dir guard if the graph is in the cache.
         if let Some(graph) = self.inner.cache.get(path) {
             return Ok(graph);
         }
+
+        // Waited for before the work_dir guard, which whatever replaces the graph needs.
+        self.inner.held_reloads.wait(path).await;
 
         // Acquire the work_dir guard to read the graph from disk.
         let work_dir = self.inner.work_dir.read().await;
@@ -485,6 +567,7 @@ impl Data {
     ///
     /// The caller must not hold the graph at `path` or a view of it, or this waits forever.
     pub(crate) async fn write_work_dir_replacing(&self, path: &str) -> WorkDirWriteGuard {
+        let mut hold = None;
         loop {
             self.release_graph(path).await;
             let work_dir = self.inner.work_dir.write().await;
@@ -493,7 +576,14 @@ impl Data {
             if !self.is_cached(path) {
                 return work_dir;
             }
+            // Later queries now wait instead of reloading it, so this cannot go round forever.
+            hold.get_or_insert_with(|| self.hold_reloads(path));
         }
+    }
+
+    /// Makes queries that find the graph at `path` out of the cache wait, until the hold drops.
+    pub(crate) fn hold_reloads(&self, path: &str) -> ReloadHold<'_> {
+        self.inner.held_reloads.hold(path)
     }
 
     /// Takes the graph at `path` out of the cache and flushes it, which waits for queries still
@@ -953,6 +1043,26 @@ impl Data {
         Ok((folder, graph, plugin_data))
     }
 
+    /// Refines a read of `loaded`, the graph at `path`, which the policy gets if it loads it again.
+    async fn refine_loaded(
+        &self,
+        ctx: &Context<'_>,
+        path: &str,
+        graph_type: Option<GqlGraphType>,
+        perm: GraphPermission,
+        loaded: &Result<GraphWithVectors, GQLError>,
+    ) -> Result<MaybeCachedFilteredRead, GQLError> {
+        let refining = refine(ctx, &self.auth_policy, path, graph_type, perm);
+        match loaded {
+            Ok(graph) => {
+                REFINING
+                    .scope((path.to_owned(), graph.clone()), refining)
+                    .await
+            }
+            Err(_) => refining.await,
+        }
+    }
+
     /// For the `graph()` resolver: permission denial → `Ok(None)` (null to client, hides
     /// existence and access level). Load failure → `Err` (graph was deleted, etc.).
     /// Comes with the plugin data of the served graph the view is of.
@@ -968,7 +1078,10 @@ impl Data {
                 // A load error waits for the refinement, so a caller it denies cannot tell a
                 // missing graph from a hidden one.
                 let loaded = self.get_graph_unchecked(path).await;
-                match refine(ctx, &self.auth_policy, path, graph_type, perm).await {
+                let refined = self
+                    .refine_loaded(ctx, path, graph_type, perm, &loaded)
+                    .await;
+                match refined {
                     Ok(refined) => Self::load_refined(loaded?, refined, graph_type)
                         .await
                         .map(Some),
@@ -994,7 +1107,9 @@ impl Data {
     ) -> Result<(UnlockedGraphFolder, DynamicGraph), GQLError> {
         let perm = require_at_least_read(ctx, &self.auth_policy, path)?;
         let loaded = self.get_graph_unchecked(path).await;
-        let refined = refine(ctx, &self.auth_policy, path, graph_type, perm).await?;
+        let refined = self
+            .refine_loaded(ctx, path, graph_type, perm, &loaded)
+            .await?;
         let (folder, graph, _) = Self::load_refined(loaded?, refined, graph_type).await?;
         Ok((folder, graph))
     }
@@ -1222,6 +1337,28 @@ pub(crate) mod data_tests {
             data.insert_graph(folder, graph.clone()).await?;
         }
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_waiting_load_is_not_held_by_a_hold_taken_after_it_arrived() {
+        let reloads = super::HeldReloads::default();
+        let first = reloads.hold("g");
+        let mut waiting = std::pin::pin!(reloads.wait("g"));
+        let poll = Duration::from_millis(50);
+        assert!(tokio::time::timeout(poll, waiting.as_mut()).await.is_err());
+
+        let second = reloads.hold("g");
+        drop(first);
+        tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .expect("the load goes ahead once the holds it found are gone");
+        // a load arriving now does wait for the second hold
+        let mut later = std::pin::pin!(reloads.wait("g"));
+        assert!(tokio::time::timeout(poll, later.as_mut()).await.is_err());
+        drop(second);
+        tokio::time::timeout(Duration::from_secs(2), later)
+            .await
+            .expect("the later load goes ahead once the second hold is gone");
     }
 
     #[tokio::test]

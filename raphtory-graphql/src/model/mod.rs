@@ -432,6 +432,7 @@ impl Mut {
 
         // Graphs still cached are released with the lock let go, as a query reading one may
         // need the lock to finish.
+        let mut holds = Vec::new();
         let (namespace, descendants) = loop {
             let namespace =
                 Namespace::try_new(data.work_dir().write().await.into(), path.to_string())?;
@@ -468,9 +469,12 @@ impl Mut {
             }
             drop((namespace, descendants));
             for graph in cached {
+                // Queries may not reload it, or this could go round forever.
+                holds.push(data.hold_reloads(&graph));
                 data.release_graph(&graph).await;
             }
         };
+        drop(holds);
 
         data.delete_namespace(namespace, &descendants).await?;
         Ok(true)
