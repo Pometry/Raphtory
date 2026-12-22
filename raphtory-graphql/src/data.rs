@@ -293,6 +293,13 @@ impl WorkDir {
         }
     }
 
+    fn try_read(self: &Arc<Self>) -> Option<WorkDirReadGuard> {
+        Some(WorkDirReadGuard {
+            _guard: Arc::new(self.lock.clone().try_read_owned().ok()?),
+            dir: Arc::clone(self),
+        })
+    }
+
     pub async fn write(self: &Arc<Self>) -> WorkDirWriteGuard {
         WorkDirWriteGuard {
             _guard: Arc::new(self.lock.clone().write_owned().await),
@@ -643,6 +650,11 @@ impl Data {
         }
     }
 
+    /// A nested read may have used a different version from its write handle.
+    pub(crate) fn served_view(&self, ctx: &Context<'_>, graph: &GraphWithVectors) {
+        self.served(ctx, graph.folder().local_path(), graph.folder().version());
+    }
+
     /// Handed to whatever writes to the graph at `path`, so its successful writes reach the policy.
     pub(crate) fn mutation_notifier(&self, path: &str) -> MutationNotifier {
         MutationNotifier::new(self.auth_policy.clone(), path)
@@ -796,6 +808,16 @@ impl Data {
             }
             active = graph.folder().version();
         }
+        self.read_old_version(path, folder, version, active).await
+    }
+
+    async fn read_old_version(
+        &self,
+        path: &str,
+        folder: ExistingGraphFolder,
+        version: u32,
+        active: u32,
+    ) -> Result<GraphWithVectors, GQLError> {
         if !self.is_read_only(path) {
             return Err(GQLError::VersionUnsupported {
                 graph: path.into(),
@@ -817,13 +839,33 @@ impl Data {
         &self,
         graph: &GraphWithVectors,
     ) -> Result<Option<GraphWithVectors>, GQLError> {
-        if self.inner.work_dir.read_hold.get().is_none() {
-            return Ok(None);
+        let path = graph.folder().local_path();
+        let active = graph.folder().version();
+        let version = match self.inner.work_dir.hold(path, active) {
+            None => return Ok(None),
+            Some(ReadHold::Hidden) => {
+                return Err(PathValidationError::GraphNotExistsError(path.into()).into())
+            }
+            Some(ReadHold::At(held)) if held == active => return Ok(None),
+            Some(ReadHold::At(held)) => held,
+        };
+
+        // Invalidation can hold both the active key and the reload barrier until this
+        // write handle drops. A different held version needs only its own cache key.
+        if let Some(held) = self.inner.cache.get_version(path, version) {
+            return Ok(Some(held));
         }
-        let held = self
-            .get_graph_version(graph.folder().local_path(), None)
-            .await?;
-        Ok((held.folder().version() != graph.folder().version()).then_some(held))
+        // A namespace writer may already be waiting for the invalidator's cache
+        // guard. Never wait behind that writer while retaining the handle.
+        let work_dir = self
+            .inner
+            .work_dir
+            .try_read()
+            .ok_or_else(|| Self::claimed(path))?;
+        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
+        self.read_old_version(path, folder, version, active)
+            .await
+            .map(Some)
     }
 
     /// The version readers of `folder` get when they name none.
@@ -1702,7 +1744,7 @@ impl Data {
             }
         }
         // With the claim too: the crash cleanup removes any write in progress.
-        let (_work_dir, active) = loop {
+        let (work_dir, active) = loop {
             // Claimed before the flush, which would wait for the claim's holder to end.
             let claim = self.claim_graph(path).ok_or_else(|| Self::claimed(path))?;
             if evict {
@@ -1726,12 +1768,18 @@ impl Data {
                 Some(_) => evict = true,
             }
         };
-        let resolved = blocking_io(move || {
-            GraphFolder::from(root).resolve_replaced(kept, active, |listed| remove(listed))
-        });
-        let resolved = resolved.await.map_err(GraphError::from)?;
-        self.notify_graph_mutated(path);
-        Ok(resolved)
+        let notifier = self.mutation_notifier(path);
+        blocking_io(move || {
+            // The worker can outlive a cancelled request. Keep the directory lock and
+            // graph claim through the disk changes and policy notification.
+            let _held = work_dir;
+            let resolved = GraphFolder::from(root)
+                .resolve_replaced(kept, active, |listed| remove(listed))
+                .map_err(GraphError::from)?;
+            notifier.notify();
+            Ok(resolved)
+        })
+        .await
     }
 
     /// Opens the version active now: a swap may have moved the pointer since `folder` was pinned.
@@ -1898,6 +1946,25 @@ impl Data {
         graph_type: Option<GqlGraphType>,
         version: Option<u32>,
     ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph, PluginData)>, GQLError> {
+        let graph = self
+            .prepare_graph_with_read_permission(ctx, path, graph_type, version)
+            .await?;
+        if let Some((folder, _, _)) = &graph {
+            self.served(ctx, path, folder.version());
+        }
+        Ok(graph)
+    }
+
+    /// Apply the same access checks and filters as [`Self::get_graph_with_read_permission`]
+    /// without reporting a read. Resolvers with additional acceptance checks must report
+    /// the returned folder's version only after those checks succeed.
+    pub async fn prepare_graph_with_read_permission(
+        &self,
+        ctx: &Context<'_>,
+        path: &str,
+        graph_type: Option<GqlGraphType>,
+        version: Option<u32>,
+    ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph, PluginData)>, GQLError> {
         match require_at_least_read(ctx, &self.auth_policy, path) {
             Ok(perm) => {
                 // Loaded before refining, so the plugin data is of the graph the view is over.
@@ -1910,8 +1977,6 @@ impl Data {
                 match refined {
                     Ok(refined) => {
                         let loaded = Self::load_refined(loaded?, refined, graph_type).await?;
-                        // Recorded only once served, so a hidden graph never shows up.
-                        self.served(ctx, path, loaded.0.version());
                         Ok(Some(loaded))
                     }
                     // Refinement denied access — hide the graph, as with any other read denial.
@@ -1975,7 +2040,8 @@ impl Data {
         require_graph_write(ctx, &self.auth_policy, path)?;
         self.check_write(path, write)?;
         let graph = self.get_graph_unchecked(path).await?;
-        self.served(ctx, path, graph.folder().version());
+        #[cfg(test)]
+        pause::at(Gap::WriteHandleLoaded).await;
         Ok(graph)
     }
 

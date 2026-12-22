@@ -1,6 +1,9 @@
 //! Reads of a graph under a read hold, through GraphQL.
 
-use super::{Data, ReadHold};
+use super::{
+    pause::{Gap, Pause},
+    Data, ReadHold,
+};
 use crate::{
     config::app_config::AppConfigBuilder,
     model::App,
@@ -140,4 +143,102 @@ async fn a_hidden_graph_reads_as_missing_and_can_still_be_deleted() {
         assert_eq!(deleted["errors"], Value::Null, "{mutation}: {deleted}");
         assert!(!tmp.path().join(folder).exists(), "{mutation}");
     }
+}
+
+#[tokio::test]
+async fn nested_read_finishes_while_invalidation_waits_for_its_write_handle() {
+    for held in [2, 1] {
+        let (_tmp, data) = read_only_graphs();
+        data.work_dir()
+            .set_read_hold(move |_, _| Some(ReadHold::At(held)));
+        let schema = schema(&data);
+        let loaded = Pause::at(Gap::WriteHandleLoaded);
+        let read = loaded.clone().run(query(
+            &schema,
+            r#"{ updateGraph(path: "g") { graph { countNodes } } }"#,
+        ));
+        let invalidate = async {
+            loaded.reached().await;
+            let mut release = Box::pin(data.release_graph("g"));
+            assert!(futures_util::FutureExt::now_or_never(release.as_mut()).is_none());
+            assert!(!data.is_cached("g"));
+            // A replacement on its second attempt also holds reloads.
+            let _hold = data.hold_reloads("g");
+            loaded.go();
+            release.await;
+        };
+        let both = async { tokio::join!(read, invalidate) };
+        let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), both)
+            .await
+            .expect("the nested read and invalidation waited for each other");
+        assert_eq!(
+            response["data"]["updateGraph"]["graph"]["countNodes"],
+            10 + held,
+            "{response}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn nested_read_reports_only_the_version_returned() {
+    let (_tmp, data) = read_only_graphs();
+    data.work_dir().set_read_hold(|_, _| Some(ReadHold::At(1)));
+    let served = Arc::new(Mutex::new(Vec::new()));
+    let record = served.clone();
+    data.work_dir()
+        .set_served_observer(move |_, path, version| {
+            assert_eq!(path, "g");
+            record.lock().push(version);
+        });
+    let schema = schema(&data);
+    let response = query(
+        &schema,
+        r#"{ updateGraph(path: "g") { graph { countNodes } } }"#,
+    )
+    .await;
+    assert_eq!(response["data"]["updateGraph"]["graph"]["countNodes"], 11);
+    assert_eq!(served.lock().drain(..).collect::<Vec<_>>(), [1]);
+
+    // Node 11 exists only on the write handle. A failed read serves no version.
+    let missing = query(
+        &schema,
+        r#"{ updateGraph(path: "g") { node(name: 11) { node { name } } } }"#,
+    )
+    .await;
+    assert!(missing["errors"].is_array(), "{missing}");
+    assert!(served.lock().is_empty());
+}
+
+#[tokio::test]
+async fn nested_read_does_not_wait_for_a_directory_writer_after_eviction() {
+    let (_tmp, data) = read_only_graphs();
+    data.work_dir().set_read_hold(|_, _| Some(ReadHold::At(1)));
+    let handle = data.get_graph_unchecked("g").await.unwrap();
+    let held = data.read_view(&handle).await.unwrap().unwrap();
+    assert_eq!(held.folder().version(), 1);
+    drop(held);
+
+    let mut release = Box::pin(data.release_graph("g"));
+    assert!(futures_util::FutureExt::now_or_never(release.as_mut()).is_none());
+    // A namespace deletion can now see no active graph, take the directory lock
+    // and wait for the cache entry held by the invalidator.
+    let writer = data.work_dir().write().await;
+    assert_eq!(
+        data.read_view(&handle)
+            .await
+            .unwrap()
+            .unwrap()
+            .folder()
+            .version(),
+        1
+    );
+    data.inner.cache.forget_versions("g");
+    let read = tokio::time::timeout(std::time::Duration::from_secs(2), data.read_view(&handle));
+    assert!(matches!(
+        read.await,
+        Ok(Err(crate::GQLError::GraphClaimed { .. }))
+    ));
+    drop(writer);
+    drop(handle);
+    release.await;
 }

@@ -1697,6 +1697,57 @@ async fn resolving_back_to_the_kept_version_undoes_an_overwrite_and_its_stages()
 }
 
 #[tokio::test]
+async fn cancelling_resolution_keeps_the_graph_claim_until_disk_cleanup_finishes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("g");
+    let (data, _hold) = kept_on_overwrite(tmp.path());
+    overwrite(&data, "g", 20, false).await;
+
+    let (entered, cleaning) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    let barrier = parking_lot::Mutex::new(Some((entered, resume)));
+    let resolver = data.clone();
+    let folder = root.clone();
+    let task = tokio::spawn(async move {
+        resolver
+            .resolve_replaced("g", 1, Some(1), move |_| {
+                // The first call only lists readers. Stop the worker after it moves
+                // the pointer, before it deletes the abandoned version and marker.
+                if folder.active_version().unwrap() == 1 {
+                    let (entered, resume) = barrier.lock().take().unwrap();
+                    entered.send(()).unwrap();
+                    let _ = resume.blocking_recv();
+                }
+                vec![3]
+            })
+            .await
+    });
+    let limit = Duration::from_secs(10);
+    timeout(limit, cleaning).await.unwrap().unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    let claimed = data.claim_graph("g").is_none();
+    let locked = data.work_dir().lock.try_read().is_err();
+    release.send(()).unwrap();
+    assert!(claimed, "a writer could claim the graph during cleanup");
+    assert!(locked, "a reader could open the graph during cleanup");
+
+    let claim = timeout(limit, data.claim_lock("g").lock_owned())
+        .await
+        .unwrap();
+    drop(claim);
+    assert_eq!(root.active_version().unwrap(), 1);
+    assert_eq!(root.all_versions().unwrap(), [0, 1, 2]);
+    assert!(root.replaced().unwrap().is_none());
+    let reopened = timeout(limit, data.get_graph_unchecked("g"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reopened.folder().version(), 1);
+    assert_eq!(reopened.graph().count_nodes(), 11);
+}
+
+#[tokio::test]
 async fn resolving_with_no_active_version_leaves_the_pointer_where_a_swap_moved_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("g");

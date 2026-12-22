@@ -44,7 +44,7 @@ impl WorkDir {
     }
 
     /// Whether a read may name `version` of the graph at `path`.
-    pub(crate) fn reads(&self, path: &str, version: u32) -> bool {
+    pub fn reads(&self, path: &str, version: u32) -> bool {
         let gate = self.read_gate.get();
         gate.is_none_or(|gate| gate(&graph_name(path), version))
     }

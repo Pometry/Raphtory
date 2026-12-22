@@ -22,6 +22,8 @@ pub(crate) enum Gap {
     UndoEvicted,
     /// A read of an exact version found it active on disk and has not yet loaded it.
     ExactVersionActive,
+    /// A write handle is loaded, before the request resolves any nested read.
+    WriteHandleLoaded,
 }
 
 /// Holds the task it is set for at one gap, the first time it gets there, until let go.
@@ -95,10 +97,13 @@ fn ungated_pause_lines(source: &str) -> Vec<&str> {
 fn every_pause_of_the_data_module_is_in_test_builds_only() {
     let ungated = ungated_pause_lines(include_str!("../data.rs"));
     assert!(ungated.is_empty(), "{ungated:?}");
-    let gated = include_str!("../data.rs").matches("pause::at(Gap::").count();
+    let gated = include_str!("../data.rs")
+        .matches("pause::at(Gap::")
+        .count();
     assert!(gated >= 4, "the pauses were not found: {gated}");
     // the check finds a pause left in a production build
-    let ungated = "#[cfg(test)]\nmod pause;\nfn f() {\n    pause::at(Gap::ReplacePreparing).await;\n}";
+    let ungated =
+        "#[cfg(test)]\nmod pause;\nfn f() {\n    pause::at(Gap::ReplacePreparing).await;\n}";
     let found = ungated_pause_lines(ungated);
     assert_eq!(found, ["    pause::at(Gap::ReplacePreparing).await;"]);
 }
