@@ -17,9 +17,9 @@ use crate::{
         GqlGraphType,
     },
     paths::{
-        get_relative_path, mark_dirty, validate_path_for_namespace_create, ExistingGraphFolder,
-        InternalPathValidationError, PathValidationError, UnlockedGraphFolder, ValidGraphPaths,
-        ValidWriteableGraphFolder,
+        create_dir_all_marked, get_relative_path, mark_dirty, validate_path_for_namespace_create,
+        ExistingGraphFolder, InternalPathValidationError, PathValidationError, UnlockedGraphFolder,
+        ValidGraphPaths, ValidPath, ValidWriteableGraphFolder, REPLACED,
     },
     rayon::{blocking_compute, blocking_flush, blocking_io},
     GQLError,
@@ -31,8 +31,8 @@ use raphtory::{
         api::{
             storage::storage::{Args, Extension, PersistenceStrategy},
             view::{
-                DynamicGraph, Filter, GraphViewOps, IntoDynamic, MaterializedGraph,
-                StaticGraphViewOps,
+                internal::CoreGraphOps, DynamicGraph, Filter, GraphViewOps, IntoDynamic,
+                MaterializedGraph, StaticGraphViewOps,
             },
         },
         graph::views::property_redacted_graph::PropertyRedaction,
@@ -48,7 +48,7 @@ use std::{
     io::{Read, Seek},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tracing::{error, warn};
@@ -745,6 +745,115 @@ impl Data {
         Ok(())
     }
 
+    /// One rename under the work dir write lock; `granted` runs under it and its failure renames back.
+    pub(crate) async fn move_graph(
+        &self,
+        path: &str,
+        new_path: &str,
+        overwrite: bool,
+        granted: impl FnOnce() -> Result<(), GQLError>,
+    ) -> Result<(), GQLError> {
+        let io_err = |e: io::Error| InsertionError::from_inner(new_path, e.into());
+        let mut release_dst = overwrite;
+        // Readers are waited for outside the lock, so the lock is retaken until none came back.
+        let mut came_back = None;
+        let (work_dir, src, dst, replace) = loop {
+            // The graph that came back is taken out last, with queries kept from loading it again.
+            let (first, last) = match came_back {
+                Some(held) if held == new_path => (path, new_path),
+                _ => (new_path, path),
+            };
+            if first == path || release_dst {
+                self.take_out_saved(first).await?;
+            }
+            // Held for this round only: a query that has one graph may be waiting to load the other.
+            let _hold = came_back.map(|held| self.hold_reloads(held));
+            if last == path || release_dst {
+                self.take_out_saved(last).await?;
+            }
+            let work_dir = self.inner.work_dir.write().await;
+            let src = ExistingGraphFolder::try_from(work_dir.clone().into(), path)?
+                .root()
+                .to_path_buf();
+            let dst = ValidPath::try_new(work_dir.to_path_buf(), new_path)?;
+            let (is_graph, is_namespace) = (dst.is_graph(), dst.is_namespace());
+            let dst = dst.into_path();
+            let same = is_graph
+                && fs::canonicalize(&dst).map_err(io_err)?
+                    == fs::canonicalize(&src).map_err(io_err)?;
+            if is_namespace {
+                return Err(PathValidationError::NamespaceExistsError(new_path.into()).into());
+            }
+            if is_graph && !same && !overwrite {
+                return Err(PathValidationError::GraphExistsError(new_path.into()).into());
+            }
+            if !self.is_cached(path) && !self.is_cached(new_path) {
+                break (work_dir, src, dst, is_graph && !same);
+            }
+            release_dst = true;
+            came_back = Some(if self.is_cached(path) { path } else { new_path });
+        };
+
+        let internal_err =
+            |e: InternalPathValidationError| InsertionError::from_inner(new_path, e.into());
+        let (held, parent) = (work_dir.clone(), dst.parent().map(Path::to_path_buf));
+        let made = blocking_io(move || {
+            let _held = held;
+            create_dir_all_marked(&parent.ok_or(InternalPathValidationError::MissingParent)?)
+        });
+        made.await.map_err(internal_err)?;
+        // No await from here on: a dropped request cannot stop part way.
+        let replaced = replace
+            .then(|| set_aside(&dst))
+            .transpose()
+            .map_err(internal_err)?;
+        let moved = match fs::rename(&src, &dst) {
+            Err(err) => Err(io_err(err).into()),
+            Ok(()) => granted().or_else(|refused| {
+                fs::rename(&dst, &src).map_err(|err| {
+                    error!(
+                        "Graph {path} stayed at {new_path} without its grant ({refused}): {err}"
+                    );
+                    io_err(err)
+                })?;
+                Err(refused)
+            }),
+        };
+        if let Some(replaced) = replaced {
+            match &moved {
+                Ok(()) => replaced.remove(work_dir.clone()),
+                Err(_) if !dst.exists() => replaced.put_back(&dst),
+                Err(_) => replaced.keep(new_path),
+            }
+        }
+        moved?;
+        drop(work_dir);
+        self.notify_graph_mutated(path);
+        self.notify_graph_mutated(new_path);
+        Ok(())
+    }
+
+    /// Waits for the graph's users, then saves it; spawned, so a dropped request still saves it.
+    async fn take_out_saved(&self, path: &str) -> Result<(), InsertionError> {
+        let (data, key) = (self.clone(), path.to_owned());
+        let taken = tokio::spawn(async move {
+            let (data, key) = (&data, &key);
+            let taken = data.inner.cache.remove_with(key, |graph| async move {
+                let inner = graph.into_inner().await;
+                data.wait_for_readers(key, &inner).await;
+                let graph = GraphWithVectors::from_inner(inner);
+                save_graph(graph.clone()).await.map_err(|err| {
+                    graph.set_dirty(true);
+                    (err, graph)
+                })
+            });
+            taken.await
+        });
+        let taken = taken.await.map_err(io::Error::other);
+        let err = |err: MutationErrorInner| InsertionError::from_inner(path, err);
+        taken.map_err(|e| err(e.into()))?.map_err(err)
+    }
+
     pub async fn delete_namespace(
         &self,
         namespace: Namespace,
@@ -790,27 +899,9 @@ impl Data {
     pub async fn create_namespace(&self, path: &str) -> Result<(), InsertionError> {
         let work_dir = self.inner.work_dir.write().await;
         let target = validate_path_for_namespace_create(work_dir.to_path_buf(), path)?;
-        let mut cleanup_root = target.as_path();
-        while let Some(parent) = cleanup_root.parent() {
-            if parent.is_dir() {
-                break;
-            }
-            cleanup_root = parent;
-        }
-        let dirty_file = mark_dirty(cleanup_root).map_err(|err| {
-            InsertionError::from_inner(path, MutationErrorInner::InvalidInternal(err))
-        })?;
-        blocking_io(move || {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::create_dir(&target)?;
-            fs::remove_file(dirty_file)?;
-            Ok::<_, MutationErrorInner>(())
-        })
-        .await
-        .map_err(|err| InsertionError::from_inner(path, err))?;
-        Ok(())
+        blocking_io(move || create_dir_all_marked(&target))
+            .await
+            .map_err(|err| InsertionError::from_inner(path, err.into()))
     }
 
     /// Rebuild the whole index for a graph.
@@ -1217,6 +1308,76 @@ impl Data {
     }
 }
 
+/// Saves `graph` to its folder, writes held only in memory included, so a rename takes them along.
+async fn save_graph(graph: GraphWithVectors) -> Result<(), MutationErrorInner> {
+    let saved = blocking_flush(move || match graph.is_dirty() {
+        true => graph.persist(),
+        false if graph.graph().core_graph().is_immutable() => Ok(()),
+        false => graph.graph().flush(),
+    });
+    Ok(saved.await.map_err(io::Error::other)??)
+}
+
+/// A graph a move renamed to a hidden sibling, under a crash marker that names it.
+struct Replaced {
+    aside: PathBuf,
+    marker: PathBuf,
+}
+
+/// Renames the graph at `dst` aside, so a move that fails can put it back.
+fn set_aside(dst: &Path) -> Result<Replaced, InternalPathValidationError> {
+    let aside = dst.with_file_name(REPLACED);
+    let marker = mark_dirty(&aside)?;
+    if let Err(err) = fs::rename(dst, &aside) {
+        fs::remove_file(&marker)?;
+        return Err(err.into());
+    }
+    Ok(Replaced { aside, marker })
+}
+
+impl Replaced {
+    fn put_back(self, dst: &Path) {
+        match fs::rename(&self.aside, dst).and_then(|()| fs::remove_file(&self.marker)) {
+            Ok(()) => {}
+            Err(err) => error!("Failed to put back {}: {err}", dst.display()),
+        }
+    }
+
+    /// Leaves the graph on disk under a name of its own, out of reach of the crash cleanup.
+    fn keep(self, new_path: &str) {
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis());
+        let kept = self.aside.with_file_name(format!("{REPLACED}-{millis}"));
+        let at = match fs::rename(&self.aside, &kept) {
+            Ok(()) => kept,
+            Err(_) => self.aside,
+        };
+        if let Err(err) = fs::remove_file(&self.marker) {
+            error!("Failed to remove {}: {err}", self.marker.display());
+        }
+        error!(
+            "Graph {new_path} was replaced by a failed move and is kept at {}",
+            at.display()
+        );
+    }
+
+    /// Runs on after the request, holding `work_dir` until the graph is gone.
+    fn remove(self, work_dir: WorkDirWriteGuard) {
+        tokio::task::spawn_blocking(move || {
+            let _held = work_dir;
+            let removed =
+                fs::remove_dir_all(&self.aside).and_then(|()| fs::remove_file(&self.marker));
+            if let Err(err) = removed {
+                warn!(
+                    "Failed to remove {}, left to clean up: {err}",
+                    self.aside.display()
+                );
+            }
+        });
+    }
+}
+
 /// Why a grant's row filter cannot be applied to a graph.
 #[derive(thiserror::Error, Debug)]
 pub enum AccessFilterError {
@@ -1282,6 +1443,9 @@ pub(crate) async fn apply_access_filter(
         Ok(graph)
     }
 }
+
+#[cfg(test)]
+mod move_tests;
 
 #[cfg(test)]
 pub(crate) mod data_tests {

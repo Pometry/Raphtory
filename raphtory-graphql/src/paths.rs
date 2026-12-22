@@ -25,6 +25,8 @@ use raphtory_api::core::storage::graph_folder::{
 
 /// Crash-recovery marker for an in-progress directory operation.
 pub(crate) const DIRTY_DIRECTORY: &str = ".dirty_directory";
+/// Where an overwriting move keeps the graph it replaces until the move is done.
+pub(crate) const REPLACED: &str = ".replaced";
 
 use std::{
     cmp::Ordering,
@@ -706,6 +708,9 @@ impl<V, E: Into<InternalPathValidationError>> WithPath for Result<V, E> {
 }
 
 fn validate_relative_path(relative_path: &Path) -> Result<(), InternalPathValidationError> {
+    if relative_path == Path::new(REPLACED) {
+        return Ok(());
+    }
     let mut components = relative_path.components();
     validate_component(
         components
@@ -815,6 +820,26 @@ pub(crate) fn mark_dirty(path: &Path) -> Result<PathBuf, InternalPathValidationE
     // make sure the dirty path is properly recorded before we proceed!
     dirty_file.sync_all()?;
     Ok(dirty_file_path)
+}
+
+/// Creates `dir` and its missing parents under a crash marker; a no-op when `dir` exists.
+pub(crate) fn create_dir_all_marked(dir: &Path) -> Result<(), InternalPathValidationError> {
+    let mut first_new = dir;
+    while let Some(above) = first_new.parent().filter(|above| !above.exists()) {
+        first_new = above;
+    }
+    if !first_new.exists() {
+        let dirty_file = mark_dirty(first_new)?;
+        if let Err(err) = fs::create_dir_all(dir) {
+            if first_new.exists() {
+                fs::remove_dir_all(first_new)?;
+            }
+            fs::remove_file(dirty_file)?;
+            return Err(err.into());
+        }
+        fs::remove_file(dirty_file)?;
+    }
+    Ok(())
 }
 
 impl GraphPaths for ValidGraphFolder {

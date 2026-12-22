@@ -293,7 +293,7 @@ class RaphtoryClient(object):
     def __new__(cls, url: str, token: Optional[str] = None) -> RaphtoryClient:
         """Create and return a new object.  See help(type) for accurate signature."""
 
-    def copy_graph(self, path: str, new_path: str) -> None:
+    def copy_graph(self, path: str, new_path: str, overwrite: bool = False) -> None:
         """
         Copy the graph at `path` on the server to `new_path` on the server.
 
@@ -302,13 +302,15 @@ class RaphtoryClient(object):
         Arguments:
             path (str): the path of the graph to be copied
             new_path (str): the new path of the copied graph
+            overwrite (bool): replace a graph already at `new_path`. Defaults to False.
 
         Returns:
             None:
 
         Raises:
             RemotePermissionError: if the token lacks permission.
-            Exception: if the graph does not exist, `new_path` already exists, or a path is invalid.
+            Exception: if the graph does not exist, `new_path` already exists and `overwrite` is
+                False, or a path is invalid.
         """
 
     def delete_graph(self, path: str) -> None:
@@ -336,7 +338,7 @@ class RaphtoryClient(object):
             bool: Returns true if server is online otherwise false.
         """
 
-    def move_graph(self, path: str, new_path: str) -> None:
+    def move_graph(self, path: str, new_path: str, overwrite: bool = False) -> None:
         """
         Move the graph at `path` on the server to `new_path` on the server.
 
@@ -345,13 +347,15 @@ class RaphtoryClient(object):
         Arguments:
             path (str): the path of the graph to be moved
             new_path (str): the new path of the moved graph
+            overwrite (bool): replace a graph already at `new_path`. Defaults to False.
 
         Returns:
             None:
 
         Raises:
             RemotePermissionError: if the token lacks permission.
-            Exception: if the graph does not exist, `new_path` already exists, or a path is invalid.
+            Exception: if the graph does not exist, `new_path` already exists and `overwrite` is
+                False, or a path is invalid.
         """
 
     def new_graph(

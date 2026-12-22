@@ -326,11 +326,13 @@ impl Mut {
         let src_ns = parent_namespace(path);
         require_namespace_write(ctx, &data.auth_policy, src_ns, path, "move")?;
 
-        // moving with the same path should be a no-op, not delete the graph
+        // same path: nothing to do
         if path != new_path {
-            // copy_graph handles dst namespace WRITE check (and src READ, which WRITE implies)
-            Self::copy_graph(ctx, path, new_path, overwrite).await?;
-            data.delete_graph(path).await?;
+            let dst_ns = parent_namespace(new_path);
+            require_namespace_write(ctx, &data.auth_policy, dst_ns, new_path, "create")?;
+            let granted = || auto_grant_on_create(ctx, &data.auth_policy, new_path);
+            data.move_graph(path, new_path, overwrite.unwrap_or(false), granted)
+                .await?;
         }
         Ok(true)
     }

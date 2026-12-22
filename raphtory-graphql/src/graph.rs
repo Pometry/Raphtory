@@ -154,6 +154,14 @@ impl GraphWithVectors {
         }
     }
 
+    /// The only handle to a graph that [`Self::into_inner`] gave up.
+    pub(crate) fn from_inner(inner: GraphWithVectorsInner) -> Self {
+        Self {
+            inner: Arc::new(inner),
+            released: Released::default(),
+        }
+    }
+
     /// Swap in a read-only handle for the graph. No-op with a warning if the inner
     /// state is unexpectedly shared (only call right after construction).
     pub(crate) fn into_read_only(self) -> Self {

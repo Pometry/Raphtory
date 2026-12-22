@@ -247,16 +247,22 @@ impl RemoteClient {
         }
     }
 
-    /// Copy graph on the server.
-    pub async fn copy_graph(&self, path: &str, new_path: &str) -> Result<(), ClientError> {
+    /// Copy graph on the server, replacing a graph at `new_path` if `overwrite`.
+    pub async fn copy_graph(
+        &self,
+        path: &str,
+        new_path: &str,
+        overwrite: bool,
+    ) -> Result<(), ClientError> {
         let query = r#"
-            mutation CopyGraph($path: String!, $newPath: String!) {
-              copyGraph(path: $path, newPath: $newPath)
+            mutation CopyGraph($path: String!, $newPath: String!, $overwrite: Boolean) {
+              copyGraph(path: $path, newPath: $newPath, overwrite: $overwrite)
             }"#
         .to_owned();
         let variables = json!({
             "path": json!(path),
             "newPath": json!(new_path),
+            "overwrite": json!(overwrite),
         });
 
         let data = self.query(&query, variables).await?;
@@ -268,16 +274,22 @@ impl RemoteClient {
         }
     }
 
-    /// Move graph on the server.
-    pub async fn move_graph(&self, path: &str, new_path: &str) -> Result<(), ClientError> {
+    /// Move graph on the server, replacing a graph at `new_path` if `overwrite`.
+    pub async fn move_graph(
+        &self,
+        path: &str,
+        new_path: &str,
+        overwrite: bool,
+    ) -> Result<(), ClientError> {
         let query = r#"
-            mutation MoveGraph($path: String!, $newPath: String!) {
-              moveGraph(path: $path, newPath: $newPath)
+            mutation MoveGraph($path: String!, $newPath: String!, $overwrite: Boolean) {
+              moveGraph(path: $path, newPath: $newPath, overwrite: $overwrite)
             }"#
         .to_owned();
         let variables = json!({
             "path": json!(path),
             "newPath": json!(new_path),
+            "overwrite": json!(overwrite),
         });
 
         let data = self.query(&query, variables).await?;

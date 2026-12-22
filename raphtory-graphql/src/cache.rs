@@ -186,6 +186,32 @@ impl GraphCache {
         Ok(())
     }
 
+    /// Takes the graph at `key` out unless `with` fails; it is then put back under the same guard.
+    pub(crate) async fn remove_with<E, F>(
+        &self,
+        key: &str,
+        with: impl FnOnce(GraphWithVectors) -> F,
+    ) -> Result<(), E>
+    where
+        F: Future<Output = Result<(), (E, GraphWithVectors)>>,
+    {
+        let guard = self
+            .cache
+            .entry_async(key, |_, _| EntryAction::<()>::ReplaceWithGuard)
+            .await;
+        let EntryResult::Replaced(guard, graph) = guard else {
+            return Ok(());
+        };
+        let (error, graph) = match with(graph).await {
+            Ok(()) => return Ok(()),
+            Err(failed) => failed,
+        };
+        if guard.insert(graph).is_err() {
+            error!("Failed to put graph {key} back in the cache");
+        }
+        Err(error)
+    }
+
     /// remove a graph from the cache, locking the cache entry until the future has completed.
     /// if the graph exists, it is passed as input to the closure.
     pub async fn invalidate_with<E, F>(
