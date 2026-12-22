@@ -4,7 +4,7 @@
 use super::{
     graph_name, Context, GraphFolder, GraphFolderError, GraphWrite, ReadHold, WorkDir, WriteRefused,
 };
-use std::{io, path::Path};
+use std::{collections::BTreeSet, io, path::Path};
 
 impl WorkDir {
     /// Allocate a version before creating a data folder. A failed allocation aborts the write.
@@ -66,10 +66,7 @@ impl WorkDir {
     /// callbacks run under the directory write lock and must not re-enter the server.
     pub fn set_move_retention(
         &self,
-        prepare: impl Fn(&str, &str, Option<u32>) -> io::Result<std::collections::BTreeSet<u32>>
-            + Send
-            + Sync
-            + 'static,
+        prepare: impl Fn(&str, &str, Option<u32>) -> io::Result<BTreeSet<u32>> + Send + Sync + 'static,
         retained: impl Fn(&str, &str) + Send + Sync + 'static,
     ) {
         let _ = self.move_retention.set(super::MoveRetention {

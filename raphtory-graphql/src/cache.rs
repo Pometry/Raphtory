@@ -15,7 +15,7 @@ use std::{
 };
 use tracing::{debug, error, warn};
 
-/// A graph's path and version; `None` is the active version.
+/// A graph's path and version. `None` identifies the active handle.
 type GraphKey = (String, Option<u32>);
 
 fn key(path: &str, version: Option<u32>) -> GraphKey {
@@ -142,7 +142,7 @@ impl GraphCache {
     }
 
     /// The cached `version` of the graph at `path`, if it is cached as an old version.
-    pub fn get_version(&self, path: &str, version: u32) -> Option<GraphWithVectors> {
+    pub(crate) fn get_version(&self, path: &str, version: u32) -> Option<GraphWithVectors> {
         self.cache.get(&key(path, Some(version)))
     }
 
@@ -154,9 +154,9 @@ impl GraphCache {
         self.cache.iter()
     }
 
-    /// Drops the cached old versions of a graph being deleted or replaced. Nothing on disk is
-    /// touched; holders keep their handles.
-    pub fn forget_versions(&self, path: &str) {
+    /// Stop serving historical versions when a graph becomes writable.
+    /// This does not wait for readers. Use `release_versions` before deleting files.
+    pub(crate) fn forget_versions(&self, path: &str) {
         self.cache.retain(|(p, v), _| p != path || v.is_none());
     }
 
@@ -187,7 +187,7 @@ impl GraphCache {
     }
 
     /// [`Self::get_or_insert`] for an old `version` of the graph at `path`.
-    pub async fn get_or_insert_version<E>(
+    pub(crate) async fn get_or_insert_version<E>(
         &self,
         path: &str,
         version: u32,
@@ -263,8 +263,7 @@ impl GraphCache {
         Err(error)
     }
 
-    /// remove a graph from the cache, locking the cache entry until the future has completed.
-    /// if the graph exists, it is passed as input to the closure.
+    /// Remove the active handle and prevent a reload until `with` finishes.
     pub async fn invalidate_with<E, F>(
         &self,
         key: &str,
@@ -273,34 +272,9 @@ impl GraphCache {
     where
         F: Future<Output = E>,
     {
-        self.invalidate_key_with(active(key), with).await
-    }
-
-    /// [`Self::invalidate_with`] for the cached old `version` of the graph at `path`.
-    pub async fn invalidate_version_with<E, F>(
-        &self,
-        path: &str,
-        version: u32,
-        with: impl FnOnce(Option<GraphWithVectors>) -> F,
-    ) -> E
-    where
-        F: Future<Output = E>,
-    {
-        self.invalidate_key_with(key(path, Some(version)), with)
-            .await
-    }
-
-    async fn invalidate_key_with<E, F>(
-        &self,
-        key: GraphKey,
-        with: impl FnOnce(Option<GraphWithVectors>) -> F,
-    ) -> E
-    where
-        F: Future<Output = E>,
-    {
         let guard = self
             .cache
-            .entry_async(&key, |_, _| EntryAction::<()>::ReplaceWithGuard)
+            .entry_async(&active(key), |_, _| EntryAction::<()>::ReplaceWithGuard)
             .await;
 
         match guard {

@@ -350,11 +350,13 @@ async fn deleting_a_graph_in_use_does_not_stall_queries_on_other_graphs() {
         .unwrap()
         .unwrap();
     assert_eq!(deleted["data"]["deleteGraph"], true);
-    // "other" was written to: flush it while its folder exists, as the server still holds it
-    // when the work dir is removed.
+    // Check the write can be flushed after the unrelated delete.
     let flushed = gql(port, r#"mutation { flush(graphPath: "other") }"#).await;
     assert_eq!(flushed["data"]["flush"], true);
     running.stop().await;
+    running.wait().await.unwrap();
+    // HTTP tasks may retain Data beyond the lifetime of this temporary directory.
+    data.inner.cache.flush_and_clear();
 }
 
 /// Deleting a graph waits for its last other handle, and finishes once that is dropped. It

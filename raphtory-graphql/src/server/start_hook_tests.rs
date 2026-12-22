@@ -102,7 +102,9 @@ async fn a_start_hook_can_wait_on_the_runtime_the_server_starts_on() {
         let waited = waited.clone();
         |server| async move {
             tokio::time::sleep(Duration::from_millis(20)).await;
-            tokio::spawn(async move { waited.fetch_add(1, Ordering::SeqCst) }).await;
+            tokio::spawn(async move { waited.fetch_add(1, Ordering::SeqCst) })
+                .await
+                .unwrap();
             Ok(server)
         }
     });

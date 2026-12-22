@@ -2,7 +2,7 @@
 //! destination preserves version numbers. On overwrite the destination's own
 //! allocator gives the active version the first number, then the rest in order.
 
-use super::{blocking_io, GraphClaim, InsertionError, Replaced, WorkDirWriteGuard};
+use super::{blocking_io, InsertionError, LockedMove, Replaced, WorkDir};
 use crate::{
     paths::{mark_dirty, InternalPathValidationError, REPLACED},
     GQLError,
@@ -24,67 +24,59 @@ pub(super) struct MoveRetention {
 impl MoveRetention {
     pub(super) async fn move_graph(
         &self,
-        work_dir: WorkDirWriteGuard,
-        claims: (GraphClaim, Option<GraphClaim>),
+        locked: LockedMove,
         from: &str,
         to: &str,
-        overwrite: bool,
         granted: impl FnOnce() -> Result<(), GQLError>,
     ) -> Result<(), GQLError> {
         let err = |e: InternalPathValidationError| InsertionError::from_inner(to, e.into());
-        let src = work_dir.path().join(from);
-        let dst = work_dir.path().join(to);
-        let active = src
-            .active_version()
-            .map_err(InternalPathValidationError::from)
-            .map_err(err)?;
-        let versions = (self.prepare)(from, to, (!overwrite).then_some(active))?;
+        let graph_err = |e: GraphFolderError| err(e.into());
+        let active = locked.src.active_version().map_err(graph_err)?;
+        let versions = (self.prepare)(from, to, (!locked.replace).then_some(active))?;
         if !versions.contains(&active) {
             return Err(io::Error::other("the active source version is not published").into());
         }
-        if overwrite
-            && work_dir
+        let folder = if locked.replace {
+            if locked
+                .work_dir
                 .dir
                 .overwrite_keeps(to)
-                .map_err(InternalPathValidationError::from)
-                .map_err(err)?
+                .map_err(graph_err)?
                 .is_none()
-        {
-            return Err(
-                io::Error::other("the destination cannot retain its published version").into(),
-            );
-        }
-        let folder = overwrite
-            .then(|| work_dir.clone().validate_path_for_insert(to, true))
-            .transpose()?;
+            {
+                return Err(io::Error::other(
+                    "the destination cannot retain its published version",
+                )
+                .into());
+            }
+            Some(locked.work_dir.clone().validate_path_for_insert(to, true)?)
+        } else {
+            None
+        };
         // If the request is cancelled the worker still owns both claims and the
         // directory lock. Its hidden copy is covered by the crash marker.
-        let (copy, work_dir, _claims, dst, mut versions) = blocking_io(move || {
-            let copy = stage(&src, &dst, &versions)?;
-            Ok::<_, InternalPathValidationError>((copy, work_dir, claims, dst, versions))
+        let (copy, locked, mut versions) = blocking_io(move || {
+            let copy = stage(&locked.src, &locked.dst, &versions)?;
+            Ok::<_, InternalPathValidationError>((copy, locked, versions))
         })
         .await
         .map_err(err)?;
+        let LockedMove {
+            work_dir,
+            dst,
+            claims: _claims,
+            ..
+        } = locked;
         // From publication through the grant there is no cancellation point.
         if let Some(folder) = folder {
             folder.move_graph_from(&copy.aside)?;
             let pending = folder.finish_move()?;
             versions.remove(&active);
             let mut installed = Vec::new();
-            let history = || -> Result<(), GraphFolderError> {
-                for version in versions {
-                    work_dir.dir.pick_version(&dst)?;
-                    let writing = GraphFolder::from(&dst).init_swap()?;
-                    let source = GraphFolder::from(&copy.aside).at_version(version);
-                    writing.data_path()?.move_from(&source.data_path()?)?;
-                    installed.push(writing.active_version()?);
-                    let _ = writing.finish_inactive()?;
-                }
-                Ok(())
-            };
-            let result = history()
-                .map_err(|e| GQLError::from(err(e.into())))
-                .and_then(|()| granted());
+            let result =
+                install_history(&work_dir.dir, &copy.aside, &dst, versions, &mut installed)
+                    .map_err(|e| GQLError::from(graph_err(e)))
+                    .and_then(|()| granted());
             pending
                 .complete_move(result.is_ok(), &installed)
                 .map_err(err)?;
@@ -108,8 +100,28 @@ impl MoveRetention {
     }
 }
 
-/// Copy each unique file once. Links between stages remain links in the
-/// destination but a metadata write cannot modify the retained source.
+/// Record each allocated version before finishing it so rollback covers a
+/// failure during the final sync as well as a later grant refusal.
+fn install_history(
+    work_dir: &WorkDir,
+    staged: &Path,
+    dst: &Path,
+    versions: BTreeSet<u32>,
+    installed: &mut Vec<u32>,
+) -> Result<(), GraphFolderError> {
+    for version in versions {
+        work_dir.pick_version(dst)?;
+        let writing = GraphFolder::from(dst).init_swap()?;
+        let source = GraphFolder::from(staged).at_version(version);
+        writing.data_path()?.move_from(&source.data_path()?)?;
+        installed.push(writing.active_version()?);
+        let _ = writing.finish_inactive()?;
+    }
+    Ok(())
+}
+
+/// Keep the destination independent of the source. On Unix, copy each inode
+/// once and recreate the hard links shared between destination stages.
 fn stage(
     src: &Path,
     dst: &Path,

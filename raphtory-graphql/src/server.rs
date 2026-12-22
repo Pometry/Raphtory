@@ -839,9 +839,9 @@ async fn server_termination(
 }
 
 #[cfg(test)]
-mod start_hook_tests;
-#[cfg(test)]
 mod hook_tests;
+#[cfg(test)]
+mod start_hook_tests;
 
 #[cfg(test)]
 mod server_tests {
@@ -976,6 +976,7 @@ mod server_tests {
             Args::default(),
         )
         .unwrap();
+        let graphs = server.data().clone();
         let running = server.start_with_port(0).await.unwrap();
         let (proxy_port, proxy) = start_prefix_proxy(PREFIX, running.port()).await;
         let site = format!("http://localhost:{proxy_port}");
@@ -1026,7 +1027,10 @@ mod server_tests {
         assert_eq!(post.status(), 404);
 
         proxy.abort();
-        running.stop().await
+        running.stop().await;
+        running.wait().await.unwrap();
+        // Drain cached graphs before the temporary working directory disappears.
+        graphs.inner.cache.flush_and_clear();
     }
 
     // It reads /health, which fails while another test jams the process-global pools.

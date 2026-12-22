@@ -198,6 +198,8 @@ impl ReadOnlyGraphs {
 }
 
 mod hooks;
+mod retained_move;
+use retained_move::MoveRetention;
 
 /// Picks the version of the next data folder of the graph whose root folder it is given.
 pub type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
@@ -236,9 +238,6 @@ type ReadHoldFn = Box<dyn Fn(&str, u32) -> Option<ReadHold> + Send + Sync>;
 type ReadGate = Box<dyn Fn(&str, u32) -> bool + Send + Sync>;
 
 type OverwriteKeepFn = Box<dyn Fn(&str) -> io::Result<Option<u32>> + Send + Sync>;
-
-mod retained_move;
-use retained_move::MoveRetention;
 
 type ServedObserver = Box<dyn Fn(&Context<'_>, &str, u32) + Send + Sync>;
 
@@ -541,6 +540,15 @@ pub struct DataInner {
 
 /// Held by a server extension during long work on a graph's folder; see [`Data::claim_graph`].
 pub type GraphClaim = OwnedMutexGuard<()>;
+
+/// A validated move keeps both graph claims and the directory lock through publication.
+struct LockedMove {
+    work_dir: WorkDirWriteGuard,
+    claims: (GraphClaim, Option<GraphClaim>),
+    src: PathBuf,
+    dst: PathBuf,
+    replace: bool,
+}
 
 impl Drop for DataInner {
     fn drop(&mut self) {
@@ -999,10 +1007,9 @@ impl Data {
         self.inner.held_reloads.hold(path)
     }
 
-    /// The work dir write lock with the claim of `path`, taken once the active graph is out of
-    /// the cache; None while the claim is held elsewhere, or if a query loaded the graph again
-    /// before the lock was taken. The claim is held while the graph is taken out, so no claimed
-    /// work starts from it, and let go before the flush waits for its readers.
+    /// Acquire the write guard only after all versions have left the cache. Retry if
+    /// another writer claims the path or a reader reopens it while we wait.
+    /// Release the initial claim before waiting for readers to avoid a lock cycle.
     async fn replacing_unless_claimed(&self, path: &str) -> Option<WorkDirWriteGuard> {
         let claim = self.claim_graph(path)?;
         let flush = |graph| async move {
@@ -1271,22 +1278,19 @@ impl Data {
         Ok(())
     }
 
-    /// Rename under the directory lock, or copy when an extension retains the source.
-    /// A move-retention hook supplies the complete set of versions to transfer.
-    /// An overwrite hook alone retains only the previous destination and moves the active version.
-    pub(crate) async fn move_graph(
+    /// Wait for readers outside the directory lock. If a reader reopened either
+    /// graph before we acquired the lock, release it and retry with reloads held.
+    async fn lock_move(
         &self,
         path: &str,
         new_path: &str,
         overwrite: bool,
-        granted: impl FnOnce() -> Result<(), GQLError>,
-    ) -> Result<(), GQLError> {
+    ) -> Result<LockedMove, GQLError> {
         let io_err = |e: io::Error| InsertionError::from_inner(new_path, e.into());
         let mut release_dst = overwrite;
-        // Readers are waited for outside the lock, so the lock is retaken until none came back.
         let mut came_back = None;
-        let (work_dir, _claims, src, dst, replace) = loop {
-            // A claim's holder writes under the graph's root, so it is waited for unlocked.
+        loop {
+            // A claim holder can need the directory lock to finish.
             drop(self.claim_lock(path).lock_owned().await);
             drop(self.claim_lock(new_path).lock_owned().await);
             self.check_write(path, GraphWrite::Other)?;
@@ -1304,7 +1308,7 @@ impl Data {
             if last == path || release_dst {
                 self.take_out_saved(last).await?;
             }
-            // Claimed in one order and before the lock, as a replace or delete claims.
+            // Always claim in path order before locking the directory.
             let (low, high) = (path.min(new_path), path.max(new_path));
             let Some(low_claim) = self.claim_graph(low) else {
                 continue;
@@ -1335,43 +1339,68 @@ impl Data {
             if is_graph && !same && !overwrite {
                 return Err(PathValidationError::GraphExistsError(new_path.into()).into());
             }
-            if !self.is_cached(path) && !self.is_cached(new_path) {
-                break (
+            let source_loaded = self.is_cached(path);
+            if !source_loaded && !self.is_cached(new_path) {
+                return Ok(LockedMove {
                     work_dir,
-                    (low_claim, high_claim),
+                    claims: (low_claim, high_claim),
                     src,
                     dst,
-                    is_graph && !same,
-                );
+                    replace: is_graph && !same,
+                });
             }
             release_dst = true;
-            came_back = Some(if self.is_cached(path) { path } else { new_path });
-        };
+            came_back = Some(if source_loaded { path } else { new_path });
+        }
+    }
 
+    /// Rename under the directory lock, or copy when an extension retains the source.
+    /// A move-retention hook supplies the complete set of versions to transfer.
+    /// An overwrite hook alone retains only the previous destination and moves the active version.
+    pub(crate) async fn move_graph(
+        &self,
+        path: &str,
+        new_path: &str,
+        overwrite: bool,
+        granted: impl FnOnce() -> Result<(), GQLError>,
+    ) -> Result<(), GQLError> {
+        let locked = self.lock_move(path, new_path, overwrite).await?;
+        let io_err = |e: io::Error| InsertionError::from_inner(new_path, e.into());
         let internal_err =
             |e: InternalPathValidationError| InsertionError::from_inner(new_path, e.into());
-        let (held, parent) = (work_dir.clone(), dst.parent().map(Path::to_path_buf));
-        let made = blocking_io(move || {
+        let parent = locked
+            .dst
+            .parent()
+            .ok_or_else(|| internal_err(InternalPathValidationError::MissingParent))?
+            .to_owned();
+        let held = locked.work_dir.clone();
+        blocking_io(move || {
             let _held = held;
-            create_dir_all_marked(&parent.ok_or(InternalPathValidationError::MissingParent)?)
-        });
-        made.await.map_err(internal_err)?;
+            create_dir_all_marked(&parent)
+        })
+        .await
+        .map_err(internal_err)?;
         if let Some(hooks) = self.inner.work_dir.move_retention.get() {
             let source = graph_name(path);
             let target = graph_name(new_path);
-            hooks
-                .move_graph(work_dir, _claims, &source, &target, replace, granted)
-                .await?;
+            hooks.move_graph(locked, &source, &target, granted).await?;
             self.notify_graph_mutated(path);
             self.notify_graph_mutated(new_path);
             return Ok(());
         }
+        let LockedMove {
+            work_dir,
+            claims,
+            src,
+            dst,
+            replace,
+        } = locked;
         if replace && self.inner.work_dir.overwrite_keep.get().is_some() {
             let folder = work_dir.clone().validate_path_for_insert(new_path, true)?;
             // A cancelled request must leave the claims with the worker until copying stops.
             let (folder, src, _claims) = blocking_io(move || {
                 folder.stage_move(&src)?;
-                Ok::<_, PathValidationError>((folder, src, _claims))
+                Ok::<_, PathValidationError>((folder, src, claims))
             })
             .await?;
 

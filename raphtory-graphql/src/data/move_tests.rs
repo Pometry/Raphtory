@@ -119,25 +119,19 @@ async fn retained_moves_keep_the_source_and_report_only_successful_grants() {
             assert!(!dst.exists());
         }
 
-        moving(data, "from", to, overwrite).await.unwrap();
+        moving(data.clone(), "from", to, overwrite).await.unwrap();
+        // The background scratch cleanup owns the directory until it finishes.
+        drop(data.work_dir().read().await);
         assert_eq!(*moves.lock(), [("from".to_owned(), to.to_owned())]);
         assert_eq!(hash_files(&src), original);
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             let inode = |path| fs::metadata(path).unwrap().ino();
-            let a = dst.join(if overwrite {
-                "data3/shared"
-            } else {
-                "data1/shared"
-            });
-            let b = dst.join(if overwrite {
-                "data4/shared"
-            } else {
-                "data0/shared"
-            });
-            assert_eq!(inode(a.clone()), inode(b));
-            assert_ne!(inode(a), inode(src.join("data0/shared")));
+            let (active, older) = if overwrite { (3, 4) } else { (1, 0) };
+            let shared = |version| inode(dst.join(format!("data{version}/shared")));
+            assert_eq!(shared(active), shared(older));
+            assert_ne!(shared(active), inode(src.join("data0/shared")));
         }
         if overwrite {
             assert_eq!(dst.replaced().unwrap().unwrap().kept, 1);
@@ -178,6 +172,7 @@ async fn a_failed_history_reservation_restores_both_graphs() {
         .await;
     let error = refused.unwrap_err().to_string();
     assert!(error.contains("reservation failed"), "{error}");
+    drop(data.work_dir().read().await);
     assert_eq!((hash_files(&src), hash_files(&dst)), original);
 }
 
