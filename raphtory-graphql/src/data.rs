@@ -1298,21 +1298,33 @@ impl Data {
             create_dir_all_marked(&parent.ok_or(InternalPathValidationError::MissingParent)?)
         });
         made.await.map_err(internal_err)?;
-        // No await from here on: a dropped request cannot stop part way.
-        // Where an overwrite keeps the replaced version, the moved graph is written as the next one.
         if replace && self.inner.work_dir.overwrite_keep.get().is_some() {
             let folder = work_dir.clone().validate_path_for_insert(new_path, true)?;
-            granted()?;
-            folder.move_graph_from(&src)?;
-            folder.finish()?;
-            let dirty = mark_dirty(&src).map_err(internal_err)?;
-            fs::remove_dir_all(&src).map_err(io_err)?;
-            fs::remove_file(dirty).map_err(io_err)?;
-            drop(work_dir);
+            // A cancelled request must leave the claims with the worker until copying stops.
+            let (folder, src, _claims) = blocking_io(move || {
+                folder.stage_move(&src)?;
+                Ok::<_, PathValidationError>((folder, src, _claims))
+            })
+            .await?;
+
+            // No await between publishing the destination and retiring the source.
+            let pending = folder.finish_move()?;
+            let retired =
+                granted().and_then(|()| set_aside(&src).map_err(|e| internal_err(e).into()));
+            let retired = match retired {
+                Ok(retired) => retired,
+                Err(error) => {
+                    pending.complete(false).map_err(internal_err)?;
+                    return Err(error);
+                }
+            };
+            retired.remove(work_dir);
+            pending.complete(true).map_err(internal_err)?;
             self.notify_graph_mutated(path);
             self.notify_graph_mutated(new_path);
             return Ok(());
         }
+        // No await from here on: a dropped request cannot stop part way.
         let replaced = replace
             .then(|| set_aside(&dst))
             .transpose()

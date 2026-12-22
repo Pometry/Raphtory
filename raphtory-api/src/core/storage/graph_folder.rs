@@ -814,7 +814,10 @@ impl GraphFolder {
 
     /// Removes selected finished versions, excluding the active one. The caller must
     /// exclude concurrent writes and resolve any outstanding overwrite marker first.
-    pub fn remove_inactive_versions(&self, remove: impl Fn(u32) -> bool) -> Result<(), GraphFolderError> {
+    pub fn remove_inactive_versions(
+        &self,
+        remove: impl Fn(u32) -> bool,
+    ) -> Result<(), GraphFolderError> {
         let active = self.root.active_version()?;
         for version in self.root.all_versions()? {
             if version != active && remove(version) {
@@ -1189,10 +1192,23 @@ impl DataFolder {
 
     /// Copies the files of `source` here byte for byte, all but its vector index.
     pub fn copy_from(&self, source: &DataFolder) -> Result<(), GraphFolderError> {
+        self.copy_contents(source, false)
+    }
+
+    /// Stages a move without touching the source. The vector index moves with the graph.
+    pub fn copy_for_move(&self, source: &DataFolder) -> Result<(), GraphFolderError> {
+        self.copy_contents(source, true)
+    }
+
+    fn copy_contents(
+        &self,
+        source: &DataFolder,
+        include_vectors: bool,
+    ) -> Result<(), GraphFolderError> {
         self.ensure_clean_root_dir()?;
         for entry in fs::read_dir(source)? {
             let name = entry?.file_name();
-            if name != VECTORS_PATH {
+            if include_vectors || name != VECTORS_PATH {
                 copy_files(&source.path.join(&name), &self.path.join(&name))?;
             }
         }
@@ -1482,7 +1498,9 @@ mod tests {
     #[test]
     fn a_directory_that_cannot_be_synced_is_not_an_error() {
         assert!(cannot_sync(&io::Error::from(io::ErrorKind::InvalidInput)));
-        assert!(!cannot_sync(&io::Error::from(io::ErrorKind::PermissionDenied)));
+        assert!(!cannot_sync(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
     }
 
     #[test]

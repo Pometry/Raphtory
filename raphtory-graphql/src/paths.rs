@@ -675,6 +675,47 @@ impl ValidWriteableGraphFolder {
         })
     }
 
+    /// Stage the source's active folder independently so even an interrupted copy leaves
+    /// both graph pointers valid. A later swap clears a write interrupted by a crash.
+    pub(crate) fn stage_move(&self, source: &Path) -> Result<(), PathValidationError> {
+        let copied = self.with_internal_errors(|| {
+            self.global_path
+                .data_path()?
+                .copy_for_move(&source.data_path()?)
+        });
+        if copied.is_err() {
+            self.global_path
+                .clone()
+                .discard()
+                .with_path(&self.local_path)?;
+        }
+        copied
+    }
+
+    /// A failed finish can occur either side of the pointer rename. Discard a staged
+    /// copy before the rename, or restore the previous pointer after it.
+    pub(crate) fn finish_move(mut self) -> Result<PendingGrant, PathValidationError> {
+        let pending = self.pending_grant()?;
+        let version = self
+            .global_path
+            .active_version()
+            .with_path(&self.local_path)?;
+        if let Err(error) = self.clone().finish() {
+            let active = self
+                .global_path
+                .root()
+                .active_version()
+                .with_path(&self.local_path)?;
+            if active == version {
+                pending.complete(false).with_path(&self.local_path)?;
+            } else {
+                self.global_path.discard().with_path(&self.local_path)?;
+            }
+            return Err(error);
+        }
+        Ok(pending)
+    }
+
     /// Keep the destination locked and its old versions intact until the creator's
     /// grant is decided, even when no extension requests a retained version.
     pub(crate) fn pending_grant(&mut self) -> Result<PendingGrant, PathValidationError> {

@@ -260,6 +260,58 @@ async fn an_overwriting_move_keeps_the_version_an_overwrite_keeps() {
     assert_eq!(hash_files(&root), before);
 }
 
+/// The destination hook can refuse a move after the active source data has been staged.
+#[tokio::test]
+async fn failed_move_overwrite_keeps_both_graphs_after_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    let dst = tmp.path().join("dst");
+    write_versions(&src, 3, 2);
+    write_versions(&dst, 2, 1);
+    let before = hash_files(tmp.path());
+    let config = AppConfigBuilder::new().with_cache_read_only(true).build();
+    let data = Data::new(tmp.path(), &config, Default::default());
+    let staged = dst.join("data3");
+    data.work_dir().set_overwrite_keep(move |path| {
+        assert_eq!(path, "dst");
+        if staged.is_dir() {
+            return Err(std::io::Error::other("refused at finish"));
+        }
+        Ok(Some(1))
+    });
+
+    let moved = data.move_graph("src", "dst", true, || Ok(())).await;
+    let error = moved.unwrap_err();
+    assert!(
+        format!("{error:?}").contains("refused at finish"),
+        "{error:?}"
+    );
+    drop(data);
+
+    let reopened = Data::new(tmp.path(), &config, Default::default());
+    assert_eq!(count_nodes(&reopened, "src").await, 12);
+    assert_eq!(count_nodes(&reopened, "dst").await, 11);
+    assert_eq!(hash_files(tmp.path()), before);
+}
+
+#[tokio::test]
+async fn failed_move_overwrite_grant_restores_the_original_pointer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dst = tmp.path().join("g");
+    write_versions(&tmp.path().join("src"), 0, 0);
+    let (data, _hold) = kept_on_overwrite(tmp.path());
+    let before = hash_files(tmp.path());
+    let refused = || {
+        assert_eq!(dst.active_version().unwrap(), 3);
+        assert!(dst.replaced().unwrap().is_some());
+        Err(GQLError::InvalidFilter("refused".into()))
+    };
+
+    let moved = data.move_graph("src", "g", true, refused).await;
+    assert!(matches!(moved, Err(GQLError::InvalidFilter(_))));
+    assert_eq!(hash_files(tmp.path()), before);
+}
+
 /// An overwriting move to another case of its own name keeps the graph.
 #[tokio::test]
 async fn a_move_to_another_case_of_its_name_keeps_the_graph() {
