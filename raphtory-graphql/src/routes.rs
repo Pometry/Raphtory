@@ -30,6 +30,8 @@ struct Version {
 #[derive(Serialize)]
 struct Ready {
     ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -55,13 +57,14 @@ pub(crate) async fn health(Query(params): Query<HealthQuery>) -> impl IntoRespon
     }
 }
 
-pub(crate) fn ready(ready: bool) -> impl IntoResponse {
-    let status = if ready {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
+/// `unready` is why the server is not ready, empty when no reason was given; none when it is.
+pub(crate) fn ready(unready: Option<String>) -> impl IntoResponse {
+    let (ready, status) = match unready {
+        None => (true, StatusCode::OK),
+        Some(_) => (false, StatusCode::SERVICE_UNAVAILABLE),
     };
-    (status, Json(Ready { ready }))
+    let reason = unready.filter(|reason| !reason.is_empty());
+    (status, Json(Ready { ready, reason }))
 }
 
 #[handler]

@@ -158,7 +158,7 @@ type StartHook = Box<
     dyn FnOnce(GraphServer) -> BoxFuture<'static, Result<GraphServer, ServerError>> + Send + Sync,
 >;
 
-type ReadyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+type ReadyCheck = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 type GraphqlWrapper = Box<dyn FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync>;
 
@@ -307,7 +307,16 @@ impl GraphServer {
     }
 
     /// Add a check to `/ready`, which answers 200 only while every check returns true.
-    pub fn with_ready_check(mut self, check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+    pub fn with_ready_check(self, check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.with_ready_reason(move || (!check()).then(String::new))
+    }
+
+    /// Add a check to `/ready` that returns why the server is not ready, or none when it is. The
+    /// answer of `/ready` gives the first reason as `reason`.
+    pub fn with_ready_reason(
+        mut self,
+        check: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
         self.ready_checks.push(Arc::new(check));
         self
     }
@@ -657,7 +666,7 @@ impl GraphServer {
             .at(
                 "/ready",
                 get(make_sync(move |_| {
-                    ready(ready_checks.iter().all(|check| check()))
+                    ready(ready_checks.iter().find_map(|check| check()))
                 })),
             )
             .at("/version", get(version));
@@ -1082,6 +1091,34 @@ mod server_tests {
         assert_eq!(not_ready.text().await.unwrap(), r#"{"ready":false}"#);
         flag.store(true, Ordering::Release);
         assert_eq!(reqwest::get(&url).await.unwrap().status(), 200);
+
+        running.stop().await
+    }
+
+    #[tokio::test]
+    async fn test_ready_gives_the_reason_of_a_check() {
+        let work_dir = tempdir().unwrap();
+        let flag = Arc::new(AtomicBool::new(false));
+        let check = flag.clone();
+        let running = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
+            .unwrap()
+            .with_ready_check(|| true)
+            .with_ready_reason(move || {
+                (!check.load(Ordering::Acquire)).then(|| "still loading".to_owned())
+            })
+            .start_with_port(0)
+            .await
+            .unwrap();
+        let url = format!("http://localhost:{}/ready", running.port());
+
+        let not_ready = reqwest::get(&url).await.unwrap();
+        assert_eq!(not_ready.status(), 503);
+        let body = r#"{"ready":false,"reason":"still loading"}"#;
+        assert_eq!(not_ready.text().await.unwrap(), body);
+        flag.store(true, Ordering::Release);
+        let ready = reqwest::get(&url).await.unwrap();
+        assert_eq!(ready.status(), 200);
+        assert_eq!(ready.text().await.unwrap(), r#"{"ready":true}"#);
 
         running.stop().await
     }
