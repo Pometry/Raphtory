@@ -25,21 +25,27 @@ use lancedb::{
         Index, IndexType,
     },
     query::{ExecutableQuery, QueryBase, Select},
-    table::{OptimizeAction, OptimizeOptions},
+    table::{CompactionOptions, OptimizeAction, OptimizeOptions},
     Connection, DistanceType, Table,
 };
 use roaring::RoaringTreemap;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ops::Deref,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    time::Duration,
 };
+use tracing::error;
 
 const VECTOR_COL_NAME: &str = "vector";
+/// Buffered rows are saved once there are this many, the chunk size vectorise saves in
+const FLUSH_ROWS: usize = 1000;
+/// or this long after the first of them was buffered
+const FLUSH_DELAY: Duration = Duration::from_secs(1);
 
 pub struct LanceDb;
 
@@ -66,6 +72,8 @@ impl VectorCollectionFactory for LanceDb {
             dim,
             retire: RetireOnDrop::new(&path, name),
             _path: path,
+            pending: Default::default(),
+            flush_lock: Default::default(),
         })
     }
 
@@ -82,6 +90,8 @@ impl VectorCollectionFactory for LanceDb {
             dim,
             retire: RetireOnDrop::new(&path, name),
             _path: path,
+            pending: Default::default(),
+            flush_lock: Default::default(),
         })
     }
 }
@@ -130,6 +140,11 @@ pub struct LanceDbCollection {
     dim: usize,
     retire: Arc<RetireOnDrop>,
     _path: CollectionPath, // this is only necessary to avoid dropping temp dirs
+    /// Vectors written but not saved yet: every save is a lance commit and a new fragment, so
+    /// writes arriving close together share one
+    pending: Arc<parking_lot::Mutex<HashMap<u64, Embedding>>>,
+    /// One save at a time, so an older batch can't land after a newer one
+    flush_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl LanceDbCollection {
@@ -142,6 +157,58 @@ impl LanceDbCollection {
 
     fn schema(&self) -> Arc<Schema> {
         get_schema(self.dim)
+    }
+
+    /// Buffers vectors to save later together with other writes. Reads flush first, so they
+    /// always see them.
+    pub(crate) async fn buffer_vectors(
+        &self,
+        ids: Vec<u64>,
+        vectors: impl IntoIterator<Item = Embedding>,
+    ) -> VectorResult<()> {
+        let (was_empty, full) = {
+            let mut pending = self.pending.lock();
+            let was_empty = pending.is_empty();
+            pending.extend(ids.into_iter().zip(vectors));
+            (was_empty, pending.len() >= FLUSH_ROWS)
+        };
+        if full {
+            self.flush().await?;
+        } else if was_empty {
+            self.schedule_flush();
+        }
+        Ok(())
+    }
+
+    /// Saves every buffered vector in one commit.
+    pub(crate) async fn flush(&self) -> VectorResult<()> {
+        let _guard = self.flush_lock.lock().await;
+        let batch = std::mem::take(&mut *self.pending.lock());
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let (ids, vectors): (Vec<_>, Vec<_>) = batch.iter().map(|(id, v)| (*id, v.clone())).unzip();
+        if let Err(err) = self.insert_vectors(ids, vectors.into_iter()).await {
+            let mut pending = self.pending.lock();
+            for (id, vector) in batch {
+                pending.entry(id).or_insert(vector); // a newer write wins
+            }
+            drop(pending);
+            self.schedule_flush();
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// The task holds a clone, so the save still happens if the graph is dropped meanwhile.
+    fn schedule_flush(&self) {
+        let collection = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(FLUSH_DELAY).await;
+            if let Err(err) = collection.flush().await {
+                error!("Failed to save buffered vectors, retrying: {err}");
+            }
+        });
     }
 }
 
@@ -185,6 +252,7 @@ impl VectorCollection for LanceDbCollection {
     }
 
     async fn existing_ids(&self) -> VectorResult<RoaringTreemap> {
+        self.flush().await?;
         let stream = self
             .table
             .query()
@@ -202,6 +270,7 @@ impl VectorCollection for LanceDbCollection {
     }
 
     async fn get_id(&self, id: u64) -> VectorResult<Option<Embedding>> {
+        self.flush().await?;
         let query = self.table.query().only_if(format!("id = {id}"));
         let result = query.execute().await?;
         let batches: Vec<_> = result.try_collect().await?;
@@ -223,6 +292,7 @@ impl VectorCollection for LanceDbCollection {
         k: usize,
         candidates: Option<impl IntoIterator<Item = u64>>,
     ) -> VectorResult<impl Iterator<Item = (u64, f32)> + Send> {
+        self.flush().await?;
         let vector_query = self.table.query().nearest_to(query.as_ref())?;
         let limited = vector_query.limit(k);
         let filtered = if let Some(candidates) = candidates {
@@ -261,6 +331,7 @@ impl VectorCollection for LanceDbCollection {
     }
 
     async fn create_or_update_index(&self) -> VectorResult<()> {
+        self.flush().await?;
         let count = self.table.count_rows(None).await?;
         if count > 0 {
             // TODO: could we save the index name when creating it instead of having to do this?
@@ -281,7 +352,7 @@ impl VectorCollection for LanceDbCollection {
 
             if ideal_type_already_exists {
                 self.table
-                    .optimize(OptimizeAction::Index(OptimizeOptions::default()))
+                    .optimize(OptimizeAction::Index(OptimizeOptions::merge(usize::MAX)))
                     .await?;
             } else {
                 if let Some(vector_index) = vector_index {
@@ -299,6 +370,14 @@ impl VectorCollection for LanceDbCollection {
                     .execute()
                     .await?;
             }
+            // every save is a new fragment and search slows with each one. After the index step,
+            // as lance won't merge fragments the index covers with ones it doesn't
+            self.table
+                .optimize(OptimizeAction::Compact {
+                    options: CompactionOptions::default(),
+                    remap_options: None,
+                })
+                .await?;
         }
         Ok(())
     }

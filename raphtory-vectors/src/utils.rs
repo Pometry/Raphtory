@@ -21,3 +21,11 @@ pub(super) fn apply_window<G: StaticGraphViewOps>(
 ) -> Option<WindowedGraph<G>> {
     window.map(|(start, end)| graph.window(start, end))
 }
+
+/// Last saved document hash per entity id, so a write that leaves the document unchanged can skip
+/// the save: every save is a new lance fragment.
+pub(crate) type DocHashes = std::sync::Arc<parking_lot::Mutex<std::collections::HashMap<u64, u64>>>;
+
+pub(crate) fn doc_hash(doc: &str) -> u64 {
+    twox_hash::XxHash3_64::oneshot(doc.as_bytes())
+}

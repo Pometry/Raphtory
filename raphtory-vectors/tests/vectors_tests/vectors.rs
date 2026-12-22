@@ -10,6 +10,7 @@ mod vector_tests {
         template::DocumentTemplate,
         vector_selection::noop_executor,
         vectorisable::Vectorisable,
+        vectorised_graph::VectorisedGraph,
     };
     use std::time::Duration;
 
@@ -299,5 +300,141 @@ mod vector_tests {
             .await
             .unwrap();
         assert!(docs[0].content.contains("Frodo appeared with Gandalf"));
+    }
+
+    // Pometry/Raphtory#2990: on a vectorised graph every node write commits its own lance fragment
+
+    fn doc_template() -> DocumentTemplate {
+        DocumentTemplate {
+            node_template: Some("{{ properties.doc }}".to_owned()),
+            edge_template: None,
+        }
+    }
+
+    fn add_doc_node(g: &Graph, name: &str) {
+        g.add_node(
+            0,
+            name,
+            [("doc", Prop::str(format!("{name} doc")))],
+            None,
+            None,
+        )
+        .unwrap();
+    }
+
+    /// A graph of 30 nodes vectorised in one pass, with its index under the returned dir.
+    async fn vectorised_graph(port: u16) -> (Graph, VectorisedGraph<Graph>, tempfile::TempDir) {
+        let g = Graph::new();
+        for i in 0..30 {
+            add_doc_node(&g, &format!("old{i}"));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let model = use_fake_model_on_port(port).await;
+        let vectors = g
+            .vectorise(model, doc_template(), Some(dir.path()), false)
+            .await
+            .unwrap();
+        (g, vectors, dir)
+    }
+
+    async fn fragments(dir: &std::path::Path, table: &str) -> usize {
+        let db = lancedb::connect(&dir.join("db").display().to_string())
+            .execute()
+            .await
+            .unwrap();
+        let names = db.table_names().execute().await.unwrap();
+        let name = names.iter().find(|n| n.starts_with(table)).unwrap();
+        let table = db.open_table(name).execute().await.unwrap();
+        table.stats().await.unwrap().fragment_stats.num_fragments
+    }
+
+    /// Adds 30 nodes one write at a time, as the GraphQL `addNode` mutation does.
+    async fn add_nodes_one_by_one(g: &Graph, vectors: &VectorisedGraph<Graph>) {
+        for i in 0..30 {
+            let name = format!("new{i}");
+            add_doc_node(g, &name);
+            vectors.update_nodes(vec![name.as_str()]).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn test_single_node_writes_do_not_each_add_a_fragment() {
+        let (g, vectors, dir) = vectorised_graph(3073).await;
+
+        let before = fragments(dir.path(), "nodes").await;
+        add_nodes_one_by_one(&g, &vectors).await;
+        // a search has to see buffered vectors too: reads save the buffer first
+        let embedding = vectors.embed_text("doc").await.unwrap();
+        let docs = vectors
+            .nodes_by_similarity(&embedding, 100, None)
+            .execute()
+            .await
+            .unwrap()
+            .get_documents()
+            .await
+            .unwrap();
+        assert_eq!(docs.len(), 60);
+        let single = fragments(dir.path(), "nodes").await - before;
+
+        // the buffer is saved about once a second, so a slow machine adds a few fragments
+        assert!(
+            single < 30,
+            "30 single-node writes added {single} fragments"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_write_that_keeps_the_document_adds_no_fragment() {
+        let (g, vectors, dir) = vectorised_graph(3074).await;
+
+        let before = fragments(dir.path(), "nodes").await;
+        // `other` is not in the template, so the node's document doesn't change
+        g.add_node(1, "old0", [("other", Prop::I64(1))], None, None)
+            .unwrap();
+        vectors.update_nodes(vec!["old0"]).await.unwrap();
+
+        assert_eq!(fragments(dir.path(), "nodes").await, before);
+    }
+
+    #[tokio::test]
+    async fn test_edge_write_saves_only_when_the_document_changes() {
+        let g = Graph::new();
+        g.add_edge(0, "a", "b", [("doc", Prop::str("first"))], None)
+            .unwrap();
+        // a second row, so rewriting a-b leaves the first fragment in place and adds one
+        g.add_edge(0, "c", "d", [("doc", Prop::str("other"))], None)
+            .unwrap();
+        let template = DocumentTemplate {
+            node_template: None,
+            edge_template: Some("{{ properties.doc }}".to_owned()),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let model = use_fake_model_on_port(3076).await;
+        let vectors = g
+            .vectorise(model, template, Some(dir.path()), false)
+            .await
+            .unwrap();
+
+        let before = fragments(dir.path(), "edges").await;
+        g.add_edge(1, "a", "b", [("other", Prop::I64(1))], None)
+            .unwrap();
+        vectors.update_edges(vec![("a", "b")]).await.unwrap();
+        assert_eq!(fragments(dir.path(), "edges").await, before);
+
+        g.add_edge(2, "a", "b", [("doc", Prop::str("second"))], None)
+            .unwrap();
+        vectors.update_edges(vec![("a", "b")]).await.unwrap();
+        vectors.flush().await.unwrap();
+        assert_eq!(fragments(dir.path(), "edges").await, before + 1);
+    }
+
+    #[tokio::test]
+    async fn test_optimize_index_merges_small_fragments() {
+        let (g, vectors, dir) = vectorised_graph(3075).await;
+        add_nodes_one_by_one(&g, &vectors).await;
+
+        vectors.optimize_index().await.unwrap();
+
+        assert_eq!(fragments(dir.path(), "nodes").await, 1);
     }
 }

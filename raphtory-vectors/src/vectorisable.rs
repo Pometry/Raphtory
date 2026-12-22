@@ -8,6 +8,7 @@ use crate::{
     entity_db::EntityDb,
     errors::{VectorError, VectorResult},
     template::DocumentTemplate,
+    utils::{doc_hash, DocHashes},
     vector_collection::{
         lancedb::LanceDb, CollectionPath, LanceDbCollection, VectorCollection,
         VectorCollectionFactory,
@@ -179,11 +180,15 @@ impl<G: StaticGraphViewOps + IntoDynamic + Send> IndexEntities<G> for G {
         // skipping happens before the template is rendered, so a call with nothing to do costs one
         // scan of the stored ids and no document building
         let nodes = self.nodes();
+        let node_hashes = DocHashes::default();
         let node_docs = nodes
             .iter()
             .map(|node| (node.node.0 as u64, node))
             .filter(|(id, _)| !skip_nodes.contains(*id))
-            .filter_map(|(id, node)| template.node(node).map(|doc| (id, doc)));
+            .filter_map(|(id, node)| template.node(node).map(|doc| (id, doc)))
+            .inspect(|(id, doc)| {
+                node_hashes.lock().insert(*id, doc_hash(doc));
+            });
         node_db
             .insert_vector_stream(compute_embeddings(node_docs, &model))
             .await?;
@@ -193,11 +198,15 @@ impl<G: StaticGraphViewOps + IntoDynamic + Send> IndexEntities<G> for G {
             info!("computing embeddings for edges");
         }
         let edges = self.edges();
+        let edge_hashes = DocHashes::default();
         let edge_docs = edges
             .iter()
             .map(|edge| (edge.edge.pid().0 as u64, edge))
             .filter(|(id, _)| !skip_edges.contains(*id))
-            .filter_map(|(id, edge)| template.edge(edge).map(|doc| (id, doc)));
+            .filter_map(|(id, edge)| template.edge(edge).map(|doc| (id, doc)))
+            .inspect(|(id, doc)| {
+                edge_hashes.lock().insert(*id, doc_hash(doc));
+            });
         edge_db
             .insert_vector_stream(compute_embeddings(edge_docs, &model))
             .await?;
@@ -219,6 +228,8 @@ impl<G: StaticGraphViewOps + IntoDynamic + Send> IndexEntities<G> for G {
             model,
             node_db,
             edge_db,
+            node_hashes,
+            edge_hashes,
         })
     }
 }
