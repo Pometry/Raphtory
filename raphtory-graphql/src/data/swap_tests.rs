@@ -237,6 +237,7 @@ async fn regression_cancelled_delete_still_waits_for_active_readers() {
     .unwrap();
     deleting.abort();
     assert!(deleting.await.unwrap_err().is_cancelled());
+    assert!(server.get_cached_graph("g").await.is_some());
     let retry = server.delete_graph("g");
     tokio::pin!(retry);
     assert!(timeout(Duration::from_millis(100), &mut retry)

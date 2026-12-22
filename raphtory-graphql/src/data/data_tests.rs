@@ -1460,7 +1460,7 @@ async fn delete_forgets_cached_versions() {
             data.delete_graph(path).await.unwrap();
         } else {
             let namespace = data.get_namespace("ns").await.unwrap();
-            let descendants = namespace.get_all_children().collect();
+            let descendants = namespace.get_all_children().collect::<Vec<_>>();
             data.delete_namespace(namespace, &descendants)
                 .await
                 .unwrap();
@@ -1923,7 +1923,7 @@ async fn a_claim_is_one_per_path() {
     let claim = data.claim_graph("ns/g").unwrap();
 
     let namespace = data.get_namespace("ns").await.unwrap();
-    let descendants = namespace.get_all_children().collect();
+    let descendants = namespace.get_all_children().collect::<Vec<_>>();
     let error = data
         .delete_namespace(namespace, &descendants)
         .await
@@ -1983,7 +1983,7 @@ async fn a_claim_is_one_per_path() {
     ));
     assert!(data.get_cached_graph("ns/g").await.is_some());
     let namespace = data.get_namespace("ns").await.unwrap();
-    let descendants = namespace.get_all_children().collect();
+    let descendants = namespace.get_all_children().collect::<Vec<_>>();
     let deleted = data.delete_namespace(namespace, &descendants).await;
     assert!(matches!(deleted, Err(GQLError::WriteUnsupported { .. })));
     assert!(tmp.path().join("ns/g").join(ROOT_RAPH_PATH).is_file());
