@@ -1,11 +1,11 @@
-use crate::db::api::view::internal::GraphView;
+use crate::db::api::view::internal::{EdgeList, GraphView, NodeList};
 use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
-    storage::timeindex::EventTime,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
-use storage::EdgeEntryRef;
+use storage::{api::time_index::WindowBitmaps, EdgeEntryRef};
 
 pub trait NodeTimeSemanticsOps {
     fn node_earliest_time<'graph, G: GraphView + 'graph>(
@@ -96,6 +96,17 @@ pub trait NodeTimeSemanticsOps {
         prop_id: usize,
         t: EventTime,
     ) -> Option<(EventTime, Prop)>;
+
+    /// The nodes of `own` over `layers` these semantics keep, from `core`'s time index: the
+    /// rows the index is unsure of are checked by these semantics over the unfiltered graph in
+    /// `layers`, and only those in `own`. `None` when the semantics keep all time or the index
+    /// does not answer over `layers`; the caller scans.
+    fn node_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &NodeList,
+    ) -> Option<SegmentedBitset>;
 }
 
 /// The windowed variants of [`NodeTimeSemanticsOps`], which only the base semantics answer.
@@ -208,6 +219,16 @@ pub trait NodeTimeSemanticsWindowOps {
         t: EventTime,
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)>;
+
+    /// The nodes over `layers` these semantics keep in `w`, from `core`'s time index: `sure`
+    /// rows are kept, `maybe` rows still need checking. None in an empty window, `None` when
+    /// the index does not answer over `layers`.
+    fn node_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps>;
 }
 
 pub trait EdgeTimeSemanticsOps {
@@ -438,6 +459,15 @@ pub trait EdgeTimeSemanticsOps {
         view: G,
         prop_id: usize,
     ) -> Option<Prop>;
+
+    /// As [`NodeTimeSemanticsOps::node_index_rows`], for edges: an unsure edge is kept when
+    /// these semantics include it in one of `layers`.
+    fn edge_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &EdgeList,
+    ) -> Option<SegmentedBitset>;
 }
 
 /// The windowed variants of [`EdgeTimeSemanticsOps`], which only the base semantics answer.
@@ -717,4 +747,12 @@ pub trait EdgeTimeSemanticsWindowOps {
         prop_id: usize,
         w: Range<EventTime>,
     ) -> Option<Prop>;
+
+    /// As [`NodeTimeSemanticsWindowOps::node_index_rows_window`], for edges.
+    fn edge_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps>;
 }

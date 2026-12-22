@@ -3,6 +3,7 @@ use crate::{
     api::nodes::NodeSegmentOps,
     error::StorageError,
     pages::{layer_counter::GraphStats, resolve_pos},
+    properties::WriteMode,
     segments::node::segment::MemNodeSegment,
     wal::LSN,
 };
@@ -66,7 +67,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         dst: VID,
         e_id: ELID,
     ) {
-        self.add_outbound_edge_inner(t, src_pos, dst, e_id, |layer_id| {
+        self.add_outbound_edge_inner(t, src_pos, dst, e_id, WriteMode::Online, |layer_id| {
             self.graph_stats.increment(layer_id);
         });
     }
@@ -77,6 +78,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
             src_pos,
             dst,
             e_id.into_layer_addition(STATIC_GRAPH_LAYER_ID, Dir::Out),
+            WriteMode::Online,
             |layer_id| {
                 self.graph_stats.increment(layer_id);
             },
@@ -89,6 +91,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         src_pos: LocalPOS,
         dst: VID,
         e_id: ELID,
+        mode: WriteMode,
         mut layer_counter: impl FnMut(LayerId),
     ) {
         let src_pos = src_pos.into();
@@ -97,7 +100,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
             self.graph_stats.update_time(t.t());
         }
         let layer_id = e_id.layer();
-        let (is_new_node, add) = self.head.add_outbound_edge(t, src_pos, dst, e_id);
+        let (is_new_node, add) = self.head.add_outbound_edge(t, src_pos, dst, e_id, mode);
         self.head.increment_est_size(add);
 
         if is_new_node && !self.segment.has_node(src_pos, layer_id) {
@@ -112,7 +115,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         src: VID,
         e_id: ELID,
     ) {
-        self.add_inbound_edge_inner(t, dst_pos, src, e_id, |layer| {
+        self.add_inbound_edge_inner(t, dst_pos, src, e_id, WriteMode::Online, |layer| {
             self.graph_stats.increment(layer);
         });
     }
@@ -123,6 +126,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
             dst_pos,
             src,
             e_id.into_layer_addition(STATIC_GRAPH_LAYER_ID, Dir::Into),
+            WriteMode::Online,
             |layer| {
                 self.graph_stats.increment(layer);
             },
@@ -135,6 +139,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
         dst_pos: LocalPOS,
         src: VID,
         e_id: ELID,
+        mode: WriteMode,
         mut layer_counter: impl FnMut(LayerId),
     ) {
         if let Some(t) = t {
@@ -143,7 +148,7 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
 
         let layer = e_id.layer();
         let dst_pos = dst_pos.into();
-        let (is_new_node, add) = self.head.add_inbound_edge(t, dst_pos, src, e_id);
+        let (is_new_node, add) = self.head.add_inbound_edge(t, dst_pos, src, e_id, mode);
 
         self.head.increment_est_size(add);
 
@@ -225,8 +230,18 @@ impl<'a, MP: DerefMut<Target = MemNodeSegment> + 'a, NS: NodeSegmentOps> NodeWri
     }
 
     pub fn update_timestamp(&mut self, t: EventTime, pos: LocalPOS, e_id: ELID) {
+        self.update_timestamp_inner(t, pos, e_id, WriteMode::Online);
+    }
+
+    pub(crate) fn update_timestamp_inner(
+        &mut self,
+        t: EventTime,
+        pos: LocalPOS,
+        e_id: ELID,
+        mode: WriteMode,
+    ) {
         self.graph_stats.update_time(t.t());
-        let add = self.head.update_timestamp(t, pos, e_id);
+        let add = self.head.update_timestamp(t, pos, e_id, mode);
         self.head.increment_est_size(add);
     }
 

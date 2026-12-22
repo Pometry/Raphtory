@@ -1,15 +1,16 @@
 use crate::db::api::view::internal::{
     time_semantics::{
         base_time_semantics::BaseTimeSemantics,
+        index_windows::{verified_edges, verified_nodes},
         time_semantics_ops::{NodeTimeSemanticsOps, NodeTimeSemanticsWindowOps},
     },
-    EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, GraphView,
+    EdgeList, EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, GraphView, NodeList,
 };
 use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
-    storage::timeindex::EventTime,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
 use storage::EdgeEntryRef;
 
@@ -168,6 +169,18 @@ impl NodeTimeSemanticsOps for WindowTimeSemantics {
     ) -> Option<(EventTime, Prop)> {
         self.semantics
             .node_tprop_last_at_window(node, view, prop_id, t, self.window.clone())
+    }
+
+    fn node_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &NodeList,
+    ) -> Option<SegmentedBitset> {
+        let candidates =
+            self.semantics
+                .node_index_rows_window(core, layers, self.window.clone())?;
+        Some(verified_nodes(self, core, layers, own, candidates))
     }
 }
 
@@ -473,5 +486,17 @@ impl EdgeTimeSemanticsOps for WindowTimeSemantics {
     ) -> Option<Prop> {
         self.semantics
             .edge_metadata_window(e, view, prop_id, self.window.clone())
+    }
+
+    fn edge_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &EdgeList,
+    ) -> Option<SegmentedBitset> {
+        let candidates =
+            self.semantics
+                .edge_index_rows_window(core, layers, self.window.clone())?;
+        Some(verified_edges(self, core, layers, own, candidates))
     }
 }

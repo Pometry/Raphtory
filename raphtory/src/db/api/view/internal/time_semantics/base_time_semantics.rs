@@ -4,21 +4,31 @@ use crate::db::api::view::internal::{
         persistent_semantics::PersistentSemantics,
         time_semantics_ops::{NodeTimeSemanticsOps, NodeTimeSemanticsWindowOps},
     },
-    EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, GraphView,
+    EdgeList, EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, GraphView, NodeList,
 };
 use iter_enum::{DoubleEndedIterator, ExactSizeIterator, FusedIterator, Iterator};
 use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
-    storage::timeindex::EventTime,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
-use storage::EdgeEntryRef;
+use storage::{api::time_index::WindowBitmaps, EdgeEntryRef};
 
 #[derive(Copy, Clone, Debug)]
 pub enum BaseTimeSemantics {
     Persistent(PersistentSemantics),
     Event(EventSemantics),
+}
+
+impl BaseTimeSemantics {
+    pub fn persistent() -> Self {
+        Self::Persistent(PersistentSemantics)
+    }
+
+    pub fn event() -> Self {
+        Self::Event(EventSemantics)
+    }
 }
 
 macro_rules! for_all {
@@ -174,6 +184,15 @@ impl NodeTimeSemanticsOps for BaseTimeSemantics {
     ) -> Option<(EventTime, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last(node, view, prop_id))
     }
+
+    fn node_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &NodeList,
+    ) -> Option<SegmentedBitset> {
+        for_all!(self, semantics => semantics.node_index_rows(core, layers, own))
+    }
 }
 
 impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
@@ -315,6 +334,15 @@ impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last_window(node, view, prop_id, w))
+    }
+
+    fn node_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps> {
+        for_all!(self, semantics => semantics.node_index_rows_window(core, layers, w))
     }
 }
 
@@ -581,6 +609,15 @@ impl EdgeTimeSemanticsOps for BaseTimeSemantics {
         prop_id: usize,
     ) -> Option<Prop> {
         for_all!(self, semantics => semantics.edge_metadata(e, view, prop_id))
+    }
+
+    fn edge_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &EdgeList,
+    ) -> Option<SegmentedBitset> {
+        for_all!(self, semantics => semantics.edge_index_rows(core, layers, own))
     }
 }
 
@@ -875,5 +912,14 @@ impl EdgeTimeSemanticsWindowOps for BaseTimeSemantics {
         w: Range<EventTime>,
     ) -> Option<Prop> {
         for_all!(self, semantics => semantics.edge_metadata_window(e, view, prop_id, w))
+    }
+
+    fn edge_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps> {
+        for_all!(self, semantics => semantics.edge_index_rows_window(core, layers, w))
     }
 }

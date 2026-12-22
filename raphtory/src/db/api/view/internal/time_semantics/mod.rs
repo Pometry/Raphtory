@@ -10,6 +10,7 @@ mod event_semantics;
 pub mod filtered_edge;
 pub mod filtered_node;
 mod history_filter;
+mod index_windows;
 mod multi_window_time_semantics;
 mod persistent_semantics;
 mod time_ranges;
@@ -17,9 +18,10 @@ mod time_semantics;
 mod time_semantics_ops;
 mod window_time_semantics;
 
+pub use base_time_semantics::BaseTimeSemantics;
 pub use history_filter::*;
 pub use time_ranges::TimeRanges;
-pub use time_semantics::TimeSemantics;
+pub use time_semantics::{IndexIds, TimeSemantics};
 pub use time_semantics_ops::*;
 
 /// Methods for defining time windowing semantics for a graph

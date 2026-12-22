@@ -690,3 +690,34 @@ fn windowed_metadata_of_a_filtered_view_keeps_its_layers() {
         assert_eq!(windowed.metadata().get("k"), expected, "{label}");
     }
 }
+
+#[test]
+fn test_cache_view_keeps_deletions_persistent() {
+    // an exploded filter never hides a deletion, so caching the filtered view must keep it
+    let g = PersistentGraph::new();
+    g.add_edge(1, "a", "b", [("w", 10i64)], None).unwrap();
+    g.delete_edge(5, "a", "b", None).unwrap();
+
+    let view = g.filter(ExplodedEdgeFilter.property("w").gt(5i64)).unwrap();
+    let cached = view.cache_view();
+
+    // the filtered view sees the deletion
+    let e = view.edge("a", "b").unwrap();
+    assert_eq!(e.deletions().t().collect(), vec![5]);
+    assert!(e.is_deleted());
+    assert_eq!(view.window(6, 10).count_edges(), 0);
+
+    // the cached view must agree
+    let e = cached.edge("a", "b").unwrap();
+    assert_eq!(
+        e.deletions().t().collect(),
+        vec![5],
+        "cache_view lost the deletion"
+    );
+    assert!(e.is_deleted(), "cache_view keeps a deleted edge alive");
+    assert_eq!(
+        cached.window(6, 10).count_edges(),
+        0,
+        "cache_view shows the edge after its deletion"
+    );
+}

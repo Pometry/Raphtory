@@ -23,7 +23,10 @@ use raphtory_api::core::{
 use raphtory_core::entities::{edges::edge_ref::EdgeRef, nodes::node_ref::NodeRef};
 use std::{collections::HashSet, fmt::Debug, iter, sync::Arc};
 use storage::{
-    api::nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
+    api::{
+        nodes::{GlobalPropCandidates, PropPredicate, PropSemantics, SelectedProps},
+        time_index::{EdgeIndexRows, NodeIndexRows, WindowBitmaps, WindowRows},
+    },
     error::StorageError,
     pages::SegmentCounts,
     persist::strategy::PersistenceStrategy,
@@ -135,6 +138,16 @@ impl GraphStorage {
         }
     }
 
+    /// Node ids per node segment: the stride of node id sets.
+    pub fn node_stride(&self) -> usize {
+        self.temporal_graph().storage().nodes().max_segment_len() as usize
+    }
+
+    /// Edge ids per edge segment: the stride of edge id sets.
+    pub fn edge_stride(&self) -> usize {
+        self.temporal_graph().storage().edges().max_page_len() as usize
+    }
+
     pub fn num_node_segments(&self) -> usize {
         match self {
             GraphStorage::Locked(storage) => storage.graph().storage().nodes().num_segments(),
@@ -186,6 +199,38 @@ impl GraphStorage {
             predicate,
             semantics,
         )
+    }
+
+    /// Whether the time index answers over `layers`: [`Self::node_index_rows`] and
+    /// [`Self::edge_index_rows`].
+    pub fn time_index_answers(&self, layers: &LayerIds) -> bool {
+        let reads = self
+            .temporal_graph()
+            .storage()
+            .extension()
+            .time_index_reads();
+        reads && !layers.is_none()
+    }
+
+    /// The nodes `rows` takes from each node segment's time index, segments in parallel.
+    pub fn node_index_rows(
+        &self,
+        rows: impl Fn(&dyn NodeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
+        match self {
+            // the snapshot this graph already holds
+            GraphStorage::Locked(storage) => storage.nodes().index_rows(rows),
+            // one segment locked at a time
+            GraphStorage::Unlocked(storage) => storage.storage().nodes().index_rows(rows),
+        }
+    }
+
+    /// The edges `rows` takes from each edge segment's time index, segments in parallel.
+    pub fn edge_index_rows(
+        &self,
+        rows: impl Fn(&dyn EdgeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
+        self.edges().index_rows(rows)
     }
 
     /// Rebuild the node property indexes. A no-op for backends

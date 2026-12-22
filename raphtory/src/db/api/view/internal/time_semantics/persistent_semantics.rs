@@ -6,9 +6,14 @@ use crate::{
             event_semantics::EventSemantics,
             filtered_edge::FilteredEdgeStorageOps,
             filtered_node::FilteredNodeStorageOps,
+            index_windows::{
+                after, edge_updates, edges_live, index_edges, index_nodes, node_edge_events,
+                node_live, node_props,
+            },
             time_semantics_ops::{NodeTimeSemanticsOps, NodeTimeSemanticsWindowOps},
         },
-        EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, FilterOps, GraphView, InnerFilterOps,
+        EdgeList, EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, FilterOps, GraphView,
+        InnerFilterOps, NodeList,
     },
     prelude::GraphViewOps,
 };
@@ -20,14 +25,20 @@ use raphtory_api::core::{
         properties::{prop::Prop, tprop::TPropOps},
         LayerId, LayerIds, ELID,
     },
-    storage::timeindex::{AsTime, EventTime, MergedTimeIndex, TimeIndexOps},
+    storage::{
+        segmented_bitset::SegmentedBitset,
+        timeindex::{AsTime, EventTime, MergedTimeIndex, TimeIndexOps},
+    },
 };
 use raphtory_storage::graph::{
-    edges::edge_storage_ops::EdgeStorageOps, nodes::node_ref::NodeStorageRef,
+    edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage, nodes::node_ref::NodeStorageRef,
 };
 use std::{iter, ops::Range};
 use storage::{
-    api::nodes::{NodeEntryOps, NodeRefOps},
+    api::{
+        nodes::{NodeEntryOps, NodeRefOps},
+        time_index::{RowQuery, WindowBitmaps},
+    },
     generic_time_ops::LayerIter::WithStatic,
     EdgeAdditions, EdgeDeletions, EdgeEntryRef,
 };
@@ -373,6 +384,15 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
             .filter_map(|prop| prop.last_before(t.next()))
             .max_by_key(|(t, _)| *t)
     }
+
+    fn node_index_rows(
+        &self,
+        _core: &GraphStorage,
+        _layers: &LayerIds,
+        _own: &NodeList,
+    ) -> Option<SegmentedBitset> {
+        None
+    }
 }
 
 impl NodeTimeSemanticsWindowOps for PersistentSemantics {
@@ -610,6 +630,22 @@ impl NodeTimeSemanticsWindowOps for PersistentSemantics {
         } else {
             None
         }
+    }
+
+    fn node_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps> {
+        index_nodes(core, layers, w, |segment, w| {
+            let start = after(w.start);
+            // a property set before the window persists into it
+            let mut rows = node_props(segment, layers, &RowQuery::Before(w.end));
+            rows |= node_edge_events(segment, layers, &RowQuery::In(start..w.end));
+            rows |= node_live(segment, layers, start);
+            rows
+        })
     }
 }
 
@@ -972,6 +1008,15 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
                     || !e.filtered_deletions(layer, &view).is_empty())
         };
         e.filtered_edge_metadata(&view, prop_id, layer_filter)
+    }
+
+    fn edge_index_rows(
+        &self,
+        _core: &GraphStorage,
+        _layers: &LayerIds,
+        _own: &EdgeList,
+    ) -> Option<SegmentedBitset> {
+        None
     }
 }
 
@@ -1519,5 +1564,19 @@ impl EdgeTimeSemanticsWindowOps for PersistentSemantics {
                     || alive_before(additions, deletions, exclusive_start))
         };
         e.filtered_edge_metadata(&view, prop_id, layer_filter)
+    }
+
+    fn edge_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps> {
+        index_edges(core, layers, w, |segment, w| {
+            let start = after(w.start);
+            let mut rows = edge_updates(segment, layers, &RowQuery::In(start..w.end));
+            rows |= edges_live(segment, layers, start);
+            rows
+        })
     }
 }

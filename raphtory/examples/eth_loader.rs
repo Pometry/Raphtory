@@ -12,23 +12,25 @@ use tikv_jemallocator::Jemalloc;
 static GLOBAL: Jemalloc = Jemalloc;
 /// Load ETH data from Parquet files into a Raphtory Graph.
 fn load_eth_graph(parquet_path: &Path, graph: &Graph) -> Result<(), GraphError> {
-    // ── Static Nodes ──────────────────────────────────────────────────────
-
+    // ── Transactions (from_address -> to_address at block_timestamp) ─────
     load_edges_from_parquet(
         graph,
         parquet_path,
-        ColumnNames::new(
-            "transaction_timestamp",
-            None,
-            "transfer_sender_cluster_id",
-            "transfer_receiver_cluster_id",
-            None,
-        ),
+        ColumnNames::new("block_timestamp", None, "from_address", "to_address", None),
         true,
-        &["receiver_address", "transfer_amount_usd"],
+        &[
+            "hash",
+            "value",
+            "gas",
+            "gas_price",
+            "receipt_gas_used",
+            "receipt_status",
+            "block_number",
+            "transaction_index",
+        ],
         &[],
         None,
-        Some("dac"),
+        Some("eth"),
         None,
         None,
     )?;

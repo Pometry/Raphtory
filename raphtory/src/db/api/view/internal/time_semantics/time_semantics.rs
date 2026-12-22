@@ -5,16 +5,23 @@ use crate::db::api::view::internal::{
         persistent_semantics::PersistentSemantics, time_ranges::TimeRanges,
         time_semantics_ops::NodeTimeSemanticsOps, window_time_semantics::WindowTimeSemantics,
     },
-    EdgeTimeSemanticsOps, GraphView,
+    EdgeList, EdgeTimeSemanticsOps, GraphView, NodeList,
 };
 use iter_enum::{DoubleEndedIterator, ExactSizeIterator, FusedIterator, Iterator};
 use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
-    storage::timeindex::EventTime,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
 use storage::EdgeEntryRef;
+
+/// Which ids a time index answer holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexIds {
+    Nodes,
+    Edges,
+}
 
 #[derive(Clone, Debug)]
 pub enum TimeSemantics {
@@ -163,6 +170,14 @@ impl NodeTimeSemanticsOps for TimeSemantics {
         prop_id: usize,
     ) -> Option<(EventTime, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last(node, view, prop_id))
+    }
+    fn node_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &NodeList,
+    ) -> Option<SegmentedBitset> {
+        for_all!(self, semantics => semantics.node_index_rows(core, layers, own))
     }
 }
 
@@ -410,6 +425,14 @@ impl EdgeTimeSemanticsOps for TimeSemantics {
     ) -> Option<Prop> {
         for_all!(self, semantics => semantics.edge_metadata(e, view, prop_id))
     }
+    fn edge_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &EdgeList,
+    ) -> Option<SegmentedBitset> {
+        for_all!(self, semantics => semantics.edge_index_rows(core, layers, own))
+    }
 }
 
 impl TimeSemantics {
@@ -419,6 +442,11 @@ impl TimeSemantics {
 
     pub fn event() -> Self {
         TimeSemantics::Base(BaseTimeSemantics::Event(EventSemantics))
+    }
+
+    /// Edges last from an addition to the next deletion.
+    pub fn is_persistent(&self) -> bool {
+        matches!(self.base(), BaseTimeSemantics::Persistent(_))
     }
 
     /// The underlying semantics, whatever the current restriction.

@@ -1,9 +1,15 @@
 use crate::{
     LocalPOS,
-    api::edges::{EdgeSegmentOps, LockedESegment},
+    api::{
+        edges::{EdgeSegmentOps, LockedESegment},
+        time_index::{
+            EdgeIndexRows, EdgeUpdates, RowQuery, WindowRows, combine_live, head_edge_rows,
+            head_live_source,
+        },
+    },
     error::StorageError,
     persist::{config::ConfigOps, strategy::PersistenceStrategy},
-    properties::PropMutEntry,
+    properties::{PropMutEntry, WriteMode},
     segments::{
         HasRow, SegmentContainer,
         edge::entry::{MemEdgeEntry, MemEdgeRef},
@@ -122,6 +128,10 @@ impl MemEdgeSegment {
         &mut self.layers[layer_id]
     }
 
+    pub fn num_layers(&self) -> usize {
+        self.layers.len()
+    }
+
     pub fn get_layer(&self, layer_id: LayerId) -> Option<&SegmentContainer<EdgeEntry>> {
         self.layers.get(layer_id.0)
     }
@@ -141,8 +151,11 @@ impl MemEdgeSegment {
     /// Replaces this segment with an empty instance, returning the old segment
     /// with its data.
     ///
-    /// The new segment will have the same number of layers as the original.
+    /// The new segment will have the same number of layers as the original. The old one is
+    /// ordered first ([`Self::sort_deferred`]): a bulk load may hand its head over mid-load, and
+    /// outside a bulk load nothing is unordered.
     pub fn take(&mut self) -> Self {
+        self.sort_deferred();
         let layers = self.layers.iter_mut().map(|layer| layer.take()).collect();
         let est_size = self.est_size();
         self.est_size = 0;
@@ -157,6 +170,13 @@ impl MemEdgeSegment {
 
     pub fn max_page_len(&self) -> u32 {
         self.layers[0].max_page_len()
+    }
+
+    /// Orders what a bulk load left unordered; cheap when nothing is.
+    pub fn sort_deferred(&mut self) {
+        for layer in &mut self.layers {
+            layer.properties_mut().sort_deferred();
+        }
     }
 
     pub fn get_edge(&self, edge_pos: LocalPOS, layer_id: LayerId) -> Option<(VID, VID)> {
@@ -178,6 +198,21 @@ impl MemEdgeSegment {
         layer_id: LayerId,
         props: impl IntoIterator<Item = (usize, P)>,
     ) -> bool {
+        self.insert_edge_with(t, edge_pos, src, dst, layer_id, props, WriteMode::Online)
+    }
+
+    /// As [`Self::insert_edge_internal`], ordering the property times as `mode` says.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_edge_with<T: AsTime, P: AsPropRef>(
+        &mut self,
+        t: T,
+        edge_pos: LocalPOS,
+        src: VID,
+        dst: VID,
+        layer_id: LayerId,
+        props: impl IntoIterator<Item = (usize, P)>,
+        mode: WriteMode,
+    ) -> bool {
         // Ensure we have enough layers
         self.ensure_layer(layer_id);
         let est_size = self.layers[layer_id.0].est_size();
@@ -188,10 +223,10 @@ impl MemEdgeSegment {
 
         let mut prop_entry: PropMutEntry<'_> = self.layers[layer_id.0]
             .properties_mut()
-            .get_mut_entry(local_row);
+            .get_mut_entry(local_row, edge_pos);
 
         let ts = EventTime::new(t.t(), t.i());
-        prop_entry.append_t_props(ts, props);
+        prop_entry.append_t_props(ts, props, mode);
 
         let layer_est_size = self.layers[layer_id.0].est_size();
         self.est_size += layer_est_size.saturating_sub(est_size);
@@ -209,6 +244,19 @@ impl MemEdgeSegment {
         dst: VID,
         layer_id: LayerId,
     ) -> bool {
+        self.delete_edge_with(t, edge_pos, src, dst, layer_id, WriteMode::Online)
+    }
+
+    /// As [`Self::delete_edge_internal`], ordering the edge event times as `mode` says.
+    pub(crate) fn delete_edge_with<T: AsTime>(
+        &mut self,
+        t: T,
+        edge_pos: LocalPOS,
+        src: VID,
+        dst: VID,
+        layer_id: LayerId,
+        mode: WriteMode,
+    ) -> bool {
         let t = EventTime::new(t.t(), t.i());
 
         // Ensure we have enough layers
@@ -219,7 +267,9 @@ impl MemEdgeSegment {
             .reserve_local_row(edge_pos, src, dst, layer_id)
             .into_inner_with_status();
         let props = self.layers[layer_id.0].properties_mut();
-        props.get_mut_entry(local_row).deletion_timestamp(t);
+        props
+            .get_mut_entry(local_row, edge_pos)
+            .deletion_timestamp(t, mode);
         let layer_est_size = self.layers[layer_id.0].est_size();
         self.est_size += layer_est_size.saturating_sub(est_size);
         is_new
@@ -316,7 +366,7 @@ impl MemEdgeSegment {
         let local_row = self.reserve_local_row(edge_pos, src, dst, layer_id).inner();
         let mut prop_entry: PropMutEntry<'_> = self.layers[layer_id.0]
             .properties_mut()
-            .get_mut_entry(local_row);
+            .get_mut_entry(local_row, edge_pos);
         prop_entry.append_const_props(props);
 
         let layer_est_size = self.layers[layer_id.0].est_size() + 8;
@@ -440,6 +490,23 @@ impl LockedESegment for ArcLockedSegmentView {
 
     fn num_edges(&self) -> u32 {
         self.num_edges
+    }
+}
+
+impl EdgeIndexRows for ArcLockedSegmentView {
+    fn num_layers(&self) -> usize {
+        self.inner.num_layers()
+    }
+
+    fn edge_rows(&self, updates: EdgeUpdates, layer: LayerId, query: &RowQuery) -> WindowRows {
+        let head = self.inner.get_layer(layer);
+        head.map(|head| head_edge_rows(head, updates, query))
+            .unwrap_or_default()
+    }
+
+    fn edges_live(&self, layer: LayerId, t: EventTime) -> WindowRows {
+        let head = self.inner.get_layer(layer);
+        combine_live(head.map(|head| head_live_source(head, t)))
     }
 }
 
@@ -657,6 +724,80 @@ mod test {
     fn create_test_segment() -> MemEdgeSegment {
         let meta = Arc::new(Meta::default());
         MemEdgeSegment::new(1, 100, meta, Arc::new(AtomicUsize::new(0)))
+    }
+
+    /// The reverse time indexes map times to positions, whatever order the positions were
+    /// first written in: here position 4 is row 0 and position 1 is row 1.
+    #[test]
+    fn reverse_time_indexes_hold_positions() {
+        let mut segment = create_test_segment();
+        let layer = LayerId(1);
+        let none = std::iter::empty::<(usize, Prop)>;
+        segment.insert_edge_internal(1, LocalPOS(4), VID(0), VID(1), layer, none());
+        segment.insert_edge_internal(2, LocalPOS(1), VID(2), VID(3), layer, none());
+        segment.delete_edge_internal(3, LocalPOS(4), VID(0), VID(1), layer);
+        let properties = segment.get_layer(layer).unwrap().properties();
+        let additions: Vec<_> = properties
+            .reverse_tindex_props()
+            .map(|(t, pos)| (t.t(), pos))
+            .collect();
+        let deletions: Vec<_> = properties
+            .reverse_tindex_events()
+            .map(|(t, pos, _)| (t.t(), pos))
+            .collect();
+        assert_eq!(additions, vec![(1, LocalPOS(4)), (2, LocalPOS(1))]);
+        assert_eq!(deletions, vec![(3, LocalPOS(4))]);
+    }
+
+    /// A memory segment answers from its reverse time indexes, exactly: additions,
+    /// deletions or both in a window or before a time. Liveness is exact for a row without a
+    /// deletion, and left to the check for one with both.
+    #[test]
+    fn memory_segment_answers_the_edge_primitives() {
+        use crate::api::time_index::{EdgeIndexRows, EdgeUpdates, RowQuery, WindowRows};
+        use roaring::RoaringBitmap;
+
+        let mut segment = create_test_segment();
+        let layer = LayerId(1);
+        let none = std::iter::empty::<(usize, Prop)>;
+        segment.insert_edge_internal(1, LocalPOS(4), VID(0), VID(1), layer, none());
+        segment.insert_edge_internal(3, LocalPOS(1), VID(2), VID(3), layer, none());
+        segment.insert_edge_internal(6, LocalPOS(6), VID(4), VID(5), layer, none());
+        segment.insert_edge_internal(2, LocalPOS(2), VID(6), VID(7), layer, none());
+        segment.delete_edge_internal(4, LocalPOS(4), VID(0), VID(1), layer);
+        segment.insert_edge_internal(0, LocalPOS(3), VID(8), VID(9), layer, none());
+        segment.delete_edge_internal(1, LocalPOS(3), VID(8), VID(9), layer);
+        let locked = ArcLockedSegmentView {
+            inner: Arc::new(parking_lot::RwLock::new(segment)).read_arc(),
+            num_edges: 7,
+        };
+        let set = |positions: &[u32]| positions.iter().copied().collect::<RoaringBitmap>();
+        let exact = |sure: &[u32]| WindowRows::exact(set(sure));
+        let window = RowQuery::In(EventTime::start(2)..EventTime::start(6));
+        let rows = |updates, layer, query: &RowQuery| locked.edge_rows(updates, layer, query);
+        // the update at the start is in, the one at the end is not
+        assert_eq!(rows(EdgeUpdates::Any, layer, &window), exact(&[1, 2, 4]));
+        assert_eq!(rows(EdgeUpdates::Additions, layer, &window), exact(&[1, 2]));
+        assert_eq!(rows(EdgeUpdates::Deletions, layer, &window), exact(&[4]));
+        assert_eq!(rows(EdgeUpdates::Any, LayerId(0), &window), exact(&[]));
+        let before = RowQuery::Before(EventTime::start(3));
+        assert_eq!(
+            rows(EdgeUpdates::Additions, layer, &before),
+            exact(&[2, 3, 4])
+        );
+        assert_eq!(rows(EdgeUpdates::Deletions, layer, &before), exact(&[3]));
+        // 3 is added and deleted before 3: which is last is left to the check
+        let live = |t| locked.edges_live(layer, EventTime::start(t));
+        let expected = |sure: &[u32], maybe: &[u32]| WindowRows {
+            sure: set(sure),
+            maybe: set(maybe),
+        };
+        assert_eq!(live(3), expected(&[2, 4], &[3]));
+        assert_eq!(live(5), expected(&[1, 2], &[3, 4]));
+        assert_eq!(
+            locked.edges_live(LayerId(0), EventTime::start(5)),
+            expected(&[], &[])
+        );
     }
 
     #[test]

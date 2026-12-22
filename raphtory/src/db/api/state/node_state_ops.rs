@@ -64,9 +64,6 @@ pub trait NodeStateOps<'a, 'graph: 'a>:
         &'a self,
     ) -> impl ParallelIterator<Item = (NodeView<'a, &'a Self::Graph>, Self::Value)>;
 
-    fn get_by_index(&'a self, index: usize)
-        -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)>;
-
     fn get_by_node<N: AsNodeRef>(&'a self, node: N) -> Option<Self::Value>;
 
     fn len(&self) -> usize;

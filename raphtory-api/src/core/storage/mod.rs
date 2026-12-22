@@ -6,6 +6,7 @@ pub mod arc_str;
 pub mod dict_mapper;
 pub mod graph_folder;
 pub mod locked_vec;
+pub mod segmented_bitset;
 pub mod sorted_vec_map;
 pub mod timeindex;
 

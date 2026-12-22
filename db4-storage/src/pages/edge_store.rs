@@ -1,7 +1,10 @@
 use super::{edge_page::writer::EdgeWriter, resolve_pos};
 use crate::{
     LocalPOS,
-    api::edges::{EdgeEntryOps, EdgeRefOps, EdgeSegmentOps, LockedESegment},
+    api::{
+        edges::{EdgeEntryOps, EdgeRefOps, EdgeSegmentOps, LockedESegment},
+        time_index::{EdgeIndexRows, WindowBitmaps, WindowRows},
+    },
     error::StorageError,
     pages::{
         SegmentCounts,
@@ -63,6 +66,15 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
     #[inline(always)]
     pub fn segments(&self) -> &[ES::ArcLockedSegment] {
         &self.segments
+    }
+
+    /// The edges `rows` takes from each segment's time index, segments in parallel.
+    pub fn index_rows(
+        &self,
+        rows: impl Fn(&dyn EdgeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
+        let rows = self.segments.par_iter().map(|segment| rows(segment));
+        WindowBitmaps::from_segments(self.storage.max_page_len(), rows)
     }
 
     pub fn edge_ref(
@@ -178,6 +190,18 @@ impl<ES: EdgeSegmentOps<Extension = EXT>, EXT: PersistenceStrategy<ES = ES>>
 
     pub fn segments(&self) -> &boxcar::Vec<Arc<ES>> {
         &self.segments
+    }
+
+    /// The edges `rows` takes from each segment's time index, from a snapshot of each segment.
+    pub fn index_rows(
+        &self,
+        rows: impl Fn(&dyn EdgeIndexRows) -> WindowRows + Send + Sync,
+    ) -> WindowBitmaps {
+        let rows = (0..self.segments.count()).into_par_iter().map(|id| {
+            let segment = self.segments.get(id);
+            segment.map_or_else(WindowRows::default, |segment| rows(&segment.locked()))
+        });
+        WindowBitmaps::from_segments(self.max_page_len(), rows)
     }
 
     pub fn num_segments(&self) -> usize {

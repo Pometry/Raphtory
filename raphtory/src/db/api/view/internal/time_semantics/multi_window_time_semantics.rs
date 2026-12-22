@@ -17,16 +17,17 @@ use crate::db::api::view::internal::{
     time_semantics::{
         base_time_semantics::BaseTimeSemantics,
         filtered_edge::FilteredEdgeStorageOps,
+        index_windows::{verified_edges, verified_nodes},
         time_ranges::{RangeIter, TimeRanges},
         time_semantics_ops::{NodeTimeSemanticsOps, NodeTimeSemanticsWindowOps},
     },
-    EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, GraphView,
+    EdgeList, EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, GraphView, NodeList,
 };
 use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
-    storage::timeindex::EventTime,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::{iter::Rev, ops::Range};
 use storage::EdgeEntryRef;
 
@@ -219,6 +220,21 @@ impl NodeTimeSemanticsOps for MultiWindowTimeSemantics {
             self.semantics
                 .node_tprop_last_at_window(node, view, prop_id, t, w.clone())
         })
+    }
+
+    /// The union of each range's candidates, checked once; `None` if any range's is.
+    fn node_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &NodeList,
+    ) -> Option<SegmentedBitset> {
+        let candidates = self
+            .ranges()
+            .map(|w| self.semantics.node_index_rows_window(core, layers, w))
+            .reduce(|a, b| Some(a?.union(&b?)))
+            .flatten()?;
+        Some(verified_nodes(self, core, layers, own, candidates))
     }
 }
 
@@ -553,5 +569,20 @@ impl EdgeTimeSemanticsOps for MultiWindowTimeSemantics {
             self.semantics
                 .edge_metadata_window(e, view.clone(), prop_id, w.clone())
         })
+    }
+
+    /// The union of each range's candidates, checked once; `None` if any range's is.
+    fn edge_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &EdgeList,
+    ) -> Option<SegmentedBitset> {
+        let candidates = self
+            .ranges()
+            .map(|w| self.semantics.edge_index_rows_window(core, layers, w))
+            .reduce(|a, b| Some(a?.union(&b?)))
+            .flatten()?;
+        Some(verified_edges(self, core, layers, own, candidates))
     }
 }

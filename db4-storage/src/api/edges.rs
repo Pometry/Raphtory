@@ -1,4 +1,7 @@
-use crate::{LocalPOS, error::StorageError, segments::edge::segment::MemEdgeSegment, wal::LSN};
+use crate::{
+    LocalPOS, api::time_index::EdgeIndexRows, error::StorageError,
+    segments::edge::segment::MemEdgeSegment, wal::LSN,
+};
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use raphtory_api::{
     ArcRwLockReadGuard, ArcRwLockWriteGuard,
@@ -130,7 +133,8 @@ pub trait EdgeSegmentOps: Send + Sync + Debug + 'static {
     fn immut_lsn(&self) -> LSN;
 
     fn flush(&self) -> Result<(), StorageError> {
-        let head = self.head_mut();
+        let mut head = self.head_mut();
+        head.sort_deferred();
         self.flush_with_head(head)
     }
 
@@ -150,7 +154,7 @@ pub trait EdgeSegmentOps: Send + Sync + Debug + 'static {
     ) -> Result<(), StorageError>;
 }
 
-pub trait LockedESegment: Send + Sync + std::fmt::Debug {
+pub trait LockedESegment: EdgeIndexRows + Send + Sync + std::fmt::Debug {
     type EntryRef<'a>: EdgeRefOps<'a>
     where
         Self: 'a;
