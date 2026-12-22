@@ -812,6 +812,18 @@ impl GraphFolder {
         Ok(())
     }
 
+    /// Removes selected finished versions, excluding the active one. The caller must
+    /// exclude concurrent writes and resolve any outstanding overwrite marker first.
+    pub fn remove_inactive_versions(&self, remove: impl Fn(u32) -> bool) -> Result<(), GraphFolderError> {
+        let active = self.root.active_version()?;
+        for version in self.root.all_versions()? {
+            if version != active && remove(version) {
+                remove_version(&self.root, version)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Resolves the overwrite that kept `kept`: serves `active`, then removes the finished versions
     /// `remove` picks from the list it is given, never `active`, and the marker last. Returns
     /// false, changing nothing, unless the marker names `kept`. Safe to repeat after a crash.
@@ -960,13 +972,7 @@ impl WriteableGraphFolder {
         sync_dir(self.root())?;
 
         if cleanup_old {
-            let root = self.root();
-            let new = root.active_version()?;
-            for version in root.all_versions()? {
-                if version != new {
-                    remove_version(root, version)?;
-                }
-            }
+            GraphFolder::from(self.root()).remove_inactive_versions(|_| true)?;
         }
 
         Ok(GraphFolder {

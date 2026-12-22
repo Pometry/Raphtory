@@ -501,6 +501,7 @@ pub struct ValidWriteableGraphFolder {
     dirty_marker: Option<CleanupPath>,
     /// Replaces a graph, so the work dir may keep one of its versions.
     overwrite: bool,
+    defer_cleanup: bool,
 }
 
 impl ValidGraphPaths for ValidWriteableGraphFolder {
@@ -588,6 +589,7 @@ impl ValidWriteableGraphFolder {
             dirty_marker: valid_path.cleanup,
             local_path: graph_name.to_owned(),
             overwrite: !is_new,
+            defer_cleanup: false,
         })
     }
 
@@ -673,9 +675,26 @@ impl ValidWriteableGraphFolder {
         })
     }
 
+    /// Keep the destination locked and its old versions intact until the creator's
+    /// grant is decided, even when no extension requests a retained version.
+    pub(crate) fn pending_grant(&mut self) -> Result<PendingGrant, PathValidationError> {
+        let root = self.global_path.root();
+        let previous = self
+            .overwrite
+            .then(|| root.active_version())
+            .transpose()
+            .with_path(&self.local_path)?;
+        self.defer_cleanup = true;
+        Ok(PendingGrant {
+            _guard: self.work_dir_write_guard.clone(),
+            folder: GraphFolder::from(root),
+            previous,
+        })
+    }
+
     /// Swap old and new data and delete the old graph, unless the work dir keeps a replaced version
     pub fn finish(self) -> Result<ValidGraphFolder, PathValidationError> {
-        let cleanup_old = true;
+        let cleanup_old = !self.defer_cleanup;
         // Asked again: what the graph serves may have changed during the build.
         let keep = match self.overwrite {
             true => self
@@ -699,6 +718,44 @@ impl ValidWriteableGraphFolder {
             global_path: data_path,
             local_path: self.local_path,
         })
+    }
+}
+
+pub(crate) struct PendingGrant {
+    _guard: WorkDirWriteGuard,
+    folder: GraphFolder,
+    previous: Option<u32>,
+}
+
+impl PendingGrant {
+    pub(crate) fn complete(self, granted: bool) -> Result<(), InternalPathValidationError> {
+        let root = self.folder.root();
+        let Some(previous) = self.previous else {
+            if !granted {
+                let dirty = mark_dirty(root)?;
+                fs::remove_dir_all(root)?;
+                fs::remove_file(dirty)?;
+            }
+            return Ok(());
+        };
+
+        let replaced = self.folder.replaced()?;
+        if granted {
+            // An extension resolves its own marker when the overwrite commits.
+            if replaced.is_none() {
+                self.folder.remove_inactive_versions(|_| true)?;
+            }
+        } else {
+            let failed = root.active_version()?;
+            if let Some(marker) = replaced {
+                self.folder
+                    .resolve_replaced(marker.kept, previous, |_| vec![failed])?;
+            } else {
+                root.set_active_version(previous)?;
+                self.folder.remove_inactive_versions(|v| v == failed)?;
+            }
+        }
+        Ok(())
     }
 }
 

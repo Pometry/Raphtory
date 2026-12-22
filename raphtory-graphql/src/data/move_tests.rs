@@ -319,6 +319,70 @@ impl AuthorizationPolicy for NoGrants {
     }
 }
 
+#[tokio::test]
+async fn failed_creation_grant_keeps_the_previous_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dst = tmp.path().join("dst");
+    write_versions(&dst, 2, 1);
+    let TestSetup { data, schema } =
+        setup_with_policy(&[("src", graph(3))], tmp.path(), Arc::new(NoGrants)).await;
+    data.work_dir().set_overwrite_keep(|_| Ok(Some(1)));
+
+    for target in ["fresh", "dst"] {
+        let query = format!(
+            r#"mutation {{ copyGraph(path: "src", newPath: "{target}", overwrite: true) }}"#
+        );
+        let response = run_query_as_user(&schema, &query).await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+        assert!(response.errors[0]
+            .message
+            .contains("access policy is misconfigured"));
+        assert!(!tmp.path().join("fresh").exists());
+        assert_eq!(dst.active_version().unwrap(), 1);
+        assert_eq!(dst.all_versions().unwrap(), [0, 1, 2]);
+        assert!(dst.replaced().unwrap().is_none());
+    }
+    drop((schema, data));
+    let reopened = Data::new(
+        tmp.path(),
+        &AppConfigBuilder::new().build(),
+        Default::default(),
+    );
+    assert_eq!(count_nodes(&reopened, "dst").await, 11);
+}
+
+/// Without a retention hook the old graph must also survive. A second replacement
+/// waits for rollback and can then write to the same path.
+#[tokio::test]
+async fn failed_creation_grant_blocks_a_second_replacement_until_rollback() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dst = tmp.path().join("dst");
+    write_versions(&dst, 2, 1);
+    let TestSetup { data, .. } = setup_with_policy(&[], tmp.path(), Arc::new(NoGrants)).await;
+    let guard = data.write_work_dir_replacing("dst").await.unwrap();
+    let folder = guard.validate_path_for_insert("dst", true).unwrap();
+    let mut next = Box::pin(data.write_work_dir_replacing("dst"));
+    let refused = data
+        .insert_graph_granted(folder, graph(3), || {
+            assert_eq!(dst.active_version().unwrap(), 3);
+            assert!(data.claim_graph("dst").is_none());
+            assert!(futures_util::FutureExt::now_or_never(next.as_mut()).is_none());
+            Err(GQLError::InvalidFilter("refused".into()))
+        })
+        .await;
+    assert!(matches!(refused, Err(GQLError::InvalidFilter(_))));
+    let guard = timeout(Duration::from_secs(5), next)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(dst.active_version().unwrap(), 1);
+    assert_eq!(dst.all_versions().unwrap(), [0, 1, 2]);
+    let folder = guard.validate_path_for_insert("dst", true).unwrap();
+    data.insert_graph(folder, graph(5)).await.unwrap();
+    assert_eq!(count_nodes(&data, "dst").await, 5);
+    assert_eq!(dst.all_versions().unwrap(), [3]);
+}
+
 /// A move whose grant on the new path fails is moved back, and answered as a policy fault.
 #[tokio::test]
 async fn a_move_whose_grant_fails_is_moved_back() {

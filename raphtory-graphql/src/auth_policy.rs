@@ -310,6 +310,7 @@ pub trait AuthorizationPolicy: Send + Sync + 'static {
     fn on_graph_evicted(&self, _path: &str, _version: u32) {}
 
     /// Called after a graph is successfully created to auto-grant `Write` for the creator's role.
+    /// Runs with the destination locked. Do not re-enter the graph cache or work directory.
     /// Returns an error if the grant cannot be persisted; the caller is responsible for rolling
     /// back the graph creation so the store and filesystem stay consistent.
     /// Default no-op — only meaningful when a policy and a role claim are present.

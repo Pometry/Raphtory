@@ -1005,6 +1005,7 @@ impl Data {
         whole: bool,
         path: &str,
         overwrite: bool,
+        grant: impl FnOnce() -> Result<(), GQLError>,
     ) -> Result<(), GQLError> {
         // Nothing writes the files of a graph opened read-only.
         let read_only = whole && view.core_graph().is_immutable();
@@ -1033,9 +1034,9 @@ impl Data {
         };
         let folder = work_dir.validate_path_for_insert(path, overwrite)?;
         match copy {
-            Either::Left(graph) => self.insert_graph(folder, graph).await?,
+            Either::Left(graph) => self.insert_graph_granted(folder, graph, grant).await?,
             Either::Right((scratch, recover)) => {
-                self.insert_graph_written_by(folder, recover, move |folder| {
+                self.insert_graph_written_by(folder, recover, grant, move |folder| {
                     folder.move_graph_from(&scratch)
                 })
                 .await?
@@ -1053,30 +1054,32 @@ impl Data {
         writeable_folder: ValidWriteableGraphFolder,
         graph: MaterializedGraph,
     ) -> Result<(), InsertionError> {
-        let key = writeable_folder.local_path().to_owned();
-        let args = self.inner.graph_args.clone();
+        self.insert_graph_granted(writeable_folder, graph, || Ok(()))
+            .await
+    }
 
-        self.inner
-            .cache
-            .insert_or_replace_with(&key, |old_graph| async {
-                self.flush_graph(old_graph).await;
-
-                let (graph, existing) = blocking_compute(move || {
-                    let (is_dirty, new_graph) = writeable_folder.write_graph_data(graph, args)?;
-                    let existing = writeable_folder.finish()?.as_existing()?;
-                    let graph = GraphWithVectors::new(new_graph, None, existing.clone());
-                    graph.set_dirty(is_dirty);
-                    Ok::<_, InsertionError>((graph, existing))
-                })
-                .await??;
-                self.serve_written(graph, existing)
-                    .await
-                    .map_err(|e| InsertionError::from_graph_err(&key, e))
+    pub(crate) async fn insert_graph_granted<E: From<InsertionError>>(
+        &self,
+        folder: ValidWriteableGraphFolder,
+        graph: MaterializedGraph,
+        grant: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.insert_prepared(folder, grant, |folder| async move {
+            let key = folder.local_path().to_owned();
+            let args = self.inner.graph_args.clone();
+            let (graph, existing) = blocking_compute(move || {
+                let (is_dirty, new_graph) = folder.write_graph_data(graph, args)?;
+                let existing = folder.finish()?.as_existing()?;
+                let graph = GraphWithVectors::new(new_graph, None, existing.clone());
+                graph.set_dirty(is_dirty);
+                Ok::<_, InsertionError>((graph, existing))
             })
-            .await?;
-        self.notify_graph_mutated(&key);
-
-        Ok(())
+            .await??;
+            self.serve_written(graph, existing)
+                .await
+                .map_err(|e| InsertionError::from_graph_err(&key, e))
+        })
+        .await
     }
 
     /// Insert a graph serialized from a graph folder.
@@ -1085,46 +1088,86 @@ impl Data {
         folder: ValidWriteableGraphFolder,
         bytes: R,
     ) -> Result<(), InsertionError> {
+        self.insert_bytes_granted(folder, bytes, || Ok(())).await
+    }
+
+    pub(crate) async fn insert_bytes_granted<E: From<InsertionError>>(
+        &self,
+        folder: ValidWriteableGraphFolder,
+        bytes: impl Read + Seek + Send + 'static,
+        grant: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
         let args = self.inner.graph_args.clone();
-        self.insert_graph_written_by(folder, true, move |folder| {
+        self.insert_graph_written_by(folder, true, grant, move |folder| {
             folder.write_graph_bytes(bytes, args)
         })
         .await
     }
 
     /// Inserts the graph that `write` puts into `folder`, loaded back from there.
-    async fn insert_graph_written_by(
+    async fn insert_graph_written_by<E: From<InsertionError>>(
         &self,
         folder: ValidWriteableGraphFolder,
         recover: bool,
+        grant: impl FnOnce() -> Result<(), E>,
         write: impl FnOnce(&ValidWriteableGraphFolder) -> Result<(), PathValidationError>
             + Send
             + 'static,
-    ) -> Result<(), InsertionError> {
-        let key = folder.local_path().to_owned();
-        let path = key.clone();
+    ) -> Result<(), E> {
+        self.insert_prepared(folder, grant, |folder| async move {
+            let path = folder.local_path().to_owned();
+            let existing = blocking_io(move || {
+                write(&folder)?;
+                folder.finish()?.as_existing()
+            })
+            .await?;
 
+            async {
+                if !recover {
+                    return self.read_graph_from_disk(existing).await;
+                }
+                // Recovers a folder zipped from a live writer; its drop shuts it down.
+                let graph = self.open_folder(existing.clone(), false).await?;
+                self.serve_written(graph, existing).await
+            }
+            .await
+            .map_err(|e| InsertionError::from_graph_err(&path, e))
+        })
+        .await
+    }
+
+    /// Grant only after opening the written graph, but before exposing it in the cache.
+    /// The destination stays locked through rollback, so no later writer can be undone.
+    async fn insert_prepared<E: From<InsertionError>, F>(
+        &self,
+        mut folder: ValidWriteableGraphFolder,
+        grant: impl FnOnce() -> Result<(), E>,
+        prepare: impl FnOnce(ValidWriteableGraphFolder) -> F,
+    ) -> Result<(), E>
+    where
+        F: std::future::Future<Output = Result<GraphWithVectors, InsertionError>>,
+    {
+        let key = folder.local_path().to_owned();
         self.inner
             .cache
-            .insert_or_replace_with(&key, |old_graph| async move {
+            .insert_or_replace_with(&key, |old_graph| async {
                 self.flush_graph(old_graph).await;
-
-                let existing = blocking_io(move || {
-                    write(&folder)?;
-                    folder.finish()?.as_existing()
-                })
-                .await?;
-
-                async {
-                    if !recover {
-                        return self.read_graph_from_disk(existing).await;
-                    }
-                    // Recovers a folder zipped from a live writer; its drop shuts it down.
-                    let graph = self.open_folder(existing.clone(), false).await?;
-                    self.serve_written(graph, existing).await
+                let pending = self
+                    .auth_policy
+                    .as_ref()
+                    .map(|_| folder.pending_grant())
+                    .transpose()
+                    .map_err(InsertionError::from)?;
+                let graph = prepare(folder).await?;
+                if let Some(pending) = pending {
+                    let result = grant().map(|_| graph);
+                    let granted = result.is_ok();
+                    blocking_io(move || pending.complete(granted))
+                        .await
+                        .map_err(|e| InsertionError::from_inner(&key, e.into()))?;
+                    return result;
                 }
-                .await
-                .map_err(|e| InsertionError::from_graph_err(&path, e))
+                Ok(graph)
             })
             .await?;
         self.notify_graph_mutated(&key);

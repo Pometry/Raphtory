@@ -286,11 +286,10 @@ impl Mut {
             }
         };
 
-        data.insert_graph(folder, graph).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &path) {
-            let _ = data.delete_graph(&path).await;
-            return Err(e);
-        }
+        data.insert_graph_granted(folder, graph, || {
+            auto_grant_on_create(ctx, &data.auth_policy, &path)
+        })
+        .await?;
 
         Ok(true)
     }
@@ -361,11 +360,10 @@ impl Mut {
         let src = data.get_raw_graph_with_read_permission(ctx, path).await?;
         let graph = src.graph().clone();
         drop(src);
-        data.insert_copy(graph, true, new_path, overwrite).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, new_path) {
-            let _ = data.delete_graph(new_path).await;
-            return Err(e);
-        }
+        data.insert_copy(graph, true, new_path, overwrite, || {
+            auto_grant_on_create(ctx, &data.auth_policy, new_path)
+        })
+        .await?;
 
         Ok(true)
     }
@@ -390,11 +388,10 @@ impl Mut {
             data.work_dir().write().await
         };
         let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
-        data.insert_graph_as_bytes(folder, in_file).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &path) {
-            let _ = data.delete_graph(&path).await;
-            return Err(e);
-        }
+        data.insert_bytes_granted(folder, in_file, || {
+            auto_grant_on_create(ctx, &data.auth_policy, &path)
+        })
+        .await?;
 
         Ok(path)
     }
@@ -505,11 +502,10 @@ impl Mut {
         let view = parent_graph.subgraph(nodes);
         // Kept, it would be waited for when the parent is the graph replaced.
         drop(parent_graph);
-        data.insert_copy(view, false, &new_path, overwrite).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &new_path) {
-            let _ = data.delete_graph(&new_path).await;
-            return Err(e);
-        }
+        data.insert_copy(view, false, &new_path, overwrite, || {
+            auto_grant_on_create(ctx, &data.auth_policy, &new_path)
+        })
+        .await?;
         Ok(new_path)
     }
 
