@@ -1813,19 +1813,17 @@ async fn resolving_with_no_active_version_leaves_the_pointer_where_a_swap_moved_
     let reader = data.get_graph_version("g", None).await.unwrap();
     assert_eq!(reader.folder().version(), 1);
     *hold.lock() = None;
-    let resolver = data.clone();
-    let resolving =
-        tokio::spawn(async move { resolver.resolve_replaced("g", 1, None, |_| vec![1]).await });
-    // the resolve waits for the reader of 1 while a stage moves the pointer to 4
-    sleep(Duration::from_millis(200)).await;
+    let cleanup = || data.resolve_replaced("g", 1, None, |_| vec![1]);
+    assert!(!cleanup().await.unwrap());
+    assert!(root.join("data1").is_dir());
+    assert!(root.replaced().unwrap().is_some());
     let staged = GraphFolder::from(&root).init_swap().unwrap();
     replace_graph_in_folder(&staged.data_path().unwrap(), graph_with_nodes(30)).unwrap();
     staged.finish_inactive().unwrap();
     swap(&data, "g", 4).await.unwrap();
-    assert!(!resolving.is_finished());
+    assert!(!cleanup().await.unwrap());
     drop(reader);
-
-    assert!(resolving.await.unwrap().unwrap());
+    assert!(cleanup().await.unwrap());
     assert_eq!(root.active_version().unwrap(), 4);
     assert_eq!(root.all_versions().unwrap(), [0, 2, 3, 4]);
     assert!(root.replaced().unwrap().is_none());

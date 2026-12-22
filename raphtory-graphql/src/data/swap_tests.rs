@@ -2,7 +2,7 @@
 //! keep hook changes its answer.
 
 use super::{
-    data_tests::{overwrite, swap},
+    data_tests::{kept_on_overwrite, overwrite, swap},
     pause::{Gap, Pause},
     Data,
 };
@@ -273,9 +273,7 @@ async fn regression_failed_writable_prepare_keeps_unsaved_writes() {
     assert_eq!(cached.graph().count_nodes(), 12);
 }
 #[tokio::test]
-async fn regression_resolution_drains_newly_selected_versions() {
-    use super::data_tests::kept_on_overwrite;
-    use tokio::time::{timeout, Duration};
+async fn cleanup_defers_if_a_newly_selected_version_has_a_reader() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("g");
     let (server, _hold) = kept_on_overwrite(tmp.path());
@@ -289,16 +287,13 @@ async fn regression_resolution_drains_newly_selected_versions() {
             vec![1, 2]
         }
     });
-    tokio::pin!(resolve);
-    assert!(timeout(Duration::from_millis(200), &mut resolve)
-        .await
-        .is_err());
+    assert!(!resolve.await.unwrap());
     assert!(root.join("data2").is_dir());
     assert!(root.replaced().unwrap().is_some());
     drop(pinned);
-    assert!(timeout(Duration::from_secs(5), resolve)
+    assert!(server
+        .resolve_replaced("g", 1, None, |_| vec![1, 2])
         .await
-        .unwrap()
         .unwrap());
     assert_eq!(root.all_versions().unwrap(), [0, 3]);
 }

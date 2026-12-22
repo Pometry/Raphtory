@@ -1433,11 +1433,11 @@ impl Data {
             .await
     }
 
-    /// Resolves an overwrite of the graph at `path` that kept `kept` (see
-    /// [`WorkDir::set_overwrite_keep`]): serves `active`, or leaves the pointer where it is when
-    /// None, and removes the versions `remove` picks from those it is given, then the marker.
-    /// Returns false if no marker names `kept`. Fails, rather than waits, while the graph is
-    /// claimed.
+    /// Resolve the retained generation identified by `kept`. A rollback to
+    /// `active` waits for readers before restoring the pointer. After commit
+    /// (`None`), leave the active pointer alone and defer cleanup if readers
+    /// still use the selected folders. Return false for a stale marker or
+    /// deferred cleanup. A conflicting graph claim returns an error.
     pub async fn resolve_replaced(
         &self,
         path: &str,
@@ -1464,8 +1464,12 @@ impl Data {
                 .await
                 .map_err(GraphError::from)?;
         loop {
-            self.release_versions(path, |v| v != current && doomed.contains(&v))
-                .await;
+            let removing = |v| v != current && doomed.contains(&v);
+            if active.is_some() {
+                self.release_versions(path, removing).await;
+            } else if !self.inner.cache.release_versions(path, removing) {
+                return Ok(false);
+            }
             let claim = self.claim_graph(path).ok_or_else(|| Self::claimed(path))?;
             if evict {
                 self.flush_graph(&mut self.inner.cache.take_active(path).await)
@@ -1503,6 +1507,7 @@ impl Data {
             .await?;
             match result {
                 Ok(resolved) => return Ok(resolved),
+                Err(_) if active.is_none() => return Ok(false),
                 Err(selected) => doomed = selected,
             }
         }
