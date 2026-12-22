@@ -42,7 +42,7 @@ use raphtory::{
     prelude::*,
     version,
 };
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use tracing::{error, warn};
 
 #[cfg(feature = "vectors")]
@@ -70,6 +70,17 @@ fn auto_grant_on_create(
         policy.on_graph_created(ctx, path)?;
     }
     Ok(())
+}
+
+/// Exact versions supplied by a paging client for this request only.
+/// The normal graph resolver still checks permissions and applies filters.
+#[derive(Clone)]
+pub struct GraphPins(pub Arc<BTreeMap<String, u32>>);
+
+impl GraphPins {
+    pub fn version(ctx: &Context<'_>, path: &str) -> Option<u32> {
+        ctx.data_opt::<Self>()?.0.get(path).copied()
+    }
 }
 
 #[derive(ResolvedObject)]
@@ -118,7 +129,7 @@ impl QueryRoot {
         let data = ctx.data_unchecked::<Data>();
         // Ok(None) = permission denied (hides existence/access level); Err = load failed.
         let Some((folder, graph, plugin_data)) = data
-            .get_graph_with_read_permission(ctx, path, graph_type, None)
+            .get_graph_with_read_permission(ctx, path, graph_type, GraphPins::version(ctx, path))
             .await?
         else {
             return Ok(None);
@@ -266,13 +277,8 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, ns, &path, "create")?;
-        let overwrite = false;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await?
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
+        let work_dir = data.work_dir().write().await;
+        let folder = work_dir.validate_path_for_insert(&path, false)?;
         let graph_path = folder.graph_folder();
         let graph: MaterializedGraph = if Extension::disk_storage_enabled() {
             match graph_type {
