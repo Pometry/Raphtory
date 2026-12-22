@@ -10,9 +10,9 @@ use crate::{
         AuthorizationPolicy, DynGraphWithFolder, GraphPermission, GraphPin,
         MaybeCachedFilteredRead, MutationNotifier, PermissionLevel,
     },
-    cache::GraphCache,
+    cache::{ActiveEntry, GraphCache},
     config::{app_config::AppConfig, cache_config::CacheConfig},
-    graph::{GraphWithVectors, GraphWithVectorsInner, PluginData},
+    graph::{GraphWithVectors, PluginData},
     model::graph::{
         filter_expr_input::GqlFilter,
         filtering::{GraphAccessFilter, HiddenKeys},
@@ -67,8 +67,7 @@ use walkdir::WalkDir;
 
 mod hooks;
 mod retained_move;
-use hooks::graph_name;
-pub use hooks::{GraphWrite, ReadHold, VersionPicker, WriteRefused};
+pub use hooks::{graph_name, GraphWrite, ReadHold, VersionPicker, WriteRefused};
 
 #[cfg(test)]
 mod claim_tests;
@@ -931,11 +930,10 @@ impl Data {
     /// Release the initial claim before waiting for readers to avoid a lock cycle.
     async fn replacing_unless_claimed(&self, path: &str) -> Option<WorkDirWriteGuard> {
         let claim = self.claim_graph(path)?;
-        let flush = |graph| async move {
-            drop(claim);
-            self.flush_graph(graph).await
-        };
-        self.inner.cache.invalidate_with(path, flush).await;
+        let mut entry = self.inner.cache.take_active(path).await;
+        drop(claim);
+        self.flush_graph(&mut entry).await;
+        drop(entry);
         self.release_versions(path, |_| true).await;
         let claim = self.claim_graph(path)?;
         let guard = self.replacing_claimed(claim).await;
@@ -955,9 +953,7 @@ impl Data {
     /// using it. Call it before taking the work dir write guard, see
     /// [`Self::write_work_dir_replacing`].
     pub(crate) async fn release_graph(&self, path: &str) {
-        self.inner
-            .cache
-            .invalidate_with(path, |old_graph| self.flush_graph(old_graph))
+        self.flush_graph(&mut self.inner.cache.take_active(path).await)
             .await;
         self.release_versions(path, |_| true).await;
     }
@@ -1132,28 +1128,24 @@ impl Data {
         F: std::future::Future<Output = Result<GraphWithVectors, InsertionError>> + Send + 'static,
     {
         let key = folder.local_path().to_owned();
-        self.inner
-            .cache
-            .insert_or_replace_with(&key, |old_graph| async {
-                self.flush_graph(old_graph).await;
-                let pending = folder.pending_grant().map_err(InsertionError::from)?;
-                let install = prepare(folder);
-                // Blocking writes can outlive the request. Keep rollback with the installer
-                // through reopen, then hand both back to the request for the grant.
-                let (prepared, pending) = tokio::spawn(async move { (install.await, pending) })
-                    .await
-                    .expect("graph installation task failed");
-                let result = prepared.map_err(E::from).and_then(|graph| {
-                    grant()?;
-                    Ok(graph)
-                });
-                let granted = result.is_ok();
-                blocking_io(move || pending.complete(granted))
-                    .await
-                    .map_err(|e| InsertionError::from_inner(&key, e.into()))?;
-                result
-            })
-            .await?;
+        let mut entry = self.inner.cache.take_active(&key).await;
+        self.flush_graph(&mut entry).await;
+        let pending = folder.pending_grant().map_err(InsertionError::from)?;
+        let install = prepare(folder);
+        // Blocking writes can outlive the request. Keep rollback with the installer
+        // through reopen, then hand both back to the request for the grant.
+        let (prepared, pending) = tokio::spawn(async move { (install.await, pending) })
+            .await
+            .expect("graph installation task failed");
+        let result = prepared.map_err(E::from).and_then(|graph| {
+            grant()?;
+            Ok(graph)
+        });
+        let granted = result.is_ok();
+        blocking_io(move || pending.complete(granted))
+            .await
+            .map_err(|e| InsertionError::from_inner(&key, e.into()))?;
+        entry.insert(&key, result?)?;
         self.notify_graph_mutated(&key);
         Ok(())
     }
@@ -1181,20 +1173,15 @@ impl Data {
             DeletionError::from_inner(path, MutationErrorInner::InvalidInternal(err))
         })?;
 
-        self.inner
-            .cache
-            .invalidate_with(&key, |old_graph| async {
-                self.flush_graph(old_graph).await;
-
-                blocking_io(move || {
-                    fs::remove_dir_all(graph_folder.root())?;
-                    fs::remove_file(dirty_file)?;
-                    Ok::<_, MutationErrorInner>(())
-                })
-                .await
-            })
-            .await
-            .map_err(|err| DeletionError::from_inner(path, err))?;
+        let mut entry = self.inner.cache.take_active(&key).await;
+        self.flush_graph(&mut entry).await;
+        blocking_io(move || {
+            fs::remove_dir_all(graph_folder.root())?;
+            fs::remove_file(dirty_file)?;
+            Ok::<_, MutationErrorInner>(())
+        })
+        .await
+        .map_err(|err| DeletionError::from_inner(path, err))?;
         self.notify_graph_mutated(path);
         Ok(())
     }
@@ -1357,18 +1344,16 @@ impl Data {
     async fn take_out_saved(&self, path: &str) -> Result<(), InsertionError> {
         let (data, key) = (self.clone(), path.to_owned());
         let taken = tokio::spawn(async move {
-            let (data, key) = (&data, &key);
-            let taken = data.inner.cache.remove_with(key, |graph| async move {
-                let version = graph.folder().version();
-                let inner = graph.into_inner().await;
-                data.wait_for_readers(key, version, &inner).await;
-                let graph = GraphWithVectors::from_inner(inner);
-                save_graph(graph.clone()).await.map_err(|err| {
+            let mut entry = data.inner.cache.take_active(&key).await;
+            if let Some(graph) = entry.graph() {
+                data.wait_for_readers(graph).await;
+                if let Err(err) = save_graph(graph.clone()).await {
                     graph.set_dirty(true);
-                    (err, graph)
-                })
-            });
-            taken.await
+                    return Err(err);
+                }
+                entry.clear();
+            }
+            Ok(())
         });
         let taken = taken.await.map_err(io::Error::other);
         let err = |err: MutationErrorInner| InsertionError::from_inner(path, err);
@@ -1605,39 +1590,32 @@ impl Data {
                 .await;
         }
 
-        self.inner
-            .cache
-            .insert_or_replace_with(path, |old_graph| async move {
-                #[cfg(test)]
-                pause::at(Gap::ReplacePreparing).await;
-                let new_graph = prepare.await?;
-
-                // the folder changes only once the old graph is unreferenced and flushed
-                self.flush_graph(old_graph).await;
-
-                let active = self
-                    .commit_activation(path, || {
-                        commit(&root)?;
-                        Ok(root.active_version()?)
-                    })
-                    .map_err(|e| InsertionError::from_graph_err(path, e))?;
-
-                let folder = folder
-                    .with_version(active)
-                    .map_err(|e| InsertionError::from_graph_err(path, e))?;
-                match new_graph {
-                    Some(graph) => {
-                        let graph = GraphWithVectors::new(graph, None, folder);
-                        graph.set_dirty(false);
-                        Ok::<_, GQLError>(graph)
-                    }
-                    None => Ok(self
-                        .read_graph_from_disk(folder)
-                        .await
-                        .map_err(|e| InsertionError::from_graph_err(path, e))?),
-                }
+        let mut entry = self.inner.cache.take_active(path).await;
+        #[cfg(test)]
+        pause::at(Gap::ReplacePreparing).await;
+        let new_graph = prepare.await?;
+        self.flush_graph(&mut entry).await;
+        let active = self
+            .commit_activation(path, || {
+                commit(&root)?;
+                Ok(root.active_version()?)
             })
-            .await
+            .map_err(|e| InsertionError::from_graph_err(path, e))?;
+        let folder = folder
+            .with_version(active)
+            .map_err(|e| InsertionError::from_graph_err(path, e))?;
+        let graph = match new_graph {
+            Some(graph) => {
+                let graph = GraphWithVectors::new(graph, None, folder);
+                graph.set_dirty(false);
+                graph
+            }
+            None => self
+                .read_graph_from_disk(folder)
+                .await
+                .map_err(|e| InsertionError::from_graph_err(path, e))?,
+        };
+        Ok(entry.insert(path, graph)?)
     }
 
     /// Replaces the graph at `path` with `version` of its data folder, which becomes the active
@@ -1710,9 +1688,7 @@ impl Data {
             // Claimed before the flush, which would wait for the claim's holder to end.
             let claim = self.claim_graph(path).ok_or_else(|| Self::claimed(path))?;
             if evict {
-                self.inner
-                    .cache
-                    .invalidate_with(path, |old| self.flush_graph(old))
+                self.flush_graph(&mut self.inner.cache.take_active(path).await)
                     .await;
                 #[cfg(test)]
                 pause::at(Gap::UndoEvicted).await;
@@ -2047,34 +2023,30 @@ impl Data {
     ///
     /// Note that this method waits until nothing else holds `graph` or a view of it.
     /// Do NOT call while the same task still holds one.
-    async fn flush_graph(&self, graph: Option<GraphWithVectors>) {
-        if let Some(old_graph) = graph {
-            let path = old_graph.folder().local_path().to_owned();
-            let version = old_graph.folder().version();
-            let inner = old_graph.into_inner().await;
-            self.wait_for_readers(&path, version, &inner).await;
-            // A read-only graph takes no writes, so it has nothing to flush.
-            if inner.graph.core_graph().is_immutable() {
-                return;
+    async fn flush_graph(&self, entry: &mut ActiveEntry<'_>) {
+        if let Some(graph) = entry.graph() {
+            self.wait_for_readers(graph).await;
+            if !graph.core_graph().is_immutable() {
+                let graph = graph.clone();
+                let _ = blocking_flush(move || {
+                    if let Err(e) = graph.graph().flush() {
+                        error!(
+                            "Failed to flush old graph {} before replacing: {e}",
+                            graph.folder().local_path()
+                        )
+                    }
+                })
+                .await;
             }
-            // The flush waits for queries still reading this graph. It waits on its own pool, so
-            // queries and writes on other graphs are not held up.
-            // best effort: a panic is logged where it is caught
-            let _ = blocking_flush(move || {
-                if let Err(e) = inner.graph.flush() {
-                    error!(
-                        "Failed to flush old graph {} before replacing: {e}",
-                        inner.folder.local_path()
-                    )
-                }
-            })
-            .await;
+            entry.clear();
         }
     }
 
-    /// Waits until no view of `graph`, the `version` taken out of the cache at `path`, is left.
-    /// Nothing signals when a view is dropped, so this polls.
-    async fn wait_for_readers(&self, path: &str, version: u32, graph: &GraphWithVectorsInner) {
+    async fn wait_for_readers(&self, graph: &GraphWithVectors) {
+        graph.wait_for_handles().await;
+        let path = graph.folder().local_path();
+        let version = graph.folder().version();
+        // Storage views do not signal when they drop.
         let mut wait = READER_POLL_MIN;
         let mut waited = Duration::ZERO;
         loop {

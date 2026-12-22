@@ -154,11 +154,14 @@ impl GraphWithVectors {
         }
     }
 
-    /// The only handle to a graph that [`Self::into_inner`] gave up.
-    pub(crate) fn from_inner(inner: GraphWithVectorsInner) -> Self {
-        Self {
-            inner: Arc::new(inner),
-            released: Released::default(),
+    /// Keep this handle available for rollback while other handles drain.
+    pub(crate) async fn wait_for_handles(&self) {
+        loop {
+            let dropped = self.released.0.notified();
+            if self.ref_count() == 1 {
+                return;
+            }
+            dropped.await;
         }
     }
 

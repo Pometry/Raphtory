@@ -70,7 +70,7 @@ pub(super) struct Hooks {
 
 /// Gate and retention callbacks use a slash-separated graph key. This does
 /// not validate the path or grant access to the filesystem.
-pub(super) fn graph_name(path: &str) -> String {
+pub fn graph_name(path: &str) -> String {
     let names = Path::new(path).components().filter_map(|c| match c {
         Component::Normal(name) => name.to_str(),
         _ => None,

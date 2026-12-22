@@ -6,7 +6,7 @@ use crate::{
     rayon::EVICT_POOL,
 };
 use quick_cache::{
-    sync::{Cache, EntryAction, EntryResult},
+    sync::{Cache, EntryAction, EntryResult, PlaceholderGuard},
     DefaultHashBuilder, Lifecycle, UnitWeighter,
 };
 use std::{
@@ -230,8 +230,24 @@ impl GraphCache {
         }
     }
 
-    /// Insert a new item into the cache, replacing an existing item if it exists
-    /// The closure to create the new graph is invoked while holding a guard for the cache key
+    /// Temporarily remove the active handle and block reloads until the guard drops.
+    pub(crate) async fn take_active(&self, key: &str) -> ActiveEntry<'_> {
+        let entry = self
+            .cache
+            .entry_async(&active(key), |_, _| EntryAction::<()>::ReplaceWithGuard)
+            .await;
+        let (guard, graph) = match entry {
+            EntryResult::Replaced(guard, graph) => (guard, Some(graph)),
+            EntryResult::Vacant(guard) => (guard, None),
+            _ => unreachable!(),
+        };
+        ActiveEntry {
+            guard: Some(guard),
+            graph,
+        }
+    }
+
+    /// The caller takes responsibility for the old handle, e.g. by retiring it.
     pub async fn insert_or_replace_with<E, F>(
         &self,
         key: &str,
@@ -241,70 +257,60 @@ impl GraphCache {
         F: Future<Output = Result<GraphWithVectors, E>>,
         E: From<InsertionError>,
     {
-        let cache_guard = self
-            .cache
-            .entry_async(&active(key), |_, _| EntryAction::<()>::ReplaceWithGuard)
-            .await;
-        let (guard, old_graph) = match cache_guard {
-            EntryResult::Replaced(guard, old_graph) => (guard, Some(old_graph)),
-            EntryResult::Vacant(guard) => (guard, None),
-            _ => {
-                unreachable!()
-            }
-        };
-        let new_graph = with(old_graph).await?;
-        guard
-            .insert(new_graph)
+        let mut entry = self.take_active(key).await;
+        let graph = with(entry.graph.take()).await?;
+        entry.insert(key, graph)?;
+        Ok(())
+    }
+}
+
+/// Restore the handle under the same cache guard if preparation fails or a
+/// caller goes away while readers are draining. Clear it before changing disk.
+pub(crate) struct ActiveEntry<'a> {
+    guard: Option<
+        PlaceholderGuard<
+            'a,
+            GraphKey,
+            GraphWithVectors,
+            UnitWeighter,
+            DefaultHashBuilder,
+            ArcPinned,
+        >,
+    >,
+    graph: Option<GraphWithVectors>,
+}
+
+impl ActiveEntry<'_> {
+    pub(crate) fn graph(&self) -> Option<&GraphWithVectors> {
+        self.graph.as_ref()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.graph = None;
+    }
+
+    pub(crate) fn insert(
+        mut self,
+        key: &str,
+        graph: GraphWithVectors,
+    ) -> Result<(), InsertionError> {
+        self.guard
+            .take()
+            .unwrap()
+            .insert(graph)
             .map_err(|_| InsertionError::Insertion {
                 graph: key.to_string(),
                 error: MutationErrorInner::CacheReplacementError,
-            })?;
-        Ok(())
+            })
     }
+}
 
-    /// Takes the graph at `key` out unless `with` fails; it is then put back under the same guard.
-    pub(crate) async fn remove_with<E, F>(
-        &self,
-        key: &str,
-        with: impl FnOnce(GraphWithVectors) -> F,
-    ) -> Result<(), E>
-    where
-        F: Future<Output = Result<(), (E, GraphWithVectors)>>,
-    {
-        let guard = self
-            .cache
-            .entry_async(&active(key), |_, _| EntryAction::<()>::ReplaceWithGuard)
-            .await;
-        let EntryResult::Replaced(guard, graph) = guard else {
-            return Ok(());
-        };
-        let (error, graph) = match with(graph).await {
-            Ok(()) => return Ok(()),
-            Err(failed) => failed,
-        };
-        if guard.insert(graph).is_err() {
-            error!("Failed to put graph {key} back in the cache");
-        }
-        Err(error)
-    }
-
-    /// Remove the active handle and prevent a reload until `with` finishes.
-    pub async fn invalidate_with<E, F>(
-        &self,
-        key: &str,
-        with: impl FnOnce(Option<GraphWithVectors>) -> F,
-    ) -> E
-    where
-        F: Future<Output = E>,
-    {
-        let guard = self
-            .cache
-            .entry_async(&active(key), |_, _| EntryAction::<()>::ReplaceWithGuard)
-            .await;
-
-        match guard {
-            EntryResult::Replaced(_guard, graph) => with(Some(graph)).await,
-            _ => with(None).await,
+impl Drop for ActiveEntry<'_> {
+    fn drop(&mut self) {
+        if let (Some(guard), Some(graph)) = (self.guard.take(), self.graph.take()) {
+            if guard.insert(graph).is_err() {
+                error!("Failed to restore graph after interrupted replacement");
+            }
         }
     }
 }

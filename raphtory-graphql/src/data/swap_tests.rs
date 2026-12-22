@@ -215,3 +215,58 @@ async fn an_overwrite_refused_at_its_finish_leaves_its_build_to_the_next() {
         (3, 30)
     );
 }
+
+#[tokio::test]
+async fn regression_cancelled_delete_still_waits_for_active_readers() {
+    use tokio::time::{timeout, Duration};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("g");
+    write_versions(&root, 2, 1);
+    let server = data(tmp.path(), true);
+    let reader = server.get_graph_unchecked("g").await.unwrap();
+    let deleting = tokio::spawn({
+        let server = server.clone();
+        async move { server.delete_graph("g").await }
+    });
+    timeout(Duration::from_secs(5), async {
+        while server.inner.cache.contains_key("g") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    deleting.abort();
+    assert!(deleting.await.unwrap_err().is_cancelled());
+    let retry = server.delete_graph("g");
+    tokio::pin!(retry);
+    assert!(timeout(Duration::from_millis(100), &mut retry)
+        .await
+        .is_err());
+    assert_eq!(reader.graph().count_nodes(), 11);
+    assert!(root.exists());
+    drop(reader);
+    timeout(Duration::from_secs(5), retry)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!root.exists());
+}
+
+#[tokio::test]
+async fn regression_failed_writable_prepare_keeps_unsaved_writes() {
+    use raphtory::prelude::{AdditionOps, NO_PROPS};
+    let tmp = tempfile::tempdir().unwrap();
+    write_versions(&tmp.path().join("g"), 2, 1);
+    let server = data(tmp.path(), false);
+    let graph = server.get_graph_unchecked("g").await.unwrap();
+    graph.add_node(1, 99u64, NO_PROPS, None, None).unwrap();
+    graph.set_dirty(true);
+    let prepare = async { Err(crate::GQLError::InvalidFilter("refused".into())) };
+    let result = server
+        .replace_graph_unchecked("g", prepare, |_| panic!("unexpected commit"))
+        .await;
+    assert!(result.is_err());
+    let cached = server.get_cached_graph("g").await.expect("old entry lost");
+    assert!(cached.is_dirty());
+    assert_eq!(cached.graph().count_nodes(), 12);
+}
