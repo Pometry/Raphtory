@@ -270,3 +270,33 @@ async fn regression_failed_writable_prepare_keeps_unsaved_writes() {
     assert!(cached.is_dirty());
     assert_eq!(cached.graph().count_nodes(), 12);
 }
+#[tokio::test]
+async fn regression_resolution_drains_newly_selected_versions() {
+    use super::data_tests::kept_on_overwrite;
+    use tokio::time::{timeout, Duration};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("g");
+    let (server, _hold) = kept_on_overwrite(tmp.path());
+    overwrite(&server, "g", 20, false).await;
+    let pinned = server.get_graph_version("g", Some(2)).await.unwrap();
+    let calls = AtomicU32::new(0);
+    let resolve = server.resolve_replaced("g", 1, None, move |_| {
+        if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+            vec![1]
+        } else {
+            vec![1, 2]
+        }
+    });
+    tokio::pin!(resolve);
+    assert!(timeout(Duration::from_millis(200), &mut resolve)
+        .await
+        .is_err());
+    assert!(root.join("data2").is_dir());
+    assert!(root.replaced().unwrap().is_some());
+    drop(pinned);
+    assert!(timeout(Duration::from_secs(5), resolve)
+        .await
+        .unwrap()
+        .unwrap());
+    assert_eq!(root.all_versions().unwrap(), [0, 3]);
+}

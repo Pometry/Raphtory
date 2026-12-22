@@ -1749,13 +1749,12 @@ async fn cancelling_resolution_keeps_the_graph_claim_until_disk_cleanup_finishes
     let (release, resume) = tokio::sync::oneshot::channel();
     let barrier = parking_lot::Mutex::new(Some((entered, resume)));
     let resolver = data.clone();
-    let folder = root.clone();
+    let calls = AtomicU32::new(0);
     let task = tokio::spawn(async move {
         resolver
             .resolve_replaced("g", 1, Some(1), move |_| {
-                // The first call only lists readers. Stop the worker after it moves
-                // the pointer, before it deletes the abandoned version and marker.
-                if folder.active_version().unwrap() == 1 {
+                // Stop the worker during its final selection, while it owns both locks.
+                if calls.fetch_add(1, Ordering::Relaxed) == 1 {
                     let (entered, resume) = barrier.lock().take().unwrap();
                     entered.send(()).unwrap();
                     let _ = resume.blocking_recv();

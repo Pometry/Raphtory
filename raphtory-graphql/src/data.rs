@@ -1673,19 +1673,20 @@ impl Data {
             return Ok(false);
         }
         let mut evict = active.is_some_and(|active| folder.version() != active);
-        let unmoved = active.unwrap_or(folder.version());
+        let mut current = active.unwrap_or(folder.version());
         let root = folder.graph_folder().root().to_owned();
         drop(folder);
         let remove = Arc::new(remove);
-        // Readers of a doomed version are waited for unlocked, as a delete waits.
+        // Wait outside the directory lock. The selector can change while we wait,
+        // e.g. when a pull finishes or a stage moves the active pointer.
         let (listing, listed_root) = (remove.clone(), root.clone());
-        let doomed = blocking_io(move || listed_root.all_versions().map(|listed| listing(&listed)));
-        let doomed = doomed.await.map_err(GraphError::from)?;
-        let removing = |version| version != unmoved && doomed.contains(&version);
-        // With the claim too: the crash cleanup removes any write in progress.
-        let (work_dir, active) = loop {
-            self.release_versions(path, removing).await;
-            // Claimed before the flush, which would wait for the claim's holder to end.
+        let mut doomed =
+            blocking_io(move || listed_root.all_versions().map(|listed| listing(&listed)))
+                .await
+                .map_err(GraphError::from)?;
+        loop {
+            self.release_versions(path, |v| v != current && doomed.contains(&v))
+                .await;
             let claim = self.claim_graph(path).ok_or_else(|| Self::claimed(path))?;
             if evict {
                 self.flush_graph(&mut self.inner.cache.take_active(path).await)
@@ -1694,32 +1695,38 @@ impl Data {
                 pause::at(Gap::UndoEvicted).await;
             }
             let work_dir = self.replacing_claimed(claim).await;
-            // A read loaded the graph again since it was taken out: take it out again unlocked.
-            if (evict && self.inner.cache.contains_key(path))
-                || !self.inner.cache.release_versions(path, removing)
-            {
+            if evict && self.inner.cache.contains_key(path) {
                 continue;
             }
             let pointer = root.active_version().map_err(GraphError::from)?;
-            match active {
-                None => break (work_dir, pointer),
-                Some(active) if evict || pointer == active => break (work_dir, active),
-                // The pointer moved before the lock was taken.
-                Some(_) => evict = true,
+            let target = active.unwrap_or(pointer);
+            current = target;
+            if !evict && pointer != target {
+                evict = true;
+                continue;
             }
-        };
-        let notifier = self.mutation_notifier(path);
-        blocking_io(move || {
-            // The worker can outlive a cancelled request. Keep the directory lock and
-            // graph claim through the disk changes and policy notification.
-            let _held = work_dir;
-            let resolved = GraphFolder::from(root)
-                .resolve_replaced(kept, active, |listed| remove(listed))
-                .map_err(GraphError::from)?;
-            notifier.notify();
-            Ok(resolved)
-        })
-        .await
+            let folder = GraphFolder::from(root.clone());
+            let (data, key, select) = (self.clone(), path.to_owned(), remove.clone());
+            // The worker keeps both locks even if the caller cancels. Only remove
+            // the exact versions checked here. A newly pinned version needs another pass.
+            let result = blocking_io(move || {
+                let _held = work_dir;
+                let listed = folder.all_versions().map_err(GraphError::from)?;
+                let selected = select(&listed);
+                let removing = |v| v != target && selected.contains(&v);
+                if !data.inner.cache.release_versions(&key, removing) {
+                    return Ok::<_, GraphError>(Err(selected));
+                }
+                let resolved = folder.resolve_replaced(kept, target, |_| selected.clone())?;
+                data.notify_graph_mutated(&key);
+                Ok(Ok(resolved))
+            })
+            .await?;
+            match result {
+                Ok(resolved) => return Ok(resolved),
+                Err(selected) => doomed = selected,
+            }
+        }
     }
 
     /// Opens the version active now: a swap may have moved the pointer since `folder` was pinned.
