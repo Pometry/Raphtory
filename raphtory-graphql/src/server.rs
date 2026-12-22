@@ -101,6 +101,22 @@ pub const DEFAULT_PORT: u16 = 1736;
 /// In the root of a working directory, locked while a server that can write to it is running.
 const WORK_DIR_LOCK_FILE: &str = ".raphtory-server.lock";
 
+/// Acquire the server's writer lock for an operation such as offline restore.
+/// Keep the returned file open until all changes to the directory are durable.
+/// The lock file must stay in place so all writers contend on the same inode.
+pub fn lock_work_dir(path: &Path) -> Result<File, ServerError> {
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.join(WORK_DIR_LOCK_FILE))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(ServerError::WorkDirInUse(path.to_path_buf())),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
 /// How long a stopping server waits for the requests in flight. After it, their connections are
 /// closed, so that a request that never completes cannot keep the server from stopping, and the
 /// server reports that it timed out.
@@ -255,14 +271,7 @@ impl GraphServer {
         if matches!(self.data.inner.read_only, ReadOnlyGraphs::All) {
             return Ok(None);
         }
-        let file = File::create(self.work_dir().join(WORK_DIR_LOCK_FILE))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(TryLockError::WouldBlock) => {
-                Err(ServerError::WorkDirInUse(self.work_dir().to_path_buf()))
-            }
-            Err(TryLockError::Error(error)) => Err(error.into()),
-        }
+        lock_work_dir(self.work_dir()).map(Some)
     }
 
     /// Returns the resolved application config.
