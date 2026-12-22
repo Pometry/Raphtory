@@ -11,19 +11,25 @@ use quick_cache::{
 };
 use std::{
     future::Future,
-    sync::{Arc, OnceLock, Weak},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock, Weak,
+    },
 };
 use tracing::{debug, error, warn};
 
-/// A graph's path and version. `None` identifies the active handle.
-type GraphKey = (String, Option<u32>);
-
-fn key(path: &str, version: Option<u32>) -> GraphKey {
-    (path.to_owned(), version)
+#[derive(Clone, Eq, PartialEq, Hash)]
+enum Slot {
+    Active,
+    Version(u32),
+    // Multiple handles of the same version can outlive successive activations.
+    Retired(u64),
 }
 
+type GraphKey = (String, Slot);
+
 fn active(path: &str) -> GraphKey {
-    key(path, None)
+    (path.to_owned(), Slot::Active)
 }
 
 /// Keeps graphs that are in use or unflushed, and tells the policy when one is evicted.
@@ -143,21 +149,40 @@ impl GraphCache {
 
     /// The cached `version` of the graph at `path`, if it is cached as an old version.
     pub(crate) fn get_version(&self, path: &str, version: u32) -> Option<GraphWithVectors> {
-        self.cache.get(&key(path, Some(version)))
+        self.cache.get(&(path.to_owned(), Slot::Version(version)))
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
         self.cache.contains_key(&active(key))
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (GraphKey, GraphWithVectors)> + use<'_> {
-        self.cache.iter()
+    pub fn iter(
+        &self,
+    ) -> impl Iterator<Item = ((String, Option<u32>), GraphWithVectors)> + use<'_> {
+        self.cache.iter().map(|((path, slot), graph)| {
+            let version = (!matches!(slot, Slot::Active)).then(|| graph.folder().version());
+            ((path, version), graph)
+        })
+    }
+
+    /// Keep former active handles visible to deletion, but never serve them again.
+    /// Ordinary cache eviction releases them when the last reader finishes.
+    pub(crate) fn retire(&self, old: Option<&GraphWithVectors>) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        if let Some(graph) = old.filter(|g| g.ref_count() > 1 || g.has_readers()) {
+            let slot = Slot::Retired(NEXT.fetch_add(1, Ordering::Relaxed));
+            self.cache.insert(
+                (graph.folder().local_path().to_owned(), slot),
+                graph.clone(),
+            );
+        }
     }
 
     /// Stop serving historical versions when a graph becomes writable.
     /// This does not wait for readers. Use `release_versions` before deleting files.
     pub(crate) fn forget_versions(&self, path: &str) {
-        self.cache.retain(|(p, v), _| p != path || v.is_none());
+        self.cache
+            .retain(|(p, v), _| p != path || !matches!(v, Slot::Version(_)));
     }
 
     /// Remove idle historical versions atomically with the reader check. A cancelled
@@ -165,7 +190,7 @@ impl GraphCache {
     pub(crate) fn release_versions(&self, path: &str, remove: impl Fn(u32) -> bool) -> bool {
         let released = std::cell::Cell::new(true);
         self.cache.retain(|key, graph| {
-            if key.0 != path || !key.1.is_some_and(&remove) {
+            if key.0 != path || matches!(key.1, Slot::Active) || !remove(graph.folder().version()) {
                 return true;
             }
             let pinned = self.evictions.is_pinned(key, graph);
@@ -194,7 +219,7 @@ impl GraphCache {
         with: impl Future<Output = Result<GraphWithVectors, E>>,
     ) -> Result<GraphWithVectors, E> {
         self.cache
-            .get_or_insert_async(&key(path, Some(version)), with)
+            .get_or_insert_async(&(path.to_owned(), Slot::Version(version)), with)
             .await
     }
 

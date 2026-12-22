@@ -1541,6 +1541,23 @@ impl Data {
             })
     }
 
+    /// Keep the cache entry and the caller's graph claim until the pointer
+    /// change and policy notification finish, even if the request is cancelled.
+    fn commit_activation<T>(
+        &self,
+        path: &str,
+        commit: impl FnOnce() -> Result<T, GraphError>,
+    ) -> Result<T, GraphError> {
+        use tokio::runtime::{Handle, RuntimeFlavor};
+
+        let result = match Handle::current().runtime_flavor() {
+            RuntimeFlavor::MultiThread => tokio::task::block_in_place(commit),
+            _ => commit(),
+        }?;
+        self.notify_graph_mutated(path);
+        Ok(result)
+    }
+
     /// Swaps the served graph: `prepare`, then `commit` on its folder, then serve the version the
     /// folder points to. The old graph is flushed first, once nothing holds it, unless the graph is
     /// read-only: then only the pointer moves and readers of the old version are never waited for.
@@ -1577,12 +1594,12 @@ impl Data {
                 .inner
                 .cache
                 .insert_or_replace_with(path, |old| async move {
+                    data.inner.cache.retire(old.as_ref());
                     // A handle opened before `set_writable(path, false)` may hold unsaved writes.
                     if let Some(old) = old.filter(|old| !old.core_graph().is_immutable()) {
                         blocking_io(move || old.persist()).await?;
                     }
-                    blocking_io(move || commit(&root)).await?;
-                    data.notify_graph_mutated(path);
+                    data.commit_activation(path, || commit(&root))?;
                     Ok::<_, GQLError>(data.read_active_from_disk(folder).await?)
                 })
                 .await;
@@ -1598,14 +1615,12 @@ impl Data {
                 // the folder changes only once the old graph is unreferenced and flushed
                 self.flush_graph(old_graph).await;
 
-                let pointed = root.clone();
-                let active = blocking_io(move || {
-                    commit(&pointed)?;
-                    Ok::<_, GraphError>(pointed.active_version()?)
-                })
-                .await
-                .map_err(|e| InsertionError::from_graph_err(path, e))?;
-                self.notify_graph_mutated(path);
+                let active = self
+                    .commit_activation(path, || {
+                        commit(&root)?;
+                        Ok(root.active_version()?)
+                    })
+                    .map_err(|e| InsertionError::from_graph_err(path, e))?;
 
                 let folder = folder
                     .with_version(active)
@@ -1645,6 +1660,7 @@ impl Data {
         self.inner
             .cache
             .insert_or_replace_with(path, |old| async move {
+                data.inner.cache.retire(old.as_ref());
                 // A handle opened before `set_writable(path, false)` may hold unsaved writes.
                 let new = match old {
                     Some(old) if !old.core_graph().is_immutable() => {
@@ -1654,8 +1670,7 @@ impl Data {
                     }
                     _ => new,
                 };
-                blocking_io(move || commit(&root)).await?;
-                data.notify_graph_mutated(path);
+                data.commit_activation(path, || commit(&root))?;
                 Ok::<_, GQLError>(new)
             })
             .await

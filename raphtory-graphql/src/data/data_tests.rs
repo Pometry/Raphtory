@@ -1224,7 +1224,7 @@ async fn old_version_is_a_cache_entry() {
 }
 
 #[tokio::test]
-async fn read_only_swap_does_not_wait_for_readers() {
+async fn read_only_swap_preserves_readers_until_delete_can_finish() {
     let tmp = tempfile::tempdir().unwrap();
     write_versions(&tmp.path().join("g"), 1, 0);
     let data = read_only_data(tmp.path(), 8);
@@ -1240,6 +1240,23 @@ async fn read_only_swap_does_not_wait_for_readers() {
     assert_eq!(held.graph().count_nodes(), 10);
     let active = data.get_graph_for_test("g").await.unwrap();
     assert_eq!(active.graph().count_nodes(), 11);
+    drop(active);
+    drop(held);
+
+    // The view outlives its active handle. A delete must still wait for it.
+    let root = tmp.path().join("g");
+    let mut deleting = Box::pin(data.delete_graph("g"));
+    assert!(timeout(Duration::from_millis(200), &mut deleting)
+        .await
+        .is_err());
+    assert!(!hash_files(&root.join("data0")).is_empty());
+    assert_eq!(view.count_nodes(), 10);
+    drop(view);
+    timeout(Duration::from_secs(5), deleting)
+        .await
+        .expect("delete should resume once the old view is dropped")
+        .unwrap();
+    assert!(!root.exists());
 }
 
 #[tokio::test]

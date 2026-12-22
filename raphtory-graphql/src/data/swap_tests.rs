@@ -60,6 +60,54 @@ async fn an_exact_version_swapped_out_while_it_loads_is_read_as_an_old_one() {
     assert!(data.inner.cache.get_version("g", 1).is_some());
 }
 
+/// A caller can go away while a swap is about to move the pointer.
+/// A cache miss must not reload the old version in that gap.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelling_a_swap_does_not_reopen_the_old_version_during_commit() {
+    use std::time::Duration;
+    use tokio::{sync::oneshot, time::timeout};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("g");
+    write_versions(&root, 2, 1);
+    let server = data(tmp.path(), true);
+    let (started, committing) = oneshot::channel();
+    let (resume, paused) = std::sync::mpsc::channel();
+    let caller = tokio::spawn({
+        let server = server.clone();
+        async move {
+            server
+                .replace_graph_unchecked("g", async { Ok(None) }, move |root| {
+                    started.send(()).unwrap();
+                    paused.recv().unwrap();
+                    Ok(root.set_active_version(2)?)
+                })
+                .await
+        }
+    });
+    committing.await.unwrap();
+    caller.abort();
+
+    // Start a read before releasing the commit. It must see the new version
+    // whether it completes here or only after the pointer moves.
+    let mut read = std::pin::pin!(server.get_graph_for_test("g"));
+    let early = timeout(Duration::from_millis(100), &mut read).await;
+    resume.send(()).unwrap();
+    let _ = caller.await;
+    let active = match early {
+        Ok(graph) => graph,
+        Err(_) => read.await,
+    }
+    .unwrap();
+    assert_eq!(active.folder().version(), 2);
+    assert_eq!(root.active_version().unwrap(), 2);
+    let reopened = data(tmp.path(), true)
+        .get_graph_for_test("g")
+        .await
+        .unwrap();
+    assert_eq!(reopened.graph().count_nodes(), active.graph().count_nodes());
+}
+
 /// Swaps racing each other end with the pointer on disk and the active entry in the cache on
 /// the same version, for read-only and writable graphs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
