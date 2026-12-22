@@ -17,8 +17,10 @@ use raphtory_api::core::{
         properties::{prop::Prop, tprop::TPropOps},
         LayerId, LayerIds, ELID,
     },
-    storage::segmented_bitset::SegmentedBitset,
-    storage::timeindex::{EventTime, TimeIndexOps},
+    storage::{
+        segmented_bitset::SegmentedBitset,
+        timeindex::{EventTime, TimeIndexOps},
+    },
     Direction,
 };
 use raphtory_itertools::FastMergeExt;

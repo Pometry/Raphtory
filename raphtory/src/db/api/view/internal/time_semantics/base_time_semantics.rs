@@ -9,8 +9,7 @@ use crate::db::api::view::internal::{
 use iter_enum::{DoubleEndedIterator, ExactSizeIterator, FusedIterator, Iterator};
 use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
-    storage::segmented_bitset::SegmentedBitset,
-    storage::timeindex::EventTime,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
 };
 use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;

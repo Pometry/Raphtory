@@ -25,8 +25,10 @@ use raphtory_api::core::{
         properties::{prop::Prop, tprop::TPropOps},
         LayerId, LayerIds, ELID,
     },
-    storage::segmented_bitset::SegmentedBitset,
-    storage::timeindex::{AsTime, EventTime, MergedTimeIndex, TimeIndexOps},
+    storage::{
+        segmented_bitset::SegmentedBitset,
+        timeindex::{AsTime, EventTime, MergedTimeIndex, TimeIndexOps},
+    },
 };
 use raphtory_storage::graph::{
     edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage, nodes::node_ref::NodeStorageRef,

@@ -39,9 +39,12 @@ use raphtory_storage::{
 };
 use std::ops::Range;
 use storage::{
-    api::nodes::NodeEntryOps,
-    api::time_index::{
-        EdgeIndexRows, EdgeUpdates, NodeIndexRows, NodeStream, RowQuery, WindowBitmaps, WindowRows,
+    api::{
+        nodes::NodeEntryOps,
+        time_index::{
+            EdgeIndexRows, EdgeUpdates, NodeIndexRows, NodeStream, RowQuery, WindowBitmaps,
+            WindowRows,
+        },
     },
     generic_time_ops::LayerIter,
 };
