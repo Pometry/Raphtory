@@ -4427,6 +4427,17 @@ pub(crate) mod data_tests {
         );
         assert!(tmp.path().join("ns/h").exists());
         assert!(data.get_graph_for_test("ns/h").await.is_ok());
+
+        // A namespace is asked about before it is created, and before it is deleted.
+        *rule.lock() = |_, _| Ok(());
+        let asked = ("made".to_owned(), GraphWrite::Other);
+        for mutation in ["createNamespace", "deleteNamespace"] {
+            let request = format!(r#"mutation {{ {mutation}(path: "made") }}"#);
+            let response = run_with_upload(&schema, &request).await;
+            assert!(response["errors"].is_null(), "{response}");
+            assert!(take_calls().contains(&asked));
+        }
+        assert!(!tmp.path().join("made").exists());
     }
 
     #[tokio::test]
