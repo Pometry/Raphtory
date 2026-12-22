@@ -1046,9 +1046,10 @@ impl Data {
         graph: MaterializedGraph,
         grant: impl FnOnce() -> Result<(), E>,
     ) -> Result<(), E> {
-        self.insert_prepared(folder, grant, |folder| async move {
+        let data = self.clone();
+        self.insert_prepared(folder, grant, move |folder| async move {
             let key = folder.local_path().to_owned();
-            let args = self.inner.graph_args.clone();
+            let args = data.inner.graph_args.clone();
             let (graph, existing) = blocking_compute(move || {
                 let (is_dirty, new_graph) = folder.write_graph_data(graph, args)?;
                 let existing = folder.finish()?.as_existing()?;
@@ -1057,7 +1058,7 @@ impl Data {
                 Ok::<_, InsertionError>((graph, existing))
             })
             .await??;
-            self.serve_written(graph, existing)
+            data.serve_written(graph, existing)
                 .await
                 .map_err(|e| InsertionError::from_graph_err(&key, e))
         })
@@ -1096,7 +1097,8 @@ impl Data {
             + Send
             + 'static,
     ) -> Result<(), E> {
-        self.insert_prepared(folder, grant, |folder| async move {
+        let data = self.clone();
+        self.insert_prepared(folder, grant, move |folder| async move {
             let path = folder.local_path().to_owned();
             let existing = blocking_io(move || {
                 write(&folder)?;
@@ -1106,11 +1108,11 @@ impl Data {
 
             async {
                 if !recover {
-                    return self.read_graph_from_disk(existing).await;
+                    return data.read_graph_from_disk(existing).await;
                 }
                 // Recovers a folder zipped from a live writer; its drop shuts it down.
-                let graph = self.open_folder(existing.clone(), false).await?;
-                self.serve_written(graph, existing).await
+                let graph = data.open_folder(existing.clone(), false).await?;
+                data.serve_written(graph, existing).await
             }
             .await
             .map_err(|e| InsertionError::from_graph_err(&path, e))
@@ -1127,29 +1129,29 @@ impl Data {
         prepare: impl FnOnce(ValidWriteableGraphFolder) -> F,
     ) -> Result<(), E>
     where
-        F: std::future::Future<Output = Result<GraphWithVectors, InsertionError>>,
+        F: std::future::Future<Output = Result<GraphWithVectors, InsertionError>> + Send + 'static,
     {
         let key = folder.local_path().to_owned();
         self.inner
             .cache
             .insert_or_replace_with(&key, |old_graph| async {
                 self.flush_graph(old_graph).await;
-                let pending = self
-                    .auth_policy
-                    .as_ref()
-                    .map(|_| folder.pending_grant())
-                    .transpose()
-                    .map_err(InsertionError::from)?;
-                let graph = prepare(folder).await?;
-                if let Some(pending) = pending {
-                    let result = grant().map(|_| graph);
-                    let granted = result.is_ok();
-                    blocking_io(move || pending.complete(granted))
-                        .await
-                        .map_err(|e| InsertionError::from_inner(&key, e.into()))?;
-                    return result;
-                }
-                Ok(graph)
+                let pending = folder.pending_grant().map_err(InsertionError::from)?;
+                let install = prepare(folder);
+                // Blocking writes can outlive the request. Keep rollback with the installer
+                // through reopen, then hand both back to the request for the grant.
+                let (prepared, pending) = tokio::spawn(async move { (install.await, pending) })
+                    .await
+                    .expect("graph installation task failed");
+                let result = prepared.map_err(E::from).and_then(|graph| {
+                    grant()?;
+                    Ok(graph)
+                });
+                let granted = result.is_ok();
+                blocking_io(move || pending.complete(granted))
+                    .await
+                    .map_err(|e| InsertionError::from_inner(&key, e.into()))?;
+                result
             })
             .await?;
         self.notify_graph_mutated(&key);
@@ -1275,7 +1277,7 @@ impl Data {
 
     /// Rename under the directory lock, or copy when an extension retains the source.
     /// A move-retention hook supplies the complete set of versions to transfer.
-    /// An overwrite hook alone retains only the previous destination and moves the active version.
+    /// Refuse an overwrite when retention is required but the source inventory is unavailable.
     pub(crate) async fn move_graph(
         &self,
         path: &str,
@@ -1284,6 +1286,12 @@ impl Data {
         granted: impl FnOnce() -> Result<(), GQLError>,
     ) -> Result<(), GQLError> {
         let locked = self.lock_move(path, new_path, overwrite).await?;
+        let retention = self.work_dir().move_retention();
+        if locked.replace && self.work_dir().retains_overwrites() && retention.is_none() {
+            return Err(GQLError::WriteUnsupported {
+                graph: new_path.into(),
+            });
+        }
         let io_err = |e: io::Error| InsertionError::from_inner(new_path, e.into());
         let internal_err =
             |e: InternalPathValidationError| InsertionError::from_inner(new_path, e.into());
@@ -1299,7 +1307,7 @@ impl Data {
         })
         .await
         .map_err(internal_err)?;
-        if let Some(hooks) = self.work_dir().move_retention() {
+        if let Some(hooks) = retention {
             let source = graph_name(path);
             let target = graph_name(new_path);
             hooks.move_graph(locked, &source, &target, granted).await?;
@@ -1309,37 +1317,11 @@ impl Data {
         }
         let LockedMove {
             work_dir,
-            claims,
+            claims: _claims,
             src,
             dst,
             replace,
         } = locked;
-        if replace && self.work_dir().retains_overwrites() {
-            let folder = work_dir.clone().validate_path_for_insert(new_path, true)?;
-            // A cancelled request must leave the claims with the worker until copying stops.
-            let (folder, src, _claims) = blocking_io(move || {
-                folder.stage_move(&src)?;
-                Ok::<_, PathValidationError>((folder, src, claims))
-            })
-            .await?;
-
-            // No await between publishing the destination and retiring the source.
-            let pending = folder.finish_move()?;
-            let retired =
-                granted().and_then(|()| set_aside(&src).map_err(|e| internal_err(e).into()));
-            let retired = match retired {
-                Ok(retired) => retired,
-                Err(error) => {
-                    pending.complete(false).map_err(internal_err)?;
-                    return Err(error);
-                }
-            };
-            retired.remove(work_dir);
-            pending.complete(true).map_err(internal_err)?;
-            self.notify_graph_mutated(path);
-            self.notify_graph_mutated(new_path);
-            return Ok(());
-        }
         // No await from here on: a dropped request cannot stop part way.
         let replaced = replace
             .then(|| set_aside(&dst))

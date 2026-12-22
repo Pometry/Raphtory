@@ -70,6 +70,8 @@ pub const CODE_VERSION_NOT_FOUND: &str = "VERSION_NOT_FOUND";
 pub const CODE_VERSION_UNSUPPORTED: &str = "VERSION_UNSUPPORTED";
 /// This server does not take the write now.
 pub const CODE_WRITE_ELSEWHERE: &str = "WRITE_ELSEWHERE";
+/// The previous write to this graph is still pending.
+pub const CODE_GRAPH_BUSY: &str = "GRAPH_BUSY";
 /// This kind of write is not available for the graph.
 pub const CODE_WRITE_UNSUPPORTED: &str = "WRITE_UNSUPPORTED";
 

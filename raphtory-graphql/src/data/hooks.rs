@@ -20,6 +20,8 @@ pub type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
 pub enum GraphWrite {
     /// Add or change nodes, edges or properties.
     Update,
+    /// Persist the current graph without creating a version.
+    Flush,
     /// Whole-graph operations, including staging, activation and deletion.
     Other,
 }
@@ -29,6 +31,8 @@ pub enum GraphWrite {
 pub enum WriteRefused {
     /// This server does not take the write now.
     Elsewhere,
+    /// A previous write to this graph has not committed yet.
+    Busy,
     /// This kind of write is not available for this graph.
     Unsupported,
 }
@@ -84,6 +88,7 @@ impl Data {
             let graph = path.to_owned();
             match refused {
                 WriteRefused::Elsewhere => GQLError::WriteElsewhere { graph },
+                WriteRefused::Busy => GQLError::WriteBusy { graph },
                 WriteRefused::Unsupported => GQLError::WriteUnsupported { graph },
             }
         })

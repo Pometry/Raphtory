@@ -570,6 +570,7 @@ impl ValidWriteableGraphFolder {
                 .dir
                 .overwrite_keeps(graph_name)
                 .map_err(refused)?;
+            graph_folder.check_overwrite().map_err(refused)?;
         }
         // Only the first missing folder of the path is made above; the picker reads this one.
         fs::create_dir_all(graph_folder.root()).with_path(graph_name)?;
@@ -675,23 +676,6 @@ impl ValidWriteableGraphFolder {
         })
     }
 
-    /// Stage the source's active folder independently so even an interrupted copy leaves
-    /// both graph pointers valid. A later swap clears a write interrupted by a crash.
-    pub(crate) fn stage_move(&self, source: &Path) -> Result<(), PathValidationError> {
-        let copied = self.with_internal_errors(|| {
-            self.global_path
-                .data_path()?
-                .copy_for_move(&source.data_path()?)
-        });
-        if copied.is_err() {
-            self.global_path
-                .clone()
-                .discard()
-                .with_path(&self.local_path)?;
-        }
-        copied
-    }
-
     /// A failed finish can occur either side of the pointer rename. Discard a staged
     /// copy before the rename, or restore the previous pointer after it.
     pub(crate) fn finish_move(mut self) -> Result<PendingGrant, PathValidationError> {
@@ -728,6 +712,7 @@ impl ValidWriteableGraphFolder {
         self.defer_cleanup = true;
         Ok(PendingGrant {
             _guard: self.work_dir_write_guard.clone(),
+            finished: false,
             folder: GraphFolder::from(root),
             previous,
         })
@@ -764,8 +749,21 @@ impl ValidWriteableGraphFolder {
 
 pub(crate) struct PendingGrant {
     _guard: WorkDirWriteGuard,
+    finished: bool,
     folder: GraphFolder,
     previous: Option<u32>,
+}
+
+// A cancelled caller never receives the installer’s result. Restore the original
+// graph before releasing the write lock, even when cancellation races a blocking write.
+impl Drop for PendingGrant {
+    fn drop(&mut self) {
+        if !self.finished {
+            if let Err(error) = self.finish(false, &[]) {
+                error!(?error, path = ?self.folder.root(), "Failed to undo cancelled graph installation");
+            }
+        }
+    }
 }
 
 impl PendingGrant {
@@ -775,13 +773,18 @@ impl PendingGrant {
 
     /// A move may install additional inactive versions before its grant is decided.
     pub(crate) fn complete_move(
-        self,
+        mut self,
         granted: bool,
         installed: &[u32],
     ) -> Result<(), InternalPathValidationError> {
+        self.finished = true;
+        self.finish(granted, installed)
+    }
+
+    fn finish(&self, granted: bool, installed: &[u32]) -> Result<(), InternalPathValidationError> {
         let root = self.folder.root();
         let Some(previous) = self.previous else {
-            if !granted {
+            if !granted && root.root_raph_path().try_exists()? {
                 let dirty = mark_dirty(root)?;
                 fs::remove_dir_all(root)?;
                 fs::remove_file(dirty)?;
@@ -797,6 +800,10 @@ impl PendingGrant {
             }
         } else {
             let failed = root.active_version()?;
+            if failed == previous && replaced.is_none() {
+                // Preparation failed before installing a pointer. The next swap reclaims it.
+                return Ok(());
+            }
             if let Some(marker) = replaced {
                 self.folder.resolve_replaced(marker.kept, previous, |_| {
                     std::iter::once(failed)

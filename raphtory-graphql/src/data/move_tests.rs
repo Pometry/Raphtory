@@ -1,10 +1,12 @@
 //! Moves of a graph: races with other moves and deletes, refusals, and what a move keeps.
 
-use super::{data_tests::kept_on_overwrite, Data, DeletionError};
+use super::{data_tests::kept_on_overwrite, Data, DeletionError, InsertionError};
 use crate::{
     auth_policy::{AuthPolicyError, AuthorizationPolicy, GraphPermission, NamespacePermission},
     config::app_config::AppConfigBuilder,
-    paths::{ExistingGraphFolder, InternalPathValidationError, PathValidationError},
+    paths::{
+        ExistingGraphFolder, InternalPathValidationError, PathValidationError, ValidGraphPaths,
+    },
     test_support::{
         assert_is_namespace_dir, hash_files, run_query_as_user, setup_with_graphs,
         setup_with_policy, write_versions, TestSetup,
@@ -327,28 +329,18 @@ async fn a_refused_overwriting_move_puts_back_the_graph_it_replaced() {
     assert!(!tmp.path().join(".dirty_directory").exists());
 }
 
-/// Where an overwrite keeps the replaced version, an overwriting move does too.
 #[tokio::test]
-async fn an_overwriting_move_keeps_the_version_an_overwrite_keeps() {
+async fn retained_overwrite_move_requires_the_full_source_inventory() {
     let tmp = tempfile::tempdir().unwrap();
-    write_versions(&tmp.path().join("h"), 0, 0);
-    let (data, hold) = kept_on_overwrite(tmp.path());
-    let root = tmp.path().join("g");
-    let before = hash_files(&root);
+    write_versions(&tmp.path().join("h"), 2, 1);
+    let (data, _hold) = kept_on_overwrite(tmp.path());
+    let before = hash_files(tmp.path());
 
-    data.move_graph("h", "g", true, || Ok(())).await.unwrap();
-    assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["g"]);
-    assert!(!tmp.path().join("h").exists());
-    assert_eq!(root.all_versions().unwrap(), [0, 1, 2, 3]);
-    assert_eq!(root.active_version().unwrap(), 3);
-    let held = data.get_graph_version("g", None).await.unwrap();
-    assert_eq!(held.graph().count_nodes(), 11);
-    drop(held);
-
-    *hold.lock() = None;
-    let abandoned = data.resolve_replaced("g", 1, Some(1), |_| vec![3]);
-    assert!(abandoned.await.unwrap());
-    assert_eq!(hash_files(&root), before);
+    let result = data
+        .move_graph("h", "g", true, || panic!("unexpected grant"))
+        .await;
+    assert!(matches!(result, Err(GQLError::WriteUnsupported { .. })));
+    assert_eq!(hash_files(tmp.path()), before);
 }
 
 /// The destination hook can refuse a move after the active source data has been staged.
@@ -362,6 +354,10 @@ async fn failed_move_overwrite_keeps_both_graphs_after_reopen() {
     let before = hash_files(tmp.path());
     let config = AppConfigBuilder::new().with_cache_read_only(true).build();
     let data = Data::new(tmp.path(), &config, Default::default());
+    data.work_dir().set_move_retention(
+        |_, _, _| Ok([0, 1, 2, 3].into()),
+        |_, _| panic!("failed move published"),
+    );
     let staged = dst.join("data3");
     data.work_dir().set_overwrite_keep(move |path| {
         assert_eq!(path, "dst");
@@ -395,6 +391,10 @@ async fn failed_move_overwrite_grant_restores_the_original_pointer() {
     let dst = tmp.path().join("g");
     write_versions(&tmp.path().join("src"), 0, 0);
     let (data, _hold) = kept_on_overwrite(tmp.path());
+    data.work_dir().set_move_retention(
+        |_, _, _| Ok([0].into()),
+        |_, _| panic!("failed move published"),
+    );
     let before = hash_files(tmp.path());
     let refused = || {
         assert_eq!(dst.active_version().unwrap(), 3);
@@ -404,6 +404,7 @@ async fn failed_move_overwrite_grant_restores_the_original_pointer() {
 
     let moved = data.move_graph("src", "g", true, refused).await;
     assert!(matches!(moved, Err(GQLError::InvalidFilter(_))));
+    drop(data.work_dir().read().await);
     assert_eq!(hash_files(tmp.path()), before);
 }
 
@@ -464,6 +465,97 @@ impl AuthorizationPolicy for NoGrants {
     fn on_graph_created(&self, _ctx: &Context<'_>, path: &str) -> Result<(), AuthPolicyError> {
         Err(AuthPolicyError::new(format!("no grant on {path}")))
     }
+}
+
+#[tokio::test]
+async fn failed_reopen_restores_the_destination_before_grant() {
+    for target in ["fresh", "dst"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dst = tmp.path().join("dst");
+        write_versions(&dst, 2, 1);
+        let before = hash_files(tmp.path());
+        let TestSetup { data, .. } = setup_with_policy(&[], tmp.path(), Arc::new(NoGrants)).await;
+        data.work_dir().set_overwrite_keep(|_| Ok(Some(1)));
+        let guard = data.write_work_dir_replacing(target).await.unwrap();
+        let folder = guard.validate_path_for_insert(target, true).unwrap();
+        // A metadata file passes the folder check. Only the subsequent reopen decodes it.
+        let result = data
+            .insert_graph_written_by::<GQLError>(
+                folder,
+                false,
+                || panic!("an unreadable graph must never be granted"),
+                |folder| {
+                    fs::write(folder.graph_folder().graph_meta_path().unwrap(), b"{").unwrap();
+                    Ok(())
+                },
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(GQLError::Insertion(InsertionError::GraphError { .. }))
+        ));
+        assert!(!tmp.path().join("fresh").exists());
+        assert_eq!(hash_files(tmp.path()), before);
+        drop(data);
+        let reopened = Data::new(
+            tmp.path(),
+            &AppConfigBuilder::new().build(),
+            Default::default(),
+        );
+        assert_eq!(count_nodes(&reopened, "dst").await, 11);
+    }
+}
+
+#[tokio::test]
+async fn cancelled_creation_rolls_back_after_the_installer_finishes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dst = tmp.path().join("dst");
+    write_versions(&dst, 2, 1);
+    let before = hash_files(tmp.path());
+    let TestSetup { data, .. } = setup_with_policy(&[], tmp.path(), Arc::new(NoGrants)).await;
+    let guard = data.write_work_dir_replacing("dst").await.unwrap();
+    let folder = guard.validate_path_for_insert("dst", true).unwrap();
+    let (started, installing) = tokio::sync::oneshot::channel();
+    let (resume, wait) = std::sync::mpsc::channel();
+    let install = data.insert_graph_written_by::<GQLError>(
+        folder,
+        false,
+        || panic!("cancelled request reached the grant"),
+        move |folder| {
+            started.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            folder.write_graph_data(graph(5), Default::default())?;
+            Ok(())
+        },
+    );
+    let mut install = Box::pin(install);
+    tokio::select! {
+        result = &mut install => panic!("request finished too early: {result:?}"),
+        ready = installing => ready.unwrap(),
+    }
+    drop(install);
+    assert!(data.claim_graph("dst").is_none());
+    resume.send(()).unwrap();
+    drop(
+        timeout(Duration::from_secs(10), data.work_dir().read())
+            .await
+            .unwrap(),
+    );
+    assert_eq!(hash_files(tmp.path()), before);
+    assert_eq!(count_nodes(&data, "dst").await, 11);
+}
+
+#[tokio::test]
+async fn pending_overwrite_is_refused_before_allocating_another_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (data, _hold) = kept_on_overwrite(tmp.path());
+    super::data_tests::overwrite(&data, "g", 20, false).await;
+    let before = hash_files(tmp.path());
+    data.work_dir()
+        .set_version_picker(|_| panic!("second overwrite allocated a version"));
+    let guard = data.write_work_dir_replacing("g").await.unwrap();
+    assert!(guard.validate_path_for_insert("g", true).is_err());
+    assert_eq!(hash_files(tmp.path()), before);
 }
 
 #[tokio::test]

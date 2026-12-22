@@ -2199,7 +2199,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
     let refuse_all: Rule = |_, write| {
         Err(match write {
             GraphWrite::Update => WriteRefused::Elsewhere,
-            GraphWrite::Other => WriteRefused::Unsupported,
+            GraphWrite::Flush | GraphWrite::Other => WriteRefused::Unsupported,
         })
     };
     let rule = Arc::new(parking_lot::Mutex::new(refuse_all));
@@ -2223,11 +2223,11 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
         let response = run_json(&schema, mutation_request(name, call)).await;
         let code = &response["errors"][0]["extensions"]["code"];
         assert_eq!(code, "WRITE_UNSUPPORTED", "{name}: {response}");
-        assert_eq!(
-            take_calls(),
-            vec![(path.to_string(), GraphWrite::Other)],
-            "{name}"
-        );
+        let kind = match *name {
+            "flush" => GraphWrite::Flush,
+            _ => GraphWrite::Other,
+        };
+        assert_eq!(take_calls(), vec![(path.to_string(), kind)], "{name}");
     }
     for (name, call) in UPDATES {
         let query = format!(r#"{{ updateGraph(path: "g") {{ {call} }} }}"#);
@@ -2256,10 +2256,20 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
         1
     );
 
+    *rule.lock() = |_, _| Err(WriteRefused::Busy);
+    let busy = run_json(&schema, r#"mutation { deleteGraph(path: "g") }"#).await;
+    assert_eq!(busy["errors"][0]["extensions"]["code"], "GRAPH_BUSY");
+    assert_eq!(
+        busy["errors"][0]["message"],
+        "a write to g is still pending; retry once it commits"
+    );
+    assert_eq!(take_calls(), vec![("g".to_owned(), GraphWrite::Other)]);
+    assert_eq!(hash_files(tmp.path()), before);
+
     // Updates pass while every other write is refused: the nested flush is asked too.
     *rule.lock() = |_, write| match write {
         GraphWrite::Update => Ok(()),
-        GraphWrite::Other => Err(WriteRefused::Unsupported),
+        GraphWrite::Flush | GraphWrite::Other => Err(WriteRefused::Unsupported),
     };
     let added = r#"{ updateGraph(path: "g") { addNode(time: 1, name: "b") { success } } }"#;
     let response = run_json(&schema, added).await;
@@ -2276,7 +2286,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
     let asked = take_calls();
     assert_eq!(
         asked,
-        [("g", GraphWrite::Update), ("g", GraphWrite::Other)].map(|(p, w)| (p.to_owned(), w))
+        [("g", GraphWrite::Update), ("g", GraphWrite::Flush)].map(|(p, w)| (p.to_owned(), w))
     );
 
     // A namespace delete asks about every graph in it before anything is removed.

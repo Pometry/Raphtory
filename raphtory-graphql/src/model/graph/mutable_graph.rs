@@ -614,7 +614,7 @@ impl GqlMutableGraph {
     /// processes attaching a read-only handle observe up-to-date data.
     pub async fn flush(&self, ctx: &Context<'_>) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
-        data.check_write(self.graph.folder().local_path(), GraphWrite::Other)?;
+        data.check_write(self.graph.folder().local_path(), GraphWrite::Flush)?;
         let self_clone = self.clone();
         Ok(blocking_flush(move || {
             let res = self_clone.graph.persist();

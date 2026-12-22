@@ -517,7 +517,7 @@ impl Mut {
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let graph = data
-            .get_graph_with_write_permission(ctx, &graph_path, GraphWrite::Other)
+            .get_graph_with_write_permission(ctx, &graph_path, GraphWrite::Flush)
             .await?;
         blocking_flush(move || {
             let res = graph.persist();

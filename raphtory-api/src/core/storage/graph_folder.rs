@@ -151,30 +151,14 @@ pub struct Replaced {
     pub by: u32,
 }
 
-/// What replaced.json holds: the marker and every version the replaced graph had.
-#[derive(Serialize, Deserialize, Clone, Debug)]
-struct ReplacedRecord {
-    kept: u32,
-    by: u32,
-    whole: Vec<u32>,
-}
-
-impl ReplacedRecord {
-    fn read(root: &Path) -> Result<Option<Self>, GraphFolderError> {
-        match fs::read(root.join(REPLACED_PATH)) {
-            Ok(json) => Ok(Some(serde_json::from_slice(&json)?)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
+impl Replaced {
     /// Atomically write this record into the graph folder at `root`.
     fn write(&self, root: &Path) -> io::Result<()> {
         let mut tmp_file = NamedTempFile::new_in(root)?;
         serde_json::to_writer(&mut tmp_file, self).map_err(io::Error::other)?;
         tmp_file.as_file().sync_all()?;
         tmp_file
-            .persist(root.join(REPLACED_PATH))
+            .persist_noclobber(root.join(REPLACED_PATH))
             .map_err(io::Error::from)?;
         sync_dir(root)
     }
@@ -266,6 +250,9 @@ pub enum GraphFolderError {
 
     #[error("version {0} was replaced by an overwrite")]
     VersionReplaced(u32),
+
+    #[error("overwrite by version {0} is still pending")]
+    OverwritePending(u32),
 }
 
 /// Parses and validates a path pointer of the form `{prefix}{version}`.
@@ -812,6 +799,14 @@ impl GraphFolder {
         Ok(())
     }
 
+    /// Replacing this graph again would destroy the unresolved overwrite's rollback target.
+    pub fn check_overwrite(&self) -> Result<(), GraphFolderError> {
+        if let Some(marker) = self.replaced()? {
+            return Err(GraphFolderError::OverwritePending(marker.by));
+        }
+        Ok(())
+    }
+
     /// Removes selected finished versions, excluding the active one. The caller must
     /// exclude concurrent writes and resolve any outstanding overwrite marker first.
     pub fn remove_inactive_versions(
@@ -968,6 +963,9 @@ impl WriteableGraphFolder {
     ///
     /// Returns an error if there is no write in progress.
     pub fn finish(self, cleanup_old: bool) -> Result<GraphFolder, GraphFolderError> {
+        if cleanup_old {
+            GraphFolder::from(self.root()).check_overwrite()?;
+        }
         fs::rename(
             self.root().join(DIRTY_PATH),
             self.root().join(ROOT_RAPH_PATH),
@@ -985,49 +983,21 @@ impl WriteableGraphFolder {
         })
     }
 
-    /// [`finish(true)`](Self::finish), except that every version the graph has stays, under a
-    /// [`Replaced`] marker written before the pointer moves, until
-    /// [`GraphFolder::resolve_replaced`]. A marker that already names `kept` keeps its `by`, and
-    /// only the versions written since that marker are removed.
+    /// Retain the entire previous graph until [`GraphFolder::resolve_replaced`].
+    /// A pending overwrite must be resolved before installing another one.
     pub fn finish_keeping(self, kept: u32) -> Result<GraphFolder, GraphFolderError> {
-        // A writeable folder's data path is the one being written.
-        let new = self.active_version()?;
-        if new == kept || !self.root().join(Raph::from_version(kept).path).is_dir() {
-            return self.finish(true);
-        }
-        let previous = ReplacedRecord::read(self.root())?;
-        let (by, whole) = match &previous {
-            Some(replaced) if replaced.kept == kept => (replaced.by, replaced.whole.clone()),
-            _ => (new, self.root().all_versions()?),
-        };
-        let record = ReplacedRecord { kept, by, whole };
-        record.write(self.root())?;
-        let moved = fs::rename(
-            self.root().join(DIRTY_PATH),
-            self.root().join(ROOT_RAPH_PATH),
-        );
-        if let Err(error) = moved {
-            // The pointer did not move: the marker goes back to what it was.
-            let _ = match previous {
-                Some(previous) => previous.write(self.root()),
-                None => fs::remove_file(self.root().join(REPLACED_PATH)),
-            };
+        let root = self.root();
+        GraphFolder::from(root).check_overwrite()?;
+        root.check_version(kept)?;
+        let by = self.active_version()?;
+        Replaced { kept, by }.write(root)?;
+        if let Err(error) = fs::rename(root.join(DIRTY_PATH), root.join(ROOT_RAPH_PATH)) {
+            fs::remove_file(root.join(REPLACED_PATH))?;
+            sync_dir(root)?;
             return Err(error.into());
         }
-        sync_dir(self.root())?;
-
-        let root = self.root();
-        for version in root.all_versions()? {
-            if version != new && !record.whole.contains(&version) {
-                remove_version(root, version)?;
-            }
-        }
-
-        Ok(GraphFolder {
-            root: self.path,
-            write_as_zip_format: false,
-            version: None,
-        })
+        sync_dir(root)?;
+        Ok(GraphFolder::from(self.path))
     }
 
     /// Finalise an in-progress swap without updating the `raph` pointer.
@@ -1192,23 +1162,10 @@ impl DataFolder {
 
     /// Copies the files of `source` here byte for byte, all but its vector index.
     pub fn copy_from(&self, source: &DataFolder) -> Result<(), GraphFolderError> {
-        self.copy_contents(source, false)
-    }
-
-    /// Stages a move without touching the source. The vector index moves with the graph.
-    pub fn copy_for_move(&self, source: &DataFolder) -> Result<(), GraphFolderError> {
-        self.copy_contents(source, true)
-    }
-
-    fn copy_contents(
-        &self,
-        source: &DataFolder,
-        include_vectors: bool,
-    ) -> Result<(), GraphFolderError> {
         self.ensure_clean_root_dir()?;
         for entry in fs::read_dir(source)? {
             let name = entry?.file_name();
-            if include_vectors || name != VECTORS_PATH {
+            if name != VECTORS_PATH {
                 copy_files(&source.path.join(&name), &self.path.join(&name))?;
             }
         }
@@ -1335,35 +1292,20 @@ mod tests {
     }
 
     #[test]
-    fn finish_keeping_leaves_an_earlier_marker_when_the_pointer_does_not_move() {
-        let (_dir, folder) = folder_with(&[0, 1]);
-        swap(&folder, 3).finish_keeping(1).unwrap();
-        let writing = swap(&folder, 4);
-        fs::remove_file(folder.root_raph_path()).unwrap();
-        fs::create_dir(folder.root_raph_path()).unwrap();
-
-        assert!(writing.finish_keeping(1).is_err());
-        assert_eq!(folder.root().replaced().unwrap(), marker(1, 3));
-    }
-
-    #[test]
-    fn finish_keeping_keeps_by_for_the_same_kept_and_rewrites_it_for_another() {
-        let (_dir, folder) = folder_with(&[0, 1]);
-        swap(&folder, 3).finish_keeping(1).unwrap();
-        assert_eq!(state(&folder), (3, vec![0, 1, 3], marker(1, 3)));
-
-        swap(&folder, 4).finish_keeping(1).unwrap();
-        assert_eq!(state(&folder), (4, vec![0, 1, 4], marker(1, 3)));
-
-        swap(&folder, 5).finish_keeping(4).unwrap();
-        assert_eq!(state(&folder), (5, vec![0, 1, 4, 5], marker(4, 5)));
-    }
-
-    #[test]
-    fn finish_keeping_again_removes_only_what_was_written_since_the_marker() {
+    fn unresolved_overwrite_protects_both_histories() {
         let (_dir, folder) = overwritten_and_staged();
-        swap(&folder, 5).finish_keeping(1).unwrap();
-        assert_eq!(state(&folder), (5, vec![0, 1, 5], marker(1, 3)));
+        let original = state(&folder);
+        // Neither another retained overwrite nor ordinary cleanup may prune either graph.
+        for keep in [Some(1), Some(3), Some(5), Some(9), None] {
+            let writing = swap(&folder, 5);
+            let result = match keep {
+                Some(kept) => writing.clone().finish_keeping(kept),
+                None => writing.clone().finish(true),
+            };
+            assert!(matches!(result, Err(GraphFolderError::OverwritePending(3))));
+            assert_eq!(state(&folder), original);
+            writing.discard().unwrap();
+        }
     }
 
     #[test]
@@ -1374,10 +1316,11 @@ mod tests {
     }
 
     #[test]
-    fn finish_keeping_a_missing_version_is_finish() {
+    fn missing_retained_version_leaves_active_graph_untouched() {
         let (_dir, folder) = folder_with(&[0, 1]);
-        swap(&folder, 3).finish_keeping(9).unwrap();
-        assert_eq!(state(&folder), (3, vec![3], None));
+        let failed = swap(&folder, 3).finish_keeping(9);
+        assert!(matches!(failed, Err(GraphFolderError::VersionNotFound(9))));
+        assert_eq!(state(&folder), (1, vec![0, 1], None));
     }
 
     #[test]
@@ -1436,11 +1379,7 @@ mod tests {
     fn resolve_clears_a_write_a_crash_left_between_the_marker_and_the_rename() {
         let (_dir, folder) = folder_with(&[1]);
         let writing = swap(&folder, 3);
-        let record = ReplacedRecord {
-            kept: 1,
-            by: 3,
-            whole: vec![1],
-        };
+        let record = Replaced { kept: 1, by: 3 };
         record.write(folder.root()).unwrap();
         drop(writing);
 

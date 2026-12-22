@@ -19,8 +19,9 @@ use crate::{
     model::graph::mutable_graph::BatchFailures,
     paths::PathValidationError,
     permissions::{
-        gql_error_with_code, PermissionError, CODE_ACCESS_DENIED, CODE_VERSION_NOT_FOUND,
-        CODE_VERSION_UNSUPPORTED, CODE_WRITE_ELSEWHERE, CODE_WRITE_UNSUPPORTED,
+        gql_error_with_code, PermissionError, CODE_ACCESS_DENIED, CODE_GRAPH_BUSY,
+        CODE_VERSION_NOT_FOUND, CODE_VERSION_UNSUPPORTED, CODE_WRITE_ELSEWHERE,
+        CODE_WRITE_UNSUPPORTED,
     },
 };
 use itertools::Itertools;
@@ -105,6 +106,8 @@ pub enum GQLError {
     },
     #[error("graph {graph} does not take writes on this server now")]
     WriteElsewhere { graph: String },
+    #[error("a write to {graph} is still pending; retry once it commits")]
+    WriteBusy { graph: String },
     #[error("this write is not available for graph {graph}")]
     WriteUnsupported { graph: String },
     #[error("graph {graph} is in use by another operation")]
@@ -138,6 +141,7 @@ impl GQLError {
             | GQLError::AccessFilterMisconfigured
             | GQLError::VersionUnsupported { .. }
             | GQLError::WriteElsewhere { .. }
+            | GQLError::WriteBusy { .. }
             | GQLError::WriteUnsupported { .. }
             | GQLError::GraphClaimed { .. } => false,
             #[cfg(feature = "rdf")]
@@ -178,6 +182,9 @@ impl From<GQLError> for async_graphql::Error {
             }
             error @ GQLError::WriteElsewhere { .. } => {
                 gql_error_with_code(error.to_string(), CODE_WRITE_ELSEWHERE)
+            }
+            error @ GQLError::WriteBusy { .. } => {
+                gql_error_with_code(error.to_string(), CODE_GRAPH_BUSY)
             }
             error @ GQLError::WriteUnsupported { .. } => {
                 gql_error_with_code(error.to_string(), CODE_WRITE_UNSUPPORTED)
