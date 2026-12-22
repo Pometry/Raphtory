@@ -4,7 +4,7 @@
 
 use super::{blocking_io, InsertionError, LockedMove, Replaced, WorkDir};
 use crate::{
-    paths::{mark_dirty, InternalPathValidationError, REPLACED},
+    paths::{mark_dirty, InternalPathValidationError, ValidWriteableGraphFolder, REPLACED},
     GQLError,
 };
 use raphtory_api::core::storage::graph_folder::{
@@ -37,19 +37,11 @@ impl MoveRetention {
             return Err(io::Error::other("the active source version is not published").into());
         }
         let folder = if locked.replace {
-            if locked
-                .work_dir
-                .dir
-                .overwrite_keeps(to)
-                .map_err(graph_err)?
-                .is_none()
-            {
-                return Err(io::Error::other(
-                    "the destination cannot retain its published version",
-                )
-                .into());
-            }
-            Some(locked.work_dir.clone().validate_path_for_insert(to, true)?)
+            Some(ValidWriteableGraphFolder::try_existing_or_new(
+                locked.work_dir.clone(),
+                to,
+                true,
+            )?)
         } else {
             None
         };

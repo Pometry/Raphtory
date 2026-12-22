@@ -292,7 +292,7 @@ impl WorkDirWriteGuard {
         overwrite: bool,
     ) -> Result<ValidWriteableGraphFolder, PathValidationError> {
         if overwrite {
-            ValidWriteableGraphFolder::try_existing_or_new(self, path)
+            ValidWriteableGraphFolder::try_existing_or_new(self, path, false)
         } else {
             ValidWriteableGraphFolder::try_new(self, path)
         }

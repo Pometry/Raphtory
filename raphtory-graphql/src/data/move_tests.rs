@@ -801,3 +801,33 @@ async fn a_refused_move_stuck_at_the_new_path_keeps_the_graph_it_replaced() {
     assert!(kept[0].join(ROOT_RAPH_PATH).is_file());
     assert!(!tmp.path().join(".dirty_directory").exists());
 }
+
+#[tokio::test]
+async fn regression_retained_move_requires_retention_at_installation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    let dst = tmp.path().join("dst");
+    write_versions(&src, 2, 1);
+    write_versions(&dst, 2, 1);
+    fs::write(src.join("data0/shared"), "stage data").unwrap();
+    fs::hard_link(src.join("data0/shared"), src.join("data1/shared")).unwrap();
+    let before = hash_files(tmp.path());
+    let config = AppConfigBuilder::new().with_cache_read_only(true).build();
+    let data = Data::new(tmp.path(), &config, Default::default());
+    data.work_dir().set_move_retention(
+        |_, _, _| Ok([0, 1, 2].into()),
+        |_, _| panic!("published without retention"),
+    );
+    let staged = dst.join("data3");
+    data.work_dir()
+        .set_overwrite_keep(move |_| Ok((!staged.is_dir()).then_some(1)));
+
+    let moved = data
+        .move_graph("src", "dst", true, || panic!("unexpected grant"))
+        .await;
+    assert!(moved.is_err());
+    drop(data);
+    let reopened = Data::new(tmp.path(), &config, Default::default());
+    assert_eq!(count_nodes(&reopened, "dst").await, 11);
+    assert_eq!(hash_files(tmp.path()), before);
+}

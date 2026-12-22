@@ -514,6 +514,12 @@ impl ValidGraphPaths for ValidWriteableGraphFolder {
     }
 }
 
+fn require_kept_version(keep: Option<u32>) -> Result<u32, GraphFolderError> {
+    keep.ok_or_else(|| {
+        io::Error::other("the destination cannot retain its published version").into()
+    })
+}
+
 impl ValidWriteableGraphFolder {
     pub(crate) fn try_new(
         work_dir_write_guard: WorkDirWriteGuard,
@@ -532,23 +538,24 @@ impl ValidWriteableGraphFolder {
             ));
         }
 
-        Self::new(work_dir_write_guard, path, relative_path)
+        Self::new(work_dir_write_guard, path, relative_path, false)
     }
 
     pub(crate) fn try_existing_or_new(
         work_dir_write_guard: WorkDirWriteGuard,
         relative_path: &str,
+        require_retention: bool,
     ) -> Result<Self, PathValidationError> {
         let path = create_valid_path(work_dir_write_guard.to_path_buf(), relative_path)
             .with_path(relative_path)?;
-
-        Self::new(work_dir_write_guard, path, relative_path)
+        Self::new(work_dir_write_guard, path, relative_path, require_retention)
     }
 
     fn new(
         work_dir_write_guard: WorkDirWriteGuard,
         valid_path: NewPath,
         graph_name: &str,
+        require_retention: bool,
     ) -> Result<Self, PathValidationError> {
         let is_new = valid_path.is_new();
         let graph_folder = GraphFolder::from(valid_path.path);
@@ -566,10 +573,13 @@ impl ValidWriteableGraphFolder {
         };
         // Asked before the number is picked: it may refuse the overwrite.
         if !is_new {
-            work_dir_write_guard
+            let keep = work_dir_write_guard
                 .dir
                 .overwrite_keeps(graph_name)
                 .map_err(refused)?;
+            if require_retention {
+                require_kept_version(keep).map_err(refused)?;
+            }
             graph_folder.check_overwrite().map_err(refused)?;
         }
         // Only the first missing folder of the path is made above; the picker reads this one.
@@ -684,7 +694,15 @@ impl ValidWriteableGraphFolder {
             .global_path
             .active_version()
             .with_path(&self.local_path)?;
-        if let Err(error) = self.clone().finish() {
+        // Without the marker, grant cleanup would remove the entire moved history.
+        let finished = self
+            .work_dir_write_guard
+            .dir
+            .overwrite_keeps(&self.local_path)
+            .and_then(require_kept_version)
+            .and_then(|kept| self.global_path.clone().finish_keeping(kept))
+            .with_path(&self.local_path);
+        if let Err(error) = finished {
             let active = self
                 .global_path
                 .root()
