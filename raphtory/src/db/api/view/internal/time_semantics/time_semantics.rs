@@ -1,13 +1,9 @@
 use crate::db::api::view::internal::{
     time_semantics::{
-        base_time_semantics::BaseTimeSemantics,
-        event_semantics::EventSemantics,
-        index_windows::{window_edges, window_nodes},
+        base_time_semantics::BaseTimeSemantics, event_semantics::EventSemantics,
         multi_window_time_semantics::MultiWindowTimeSemantics,
-        persistent_semantics::PersistentSemantics,
-        time_ranges::TimeRanges,
-        time_semantics_ops::NodeTimeSemanticsOps,
-        window_time_semantics::WindowTimeSemantics,
+        persistent_semantics::PersistentSemantics, time_ranges::TimeRanges,
+        time_semantics_ops::NodeTimeSemanticsOps, window_time_semantics::WindowTimeSemantics,
     },
     EdgeTimeSemanticsOps, GraphView,
 };
@@ -174,6 +170,9 @@ impl NodeTimeSemanticsOps for TimeSemantics {
         prop_id: usize,
     ) -> Option<(EventTime, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last(node, view, prop_id))
+    }
+    fn node_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
+        for_all!(self, semantics => semantics.node_index_rows(core, layers))
     }
 }
 
@@ -421,6 +420,9 @@ impl EdgeTimeSemanticsOps for TimeSemantics {
     ) -> Option<Prop> {
         for_all!(self, semantics => semantics.edge_metadata(e, view, prop_id))
     }
+    fn edge_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
+        for_all!(self, semantics => semantics.edge_index_rows(core, layers))
+    }
 }
 
 impl TimeSemantics {
@@ -468,40 +470,6 @@ impl TimeSemantics {
                 windows: ranges,
             }),
         }
-    }
-
-    /// The nodes or edges over `layers` in the time this restriction keeps, from `core`'s time
-    /// index: one window's answer, or the union of each range's. `None` when it keeps all
-    /// time, or when the index does not answer; the caller scans.
-    pub fn index_rows(
-        &self,
-        core: &GraphStorage,
-        layers: &LayerIds,
-        ids: IndexIds,
-    ) -> Option<WindowBitmaps> {
-        let windows: Vec<Range<EventTime>> = match self {
-            TimeSemantics::Base(_) => return None,
-            TimeSemantics::Window(window) => vec![window.window.clone()],
-            TimeSemantics::MultiWindow(multi) => multi.windows.iter().collect(),
-        };
-        if !core.time_index_answers(layers) {
-            return None;
-        }
-        let persistent = self.is_persistent();
-        let stride = match ids {
-            IndexIds::Nodes => core.node_stride(),
-            IndexIds::Edges => core.edge_stride(),
-        };
-        let mut rows = WindowBitmaps::empty(stride);
-        // an empty range keeps nothing
-        for range in windows.into_iter().filter(|range| range.start < range.end) {
-            let answer = match ids {
-                IndexIds::Nodes => window_nodes(core, persistent, layers, range),
-                IndexIds::Edges => window_edges(core, persistent, layers, range),
-            };
-            rows = rows.union(&answer);
-        }
-        Some(rows)
     }
 
     /// Restrict to one window, intersected with any restriction already

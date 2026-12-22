@@ -4,6 +4,7 @@ use crate::db::api::{
         time_semantics::{
             filtered_edge::FilteredEdgeStorageOps,
             filtered_node::FilteredNodeStorageOps,
+            index_windows::{edge_updates, index_edges, index_nodes, node_edge_events, node_props},
             time_semantics_ops::{NodeTimeSemanticsOps, NodeTimeSemanticsWindowOps},
         },
         EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, FilterOps, GraphView, InnerFilterOps,
@@ -20,11 +21,15 @@ use raphtory_api::core::{
 };
 use raphtory_itertools::FastMergeExt;
 use raphtory_storage::graph::{
-    edges::edge_storage_ops::EdgeStorageOps, nodes::node_ref::NodeStorageRef,
+    edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage, nodes::node_ref::NodeStorageRef,
 };
 use std::ops::Range;
 use storage::{
-    api::{edges::EdgeRefOps, nodes::NodeRefOps},
+    api::{
+        edges::EdgeRefOps,
+        nodes::NodeRefOps,
+        time_index::{RowQuery, WindowBitmaps},
+    },
     generic_time_ops::LayerIter::WithStatic,
     EdgeEntryRef,
 };
@@ -226,6 +231,10 @@ impl NodeTimeSemanticsOps for EventSemantics {
             .filter_map(|prop| prop.last_before(t.next()))
             .max_by_key(|(t, _)| *t)
     }
+
+    fn node_index_rows(&self, _core: &GraphStorage, _layers: &LayerIds) -> Option<WindowBitmaps> {
+        None
+    }
 }
 
 impl NodeTimeSemanticsWindowOps for EventSemantics {
@@ -373,6 +382,20 @@ impl NodeTimeSemanticsWindowOps for EventSemantics {
         } else {
             None
         }
+    }
+
+    fn node_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps> {
+        index_nodes(core, layers, w, |segment, w| {
+            let inside = RowQuery::In(w);
+            let mut rows = node_props(segment, layers, &inside);
+            rows |= node_edge_events(segment, layers, &inside);
+            rows
+        })
     }
 }
 
@@ -706,6 +729,10 @@ impl EdgeTimeSemanticsOps for EventSemantics {
                 && !e.filtered_additions(layer, &view).is_empty()
         };
         e.filtered_edge_metadata(&view, prop_id, layer_filter)
+    }
+
+    fn edge_index_rows(&self, _core: &GraphStorage, _layers: &LayerIds) -> Option<WindowBitmaps> {
+        None
     }
 }
 
@@ -1070,5 +1097,16 @@ impl EdgeTimeSemanticsWindowOps for EventSemantics {
                 .is_empty()
         };
         e.filtered_edge_metadata(&view, prop_id, layer_filter)
+    }
+
+    fn edge_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps> {
+        index_edges(core, layers, w, |segment, w| {
+            edge_updates(segment, layers, &RowQuery::In(w))
+        })
     }
 }

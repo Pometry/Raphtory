@@ -9,9 +9,9 @@ use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
     storage::timeindex::EventTime,
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
-use storage::EdgeEntryRef;
+use storage::{api::time_index::WindowBitmaps, EdgeEntryRef};
 
 #[derive(Clone, Debug)]
 pub struct WindowTimeSemantics {
@@ -168,6 +168,11 @@ impl NodeTimeSemanticsOps for WindowTimeSemantics {
     ) -> Option<(EventTime, Prop)> {
         self.semantics
             .node_tprop_last_at_window(node, view, prop_id, t, self.window.clone())
+    }
+
+    fn node_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
+        self.semantics
+            .node_index_rows_window(core, layers, self.window.clone())
     }
 }
 
@@ -473,5 +478,10 @@ impl EdgeTimeSemanticsOps for WindowTimeSemantics {
     ) -> Option<Prop> {
         self.semantics
             .edge_metadata_window(e, view, prop_id, self.window.clone())
+    }
+
+    fn edge_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
+        self.semantics
+            .edge_index_rows_window(core, layers, self.window.clone())
     }
 }

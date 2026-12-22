@@ -26,9 +26,9 @@ use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
     storage::timeindex::EventTime,
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::{iter::Rev, ops::Range};
-use storage::EdgeEntryRef;
+use storage::{api::time_index::WindowBitmaps, EdgeEntryRef};
 
 #[derive(Clone, Debug)]
 pub struct MultiWindowTimeSemantics {
@@ -219,6 +219,14 @@ impl NodeTimeSemanticsOps for MultiWindowTimeSemantics {
             self.semantics
                 .node_tprop_last_at_window(node, view, prop_id, t, w.clone())
         })
+    }
+
+    /// The union of each range's answer; `None` if any range's is.
+    fn node_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
+        self.ranges()
+            .map(|w| self.semantics.node_index_rows_window(core, layers, w))
+            .reduce(|a, b| Some(a?.union(&b?)))
+            .flatten()
     }
 }
 
@@ -553,5 +561,13 @@ impl EdgeTimeSemanticsOps for MultiWindowTimeSemantics {
             self.semantics
                 .edge_metadata_window(e, view.clone(), prop_id, w.clone())
         })
+    }
+
+    /// The union of each range's answer; `None` if any range's is.
+    fn edge_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
+        self.ranges()
+            .map(|w| self.semantics.edge_index_rows_window(core, layers, w))
+            .reduce(|a, b| Some(a?.union(&b?)))
+            .flatten()
     }
 }

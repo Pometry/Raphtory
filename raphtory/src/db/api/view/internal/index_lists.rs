@@ -2,27 +2,20 @@
 //! semantics and its layers pick the rows, so every view over a window — a filter, a subgraph,
 //! a layer subset — narrows the index's answer instead of scanning (docs/view-index-plan.md).
 
-use crate::{
-    core::entities::LayerIds,
-    db::{
-        api::{
-            state::Index,
-            view::internal::{
-                EdgeList, FilterOps, GraphView, IndexIds, NodeList, TimeRanges, TimeSemantics,
-            },
-        },
-        graph::views::{
-            deletion_graph::PersistentGraph, layer_graph::LayeredGraph, window_graph::WindowedGraph,
+use crate::db::{
+    api::{
+        state::Index,
+        view::internal::{
+            EdgeList, EdgeTimeSemanticsOps, FilterOps, GraphView, IndexIds, NodeList,
+            NodeTimeSemanticsOps, TimeSemantics,
         },
     },
+    graph::views::layer_graph::LayeredGraph,
 };
 use either::Either;
-use raphtory_api::core::{
-    entities::{edges::edge_ref::Dir, EID, VID},
-    storage::segmented_bitset::SegmentedBitset,
-};
-use raphtory_storage::core_ops::CoreGraphOps;
-use storage::api::{nodes::NodeEntryOps, time_index::WindowBitmaps};
+use raphtory_api::core::entities::{edges::edge_ref::Dir, EID, VID};
+use raphtory_storage::{core_ops::CoreGraphOps, graph::edges::edge_storage_ops::EdgeStorageOps};
+use storage::api::nodes::NodeEntryOps;
 
 /// The time index answers a view.
 #[derive(Clone, Copy, Debug)]
@@ -56,9 +49,28 @@ pub trait IndexListOps: GraphView {
     }
 
     /// The view's nodes from the time index, narrowed by its own list, and whether they are
-    /// exactly its nodes; `None` when the index does not answer.
+    /// exactly its nodes; `None` when the index does not answer. A cached view keeps exactly
+    /// its rows; otherwise the index's `maybe` nodes are checked by the view's time semantics
+    /// over the unfiltered graph in the view's layers.
     fn index_node_list(&self) -> Option<(NodeList, bool)> {
-        let (ids, exact) = rows(self, IndexIds::Nodes)?;
+        let layers = self.layer_ids();
+        let (ids, exact) = match self.cached_rows(layers, IndexIds::Nodes) {
+            Some(rows) => (rows, true),
+            None => {
+                let plan = self.index_plan()?;
+                let semantics = self.node_time_semantics();
+                let core = self.core_graph();
+                let candidates = semantics.node_index_rows(core, layers)?;
+                // the filters beneath run later, and only on the rows a count or listing
+                // visits, never on every row of an unindexed part
+                let scan = LayeredGraph::new(core.clone(), layers.clone());
+                let ids = candidates.verified(|vid| {
+                    let node = scan.core_node(VID(vid));
+                    scan.filter_node(node.as_ref()) && semantics.node_valid(node.as_ref(), &scan)
+                });
+                (ids, plan.exact)
+            }
+        };
         let list = NodeList::List {
             elems: Index::from_segmented(ids, exact),
         };
@@ -68,9 +80,29 @@ pub trait IndexListOps: GraphView {
         ))
     }
 
-    /// As [`Self::index_node_list`], for edges.
+    /// As [`Self::index_node_list`], for edges: a `maybe` edge is the view's when its time
+    /// semantics include it in one of the view's layers.
     fn index_edge_list(&self) -> Option<(EdgeList, bool)> {
-        let (ids, exact) = rows(self, IndexIds::Edges)?;
+        let layers = self.layer_ids();
+        let (ids, exact) = match self.cached_rows(layers, IndexIds::Edges) {
+            Some(rows) => (rows, true),
+            None => {
+                let plan = self.index_plan()?;
+                let semantics = self.edge_time_semantics();
+                let core = self.core_graph();
+                let candidates = semantics.edge_index_rows(core, layers)?;
+                let scan = LayeredGraph::new(core.clone(), layers.clone());
+                let ids = candidates.verified(|eid| {
+                    let edge = scan.core_edge(Either::Left(EID(eid)), Dir::Out);
+                    let edge = edge.as_ref();
+                    scan.filter_edge(edge)
+                        && edge
+                            .layer_ids_iter(layers)
+                            .any(|layer| semantics.include_edge(edge, &scan, layer))
+                });
+                (ids, plan.exact)
+            }
+        };
         let list = EdgeList::List {
             elems: Index::from_segmented(ids, exact),
         };
@@ -98,55 +130,3 @@ pub trait IndexListOps: GraphView {
 }
 
 impl<G: GraphView> IndexListOps for G {}
-
-/// The rows a cached view keeps, exactly the view's; else [`verified_rows`].
-fn rows<G: GraphView>(view: &G, ids: IndexIds) -> Option<(SegmentedBitset, bool)> {
-    match view.cached_rows(view.layer_ids(), ids) {
-        Some(rows) => Some((rows, true)),
-        None => verified_rows(view, ids),
-    }
-}
-
-/// The view's rows from the time index, `maybe` rows checked against the unfiltered graph in
-/// the same time and layers, and whether they are exactly the view's.
-fn verified_rows<G: GraphView>(view: &G, ids: IndexIds) -> Option<(SegmentedBitset, bool)> {
-    let plan = view.index_plan()?;
-    let semantics = view.edge_time_semantics();
-    let core = view.core_graph();
-    let layers = view.layer_ids();
-    let candidates = semantics.index_rows(core, layers, ids)?;
-    // the filters beneath run later, and only on the rows a count or listing visits, never
-    // on every row of an unindexed part
-    let base = core.clone();
-    let ranges = view.view_ranges();
-    let verified = match semantics.is_persistent() {
-        true => verify(
-            &PersistentGraph::from(base),
-            ranges,
-            layers,
-            candidates,
-            ids,
-        ),
-        false => verify(&base, ranges, layers, candidates, ids),
-    };
-    Some((verified, plan.exact))
-}
-
-/// `sure`, plus the ids of `maybe` that `base` within `ranges` over `layers` shows.
-fn verify<B: GraphView>(
-    base: &B,
-    ranges: TimeRanges,
-    layers: &LayerIds,
-    candidates: WindowBitmaps,
-    ids: IndexIds,
-) -> SegmentedBitset {
-    let scan = LayeredGraph::new(WindowedGraph::from_ranges(base, ranges), layers.clone());
-    match ids {
-        IndexIds::Nodes => {
-            candidates.verified(|vid| scan.filter_node(scan.core_node(VID(vid)).as_ref()))
-        }
-        IndexIds::Edges => candidates.verified(|eid| {
-            scan.filter_edge(scan.core_edge(Either::Left(EID(eid)), Dir::Out).as_ref())
-        }),
-    }
-}

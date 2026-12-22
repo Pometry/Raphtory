@@ -11,9 +11,9 @@ use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
     storage::timeindex::EventTime,
 };
-use raphtory_storage::graph::nodes::node_ref::NodeStorageRef;
+use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
-use storage::EdgeEntryRef;
+use storage::{api::time_index::WindowBitmaps, EdgeEntryRef};
 
 #[derive(Copy, Clone, Debug)]
 pub enum BaseTimeSemantics {
@@ -174,6 +174,10 @@ impl NodeTimeSemanticsOps for BaseTimeSemantics {
     ) -> Option<(EventTime, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last(node, view, prop_id))
     }
+
+    fn node_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
+        for_all!(self, semantics => semantics.node_index_rows(core, layers))
+    }
 }
 
 impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
@@ -315,6 +319,15 @@ impl NodeTimeSemanticsWindowOps for BaseTimeSemantics {
         w: Range<EventTime>,
     ) -> Option<(EventTime, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last_window(node, view, prop_id, w))
+    }
+
+    fn node_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps> {
+        for_all!(self, semantics => semantics.node_index_rows_window(core, layers, w))
     }
 }
 
@@ -581,6 +594,10 @@ impl EdgeTimeSemanticsOps for BaseTimeSemantics {
         prop_id: usize,
     ) -> Option<Prop> {
         for_all!(self, semantics => semantics.edge_metadata(e, view, prop_id))
+    }
+
+    fn edge_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
+        for_all!(self, semantics => semantics.edge_index_rows(core, layers))
     }
 }
 
@@ -875,5 +892,14 @@ impl EdgeTimeSemanticsWindowOps for BaseTimeSemantics {
         w: Range<EventTime>,
     ) -> Option<Prop> {
         for_all!(self, semantics => semantics.edge_metadata_window(e, view, prop_id, w))
+    }
+
+    fn edge_index_rows_window(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        w: Range<EventTime>,
+    ) -> Option<WindowBitmaps> {
+        for_all!(self, semantics => semantics.edge_index_rows_window(core, layers, w))
     }
 }

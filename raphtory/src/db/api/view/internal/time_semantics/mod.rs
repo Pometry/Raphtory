@@ -10,7 +10,7 @@ mod event_semantics;
 pub mod filtered_edge;
 pub mod filtered_node;
 mod history_filter;
-pub mod index_windows;
+mod index_windows;
 mod multi_window_time_semantics;
 mod persistent_semantics;
 mod time_ranges;
