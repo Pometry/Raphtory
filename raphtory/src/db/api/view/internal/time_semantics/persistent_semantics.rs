@@ -12,7 +12,8 @@ use crate::{
             },
             time_semantics_ops::{NodeTimeSemanticsOps, NodeTimeSemanticsWindowOps},
         },
-        EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, FilterOps, GraphView, InnerFilterOps,
+        EdgeList, EdgeTimeSemanticsOps, EdgeTimeSemanticsWindowOps, FilterOps, GraphView,
+        InnerFilterOps, NodeList,
     },
     prelude::GraphViewOps,
 };
@@ -24,6 +25,7 @@ use raphtory_api::core::{
         properties::{prop::Prop, tprop::TPropOps},
         LayerId, LayerIds, ELID,
     },
+    storage::segmented_bitset::SegmentedBitset,
     storage::timeindex::{AsTime, EventTime, MergedTimeIndex, TimeIndexOps},
 };
 use raphtory_storage::graph::{
@@ -381,7 +383,12 @@ impl NodeTimeSemanticsOps for PersistentSemantics {
             .max_by_key(|(t, _)| *t)
     }
 
-    fn node_index_rows(&self, _core: &GraphStorage, _layers: &LayerIds) -> Option<WindowBitmaps> {
+    fn node_index_rows(
+        &self,
+        _core: &GraphStorage,
+        _layers: &LayerIds,
+        _own: &NodeList,
+    ) -> Option<SegmentedBitset> {
         None
     }
 }
@@ -1001,7 +1008,12 @@ impl EdgeTimeSemanticsOps for PersistentSemantics {
         e.filtered_edge_metadata(&view, prop_id, layer_filter)
     }
 
-    fn edge_index_rows(&self, _core: &GraphStorage, _layers: &LayerIds) -> Option<WindowBitmaps> {
+    fn edge_index_rows(
+        &self,
+        _core: &GraphStorage,
+        _layers: &LayerIds,
+        _own: &EdgeList,
+    ) -> Option<SegmentedBitset> {
         None
     }
 }

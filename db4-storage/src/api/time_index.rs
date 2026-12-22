@@ -24,7 +24,7 @@ use crate::{
 use raphtory_api::core::{
     entities::LayerId,
     storage::{
-        segmented_bitset::{SegmentedBitset, SegmentedBitsetMut},
+        segmented_bitset::{SegmentedBitset, SegmentedBitsetMut, Segments},
         timeindex::EventTime,
     },
 };
@@ -71,6 +71,39 @@ impl WindowBitmaps {
             *maybe -= sure;
         }
         self
+    }
+
+    /// Keeps only the ids in `keys`, so the others are never checked.
+    pub fn intersect_with<T: Segments>(&mut self, keys: &SegmentedBitset<T>) {
+        assert_eq!(
+            self.sure.stride(),
+            keys.stride(),
+            "intersecting id sets of different strides"
+        );
+        let keys = keys.segments();
+        for ids in [&mut self.sure, &mut self.maybe] {
+            ids.segments_mut()
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(segment, ids)| match keys.get(segment) {
+                    Some(keys) => *ids &= keys,
+                    None => ids.clear(),
+                });
+        }
+    }
+
+    /// Keeps only the ids that pass `keep`, checked segment by segment in parallel.
+    pub fn retain(&mut self, keep: impl Fn(usize) -> bool + Sync) {
+        let stride = self.sure.stride();
+        for ids in [&mut self.sure, &mut self.maybe] {
+            ids.segments_mut()
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(segment, ids)| {
+                    let start = segment * stride;
+                    ids.retain(|pos| keep(start + pos as usize));
+                });
+        }
     }
 
     /// The ids in the answer: `sure`, plus the ids of `maybe` that pass `check`, checked
@@ -326,6 +359,29 @@ mod tests {
         assert_eq!(checked, [2, 3, 9]);
         assert_eq!(verified.iter().collect::<Vec<_>>(), [1, 3, 8, 9]);
         assert_eq!(verified.stride(), 4);
+    }
+
+    /// Narrowing drops ids from both `sure` and `maybe`, so dropped `maybe` ids are never
+    /// checked; ids past the narrowing set's segments are dropped too.
+    #[test]
+    fn narrowing_drops_ids_before_they_are_checked() {
+        let answers = [rows(&[1], &[2, 3]), rows(&[0], &[1])];
+        let mut bitmaps = WindowBitmaps::from_segments(4, answers.into_par_iter());
+        let ids = |set: &SegmentedBitsetMut| set.clone().freeze().iter().collect::<Vec<_>>();
+        let mut keys = SegmentedBitsetMut::empty(4);
+        keys.insert(1);
+        keys.insert(3);
+        bitmaps.intersect_with(&keys);
+        assert_eq!(ids(bitmaps.sure()), [1]);
+        assert_eq!(ids(bitmaps.maybe()), [3]);
+
+        let answers = [rows(&[1], &[2, 3]), rows(&[0], &[1])];
+        let mut bitmaps = WindowBitmaps::from_segments(4, answers.into_par_iter());
+        bitmaps.retain(|id| id != 1 && id != 3);
+        assert_eq!(ids(bitmaps.sure()), [4]);
+        assert_eq!(ids(bitmaps.maybe()), [2, 5]);
+        let verified = bitmaps.verified(|id| id == 5);
+        assert_eq!(verified.iter().collect::<Vec<_>>(), [4, 5]);
     }
 
     /// A source decides the rows only it updated; rows two sources updated are live when no

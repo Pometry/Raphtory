@@ -20,18 +20,71 @@
 //! [`NodeTimeSemanticsWindowOps::node_index_rows_window`]: super::time_semantics_ops::NodeTimeSemanticsWindowOps::node_index_rows_window
 //! [`EdgeTimeSemanticsWindowOps::edge_index_rows_window`]: super::time_semantics_ops::EdgeTimeSemanticsWindowOps::edge_index_rows_window
 
-use raphtory_api::core::{
-    entities::LayerIds,
-    storage::timeindex::{AsTime, EventTime},
+use super::time_semantics_ops::{EdgeTimeSemanticsOps, NodeTimeSemanticsOps};
+use crate::db::{
+    api::view::internal::{EdgeList, FilterOps, NodeList},
+    graph::views::layer_graph::LayeredGraph,
 };
-use raphtory_storage::graph::graph::GraphStorage;
+use either::Either;
+use raphtory_api::core::{
+    entities::{edges::edge_ref::Dir, LayerIds, EID, VID},
+    storage::{
+        segmented_bitset::SegmentedBitset,
+        timeindex::{AsTime, EventTime},
+    },
+};
+use raphtory_storage::{
+    core_ops::CoreGraphOps,
+    graph::{edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage},
+};
 use std::ops::Range;
 use storage::{
+    api::nodes::NodeEntryOps,
     api::time_index::{
         EdgeIndexRows, EdgeUpdates, NodeIndexRows, NodeStream, RowQuery, WindowBitmaps, WindowRows,
     },
     generic_time_ops::LayerIter,
 };
+
+/// The nodes of `candidates` in `own` that `semantics` keep: the `sure` ones, and the `maybe`
+/// ones `semantics` find valid over the unfiltered graph in `layers`. Only the `maybe` nodes in
+/// `own` are checked.
+pub(super) fn verified_nodes(
+    semantics: &(impl NodeTimeSemanticsOps + Sync),
+    core: &GraphStorage,
+    layers: &LayerIds,
+    own: &NodeList,
+    mut candidates: WindowBitmaps,
+) -> SegmentedBitset {
+    own.narrow(&mut candidates, core);
+    // the view's own filters run later, and only on the rows a count or listing visits
+    let scan = LayeredGraph::new(core.clone(), layers.clone());
+    candidates.verified(|vid| {
+        let node = scan.core_node(VID(vid));
+        scan.filter_node(node.as_ref()) && semantics.node_valid(node.as_ref(), &scan)
+    })
+}
+
+/// As [`verified_nodes`], for edges: a `maybe` edge is kept when `semantics` include it in one
+/// of `layers`.
+pub(super) fn verified_edges(
+    semantics: &(impl EdgeTimeSemanticsOps + Sync),
+    core: &GraphStorage,
+    layers: &LayerIds,
+    own: &EdgeList,
+    mut candidates: WindowBitmaps,
+) -> SegmentedBitset {
+    own.narrow(&mut candidates, core);
+    let scan = LayeredGraph::new(core.clone(), layers.clone());
+    candidates.verified(|eid| {
+        let edge = scan.core_edge(Either::Left(EID(eid)), Dir::Out);
+        let edge = edge.as_ref();
+        scan.filter_edge(edge)
+            && edge
+                .layer_ids_iter(layers)
+                .any(|layer| semantics.include_edge(edge, &scan, layer))
+    })
+}
 
 /// The nodes over `layers` in `window` by the rows `rows` gives per segment; none in an empty
 /// window, `None` when the index does not answer over `layers`.

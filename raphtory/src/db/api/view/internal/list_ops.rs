@@ -16,7 +16,10 @@ use raphtory_storage::{
     graph::{graph::GraphStorage, nodes::node_entry::NodeStorageEntry},
 };
 use std::{hash::Hash, sync::Arc};
-use storage::{api::node_type_index::NodeTypeIndexOps, utils::Iter3};
+use storage::{
+    api::{node_type_index::NodeTypeIndexOps, time_index::WindowBitmaps},
+    utils::Iter3,
+};
 
 /// The earliest and latest times of a view's nodes.
 pub type TimeBounds = (Option<EventTime>, Option<EventTime>);
@@ -124,6 +127,25 @@ impl<I: Copy + Eq + Hash + Into<usize> + From<usize> + Send + Sync> List<I> {
                 elems: elems.into_inexact(),
             },
             other => other,
+        }
+    }
+
+    /// Narrows the time index's `candidates` to this list, so a `maybe` key outside it is
+    /// never checked: a bitset list by intersecting, any other by its own membership test.
+    pub fn narrow(&self, candidates: &mut WindowBitmaps, g: &GraphStorage) {
+        match self {
+            // `Full` holds every key
+            List::All
+            | List::List {
+                elems: Index::Full(_),
+            } => {}
+            List::List {
+                elems: Index::Segmented { keys, .. },
+            } => candidates.intersect_with(keys),
+            List::List {
+                elems: Index::Partial(keys),
+            } => candidates.retain(|key| keys.contains(&I::from(key))),
+            List::NodeTypeIdx { types } => candidates.retain(|key| has_node_type(g, types, key)),
         }
     }
 

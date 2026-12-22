@@ -18,6 +18,7 @@ mod time_semantics;
 mod time_semantics_ops;
 mod window_time_semantics;
 
+pub use base_time_semantics::BaseTimeSemantics;
 pub use history_filter::*;
 pub use time_ranges::TimeRanges;
 pub use time_semantics::{IndexIds, TimeSemantics};

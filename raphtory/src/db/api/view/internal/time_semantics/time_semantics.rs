@@ -5,16 +5,16 @@ use crate::db::api::view::internal::{
         persistent_semantics::PersistentSemantics, time_ranges::TimeRanges,
         time_semantics_ops::NodeTimeSemanticsOps, window_time_semantics::WindowTimeSemantics,
     },
-    EdgeTimeSemanticsOps, GraphView,
+    EdgeList, EdgeTimeSemanticsOps, GraphView, NodeList,
 };
 use iter_enum::{DoubleEndedIterator, ExactSizeIterator, FusedIterator, Iterator};
 use raphtory_api::core::{
     entities::{properties::prop::Prop, LayerId, LayerIds, ELID},
-    storage::timeindex::EventTime,
+    storage::{segmented_bitset::SegmentedBitset, timeindex::EventTime},
 };
 use raphtory_storage::graph::{graph::GraphStorage, nodes::node_ref::NodeStorageRef};
 use std::ops::Range;
-use storage::{api::time_index::WindowBitmaps, EdgeEntryRef};
+use storage::EdgeEntryRef;
 
 /// Which ids a time index answer holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,8 +171,13 @@ impl NodeTimeSemanticsOps for TimeSemantics {
     ) -> Option<(EventTime, Prop)> {
         for_all!(self, semantics => semantics.node_tprop_last(node, view, prop_id))
     }
-    fn node_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
-        for_all!(self, semantics => semantics.node_index_rows(core, layers))
+    fn node_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &NodeList,
+    ) -> Option<SegmentedBitset> {
+        for_all!(self, semantics => semantics.node_index_rows(core, layers, own))
     }
 }
 
@@ -420,8 +425,13 @@ impl EdgeTimeSemanticsOps for TimeSemantics {
     ) -> Option<Prop> {
         for_all!(self, semantics => semantics.edge_metadata(e, view, prop_id))
     }
-    fn edge_index_rows(&self, core: &GraphStorage, layers: &LayerIds) -> Option<WindowBitmaps> {
-        for_all!(self, semantics => semantics.edge_index_rows(core, layers))
+    fn edge_index_rows(
+        &self,
+        core: &GraphStorage,
+        layers: &LayerIds,
+        own: &EdgeList,
+    ) -> Option<SegmentedBitset> {
+        for_all!(self, semantics => semantics.edge_index_rows(core, layers, own))
     }
 }
 
