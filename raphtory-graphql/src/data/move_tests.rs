@@ -113,14 +113,16 @@ async fn retained_moves_keep_the_source_and_report_only_successful_grants() {
         let original = hash_files(&src);
         let moves = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let observed = moves.clone();
-        data.work_dir().set_move_retention(
-            |from, path, version| {
-                assert_eq!(from, "from");
-                assert!(matches!((path, version), ("new", Some(1)) | ("g", None)));
-                Ok([0, 1, 2].into())
-            },
-            move |from, to| observed.lock().push((from.to_owned(), to.to_owned())),
-        );
+        data.work_dir()
+            .set_move_retention(
+                |from, path, version| {
+                    assert_eq!(from, "from");
+                    assert!(matches!((path, version), ("new", Some(1)) | ("g", None)));
+                    Ok([0, 1, 2].into())
+                },
+                move |from, to| observed.lock().push((from.to_owned(), to.to_owned())),
+            )
+            .unwrap();
         let refused = data.move_graph("from", to, overwrite, || {
             Err(GQLError::InvalidFilter("refused".into()))
         });
@@ -172,16 +174,19 @@ async fn a_failed_history_reservation_restores_both_graphs() {
     let dst = tmp.path().join("g");
     write_versions(&src, 2, 1);
     let original = (hash_files(&src), hash_files(&dst));
-    data.work_dir().set_move_retention(
-        |_, _, _| Ok([0, 1, 2].into()),
-        |_, _| panic!("a failed move must not be published"),
-    );
+    data.work_dir()
+        .set_move_retention(
+            |_, _, _| Ok([0, 1, 2].into()),
+            |_, _| panic!("a failed move must not be published"),
+        )
+        .unwrap();
     let next = AtomicU32::new(3);
     data.work_dir()
         .set_version_picker(move |_| match next.fetch_add(1, Ordering::Relaxed) {
             5 => Err(std::io::Error::other("reservation failed")),
             version => Ok(version),
-        });
+        })
+        .unwrap();
     let refused = data
         .move_graph("from", "g", true, || panic!("no grant"))
         .await;
@@ -369,18 +374,22 @@ async fn failed_move_overwrite_keeps_both_graphs_after_reopen() {
     let before = hash_files(tmp.path());
     let config = AppConfigBuilder::new().with_cache_read_only(true).build();
     let data = Data::new(tmp.path(), &config, Default::default());
-    data.work_dir().set_move_retention(
-        |_, _, _| Ok([0, 1, 2, 3].into()),
-        |_, _| panic!("failed move published"),
-    );
+    data.work_dir()
+        .set_move_retention(
+            |_, _, _| Ok([0, 1, 2, 3].into()),
+            |_, _| panic!("failed move published"),
+        )
+        .unwrap();
     let staged = dst.join("data3");
-    data.work_dir().set_overwrite_keep(move |path| {
-        assert_eq!(path, "dst");
-        if staged.is_dir() {
-            return Err(std::io::ErrorKind::PermissionDenied.into());
-        }
-        Ok(Some(1))
-    });
+    data.work_dir()
+        .set_overwrite_keep(move |path| {
+            assert_eq!(path, "dst");
+            if staged.is_dir() {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(Some(1))
+        })
+        .unwrap();
 
     let moved = data.move_graph("src", "dst", true, || Ok(())).await;
     let Err(GQLError::Validation(PathValidationError::InternalError {
@@ -406,10 +415,12 @@ async fn failed_move_overwrite_grant_restores_the_original_pointer() {
     let dst = tmp.path().join("g");
     write_versions(&tmp.path().join("src"), 0, 0);
     let (data, _hold) = kept_on_overwrite(tmp.path());
-    data.work_dir().set_move_retention(
-        |_, _, _| Ok([0].into()),
-        |_, _| panic!("failed move published"),
-    );
+    data.work_dir()
+        .set_move_retention(
+            |_, _, _| Ok([0].into()),
+            |_, _| panic!("failed move published"),
+        )
+        .unwrap();
     let before = hash_files(tmp.path());
     let refused = || {
         assert_eq!(dst.active_version().unwrap(), 3);
@@ -490,7 +501,7 @@ async fn failed_reopen_restores_the_destination_before_grant() {
         write_versions(&dst, 2, 1);
         let before = hash_files(tmp.path());
         let TestSetup { data, .. } = setup_with_policy(&[], tmp.path(), Arc::new(NoGrants)).await;
-        data.work_dir().set_overwrite_keep(|_| Ok(Some(1)));
+        data.work_dir().set_overwrite_keep(|_| Ok(Some(1))).unwrap();
         let guard = data.write_work_dir_replacing(target).await.unwrap();
         let folder = guard.validate_path_for_insert(target, true).unwrap();
         // A metadata file passes the folder check. Only the subsequent reopen decodes it.
@@ -567,7 +578,8 @@ async fn pending_overwrite_is_refused_before_allocating_another_version() {
     super::data_tests::overwrite(&data, "g", 20, false).await;
     let before = hash_files(tmp.path());
     data.work_dir()
-        .set_version_picker(|_| panic!("second overwrite allocated a version"));
+        .set_version_picker(|_| panic!("second overwrite allocated a version"))
+        .unwrap();
     let guard = data.write_work_dir_replacing("g").await.unwrap();
     assert!(guard.validate_path_for_insert("g", true).is_err());
     assert_eq!(hash_files(tmp.path()), before);
@@ -580,7 +592,7 @@ async fn failed_creation_grant_keeps_the_previous_destination() {
     write_versions(&dst, 2, 1);
     let TestSetup { data, schema } =
         setup_with_policy(&[("src", graph(3))], tmp.path(), Arc::new(NoGrants)).await;
-    data.work_dir().set_overwrite_keep(|_| Ok(Some(1)));
+    data.work_dir().set_overwrite_keep(|_| Ok(Some(1))).unwrap();
 
     for target in ["fresh", "dst"] {
         let query = format!(
@@ -822,13 +834,16 @@ async fn regression_retained_move_requires_retention_at_installation() {
     let before = hash_files(tmp.path());
     let config = AppConfigBuilder::new().with_cache_read_only(true).build();
     let data = Data::new(tmp.path(), &config, Default::default());
-    data.work_dir().set_move_retention(
-        |_, _, _| Ok([0, 1, 2].into()),
-        |_, _| panic!("published without retention"),
-    );
+    data.work_dir()
+        .set_move_retention(
+            |_, _, _| Ok([0, 1, 2].into()),
+            |_, _| panic!("published without retention"),
+        )
+        .unwrap();
     let staged = dst.join("data3");
     data.work_dir()
-        .set_overwrite_keep(move |_| Ok((!staged.is_dir()).then_some(1)));
+        .set_overwrite_keep(move |_| Ok((!staged.is_dir()).then_some(1)))
+        .unwrap();
 
     let moved = data
         .move_graph("src", "dst", true, || panic!("unexpected grant"))

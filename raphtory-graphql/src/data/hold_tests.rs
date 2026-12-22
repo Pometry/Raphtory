@@ -60,7 +60,8 @@ async fn a_read_hold_serves_the_held_version_and_writes_follow_the_active_one() 
     let held = Arc::new(Mutex::new(true));
     let holding = held.clone();
     data.work_dir()
-        .set_read_hold(move |path, _| (path == "g" && *holding.lock()).then_some(ReadHold::At(1)));
+        .set_read_hold(move |path, _| (path == "g" && *holding.lock()).then_some(ReadHold::At(1)))
+        .unwrap();
     let schema = schema(&data);
 
     let read = query(&schema, r#"{ graph(path: "g") { countNodes } }"#).await;
@@ -108,7 +109,8 @@ async fn a_hidden_graph_reads_as_missing_and_can_still_be_deleted() {
     let (tmp, data) = read_only_graphs();
     write_versions(&tmp.path().join("ns/k"), 0, 0);
     data.work_dir()
-        .set_read_hold(|path, _| (path != "g").then_some(ReadHold::Hidden));
+        .set_read_hold(|path, _| (path != "g").then_some(ReadHold::Hidden))
+        .unwrap();
     let schema = schema(&data);
 
     let missing = query(&schema, r#"{ graph(path: "nope") { countNodes } }"#).await;
@@ -150,7 +152,8 @@ async fn nested_read_finishes_while_invalidation_waits_for_its_write_handle() {
     for held in [2, 1] {
         let (_tmp, data) = read_only_graphs();
         data.work_dir()
-            .set_read_hold(move |_, _| Some(ReadHold::At(held)));
+            .set_read_hold(move |_, _| Some(ReadHold::At(held)))
+            .unwrap();
         let schema = schema(&data);
         let loaded = Pause::at(Gap::WriteHandleLoaded);
         let read = loaded.clone().run(query(
@@ -182,14 +185,17 @@ async fn nested_read_finishes_while_invalidation_waits_for_its_write_handle() {
 #[tokio::test]
 async fn nested_read_reports_only_the_version_returned() {
     let (_tmp, data) = read_only_graphs();
-    data.work_dir().set_read_hold(|_, _| Some(ReadHold::At(1)));
+    data.work_dir()
+        .set_read_hold(|_, _| Some(ReadHold::At(1)))
+        .unwrap();
     let served = Arc::new(Mutex::new(Vec::new()));
     let record = served.clone();
     data.work_dir()
         .set_served_observer(move |_, path, version| {
             assert_eq!(path, "g");
             record.lock().push(version);
-        });
+        })
+        .unwrap();
     let schema = schema(&data);
     let response = query(
         &schema,
@@ -212,7 +218,9 @@ async fn nested_read_reports_only_the_version_returned() {
 #[tokio::test]
 async fn nested_read_does_not_wait_for_a_directory_writer_after_eviction() {
     let (_tmp, data) = read_only_graphs();
-    data.work_dir().set_read_hold(|_, _| Some(ReadHold::At(1)));
+    data.work_dir()
+        .set_read_hold(|_, _| Some(ReadHold::At(1)))
+        .unwrap();
     let handle = data.get_graph_unchecked("g").await.unwrap();
     let held = data.read_view(&handle).await.unwrap().unwrap();
     assert_eq!(held.folder().version(), 1);

@@ -97,7 +97,9 @@ async fn a_listing_held_on_an_old_version_gives_that_versions_timestamps() {
     set_times(&root.join("data0/meta.json"), old);
     set_times(&root.join("data1/meta.json"), new);
     let data = data(tmp.path());
-    data.work_dir().set_read_hold(|_, _| Some(ReadHold::At(0)));
+    data.work_dir()
+        .set_read_hold(|_, _| Some(ReadHold::At(0)))
+        .unwrap();
 
     let held = validated(&data, "g").await.unwrap().served().unwrap();
     assert_eq!(held.version(), 0);
@@ -250,7 +252,9 @@ async fn a_listing_uses_the_cached_graph_only_when_it_is_the_version_listed() {
     let data = Data::new(tmp.path(), &config, Default::default());
     let hold = Arc::new(Mutex::new(None));
     let holding = hold.clone();
-    data.work_dir().set_read_hold(move |_, _| *holding.lock());
+    data.work_dir()
+        .set_read_hold(move |_, _| *holding.lock())
+        .unwrap();
     let cached = data.get_graph_for_test("g").await.unwrap();
     assert_eq!(cached.folder().version(), 1);
     cached
@@ -279,7 +283,8 @@ async fn a_graph_held_on_a_version_not_on_disk_is_left_out_of_the_listing() {
     let hold = Arc::new(Mutex::new(None));
     let holding = hold.clone();
     data.work_dir()
-        .set_read_hold(move |path, _| (path == "g").then(|| *holding.lock()).flatten());
+        .set_read_hold(move |path, _| (path == "g").then(|| *holding.lock()).flatten())
+        .unwrap();
     let schema = App::create_schema().data(data.clone()).finish().unwrap();
     let both = vec![
         ("g".to_owned(), Value::from(11)),
@@ -293,4 +298,17 @@ async fn a_graph_held_on_a_version_not_on_disk_is_left_out_of_the_listing() {
     *hold.lock() = Some(ReadHold::At(0));
     let g = &listed_counts(&schema).await[0];
     assert_eq!(g, &("g".to_owned(), Value::from(10)));
+}
+
+#[test]
+fn duplicate_read_gate_preserves_the_first_policy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = data(tmp.path());
+    let dir = data.work_dir();
+    assert!(dir.reads("g", 2));
+    dir.set_read_gate(|_, version| version == 1).unwrap();
+    let error = dir.set_read_gate(|_, _| true).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(dir.reads("g", 1));
+    assert!(!dir.reads("g", 2));
 }

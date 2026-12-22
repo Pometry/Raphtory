@@ -183,7 +183,8 @@ async fn an_overwrite_refused_at_its_finish_leaves_its_build_to_the_next() {
             0 => Ok(Some(1)),
             1 => Err(io::Error::other("the kept version moved")),
             _ => Ok(None),
-        });
+        })
+        .unwrap();
 
     let work_dir = data.work_dir().write().await;
     let folder = work_dir.validate_path_for_insert("g", true).unwrap();

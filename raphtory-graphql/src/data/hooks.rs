@@ -1,5 +1,5 @@
-//! Server extensions register callbacks once per work directory. The first registration
-//! wins for each callback. A standalone server can leave every hook unset.
+//! Server extensions register callbacks once per work directory. Registering the same hook
+//! twice fails startup and leaves the original callback in place. A standalone server can leave every hook unset.
 
 use super::{retained_move::MoveRetention, Data, WorkDir};
 use crate::GQLError;
@@ -102,6 +102,15 @@ impl Data {
     }
 }
 
+fn register<T>(slot: &OnceLock<T>, callback: T, name: &str) -> io::Result<()> {
+    slot.set(callback).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("graph hook {name} is already registered"),
+        )
+    })
+}
+
 impl WorkDir {
     pub(super) fn has_read_hold(&self) -> bool {
         self.hooks.read_hold.get().is_some()
@@ -119,16 +128,20 @@ impl WorkDir {
     pub fn set_version_picker(
         &self,
         picker: impl Fn(&Path) -> io::Result<u32> + Send + Sync + 'static,
-    ) {
-        let _ = self.hooks.version_picker.set(Box::new(picker));
+    ) -> io::Result<()> {
+        register(
+            &self.hooks.version_picker,
+            Box::new(picker),
+            "version_picker",
+        )
     }
 
     /// Check write admission after the caller has passed the permission check.
     pub fn set_write_gate(
         &self,
         gate: impl Fn(&str, GraphWrite) -> Result<(), WriteRefused> + Send + Sync + 'static,
-    ) {
-        let _ = self.hooks.write_gate.set(Box::new(gate));
+    ) -> io::Result<()> {
+        register(&self.hooks.write_gate, Box::new(gate), "write_gate")
     }
 
     /// Choose the default version for readers while writes use the local active version.
@@ -137,8 +150,8 @@ impl WorkDir {
     pub fn set_read_hold(
         &self,
         hold: impl Fn(&str, u32) -> Option<ReadHold> + Send + Sync + 'static,
-    ) {
-        let _ = self.hooks.read_hold.set(Box::new(hold));
+    ) -> io::Result<()> {
+        register(&self.hooks.read_hold, Box::new(hold), "read_hold")
     }
 
     /// Resolve the read policy using the canonical graph name.
@@ -148,8 +161,11 @@ impl WorkDir {
     }
 
     /// Control explicit version reads. A denied version appears absent to the caller.
-    pub fn set_read_gate(&self, gate: impl Fn(&str, u32) -> bool + Send + Sync + 'static) {
-        let _ = self.hooks.read_gate.set(Box::new(gate));
+    pub fn set_read_gate(
+        &self,
+        gate: impl Fn(&str, u32) -> bool + Send + Sync + 'static,
+    ) -> io::Result<()> {
+        register(&self.hooks.read_gate, Box::new(gate), "read_gate")
     }
 
     /// Whether a read may name `version` of the graph at `path`.
@@ -164,8 +180,8 @@ impl WorkDir {
     pub fn set_overwrite_keep(
         &self,
         keep: impl Fn(&str) -> io::Result<Option<u32>> + Send + Sync + 'static,
-    ) {
-        let _ = self.hooks.overwrite_keep.set(Box::new(keep));
+    ) -> io::Result<()> {
+        register(&self.hooks.overwrite_keep, Box::new(keep), "overwrite_keep")
     }
 
     /// Keep the source of a successful move until the extension deletes it. For a new
@@ -177,19 +193,27 @@ impl WorkDir {
         &self,
         prepare: impl Fn(&str, &str, Option<u32>) -> io::Result<BTreeSet<u32>> + Send + Sync + 'static,
         retained: impl Fn(&str, &str) + Send + Sync + 'static,
-    ) {
-        let _ = self.hooks.move_retention.set(MoveRetention {
-            prepare: Box::new(prepare),
-            retained: Box::new(retained),
-        });
+    ) -> io::Result<()> {
+        register(
+            &self.hooks.move_retention,
+            MoveRetention {
+                prepare: Box::new(prepare),
+                retained: Box::new(retained),
+            },
+            "move_retention",
+        )
     }
 
     /// Report the graph path and version to an observer scoped to the GraphQL request.
     pub fn set_served_observer(
         &self,
         observer: impl Fn(&Context<'_>, &str, u32) + Send + Sync + 'static,
-    ) {
-        let _ = self.hooks.served_observer.set(Box::new(observer));
+    ) -> io::Result<()> {
+        register(
+            &self.hooks.served_observer,
+            Box::new(observer),
+            "served_observer",
+        )
     }
 
     /// Return the version to retain until replacement recovery completes.

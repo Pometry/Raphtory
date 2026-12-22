@@ -1284,10 +1284,12 @@ async fn a_read_hold_serves_reads_while_writes_follow_the_active_version() {
     let data = read_only_data(tmp.path(), 8);
     let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
     let answer = hold.clone();
-    data.work_dir().set_read_hold(move |path, _| {
-        assert_eq!(path, "g");
-        *answer.lock()
-    });
+    data.work_dir()
+        .set_read_hold(move |path, _| {
+            assert_eq!(path, "g");
+            *answer.lock()
+        })
+        .unwrap();
 
     swap(&data, "g", 2).await.unwrap();
     let read = data.get_graph_version("g", None).await.unwrap();
@@ -1324,10 +1326,12 @@ async fn a_read_gate_refuses_a_named_version_as_if_it_did_not_exist() {
     let data = read_only_data(tmp.path(), 8);
     let refused = Arc::new(parking_lot::Mutex::new(vec![2, 3]));
     let asked = refused.clone();
-    data.work_dir().set_read_gate(move |path, version| {
-        assert_eq!(path, "g");
-        !asked.lock().contains(&version)
-    });
+    data.work_dir()
+        .set_read_gate(move |path, version| {
+            assert_eq!(path, "g");
+            !asked.lock().contains(&version)
+        })
+        .unwrap();
 
     for version in [2, 3] {
         assert!(matches!(
@@ -1358,7 +1362,9 @@ async fn update_graph_reads_what_a_read_hold_gives() {
     let data = read_only_data(tmp.path(), 8);
     let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
     let answer = hold.clone();
-    data.work_dir().set_read_hold(move |_, _| *answer.lock());
+    data.work_dir()
+        .set_read_hold(move |_, _| *answer.lock())
+        .unwrap();
     let schema = App::create_schema().data(data).finish().unwrap();
     let query = r#"{ updateGraph(path: "g") { graph { countNodes } } }"#;
 
@@ -1510,12 +1516,14 @@ async fn a_version_picker_numbers_a_new_graph_and_an_overwrite_or_refuses_them()
     let data = read_only_data(tmp.path(), 8);
     let (refused, next) = (Arc::new(AtomicBool::new(false)), AtomicU32::new(7));
     let refusing = refused.clone();
-    data.work_dir().set_version_picker(move |_| {
-        if refusing.load(Ordering::Acquire) {
-            return Err(io::Error::other("no number for this graph"));
-        }
-        Ok(next.fetch_add(1, Ordering::AcqRel))
-    });
+    data.work_dir()
+        .set_version_picker(move |_| {
+            if refusing.load(Ordering::Acquire) {
+                return Err(io::Error::other("no number for this graph"));
+            }
+            Ok(next.fetch_add(1, Ordering::AcqRel))
+        })
+        .unwrap();
     let root = tmp.path().join("g");
     for version in [7, 8] {
         let work_dir = data.work_dir().write().await;
@@ -1562,13 +1570,17 @@ pub(crate) fn kept_on_overwrite(
 ) -> (Data, Arc<parking_lot::Mutex<Option<ReadHold>>>) {
     write_versions(&work_dir.join("g"), 2, 1);
     let data = read_only_data(work_dir, 8);
-    data.work_dir().set_overwrite_keep(|path| {
-        assert_eq!(path, "g");
-        Ok(Some(1))
-    });
+    data.work_dir()
+        .set_overwrite_keep(|path| {
+            assert_eq!(path, "g");
+            Ok(Some(1))
+        })
+        .unwrap();
     let hold = Arc::new(parking_lot::Mutex::new(Some(ReadHold::At(1))));
     let answer = hold.clone();
-    data.work_dir().set_read_hold(move |_, _| *answer.lock());
+    data.work_dir()
+        .set_read_hold(move |_, _| *answer.lock())
+        .unwrap();
     (data, hold)
 }
 
@@ -1678,10 +1690,12 @@ async fn a_keep_hook_error_refuses_an_overwrite_and_is_not_asked_for_a_new_graph
     let root = tmp.path().join("g");
     write_versions(&root, 0, 0);
     let data = read_only_data(tmp.path(), 8);
-    data.work_dir().set_overwrite_keep(|path| {
-        assert_eq!(path, "g");
-        Err(io::Error::other("an earlier overwrite is pending"))
-    });
+    data.work_dir()
+        .set_overwrite_keep(|path| {
+            assert_eq!(path, "g");
+            Err(io::Error::other("an earlier overwrite is pending"))
+        })
+        .unwrap();
     let work_dir = data.work_dir().write().await;
     let error = work_dir.validate_path_for_insert("g", true).unwrap_err();
     let error = error.to_string();
@@ -1703,10 +1717,12 @@ async fn an_overwrite_keeps_what_the_hook_names_as_it_finishes() {
     let data = read_only_data(tmp.path(), 8);
     let asked = Arc::new(AtomicU32::new(0));
     let counted = asked.clone();
-    data.work_dir().set_overwrite_keep(move |_| {
-        // the version served moves from 1 to 2 during the build
-        Ok(Some(counted.fetch_add(1, Ordering::AcqRel) + 1))
-    });
+    data.work_dir()
+        .set_overwrite_keep(move |_| {
+            // the version served moves from 1 to 2 during the build
+            Ok(Some(counted.fetch_add(1, Ordering::AcqRel) + 1))
+        })
+        .unwrap();
     overwrite(&data, "g", 20, false).await;
     assert_eq!(asked.load(Ordering::Acquire), 2);
     assert_eq!(
@@ -1967,7 +1983,8 @@ async fn a_claim_is_one_per_path() {
         .set_write_gate(move |_, _| match refused.load(Ordering::Relaxed) {
             true => Err(WriteRefused::Unsupported),
             false => Ok(()),
-        });
+        })
+        .unwrap();
     let reader = data.get_graph_for_test("ns/g").await.unwrap();
     let claim = data.claim_graph("ns/g").unwrap();
     let replacing = data.clone();
@@ -2234,10 +2251,12 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
     let rule = Arc::new(parking_lot::Mutex::new(refuse_all));
     let calls = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let (gate_rule, gate_calls) = (rule.clone(), calls.clone());
-    data.work_dir().set_write_gate(move |path, write| {
-        gate_calls.lock().push((path.to_owned(), write));
-        (gate_rule.lock())(path, write)
-    });
+    data.work_dir()
+        .set_write_gate(move |path, write| {
+            gate_calls.lock().push((path.to_owned(), write));
+            (gate_rule.lock())(path, write)
+        })
+        .unwrap();
     let take_calls = || std::mem::take(&mut *calls.lock());
     let before = hash_files(tmp.path());
 
@@ -2357,7 +2376,8 @@ async fn check_write_runs_the_write_gate() {
     );
     assert!(data.check_write("g", GraphWrite::Update).is_ok());
     data.work_dir()
-        .set_write_gate(|_, _| Err(WriteRefused::Elsewhere));
+        .set_write_gate(|_, _| Err(WriteRefused::Elsewhere))
+        .unwrap();
     assert!(matches!(
         data.check_write("g", GraphWrite::Update),
         Err(GQLError::WriteElsewhere { graph }) if graph == "g"
