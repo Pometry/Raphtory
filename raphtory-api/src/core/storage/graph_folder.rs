@@ -1181,6 +1181,18 @@ impl DataFolder {
         Ok(())
     }
 
+    /// Copies the files of `source` here byte for byte, all but its vector index.
+    pub fn copy_from(&self, source: &DataFolder) -> Result<(), GraphFolderError> {
+        self.ensure_clean_root_dir()?;
+        for entry in fs::read_dir(source)? {
+            let name = entry?.file_name();
+            if name != VECTORS_PATH {
+                copy_files(&source.path.join(&name), &self.path.join(&name))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Extracts a zip file to the folder.
     pub fn unzip_to_folder<R: Read + Seek>(&self, reader: R) -> Result<(), GraphFolderError> {
         self.ensure_clean_root_dir()?;
@@ -1212,6 +1224,19 @@ impl DataFolder {
 
         Ok(())
     }
+}
+
+/// Copies the file or folder at `from` to `to`, which must not exist.
+fn copy_files(from: &Path, to: &Path) -> io::Result<()> {
+    if !from.is_dir() {
+        return fs::copy(from, to).map(|_| ());
+    }
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let name = entry?.file_name();
+        copy_files(&from.join(&name), &to.join(&name))?;
+    }
+    Ok(())
 }
 
 impl<P: AsRef<Path>> From<P> for GraphFolder {
@@ -1422,6 +1447,30 @@ mod tests {
             Err(GraphFolderError::VersionNotFound(9))
         ));
         assert_eq!(state(&folder), (3, vec![0, 1, 3, 4], marker(1, 3)));
+    }
+
+    #[test]
+    fn a_copied_data_folder_has_the_same_files_but_for_the_vector_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = DataFolder::new(dir.path().join("source"));
+        let nested = source.as_ref().join("graph0").join("nodes");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(source.as_ref().join("graph0").join("empty")).unwrap();
+        fs::create_dir_all(source.vectors_path()).unwrap();
+        fs::write(source.graph_meta_path(), b"meta").unwrap();
+        fs::write(nested.join("0"), [0u8, 255, 7]).unwrap();
+        fs::write(source.vectors_path().join("index"), b"vectors").unwrap();
+
+        let copy = DataFolder::new(dir.path().join("copy"));
+        copy.copy_from(&source).unwrap();
+        assert_eq!(fs::read(copy.graph_meta_path()).unwrap(), b"meta");
+        let copied = copy.as_ref().join("graph0");
+        let node_file = fs::read(copied.join("nodes").join("0")).unwrap();
+        assert_eq!(node_file, [0, 255, 7]);
+        assert!(copied.join("empty").is_dir());
+        assert!(!copy.vectors_path().exists());
+        assert_eq!(fs::read_dir(&copy).unwrap().count(), 2);
+        assert!(copy.copy_from(&source).is_err());
     }
 
     #[test]

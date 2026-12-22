@@ -40,7 +40,9 @@ use raphtory::{
     errors::GraphError,
     prelude::AdditionOps,
 };
-use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphFolderError, GraphPaths};
+use raphtory_api::core::storage::graph_folder::{
+    DataFolder, GraphFolder, GraphFolderError, GraphPaths,
+};
 use raphtory_storage::core_ops::CoreGraphOps;
 use std::{
     cmp::Ordering,
@@ -61,6 +63,8 @@ use walkdir::WalkDir;
 
 #[cfg(test)]
 mod claim_tests;
+#[cfg(test)]
+mod copy_tests;
 #[cfg(test)]
 mod hold_tests;
 #[cfg(test)]
@@ -1063,22 +1067,31 @@ impl Data {
     /// The copy shares nothing with `view`, and `view` is dropped before the replaced graph's
     /// readers are waited for, as it can be one of them. With disk storage the copy is written
     /// once, to a scratch folder in the work dir, and moved into place, so it is never held in
-    /// memory.
+    /// memory. A `whole` graph opened read-only from disk is copied file by file instead.
     pub(crate) async fn insert_copy(
         &self,
         view: impl StaticGraphViewOps,
+        whole: bool,
         path: &str,
         overwrite: bool,
     ) -> Result<(), GQLError> {
+        // Nothing writes the files of a graph opened read-only.
+        let read_only = whole && view.core_graph().is_immutable();
+        let files = view.disk_storage_path().and_then(Path::parent);
+        let files = files.filter(|_| read_only).map(DataFolder::new);
         let copy = if Extension::disk_storage_enabled() {
             let scratch = tempfile::Builder::new()
                 .prefix(".copy-")
                 .tempdir_in(self.inner.work_dir.path())?;
             let scratch_dir = scratch.path().to_path_buf();
             let args = self.inner.graph_args.clone();
-            blocking_compute(move || view.materialize_at_with_config(&scratch_dir, args)?.flush())
-                .await??;
-            Either::Right(scratch)
+            let recover = files.is_none();
+            blocking_compute(move || match files {
+                Some(files) => Ok(scratch_dir.data_path()?.copy_from(&files)?),
+                None => view.materialize_at_with_config(&scratch_dir, args)?.flush(),
+            })
+            .await??;
+            Either::Right((scratch, recover))
         } else {
             Either::Left(blocking_compute(move || view.materialize()).await??)
         };
@@ -1090,9 +1103,11 @@ impl Data {
         let folder = work_dir.validate_path_for_insert(path, overwrite)?;
         match copy {
             Either::Left(graph) => self.insert_graph(folder, graph).await?,
-            Either::Right(scratch) => {
-                self.insert_graph_written_by(folder, move |folder| folder.move_graph_from(&scratch))
-                    .await?
+            Either::Right((scratch, recover)) => {
+                self.insert_graph_written_by(folder, recover, move |folder| {
+                    folder.move_graph_from(&scratch)
+                })
+                .await?
             }
         }
         Ok(())
@@ -1140,14 +1155,17 @@ impl Data {
         bytes: R,
     ) -> Result<(), InsertionError> {
         let args = self.inner.graph_args.clone();
-        self.insert_graph_written_by(folder, move |folder| folder.write_graph_bytes(bytes, args))
-            .await
+        self.insert_graph_written_by(folder, true, move |folder| {
+            folder.write_graph_bytes(bytes, args)
+        })
+        .await
     }
 
     /// Inserts the graph that `write` puts into `folder`, loaded back from there.
     async fn insert_graph_written_by(
         &self,
         folder: ValidWriteableGraphFolder,
+        recover: bool,
         write: impl FnOnce(&ValidWriteableGraphFolder) -> Result<(), PathValidationError>
             + Send
             + 'static,
@@ -1166,8 +1184,11 @@ impl Data {
                 })
                 .await?;
 
-                // Writable first: recovers a folder zipped from a live writer; its drop shuts it down.
                 async {
+                    if !recover {
+                        return self.read_graph_from_disk(existing).await;
+                    }
+                    // Recovers a folder zipped from a live writer; its drop shuts it down.
                     let graph = self.open_folder(existing.clone(), false).await?;
                     self.serve_written(graph, existing).await
                 }

@@ -361,7 +361,7 @@ impl Mut {
         let src = data.get_raw_graph_with_read_permission(ctx, path).await?;
         let graph = src.graph().clone();
         drop(src);
-        data.insert_copy(graph, new_path, overwrite).await?;
+        data.insert_copy(graph, true, new_path, overwrite).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, new_path) {
             let _ = data.delete_graph(new_path).await;
             return Err(e);
@@ -505,7 +505,7 @@ impl Mut {
         let view = parent_graph.subgraph(nodes);
         // Kept, it would be waited for when the parent is the graph replaced.
         drop(parent_graph);
-        data.insert_copy(view, &new_path, overwrite).await?;
+        data.insert_copy(view, false, &new_path, overwrite).await?;
         if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &new_path) {
             let _ = data.delete_graph(&new_path).await;
             return Err(e);
