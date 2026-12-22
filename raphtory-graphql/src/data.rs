@@ -595,17 +595,6 @@ impl Data {
         self.inner.claims.get(path)
     }
 
-    #[cfg(test)]
-    fn claim_waiters(&self) -> usize {
-        self.inner
-            .claims
-            .paths
-            .lock()
-            .values()
-            .map(|lock| lock.strong_count().saturating_sub(1))
-            .sum()
-    }
-
     /// Claims the graph at `path` for long work on its folder, or None while another claim of it
     /// is held. A replace or delete of the graph waits until the claim is dropped.
     pub fn claim_graph(&self, path: &str) -> Option<GraphClaim> {

@@ -58,33 +58,46 @@ async fn count_nodes(data: &Data, path: &str) -> usize {
         .count_nodes()
 }
 
-/// Returns once `writers` requests wait for the work dir lock or for a claim another holds.
-async fn queued(data: &Data, writers: usize) {
-    while Arc::strong_count(&data.work_dir().lock) + data.claim_waiters() < 2 + writers {
-        yield_now().await;
-    }
+/// With the directory locked, a move keeps its source claim until it can rename.
+async fn wait_for_claim(data: &Data, source: &str) {
+    timeout(Duration::from_secs(60), async {
+        while data.claim_graph(source).is_some() {
+            yield_now().await;
+        }
+    })
+    .await
+    .expect("move did not claim its source");
 }
 
-/// Runs `first` then `second` through the work dir lock in that order.
-async fn queue_both<A, B>(data: &Data, first: A, second: B) -> (A::Output, B::Output)
+async fn wait_for_eviction(data: &Data, path: &str) {
+    timeout(Duration::from_secs(60), async {
+        while data.inner.cache.contains_key(path) {
+            yield_now().await;
+        }
+    })
+    .await
+    .expect("move did not remove the graph from the cache");
+}
+
+/// Start the competing operation while the first move holds both graph claims.
+async fn queue_both<A, B>(data: &Data, source: &str, first: A, second: B) -> (A::Output, B::Output)
 where
     A: Future + Send + 'static,
     A::Output: Send + 'static,
-    B: Future + Send + 'static,
-    B::Output: Send + 'static,
+    B: Future,
 {
     let held = data.work_dir().write().await;
-    let both = async {
-        let first = tokio::spawn(first);
-        queued(data, 1).await;
-        let second = tokio::spawn(second);
-        queued(data, 2).await;
-        drop(held);
-        (first.await.unwrap(), second.await.unwrap())
-    };
-    timeout(Duration::from_secs(60), both)
-        .await
-        .expect("the two requests never queued or never finished")
+    let first = tokio::spawn(first);
+    wait_for_claim(data, source).await;
+    tokio::pin!(second);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    drop(held);
+    let (first, second) = timeout(Duration::from_secs(60), async {
+        tokio::join!(first, second)
+    })
+    .await
+    .expect("the two requests never finished");
+    (first.unwrap(), second)
 }
 
 #[tokio::test]
@@ -185,6 +198,7 @@ async fn two_moves_of_one_graph_at_once_leave_it_at_one_path() {
     let TestSetup { data, .. } = setup_with_graphs(&[("src", graph(3))], tmp.path()).await;
     let (first, second) = queue_both(
         &data,
+        "src",
         moving(data.clone(), "src", "a", false),
         moving(data.clone(), "src", "b", false),
     )
@@ -209,7 +223,7 @@ async fn two_moves_of_one_graph_at_once_leave_it_at_one_path() {
 async fn a_delete_queued_behind_a_move_finds_no_graph() {
     let tmp = tempfile::tempdir().unwrap();
     let TestSetup { data, .. } = setup_with_graphs(&[("src", graph(3))], tmp.path()).await;
-    let (moved, deleted) = queue_both(&data, moving(data.clone(), "src", "dst", false), {
+    let (moved, deleted) = queue_both(&data, "src", moving(data.clone(), "src", "dst", false), {
         let data = data.clone();
         async move { data.delete_graph("src").await }
     })
@@ -237,6 +251,7 @@ async fn opposite_overwriting_moves_at_once_do_not_deadlock() {
     drop(graphs);
     let (there, back) = queue_both(
         &data,
+        "a",
         moving(data.clone(), "a", "b", true),
         moving(data.clone(), "b", "a", true),
     )
@@ -674,14 +689,7 @@ async fn a_move_dropped_while_waiting_keeps_unsaved_writes() {
     let held = data.get_graph_for_test("g").await.unwrap();
 
     let dropped = tokio::spawn(moving(data.clone(), "g", "m", false));
-    let taken_out = async {
-        while data.inner.cache.contains_key("g") {
-            yield_now().await;
-        }
-    };
-    timeout(Duration::from_secs(60), taken_out)
-        .await
-        .expect("the move never took the graph out of the cache");
+    wait_for_eviction(&data, "g").await;
     dropped.abort();
     assert!(dropped.await.unwrap_err().is_cancelled());
     drop(held);
@@ -701,10 +709,10 @@ async fn a_move_waits_for_a_reader_of_the_graph() {
     let read_h = data.get_graph_for_test("h").await.unwrap().graph().clone();
 
     let moved = tokio::spawn(moving(data.clone(), "g", "h", true));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for_eviction(&data, "h").await;
     assert!(!moved.is_finished());
     drop(read_h);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for_eviction(&data, "g").await;
     assert!(!moved.is_finished());
     assert_eq!(graphs_at(tmp.path(), &["g", "h"]), ["g", "h"]);
     assert_eq!(read_g.count_nodes(), 3);
@@ -726,7 +734,7 @@ async fn a_move_does_not_wait_under_the_lock_for_a_graph_loaded_again() {
     let TestSetup { data, .. } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
     let reading = data.work_dir().read().await;
     let moved = tokio::spawn(moving(data.clone(), "g", "h", false));
-    queued(&data, 1).await;
+    wait_for_claim(&data, "g").await;
     let folder = ExistingGraphFolder::try_from(reading.clone().into(), "g").unwrap();
     let loaded = data
         .inner
