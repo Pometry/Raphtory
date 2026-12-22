@@ -45,7 +45,7 @@ use poem::{
 };
 use raphtory::db::api::storage::storage::Args;
 use raphtory_api::core::utils::logging::{
-    add_global_log_layers, install_global_logger, GlobalLogger, LogLayer,
+    add_global_log_layers, install_global_logger, GlobalLogger, LogLayer, SourceFilter,
 };
 use serde_json::json;
 use std::{
@@ -78,7 +78,7 @@ use tokio::{
     },
     task::JoinHandle,
 };
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, warn, Level};
 use tracing_subscriber::{
     fmt::{self, format::FmtSpan},
     layer::SubscriberExt,
@@ -178,6 +178,7 @@ pub struct GraphServer {
     graphql_wrappers: Vec<GraphqlWrapper>,
     routes: Vec<(String, BoxEndpoint<'static>)>,
     log_layers: Vec<LogLayer>,
+    log_sources: Vec<(String, Level)>,
     stop: watch::Sender<()>,
 }
 
@@ -216,6 +217,7 @@ impl GraphServer {
             graphql_wrappers: Vec::new(),
             routes: Vec::new(),
             log_layers: Vec::new(),
+            log_sources: Vec::new(),
             stop: watch::channel(()).0,
         };
         #[cfg(feature = "rdf")]
@@ -345,6 +347,13 @@ impl GraphServer {
         self
     }
 
+    /// While the server runs, also log events whose target starts with `source`, at `level` or
+    /// above, whatever the log level; fails the start as [`Self::with_log_layer`] does.
+    pub fn with_log_source(mut self, source: &str, level: Level) -> Self {
+        self.log_sources.push((source.to_owned(), level));
+        self
+    }
+
     /// For background tasks: `changed()` on it fails once the server stops or is dropped unstarted.
     pub fn stop_signal(&self) -> watch::Receiver<()> {
         self.stop.subscribe()
@@ -448,7 +457,7 @@ impl GraphServer {
         let log_level = &config.logging.log_level;
         let logger = install_global_logger(Some(log_level), |base| {
             let registry = base
-                .with(filter)
+                .with(SourceFilter(filter))
                 .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
             let traced = tp.clone().map(|(span, log)| {
                 let spans =
@@ -493,10 +502,11 @@ impl GraphServer {
         }
 
         let log_layers = take(&mut server.log_layers);
-        let log_layers = match log_layers.is_empty() {
+        let log_sources = take(&mut server.log_sources);
+        let log_layers = match log_layers.is_empty() && log_sources.is_empty() {
             true => None,
             false => Some(
-                add_global_log_layers(log_layers)
+                add_global_log_layers(log_layers, log_sources)
                     .map_err(|_| ServerError::LogSubscriberNotRaphtorys)?,
             ),
         };
