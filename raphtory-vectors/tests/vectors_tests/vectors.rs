@@ -312,8 +312,14 @@ mod vector_tests {
     }
 
     fn add_doc_node(g: &Graph, name: &str) {
-        g.add_node(0, name, [("doc", Prop::str(format!("{name} doc")))], None, None)
-            .unwrap();
+        g.add_node(
+            0,
+            name,
+            [("doc", Prop::str(format!("{name} doc")))],
+            None,
+            None,
+        )
+        .unwrap();
     }
 
     /// A graph of 30 nodes vectorised in one pass, with its index under the returned dir.

@@ -187,8 +187,7 @@ impl LanceDbCollection {
         if batch.is_empty() {
             return Ok(());
         }
-        let (ids, vectors): (Vec<_>, Vec<_>) =
-            batch.iter().map(|(id, v)| (*id, v.clone())).unzip();
+        let (ids, vectors): (Vec<_>, Vec<_>) = batch.iter().map(|(id, v)| (*id, v.clone())).unzip();
         if let Err(err) = self.insert_vectors(ids, vectors.into_iter()).await {
             let mut pending = self.pending.lock();
             for (id, vector) in batch {
