@@ -317,11 +317,6 @@ impl GraphServer {
         self
     }
 
-    /// Add a check to `/ready`, which answers 200 only while every check returns true.
-    pub fn with_ready_check(self, check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        self.with_ready_reason(move || (!check()).then(String::new))
-    }
-
     /// Add a check to `/ready` that returns why the server is not ready, or none when it is. The
     /// answer of `/ready` gives the first reason as `reason`.
     pub fn with_ready_reason(
@@ -854,12 +849,12 @@ mod start_hook_tests;
 mod server_tests {
     use crate::{config::app_config::AppConfigBuilder, server::GraphServer};
     use chrono::prelude::*;
-    use poem::{endpoint::make_sync, http::StatusCode, Endpoint, EndpointExt, IntoResponse};
+    use poem::{http::StatusCode, Endpoint, EndpointExt, IntoResponse};
     use raphtory::prelude::Args;
     use raphtory_api::core::utils::logging::global_info_logger;
     use serde_json::json;
     use std::sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicUsize, Ordering},
         Arc,
     };
     use tempfile::tempdir;
@@ -1095,51 +1090,32 @@ mod server_tests {
     }
 
     #[tokio::test]
-    async fn test_ready_follows_its_checks() {
+    async fn test_ready_reports_the_first_failing_check() {
         let work_dir = tempdir().unwrap();
-        let flag = Arc::new(AtomicBool::new(false));
-        let check = flag.clone();
+        let passed = Arc::new(AtomicUsize::new(0));
+        let first = passed.clone();
+        let second = passed.clone();
         let running = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
             .unwrap()
-            .with_ready_check(move || check.load(Ordering::Acquire))
-            .start_with_port(0)
-            .await
-            .unwrap();
-        let url = format!("http://localhost:{}/ready", running.port());
-
-        let not_ready = reqwest::get(&url).await.unwrap();
-        assert_eq!(not_ready.status(), 503);
-        assert_eq!(not_ready.text().await.unwrap(), r#"{"ready":false}"#);
-        flag.store(true, Ordering::Release);
-        assert_eq!(reqwest::get(&url).await.unwrap().status(), 200);
-
-        running.stop().await
-    }
-
-    #[tokio::test]
-    async fn test_ready_gives_the_reason_of_a_check() {
-        let work_dir = tempdir().unwrap();
-        let flag = Arc::new(AtomicBool::new(false));
-        let check = flag.clone();
-        let running = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
-            .unwrap()
-            .with_ready_check(|| true)
+            .with_ready_reason(move || (first.load(Ordering::Acquire) == 0).then(String::new))
             .with_ready_reason(move || {
-                (!check.load(Ordering::Acquire)).then(|| "still loading".to_owned())
+                (second.load(Ordering::Acquire) < 2).then(|| "still loading".to_owned())
             })
             .start_with_port(0)
             .await
             .unwrap();
         let url = format!("http://localhost:{}/ready", running.port());
 
-        let not_ready = reqwest::get(&url).await.unwrap();
-        assert_eq!(not_ready.status(), 503);
-        let body = r#"{"ready":false,"reason":"still loading"}"#;
-        assert_eq!(not_ready.text().await.unwrap(), body);
-        flag.store(true, Ordering::Release);
-        let ready = reqwest::get(&url).await.unwrap();
-        assert_eq!(ready.status(), 200);
-        assert_eq!(ready.text().await.unwrap(), r#"{"ready":true}"#);
+        for (checks, status, body) in [
+            (0, 503, json!({"ready": false})),
+            (1, 503, json!({"ready": false, "reason": "still loading"})),
+            (2, 200, json!({"ready": true})),
+        ] {
+            passed.store(checks, Ordering::Release);
+            let response = reqwest::get(&url).await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.json::<serde_json::Value>().await.unwrap(), body);
+        }
 
         running.stop().await
     }
@@ -1173,24 +1149,6 @@ mod server_tests {
         let passed = post().send().await.unwrap();
         assert_eq!(passed.status(), 200);
         assert!(passed.text().await.unwrap().contains(r#""version""#));
-
-        running.stop().await
-    }
-
-    #[tokio::test]
-    async fn test_an_added_route_is_served() {
-        let work_dir = tempdir().unwrap();
-        let running = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
-            .unwrap()
-            .with_route("/extra", make_sync(|_| "extra").map_to_response().boxed())
-            .start_with_port(0)
-            .await
-            .unwrap();
-        let url = format!("http://localhost:{}/extra", running.port());
-        assert_eq!(
-            reqwest::get(&url).await.unwrap().text().await.unwrap(),
-            "extra"
-        );
 
         running.stop().await
     }

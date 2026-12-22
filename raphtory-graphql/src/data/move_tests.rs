@@ -4,7 +4,7 @@ use super::{data_tests::kept_on_overwrite, Data, DeletionError};
 use crate::{
     auth_policy::{AuthPolicyError, AuthorizationPolicy, GraphPermission, NamespacePermission},
     config::app_config::AppConfigBuilder,
-    paths::{ExistingGraphFolder, PathValidationError},
+    paths::{ExistingGraphFolder, InternalPathValidationError, PathValidationError},
     test_support::{
         assert_is_namespace_dir, hash_files, run_query_as_user, setup_with_graphs,
         setup_with_policy, write_versions, TestSetup,
@@ -13,7 +13,7 @@ use crate::{
 };
 use async_graphql::Context;
 use raphtory::{db::api::view::MaterializedGraph, prelude::*};
-use raphtory_api::core::storage::graph_folder::{GraphPaths, ROOT_RAPH_PATH};
+use raphtory_api::core::storage::graph_folder::{GraphFolderError, GraphPaths, ROOT_RAPH_PATH};
 use std::{fs, future::Future, path::Path, sync::Arc, time::Duration};
 use tokio::{task::yield_now, time::timeout};
 
@@ -366,17 +366,21 @@ async fn failed_move_overwrite_keeps_both_graphs_after_reopen() {
     data.work_dir().set_overwrite_keep(move |path| {
         assert_eq!(path, "dst");
         if staged.is_dir() {
-            return Err(std::io::Error::other("refused at finish"));
+            return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         Ok(Some(1))
     });
 
     let moved = data.move_graph("src", "dst", true, || Ok(())).await;
-    let error = moved.unwrap_err();
-    assert!(
-        format!("{error:?}").contains("refused at finish"),
-        "{error:?}"
-    );
+    let Err(GQLError::Validation(PathValidationError::InternalError {
+        graph,
+        error: InternalPathValidationError::GraphFolderError(GraphFolderError::Io(error)),
+    })) = moved
+    else {
+        panic!("expected overwrite refusal, got {moved:?}");
+    };
+    assert_eq!(graph, "dst");
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
     drop(data);
 
     let reopened = Data::new(tmp.path(), &config, Default::default());

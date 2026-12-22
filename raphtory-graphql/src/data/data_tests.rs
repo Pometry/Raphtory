@@ -2154,24 +2154,29 @@ const UPDATES: &[(&str, &str)] = &[
     ("indexedProperties", "indexedProperties"),
 ];
 
-async fn run_with_upload(schema: &Schema, query: &str) -> serde_json::Value {
-    let mut request = Request::new(query).data(Access::Rw);
-    if query.contains("$file") {
-        let content = tempfile::tempfile().unwrap();
-        let file = UploadValue {
-            filename: "g".into(),
-            content_type: None,
-            content,
-        };
-        request = request.variables(Variables::from_json(serde_json::json!({ "file": null })));
-        request.set_upload("variables.file", file);
+fn mutation_request(name: &str, call: &str) -> Request {
+    if name != "uploadGraph" {
+        return Request::new(format!("mutation {{ {call} }}"));
     }
-    serde_json::to_value(schema.execute(request).await).unwrap()
+    let mut request = Request::new(format!("mutation($file: Upload!) {{ {call} }}"))
+        .variables(Variables::from_json(serde_json::json!({ "file": null })));
+    let file = UploadValue {
+        filename: "g".into(),
+        content_type: None,
+        content: tempfile::tempfile().unwrap(),
+    };
+    request.set_upload("variables.file", file);
+    request
+}
+
+async fn run_json(schema: &Schema, request: impl Into<Request>) -> serde_json::Value {
+    let response = schema.execute(request.into().data(Access::Rw)).await;
+    serde_json::to_value(response).unwrap()
 }
 
 async fn field_names(schema: &Schema, type_name: &str) -> Vec<String> {
     let query = format!(r#"{{ __type(name: "{type_name}") {{ fields {{ name }} }} }}"#);
-    let response = run_with_upload(schema, &query).await;
+    let response = run_json(schema, query).await;
     let fields = response["data"]["__type"]["fields"].as_array().unwrap();
     let names = fields
         .iter()
@@ -2215,12 +2220,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
     assert_eq!(field_names(&schema, "MutableGraph").await, listed(updates));
 
     for (name, call, path) in MUTATIONS {
-        let operation = if call.contains("$file") {
-            "mutation($file: Upload!)"
-        } else {
-            "mutation"
-        };
-        let response = run_with_upload(&schema, &format!("{operation} {{ {call} }}")).await;
+        let response = run_json(&schema, mutation_request(name, call)).await;
         let code = &response["errors"][0]["extensions"]["code"];
         assert_eq!(code, "WRITE_UNSUPPORTED", "{name}: {response}");
         assert_eq!(
@@ -2231,7 +2231,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
     }
     for (name, call) in UPDATES {
         let query = format!(r#"{{ updateGraph(path: "g") {{ {call} }} }}"#);
-        let response = run_with_upload(&schema, &query).await;
+        let response = run_json(&schema, query).await;
         let code = &response["errors"][0]["extensions"]["code"];
         assert_eq!(code, "WRITE_ELSEWHERE", "{name}: {response}");
         assert_eq!(
@@ -2240,8 +2240,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
             "{name}"
         );
     }
-    let response =
-        run_with_upload(&schema, r#"{ graph(path: "g") { exportTo(path: "dst") } }"#).await;
+    let response = run_json(&schema, r#"{ graph(path: "g") { exportTo(path: "dst") } }"#).await;
     assert_eq!(
         response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
         "{response}"
@@ -2263,13 +2262,13 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
         GraphWrite::Other => Err(WriteRefused::Unsupported),
     };
     let added = r#"{ updateGraph(path: "g") { addNode(time: 1, name: "b") { success } } }"#;
-    let response = run_with_upload(&schema, added).await;
+    let response = run_json(&schema, added).await;
     assert_eq!(
         response["data"]["updateGraph"]["addNode"]["success"], true,
         "{response}"
     );
     assert_eq!(take_calls(), vec![("g".to_owned(), GraphWrite::Update)]);
-    let response = run_with_upload(&schema, r#"{ updateGraph(path: "g") { flush } }"#).await;
+    let response = run_json(&schema, r#"{ updateGraph(path: "g") { flush } }"#).await;
     assert_eq!(
         response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
         "{response}"
@@ -2285,7 +2284,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
         "ns/h" => Err(WriteRefused::Unsupported),
         _ => Ok(()),
     };
-    let response = run_with_upload(&schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
+    let response = run_json(&schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;
     assert_eq!(
         response["errors"][0]["extensions"]["code"], "WRITE_UNSUPPORTED",
         "{response}"
@@ -2302,7 +2301,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
     let asked = ("made".to_owned(), GraphWrite::Other);
     for mutation in ["createNamespace", "deleteNamespace"] {
         let request = format!(r#"mutation {{ {mutation}(path: "made") }}"#);
-        let response = run_with_upload(&schema, &request).await;
+        let response = run_json(&schema, request).await;
         assert!(response["errors"].is_null(), "{response}");
         assert!(take_calls().contains(&asked));
     }

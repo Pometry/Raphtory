@@ -11,7 +11,9 @@ use crate::{
     test_support::{graph_with_nodes, write_versions},
 };
 use raphtory::prelude::GraphViewOps;
-use raphtory_api::core::storage::graph_folder::{GraphPaths, DIRTY_PATH};
+use raphtory_api::core::storage::graph_folder::{
+    read_path_pointer, GraphPaths, DATA_PATH, DIRTY_PATH,
+};
 use std::{
     fs, io,
     path::Path,
@@ -84,11 +86,8 @@ async fn racing_swaps_leave_the_pointer_and_the_cache_on_one_version() {
     }
 }
 
-/// A crash mid-swap leaves the old pointer or the new one, never part of one: a pointer write
-/// cut short before its rename leaves only a temporary file, and a swap that renamed it is
-/// served after a restart, the cache being in memory only.
 #[tokio::test]
-async fn a_swap_cut_short_by_a_crash_leaves_one_whole_pointer() {
+async fn reopening_uses_the_committed_pointer_and_ignores_partial_temp_files() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("g");
     write_versions(&root, 2, 1);
@@ -97,7 +96,6 @@ async fn a_swap_cut_short_by_a_crash_leaves_one_whole_pointer() {
         (graph.folder().version(), graph.graph().count_nodes())
     };
 
-    // the swap to 2 renamed its pointer, then the process died
     let before = data(tmp.path(), true);
     swap(&before, "g", 2).await.unwrap();
     let left: Vec<_> = fs::read_dir(&root)
@@ -112,7 +110,6 @@ async fn a_swap_cut_short_by_a_crash_leaves_one_whole_pointer() {
     drop(before);
     assert_eq!(served(data(tmp.path(), true)).await, (2, 12));
 
-    // a swap to 0 died writing its temporary pointer, before the rename
     fs::write(root.join(".tmpcut01"), r#"{"path":"da"#).unwrap();
     let after = data(tmp.path(), true);
     assert_eq!(root.active_version().unwrap(), 2);
@@ -149,8 +146,8 @@ async fn an_overwrite_refused_at_its_finish_leaves_its_build_to_the_next() {
 
     let built = root.join("data3");
     assert!(built.is_dir());
-    let dirty = fs::read_to_string(root.join(DIRTY_PATH)).unwrap();
-    assert!(dirty.contains("data3"), "{dirty}");
+    let dirty = read_path_pointer(&root, DIRTY_PATH, DATA_PATH).unwrap();
+    assert_eq!(dirty.as_deref(), Some("data3"));
     assert_eq!(root.all_versions().unwrap(), [0, 1, 2]);
     assert_eq!(root.active_version().unwrap(), 1);
     assert!(root.replaced().unwrap().is_none());

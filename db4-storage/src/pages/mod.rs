@@ -326,11 +326,6 @@ impl<
             .ok_or(StorageError::BulkLoadInProgress)
     }
 
-    /// Read guard that waits out a bulk load or stage instead of failing.
-    pub fn bulk_load_shared(&self) -> RwLockReadGuard<'_, GraphState> {
-        self.bulk_load_lock.read_recursive()
-    }
-
     /// Owned write guard, held during a bulk load or stage.
     pub fn bulk_load_exclusive_arc(&self) -> ArcRwLockWriteGuard<RawRwLock, GraphState> {
         self.bulk_load_lock.write_arc()

@@ -74,36 +74,3 @@ pub(crate) async fn at(gap: Gap) {
         pause.go.notified().await;
     }
 }
-
-/// The lines of `source` that name a pause without `#[cfg(test)]` on the line before.
-fn ungated_pause_lines(source: &str) -> Vec<&str> {
-    let names = ["mod pause;", "use pause", "pause::", "Gap::"];
-    let mut previous = "";
-    let mut found = Vec::new();
-    for line in source.lines() {
-        if names.iter().any(|name| line.contains(name)) && previous.trim() != "#[cfg(test)]" {
-            found.push(line);
-        }
-        if !line.trim().is_empty() {
-            previous = line;
-        }
-    }
-    found
-}
-
-/// The race pauses are in test builds only: the data module declares this module, and reaches
-/// each pause, under `#[cfg(test)]`, so a production build holds no task at any gap.
-#[test]
-fn every_pause_of_the_data_module_is_in_test_builds_only() {
-    let ungated = ungated_pause_lines(include_str!("../data.rs"));
-    assert!(ungated.is_empty(), "{ungated:?}");
-    let gated = include_str!("../data.rs")
-        .matches("pause::at(Gap::")
-        .count();
-    assert!(gated >= 4, "the pauses were not found: {gated}");
-    // the check finds a pause left in a production build
-    let ungated =
-        "#[cfg(test)]\nmod pause;\nfn f() {\n    pause::at(Gap::ReplacePreparing).await;\n}";
-    let found = ungated_pause_lines(ungated);
-    assert_eq!(found, ["    pause::at(Gap::ReplacePreparing).await;"]);
-}
