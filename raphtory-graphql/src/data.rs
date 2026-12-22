@@ -594,6 +594,8 @@ pub struct DataInner {
     /// One claim per graph path; delete and overwrite wait for it.
     // shortcut: one small entry per path ever claimed, never removed; prune if paths churn heavily.
     claims: parking_lot::Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// One replace or delete per graph path at a time waits to take the graph's claim.
+    replace_turns: parking_lot::Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 /// Held by a server extension during long work on a graph's folder; see [`Data::claim_graph`].
@@ -631,6 +633,7 @@ impl Data {
                 writable: Default::default(),
                 allowed_parquet_paths: configs.parquet.allowed_paths.clone(),
                 claims: Default::default(),
+                replace_turns: Default::default(),
             }),
             auth_policy: None,
         }
@@ -977,6 +980,9 @@ impl Data {
         ask: impl Fn() -> Result<(), E>,
     ) -> Result<WorkDirWriteGuard, E> {
         let claim = self.claim_lock(path);
+        let turn = self.inner.replace_turns.lock().entry(path.to_owned()).or_default().clone();
+        // Two that wait at once would hand the claim to each other and never keep it.
+        let _turn = turn.lock_owned().await;
         let (mut hold, mut went_round) = (None, false);
         loop {
             // Whoever holds the claim writes under this root, so wait here. The lock is not held
