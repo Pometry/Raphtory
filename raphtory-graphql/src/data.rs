@@ -33,7 +33,6 @@ use raphtory_storage::core_ops::CoreGraphOps;
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
-    convert::Infallible,
     fmt::{self, Debug, Formatter},
     fs, io,
     path::{Path, PathBuf},
@@ -706,11 +705,9 @@ impl Data {
     /// Release the initial claim before waiting for readers to avoid a lock cycle.
     async fn replacing_unless_claimed(&self, path: &str) -> Option<WorkDirWriteGuard> {
         let claim = self.claim_graph(path)?;
-        let mut entry = self.inner.cache.take_active(path).await;
+        let entry = self.inner.cache.take_active(path).await;
         drop(claim);
-        self.flush_graph(&mut entry).await;
-        drop(entry);
-        self.release_versions(path, |_| true).await;
+        self.release_all_versions(path, entry).await;
         let claim = self.claim_graph(path)?;
         let guard = self.replacing_claimed(claim).await;
         // Waiting for that query under the lock would deadlock if it then needs the lock.
@@ -729,8 +726,13 @@ impl Data {
     /// using it. Call it before taking the work dir write guard, see
     /// [`Self::write_work_dir_replacing`].
     pub(crate) async fn release_graph(&self, path: &str) {
-        self.flush_graph(&mut self.inner.cache.take_active(path).await)
-            .await;
+        let entry = self.inner.cache.take_active(path).await;
+        self.release_all_versions(path, entry).await;
+    }
+
+    async fn release_all_versions(&self, path: &str, mut entry: ActiveEntry<'_>) {
+        self.flush_graph(&mut entry).await;
+        drop(entry);
         self.release_versions(path, |_| true).await;
     }
 
@@ -752,8 +754,7 @@ impl Data {
     }
 
     pub async fn delete_graph(&self, path: &str) -> Result<(), DeletionError> {
-        let ungated = self.replacing(path, || Ok::<_, Infallible>(())).await;
-        let work_dir = ungated.unwrap_or_else(|never| match never {});
+        let work_dir = self.replacing(path, || Ok::<_, DeletionError>(())).await?;
         self.delete_graph_under(work_dir, path).await
     }
 
@@ -768,23 +769,16 @@ impl Data {
         work_dir: WorkDirWriteGuard,
         path: &str,
     ) -> Result<(), DeletionError> {
-        let graph_folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
-        let key = graph_folder.local_path().to_string();
-        let dirty_file = mark_dirty(graph_folder.root()).map_err(|err| {
-            DeletionError::from_inner(path, MutationErrorInner::InvalidInternal(err))
-        })?;
-
-        let mut entry = self.inner.cache.take_active(&key).await;
+        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
+        let mut entry = self.inner.cache.take_active(folder.local_path()).await;
         self.flush_graph(&mut entry).await;
+        let notification = self.mutation_notifier(path);
         blocking_io(move || {
-            fs::remove_dir_all(graph_folder.root())?;
-            fs::remove_file(dirty_file)?;
-            Ok::<_, MutationErrorInner>(())
+            remove_marked(folder.local_path(), folder.root())?;
+            notification.notify();
+            Ok(())
         })
         .await
-        .map_err(|err| DeletionError::from_inner(path, err))?;
-        self.notify_graph_mutated(path);
-        Ok(())
     }
 
     /// Wait for readers outside the directory lock. If a reader reopened either
@@ -994,15 +988,7 @@ impl Data {
         // shared directory marker is gone, even if the caller disconnects.
         blocking_io(move || {
             let _claims = claims;
-            let path = namespace.local_path();
-            let root = namespace.current_dir();
-            let remove = || {
-                let dirty_file = mark_dirty(root)?;
-                fs::remove_dir_all(root)?;
-                fs::remove_file(dirty_file)?;
-                Ok::<_, MutationErrorInner>(())
-            };
-            remove().map_err(|err| DeletionError::from_inner(path, err))?;
+            remove_marked(namespace.local_path(), namespace.current_dir())?;
             for notification in notifications {
                 notification.notify();
             }
@@ -1428,6 +1414,17 @@ async fn save_graph(graph: GraphWithVectors) -> Result<(), MutationErrorInner> {
         false => graph.graph().flush(),
     });
     Ok(saved.await.map_err(io::Error::other)??)
+}
+
+/// The caller owns the directory lock and the affected claims throughout.
+fn remove_marked(path: &str, root: &Path) -> Result<(), DeletionError> {
+    let remove = || {
+        let marker = mark_dirty(root)?;
+        fs::remove_dir_all(root)?;
+        fs::remove_file(marker)?;
+        Ok::<_, MutationErrorInner>(())
+    };
+    remove().map_err(|err| DeletionError::from_inner(path, err))
 }
 
 /// A graph a move renamed to a hidden sibling, under a crash marker that names it.
