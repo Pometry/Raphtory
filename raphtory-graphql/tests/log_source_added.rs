@@ -10,7 +10,9 @@ use tracing::Level;
 async fn a_log_source_added_with_a_layer_is_logged_while_its_server_runs() {
     let warnings = Warnings::default();
     let work_dir = tempfile::tempdir().unwrap();
-    let config = AppConfigBuilder::new().with_log_level("ERROR".to_owned()).build();
+    let config = AppConfigBuilder::new()
+        .with_log_level("ERROR".to_owned())
+        .build();
     let server = GraphServer::new(work_dir.path().to_path_buf(), Some(config), Args::default())
         .unwrap()
         .with_log_layer(warnings.clone())

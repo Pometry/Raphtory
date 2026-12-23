@@ -5,8 +5,10 @@ use super::{
     data_tests::{kept_on_overwrite, overwrite},
     pause::{Gap, Pause},
 };
-use crate::test_support::{run_query, setup_with_graphs};
-use crate::GQLError;
+use crate::{
+    test_support::{run_query, setup_with_graphs},
+    GQLError,
+};
 use raphtory::{
     db::api::storage::storage::{Extension, PersistenceStrategy},
     errors::GraphError,

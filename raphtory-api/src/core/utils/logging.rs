@@ -46,7 +46,9 @@ static ADDED_SOURCES: RwLock<Vec<(u64, String, Level)>> = RwLock::new(Vec::new()
 
 fn added_level(target: &str) -> Option<Level> {
     let sources = ADDED_SOURCES.read();
-    let matching = sources.iter().filter(|(_, source, _)| target.starts_with(source.as_str()));
+    let matching = sources
+        .iter()
+        .filter(|(_, source, _)| target.starts_with(source.as_str()));
     matching.map(|(_, _, level)| *level).max()
 }
 
@@ -72,7 +74,11 @@ impl<S: Subscriber> Layer<S> for SourceFilter {
     }
 
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        let added = ADDED_SOURCES.read().iter().map(|(_, _, level)| *level).max();
+        let added = ADDED_SOURCES
+            .read()
+            .iter()
+            .map(|(_, _, level)| *level)
+            .max();
         let own = Layer::<S>::max_level_hint(&self.0)?;
         Some(added.map_or(own, |added| own.max(LevelFilter::from_level(added))))
     }
@@ -153,7 +159,9 @@ pub fn add_global_log_layers(
     }
     installed.next_owner += 1;
     installed.owners.extend(std::iter::repeat_n(owner, count));
-    let sources = sources.into_iter().map(|(source, level)| (owner, source, level));
+    let sources = sources
+        .into_iter()
+        .map(|(source, level)| (owner, source, level));
     ADDED_SOURCES.write().extend(sources);
     rebuild_interest_cache();
     Ok(AddedLogLayers(owner))
@@ -173,7 +181,9 @@ impl Drop for AddedLogLayers {
                 }
             });
         }
-        ADDED_SOURCES.write().retain(|(owner, _, _)| *owner != self.0);
+        ADDED_SOURCES
+            .write()
+            .retain(|(owner, _, _)| *owner != self.0);
         rebuild_interest_cache();
         // dropped here, outside the locks, as a layer may log when it is dropped
         drop(removed);
