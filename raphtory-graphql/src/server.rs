@@ -37,6 +37,7 @@ use poem::{
     middleware::SetHeader,
 };
 use poem::{
+    endpoint::BoxEndpoint,
     get,
     listener::{Acceptor, Listener, TcpListener},
     middleware::{Compression, Cors},
@@ -153,6 +154,8 @@ impl From<ServerError> for io::Error {
 
 type SchemaDataInjector = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
 
+type HttpLayer = Box<dyn FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync>;
+
 type StopHook = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send + Sync>;
 type StartHook = Box<
     dyn FnOnce(GraphServer) -> BoxFuture<'static, Result<GraphServer, ServerError>> + Send + Sync,
@@ -168,6 +171,7 @@ pub struct GraphServer {
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
     start_hooks: Vec<StartHook>,
     stop_hooks: Vec<StopHook>,
+    http_layers: Vec<HttpLayer>,
     log_layers: Vec<LogLayer>,
 }
 
@@ -202,6 +206,7 @@ impl GraphServer {
             schema_plugins: Vec::new(),
             start_hooks: Vec::new(),
             stop_hooks: Vec::new(),
+            http_layers: Vec::new(),
             log_layers: Vec::new(),
         };
         #[cfg(feature = "rdf")]
@@ -234,6 +239,16 @@ impl GraphServer {
         self.schema_data.push(Arc::new(move |builder| {
             builder.extension(extension.clone())
         }));
+        self
+    }
+
+    /// Wrap the HTTP routes before compression, including requests whose bodies
+    /// an extension must reject before GraphQL decodes a multipart upload.
+    pub fn with_http_layer(
+        mut self,
+        layer: impl FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync + 'static,
+    ) -> Self {
+        self.http_layers.push(Box::new(layer));
         self
     }
 
@@ -596,7 +611,11 @@ impl GraphServer {
         .map_err(|e| SchemaError(e.to_string()))
     }
 
-    async fn generate_endpoint(self, tracer: Option<Tracer>) -> Result<impl Endpoint, ServerError> {
+    async fn generate_endpoint(
+        mut self,
+        tracer: Option<Tracer>,
+    ) -> Result<impl Endpoint, ServerError> {
+        let layers = take(&mut self.http_layers);
         let config = self.config.clone();
         let key_resolver = self.key_resolver.clone();
         #[cfg(feature = "rdf")]
@@ -639,6 +658,9 @@ impl GraphServer {
             )
         }
         .nest_no_strip("/", app);
+        let app = layers
+            .into_iter()
+            .fold(app.map_to_response().boxed(), |app, layer| layer(app));
         Ok(app.with(Compression::new().with_quality(CompressionLevel::Fastest)))
     }
 
