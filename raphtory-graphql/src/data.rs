@@ -345,71 +345,59 @@ impl WorkDirGuard {
     }
 }
 
-/// Graphs whose queries wait before loading them from disk, as something is replacing them.
+/// A cache miss waits only for holds already in place on its path.
 #[derive(Default)]
-pub(crate) struct HeldReloads {
-    held: parking_lot::Mutex<Holds>,
-    freed: Notify,
-}
-
-/// The holds in place, each numbered in the order it was taken.
-#[derive(Default)]
-struct Holds {
-    taken: u64,
-    by_path: HashMap<String, Vec<u64>>,
-}
+pub(crate) struct HeldReloads(parking_lot::Mutex<HashMap<String, Vec<Arc<Notify>>>>);
 
 impl HeldReloads {
     fn hold(&self, path: &str) -> ReloadHold<'_> {
-        let mut held = self.held.lock();
-        let number = held.taken;
-        held.taken += 1;
-        held.by_path
-            .entry(path.to_owned())
+        let freed = Arc::new(Notify::new());
+        self.0
+            .lock()
+            .entry(path.into())
             .or_default()
-            .push(number);
+            .push(freed.clone());
         ReloadHold {
             reloads: self,
-            path: path.to_owned(),
-            number,
+            path: path.into(),
+            freed,
         }
     }
 
-    /// Returns once the holds that were on the graph at `path` at the first poll are gone.
     async fn wait(&self, path: &str) {
-        let arrived = self.held.lock().taken;
-        let mut freed = std::pin::pin!(self.freed.notified());
-        loop {
-            // Listening before the check, so a hold dropped between the two is not missed.
-            freed.as_mut().enable();
-            let oldest = self.held.lock().by_path.get(path).map(|holds| holds[0]);
-            if oldest.is_none_or(|oldest| oldest >= arrived) {
-                return;
-            }
-            freed.as_mut().await;
-            freed.set(self.freed.notified());
+        // Create each notification under the lock. notify_waiters reaches even
+        // unpolled futures, including holds released out of order.
+        let waiting = {
+            let held = self.0.lock();
+            let Some(holds) = held.get(path) else { return };
+            holds
+                .iter()
+                .map(|hold| hold.clone().notified_owned())
+                .collect::<Vec<_>>()
+        };
+        for freed in waiting {
+            freed.await;
         }
     }
 }
 
-/// Keeps queries from loading a graph from disk until dropped.
 pub(crate) struct ReloadHold<'a> {
     reloads: &'a HeldReloads,
     path: String,
-    number: u64,
+    freed: Arc<Notify>,
 }
 
 impl Drop for ReloadHold<'_> {
     fn drop(&mut self) {
-        let mut held = self.reloads.held.lock();
-        if let Some(holds) = held.by_path.get_mut(&self.path) {
-            holds.retain(|number| *number != self.number);
+        let mut held = self.reloads.0.lock();
+        if let Some(holds) = held.get_mut(&self.path) {
+            holds.retain(|hold| !Arc::ptr_eq(hold, &self.freed));
             if holds.is_empty() {
-                held.by_path.remove(&self.path);
+                held.remove(&self.path);
             }
         }
         drop(held);
-        self.reloads.freed.notify_waiters();
+        self.freed.notify_waiters();
     }
 }
 
@@ -667,13 +655,12 @@ impl Data {
         let _turn = turn.lock_owned().await;
         let (mut hold, mut went_round) = (None, false);
         loop {
-            // Whoever holds the claim writes under this root, so wait here. The lock is not held
-            // while waiting, so a new claim is not refused falsely.
+            // A claim holder may need to load this graph. Release any hold before
+            // waiting for it, and avoid a second acquisition after a successful probe.
             if claim.try_lock().is_err() {
-                // The claim's holder may load the graph, so it is not kept waiting for this.
                 hold = None;
+                drop(claim.lock().await);
             }
-            drop(claim.clone().lock_owned().await);
             if went_round {
                 // Later queries now wait instead of reloading it, so this cannot go round forever.
                 hold.get_or_insert_with(|| self.hold_reloads(path));
@@ -1490,4 +1477,4 @@ impl Replaced {
 mod move_tests;
 
 #[cfg(test)]
-pub(crate) mod data_tests;
+mod data_tests;
