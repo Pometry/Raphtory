@@ -333,7 +333,7 @@ impl Drop for ActiveEntry<'_> {
 async fn drop_and_eviction_skip_clean_graphs() {
     use crate::{config::app_config::AppConfigBuilder, data::Data, test_support::graph_with_nodes};
     use raphtory::{db::api::view::internal::InternalStorageOps, prelude::*};
-    use raphtory_api::core::storage::graph_folder::GraphFolder;
+    use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphPaths};
     use std::{fs, time::Duration};
     use tokio::time::timeout;
     for evict in [false, true] {
