@@ -38,6 +38,7 @@ use raphtory::{
         },
         graph::node::NodeView,
     },
+    errors::GraphError,
     prelude::*,
 };
 use raphtory_api::core::{
@@ -784,7 +785,7 @@ impl<'g> GraphExport<'g> {
             other_g.set_dirty(true);
             other_g.graph().import_nodes(g.nodes(), true)?;
             other_g.graph().import_edges(g.edges(), true)?;
-            Ok::<_, raphtory::errors::GraphError>(())
+            Ok::<_, GraphError>(())
         })
         .await??;
         data.notify_graph_mutated(&path);

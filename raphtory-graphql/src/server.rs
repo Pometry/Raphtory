@@ -19,7 +19,10 @@ use crate::{
     model::graph::rdf_graph::RdfSchema,
     sparql::{endpoint::SparqlEndpoint, jobs::RdfJobs},
 };
-use async_graphql::dynamic::{Schema, SchemaBuilder};
+use async_graphql::{
+    dynamic::{Schema, SchemaBuilder},
+    extensions::ExtensionFactory,
+};
 use futures_util::{future::BoxFuture, FutureExt};
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
@@ -226,7 +229,7 @@ impl GraphServer {
     /// Apply an extension to the server's GraphQL schemas.
     pub fn with_schema_extension(
         mut self,
-        extension: impl async_graphql::extensions::ExtensionFactory + Clone + 'static,
+        extension: impl ExtensionFactory + Clone + 'static,
     ) -> Self {
         self.schema_data.push(Arc::new(move |builder| {
             builder.extension(extension.clone())
@@ -465,7 +468,7 @@ impl GraphServer {
             ),
         };
         let work_dir = server.work_dir().to_path_buf();
-        let stop_hooks = std::mem::take(&mut server.stop_hooks);
+        let stop_hooks = take(&mut server.stop_hooks);
 
         // it is important that this runs after algorithms have been pushed to PLUGIN_ALGOS static variable
         let app = server
