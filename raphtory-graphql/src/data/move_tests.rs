@@ -38,7 +38,7 @@ async fn moving(
 
 /// Adds a node the server holds only in memory.
 async fn add_unsaved_node(data: &Data, path: &str) {
-    let graph = data.get_graph_for_test(path).await.unwrap();
+    let graph = data.get_graph_unchecked(path).await.unwrap();
     graph.add_node(1, 99u64, NO_PROPS, None, None).unwrap();
     graph.set_dirty(true);
 }
@@ -51,7 +51,7 @@ fn graphs_at<'a>(root: &Path, paths: &[&'a str]) -> Vec<&'a str> {
 }
 
 async fn count_nodes(data: &Data, path: &str) -> usize {
-    data.get_graph_for_test(path)
+    data.get_graph_unchecked(path)
         .await
         .unwrap()
         .graph()
@@ -696,7 +696,7 @@ async fn a_move_dropped_while_waiting_keeps_unsaved_writes() {
     let tmp = tempfile::tempdir().unwrap();
     let TestSetup { data, .. } = setup_with_graphs(&[("g", graph(3))], tmp.path()).await;
     add_unsaved_node(&data, "g").await;
-    let held = data.get_graph_for_test("g").await.unwrap();
+    let held = data.get_graph_unchecked("g").await.unwrap();
 
     let dropped = tokio::spawn(moving(data.clone(), "g", "m", false));
     wait_for_eviction(&data, "g").await;
@@ -715,8 +715,8 @@ async fn a_move_waits_for_a_reader_of_the_graph() {
     let graphs = [("g", graph(3)), ("h", graph(5))];
     let TestSetup { data, .. } = setup_with_graphs(&graphs, tmp.path()).await;
     drop(graphs);
-    let read_g = data.get_graph_for_test("g").await.unwrap().graph().clone();
-    let read_h = data.get_graph_for_test("h").await.unwrap().graph().clone();
+    let read_g = data.get_graph_unchecked("g").await.unwrap().graph().clone();
+    let read_h = data.get_graph_unchecked("h").await.unwrap().graph().clone();
 
     let moved = tokio::spawn(moving(data.clone(), "g", "h", true));
     wait_for_eviction(&data, "h").await;

@@ -425,7 +425,7 @@ mod tests {
             .upload_graph("g", GraphSource::Graph(&materialized), false)
             .await
             .unwrap();
-        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        let server_graph = data.get_graph_unchecked("g").await.unwrap().graph().clone();
         assert_graph_equal(&graph, &server_graph);
 
         drop(client);
@@ -458,7 +458,7 @@ mod tests {
             .upload_graph("g", GraphSource::Path(&path), false)
             .await
             .unwrap();
-        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        let server_graph = data.get_graph_unchecked("g").await.unwrap().graph().clone();
         assert_graph_equal(&graph, &server_graph);
 
         drop(client);
@@ -491,7 +491,7 @@ mod tests {
             .upload_graph("g", GraphSource::Path(&zip), false)
             .await
             .unwrap();
-        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        let server_graph = data.get_graph_unchecked("g").await.unwrap().graph().clone();
         assert_graph_equal(&graph, &server_graph);
 
         drop(client);

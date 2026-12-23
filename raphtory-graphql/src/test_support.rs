@@ -2,8 +2,6 @@
 //! runners used by the integration-style tests in `lib.rs`. Gated by `#[cfg(test)]`
 //! and only intended for in-crate consumers.
 
-#![allow(dead_code)]
-
 use crate::{
     auth::Access, auth_policy::AuthorizationPolicy, config::app_config::AppConfig, data::Data,
     model::App,
@@ -36,24 +34,21 @@ pub(crate) async fn setup_with_graphs(
     graphs: &[(&str, MaterializedGraph)],
     work_dir: &Path,
 ) -> TestSetup {
-    let data = Data::new(work_dir, &AppConfig::default(), Args::default());
-    for (path, graph) in graphs {
-        let folder = data
-            .work_dir()
-            .write()
-            .await
-            .validate_path_for_insert(path, false)
-            .unwrap();
-        data.insert_graph(folder, graph.clone()).await.unwrap();
-    }
-    let schema = App::create_schema().data(data.clone()).finish().unwrap();
-    TestSetup { data, schema }
+    setup(graphs, work_dir, None).await
 }
 
 pub(crate) async fn setup_with_policy(
     graphs: &[(&str, MaterializedGraph)],
     work_dir: &Path,
     policy: Arc<dyn AuthorizationPolicy>,
+) -> TestSetup {
+    setup(graphs, work_dir, Some(policy)).await
+}
+
+async fn setup(
+    graphs: &[(&str, MaterializedGraph)],
+    work_dir: &Path,
+    policy: Option<Arc<dyn AuthorizationPolicy>>,
 ) -> TestSetup {
     let mut data = Data::new(work_dir, &AppConfig::default(), Args::default());
     for (path, graph) in graphs {
@@ -65,7 +60,9 @@ pub(crate) async fn setup_with_policy(
             .unwrap();
         data.insert_graph(folder, graph.clone()).await.unwrap();
     }
-    data.set_auth_policy(policy);
+    if let Some(policy) = policy {
+        data.set_auth_policy(policy);
+    }
     let schema = App::create_schema().data(data.clone()).finish().unwrap();
     TestSetup { data, schema }
 }

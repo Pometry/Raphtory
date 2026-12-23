@@ -328,3 +328,63 @@ impl Drop for ActiveEntry<'_> {
         }
     }
 }
+
+#[tokio::test]
+async fn drop_and_eviction_skip_clean_graphs() {
+    use crate::{config::app_config::AppConfigBuilder, data::Data, test_support::graph_with_nodes};
+    use raphtory::{db::api::view::internal::InternalStorageOps, prelude::*};
+    use raphtory_api::core::storage::graph_folder::GraphFolder;
+    use std::{fs, time::Duration};
+    use tokio::time::timeout;
+    for evict in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let modified = |name: &str| {
+            fs::metadata(tmp.path().join(name))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        for name in ["dirty", "clean"] {
+            graph_with_nodes(2).encode(tmp.path().join(name)).unwrap();
+        }
+        let before = [modified("dirty"), modified("clean")];
+        let config = AppConfigBuilder::new().with_cache_capacity(2).build();
+        let data = Data::new(tmp.path(), &config, Default::default());
+        let dirty = data.get_graph_unchecked("dirty").await.unwrap();
+        let clean = data.get_graph_unchecked("clean").await.unwrap();
+        assert!(!dirty.is_dirty());
+        assert!(!clean.is_dirty());
+        dirty.add_node(1, 3, NO_PROPS, None, None).unwrap();
+        dirty.set_dirty(true);
+        assert!(dirty.is_dirty());
+        let disk = dirty.graph().disk_storage_path().is_some();
+        if evict {
+            // Use the actual eviction predicate without depending on the
+            // cache replacement algorithm to pick a particular victim.
+            drop((dirty, clean));
+            let cache = &data.inner.cache;
+            timeout(Duration::from_secs(10), async {
+                while !cache.cache.is_empty() {
+                    cache
+                        .cache
+                        .retain(|key, graph| cache.evictions.is_pinned(key, graph));
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        } else {
+            drop(data);
+        }
+        if disk {
+            assert_ne!(modified("dirty"), before[0]);
+            assert_eq!(modified("clean"), before[1]);
+        }
+        for (name, count) in [("dirty", 3), ("clean", 2)] {
+            let meta = GraphFolder::from(&tmp.path().join(name))
+                .read_graph_meta()
+                .unwrap();
+            assert_eq!(meta.meta.node_count, count, "{name}, evict={evict}");
+        }
+    }
+}

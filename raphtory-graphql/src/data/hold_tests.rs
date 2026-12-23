@@ -66,7 +66,7 @@ async fn a_read_hold_serves_the_held_version_and_writes_follow_the_active_one() 
 
     let read = query(&schema, r#"{ graph(path: "g") { countNodes } }"#).await;
     assert_eq!(read["data"]["graph"], json!({"countNodes": 11}));
-    let served = data.get_graph_for_test("g").await.unwrap();
+    let served = data.get_graph_unchecked("g").await.unwrap();
     assert_eq!(data.served_active(served.folder()).await.unwrap(), 1);
     // Exact reads are not held; reading the active version also caches it.
     for (version, nodes) in [(3, 13), (2, 12)] {

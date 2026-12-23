@@ -19,10 +19,7 @@ use itertools::Itertools;
 use raphtory::{
     db::api::{
         storage::storage::Args,
-        view::{
-            internal::{CoreGraphOps, InternalStorageOps},
-            IntoDynamic, MaterializedGraph,
-        },
+        view::{internal::CoreGraphOps, IntoDynamic},
     },
     errors::GraphError,
     prelude::*,
@@ -37,7 +34,6 @@ use raphtory_vectors::{
     vectorisable::Vectorisable,
 };
 use std::{
-    collections::HashMap,
     fs, io,
     io::Cursor,
     path::Path,
@@ -50,65 +46,45 @@ use std::{
 use tokio::time::{sleep, timeout};
 
 fn create_graph_folder(path: &Path) {
-    // Use empty graph to create folder structure
     fs::create_dir_all(path).unwrap();
-    let graph = Graph::new();
-    graph.encode(path).unwrap();
-}
-
-pub(crate) async fn save_graphs_to_work_dir(
-    data: &Data,
-    graphs: &HashMap<String, MaterializedGraph>,
-) -> Result<(), InsertionError> {
-    let work_dir = data.work_dir().write().await;
-    for (name, graph) in graphs.iter() {
-        let folder = work_dir.clone().validate_path_for_insert(name, true)?;
-        data.insert_graph(folder, graph.clone()).await?;
-    }
-    Ok(())
+    Graph::new().encode(path).unwrap();
 }
 
 #[tokio::test]
 async fn a_waiting_load_is_not_held_by_a_hold_taken_after_it_arrived() {
     let reloads = super::HeldReloads::default();
     let first = reloads.hold("g");
-    let mut waiting = std::pin::pin!(reloads.wait("g"));
-    let poll = Duration::from_millis(50);
-    assert!(tokio::time::timeout(poll, waiting.as_mut()).await.is_err());
-
     let second = reloads.hold("g");
-    drop(first);
-    tokio::time::timeout(Duration::from_secs(2), waiting)
-        .await
-        .expect("the load goes ahead once the holds it found are gone");
-    // a load arriving now does wait for the second hold
-    let mut later = std::pin::pin!(reloads.wait("g"));
-    assert!(tokio::time::timeout(poll, later.as_mut()).await.is_err());
+    let mut waiting = std::pin::pin!(reloads.wait("g"));
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    let third = reloads.hold("g");
+
+    // Drop the second hold before its notification is polled.
     drop(second);
-    tokio::time::timeout(Duration::from_secs(2), later)
-        .await
-        .expect("the later load goes ahead once the second hold is gone");
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    drop(first);
+    assert!(futures_util::poll!(&mut waiting).is_ready());
+
+    let mut later = std::pin::pin!(reloads.wait("g"));
+    assert!(futures_util::poll!(&mut later).is_pending());
+    drop(third);
+    assert!(futures_util::poll!(&mut later).is_ready());
 }
 
 #[tokio::test]
 async fn test_read_only_graphs_reject_mutations_and_serve_reads() {
     let tmp_work_dir = tempfile::tempdir().unwrap();
-    let graph = Graph::new();
-    graph.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
-    let path = tmp_work_dir.path().join("g");
-    fs::create_dir_all(&path).unwrap();
-    graph.encode(&path).unwrap();
-
+    write_graph(tmp_work_dir.path(), "g");
     let config = AppConfigBuilder::new().with_cache_read_only(true).build();
     let data = Data::new(tmp_work_dir.path(), &config, Default::default());
-    let served = data.get_graph_for_test("g").await.unwrap();
+    let served = data.get_graph_unchecked("g").await.unwrap();
     let served = served.graph().clone().into_events().unwrap();
     assert_eq!(served.count_nodes(), 2);
     assert!(served.add_node(1, 3, NO_PROPS, None, None).is_err());
 
     let config = AppConfigBuilder::new().build();
     let data = Data::new(tmp_work_dir.path(), &config, Default::default());
-    let served = data.get_graph_for_test("g").await.unwrap();
+    let served = data.get_graph_unchecked("g").await.unwrap();
     let served = served.graph().clone().into_events().unwrap();
     assert!(served.add_node(1, 3, NO_PROPS, None, None).is_ok());
 }
@@ -117,11 +93,7 @@ async fn test_read_only_graphs_reject_mutations_and_serve_reads() {
 async fn test_read_only_graphs_list_supersedes_read_only() {
     let tmp_work_dir = tempfile::tempdir().unwrap();
     for name in ["locked", "ns/locked", "open"] {
-        let graph = Graph::new();
-        graph.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
-        let path = tmp_work_dir.path().join(name);
-        fs::create_dir_all(&path).unwrap();
-        graph.encode(&path).unwrap();
+        write_graph(tmp_work_dir.path(), name);
     }
 
     let config = AppConfigBuilder::new()
@@ -130,7 +102,7 @@ async fn test_read_only_graphs_list_supersedes_read_only() {
         .build();
     let data = Data::new(tmp_work_dir.path(), &config, Default::default());
     for (name, read_only) in [("locked", true), ("ns/locked", true), ("open", false)] {
-        let served = data.get_graph_for_test(name).await.unwrap();
+        let served = data.get_graph_unchecked(name).await.unwrap();
         let served = served.graph().clone().into_events().unwrap();
         assert_eq!(served.count_nodes(), 2);
         assert_eq!(
@@ -145,11 +117,7 @@ async fn test_read_only_graphs_list_supersedes_read_only() {
 async fn test_other_spellings_of_a_graph_path_are_rejected() {
     let tmp_work_dir = tempfile::tempdir().unwrap();
     for name in ["locked", "ns/locked"] {
-        let graph = Graph::new();
-        graph.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
-        let path = tmp_work_dir.path().join(name);
-        fs::create_dir_all(&path).unwrap();
-        graph.encode(&path).unwrap();
+        write_graph(tmp_work_dir.path(), name);
     }
 
     let config = AppConfigBuilder::new()
@@ -165,12 +133,12 @@ async fn test_other_spellings_of_a_graph_path_are_rejected() {
         ("locked/./", "Trailing forward slash"),
         ("ns/./locked", "current dir"),
     ] {
-        let error = data.get_graph_for_test(path).await.err();
+        let error = data.get_graph_unchecked(path).await.err();
         let error = error.map(|error| error.to_string()).unwrap_or_default();
         assert!(error.contains(reason), "path {path}: {error:?}");
     }
     for name in ["locked", "ns/locked"] {
-        let served = data.get_graph_for_test(name).await.unwrap();
+        let served = data.get_graph_unchecked(name).await.unwrap();
         let served = served.graph().clone().into_events().unwrap();
         assert!(served.add_node(1, 3, NO_PROPS, None, None).is_err());
     }
@@ -197,21 +165,15 @@ async fn test_save_graphs_to_work_dir() {
         .add_edge(0, 1, 3, [("name", "test_e2")], None)
         .unwrap();
 
-    let graph: MaterializedGraph = graph.into();
-
-    let mut graphs = HashMap::new();
-
-    graphs.insert("test_g".to_string(), graph);
     let data = Data::new(tmp_work_dir.path(), &Default::default(), Default::default());
-
-    save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
-    for graph in graphs.keys() {
-        assert!(
-            data.get_graph_unchecked(graph).await.is_ok(),
-            "could not get {graph}"
-        )
-    }
+    let folder = data
+        .work_dir()
+        .write()
+        .await
+        .validate_path_for_insert("test_g", true)
+        .unwrap();
+    data.insert_graph(folder, graph.into()).await.unwrap();
+    data.get_graph_unchecked("test_g").await.unwrap();
 }
 
 fn write_graph(work_dir: &Path, name: &str) {
@@ -223,9 +185,11 @@ fn write_graph(work_dir: &Path, name: &str) {
 }
 
 async fn create_graph(data: &Data, name: &str) -> Result<(), InsertionError> {
-    let work_dir = data.work_dir().write().await;
-    let folder = work_dir.clone().validate_path_for_insert(name, false)?;
-    drop(work_dir);
+    let folder = data
+        .work_dir()
+        .write()
+        .await
+        .validate_path_for_insert(name, false)?;
     data.insert_graph(folder, Graph::new().into()).await
 }
 
@@ -244,7 +208,7 @@ async fn test_marker_for_a_deleted_graph_is_cleared() {
 
         let data = Data::new(work_dir, &Default::default(), Default::default());
         for name in ["keep", "ns/nested"] {
-            data.get_graph_for_test(name).await.unwrap();
+            data.get_graph_unchecked(name).await.unwrap();
         }
         assert!(!work_dir.join(folder).join(DIRTY_DIRECTORY).exists());
         create_graph(&data, deleted).await.unwrap();
@@ -263,7 +227,7 @@ async fn test_marker_for_a_namespace_never_created_is_cleared() {
     mark_dirty(&work_dir.join("ns")).unwrap();
 
     let data = Data::new(work_dir, &Default::default(), Default::default());
-    data.get_graph_for_test("keep").await.unwrap();
+    data.get_graph_unchecked("keep").await.unwrap();
     assert!(!work_dir.join(DIRTY_DIRECTORY).exists());
     data.create_namespace("ns/inner").await.unwrap();
     data.get_namespace("ns/inner").await.unwrap();
@@ -322,7 +286,7 @@ async fn deleting_a_graph_in_use_does_not_stall_queries_on_other_graphs() {
 
     // Stands in for a long query on "g": every segment read-locked.
     let reading = data
-        .get_graph_for_test("g")
+        .get_graph_unchecked("g")
         .await
         .unwrap()
         .graph()
@@ -365,24 +329,16 @@ async fn deleting_a_graph_in_use_does_not_stall_queries_on_other_graphs() {
 async fn a_delete_finishes_once_the_last_other_handle_drops() {
     let tmp_work_dir = tempfile::tempdir().unwrap();
     let data = Data::new(tmp_work_dir.path(), &Default::default(), Default::default());
-    let folder = data
-        .work_dir()
-        .write()
-        .await
-        .validate_path_for_insert("g", false)
-        .unwrap();
-    data.insert_graph(folder, Graph::new().into())
-        .await
-        .unwrap();
+    create_graph(&data, "g").await.unwrap();
     create_graph_folder(&tmp_work_dir.path().join("cold"));
-    let held = data.get_graph_for_test("g").await.unwrap();
+    let held = data.get_graph_unchecked("g").await.unwrap();
 
     let deleting = tokio::spawn({
         let data = data.clone();
         async move { data.delete_graph("g").await }
     });
     sleep(Duration::from_millis(200)).await;
-    tokio::time::timeout(Duration::from_secs(10), data.get_graph_for_test("cold"))
+    tokio::time::timeout(Duration::from_secs(10), data.get_graph_unchecked("cold"))
         .await
         .expect("loading another graph waited for the delete")
         .unwrap();
@@ -398,495 +354,278 @@ async fn a_delete_finishes_once_the_last_other_handle_drops() {
         .unwrap();
 }
 
-/// After remote-style mutations, an explicit persist must rewrite the
-/// metadata sidecar so cache-miss namespace listings report true counts.
+/// Cache-miss listings read the sidecar. Both explicit persistence and cache
+/// eviction must update its counts after a remote mutation.
 #[tokio::test]
-async fn test_persist_refreshes_metadata_sidecar_counts() {
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-    let data = Data::new(tmp_work_dir.path(), &Default::default(), Default::default());
-
-    // A fresh empty graph — its sidecar starts at 0 nodes / 0 edges.
-    let path = "people";
-    let folder = data
-        .work_dir()
-        .write()
-        .await
-        .validate_path_for_insert(path, false)
-        .unwrap();
-    let empty: MaterializedGraph = Graph::new().into();
-    data.insert_graph(folder, empty).await.unwrap();
-
-    // Remote-style mutations against the resident graph, without touching the sidecar.
-    let graph = data.get_graph_for_test(path).await.unwrap();
-    graph.add_edge(0, "a", "b", NO_PROPS, None).unwrap();
-    graph.add_node(0, "c", NO_PROPS, None, None).unwrap();
-    graph.set_dirty(true);
-
-    graph.persist().unwrap();
-
-    // The persisted sidecar (what cache-miss listings read) must reflect the writes.
-    let read_folder =
-        ExistingGraphFolder::try_from(data.work_dir().read().await.into(), path).unwrap();
-    let graph_meta = read_folder.graph_folder().read_graph_meta().unwrap();
-    assert_eq!(
-        graph_meta.meta.node_count, 3,
-        "sidecar node_count stale after persist"
-    );
-    assert_eq!(
-        graph_meta.meta.edge_count, 1,
-        "sidecar edge_count stale after persist"
-    );
+async fn persist_and_eviction_refresh_metadata_sidecar_counts() {
+    for evict in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = Data::new(tmp.path(), &Default::default(), Default::default());
+        create_graph(&data, "people").await.unwrap();
+        let graph = data.get_graph_unchecked("people").await.unwrap();
+        graph.add_edge(0, "a", "b", NO_PROPS, None).unwrap();
+        graph.set_dirty(true);
+        if evict {
+            drop(graph);
+            data.inner.cache.flush_and_clear();
+        } else {
+            graph.add_node(0, "c", NO_PROPS, None, None).unwrap();
+            graph.persist().unwrap();
+        }
+        let folder =
+            ExistingGraphFolder::try_from(data.work_dir().read().await.into(), "people").unwrap();
+        let counts = folder.graph_folder().read_graph_meta().unwrap().meta;
+        assert_eq!(counts.node_count, if evict { 2 } else { 3 });
+        assert_eq!(counts.edge_count, 1);
+    }
 }
 
-/// Eviction (here via `flush_and_clear`) must also persist true counts —
-/// regression guard now that eviction and explicit flush share `persist`.
-#[tokio::test]
-async fn test_eviction_persists_metadata_sidecar_counts() {
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-    let data = Data::new(tmp_work_dir.path(), &Default::default(), Default::default());
-
-    let path = "people";
-    let folder = data
-        .work_dir()
-        .write()
-        .await
-        .validate_path_for_insert(path, false)
-        .unwrap();
-    let empty: MaterializedGraph = Graph::new().into();
-    data.insert_graph(folder, empty).await.unwrap();
-
-    let graph = data.get_graph_for_test(path).await.unwrap();
-    graph.add_edge(0, "a", "b", NO_PROPS, None).unwrap();
-    graph.set_dirty(true);
-    drop(graph);
-
-    data.inner.cache.flush_and_clear();
-
-    let read_folder =
-        ExistingGraphFolder::try_from(data.work_dir().read().await.into(), path).unwrap();
-    let graph_meta = read_folder.graph_folder().read_graph_meta().unwrap();
-    assert_eq!(
-        graph_meta.meta.node_count, 2,
-        "sidecar node_count stale after eviction"
-    );
-    assert_eq!(
-        graph_meta.meta.edge_count, 1,
-        "sidecar edge_count stale after eviction"
-    );
-}
-
-/// A vectorise that fails partway must not leave the graph without vectors, and the caller
-/// has to be told: returning success while quietly dropping the index is how a live index
-/// disappears with nothing in the response to explain it.
 #[cfg(feature = "vectors")]
-#[tokio::test]
-async fn test_failed_vectorise_reports_and_keeps_the_index() {
+mod vectors {
+    use super::*;
+    use raphtory_vectors::cache::CachedEmbeddingModel;
+
+    fn write_documents(root: &Path, name: &str, nodes: &[&str]) {
+        let graph = Graph::new();
+        for &node in nodes {
+            graph
+                .add_node(0, node, [("doc", node.to_string())], None, None)
+                .unwrap();
+        }
+        graph.encode(root.join(name)).unwrap();
+    }
+
     fn fake_embedding(text: &str) -> Vec<f32> {
         vec![text.len() as f32, 1.0]
     }
 
     fn template(prefix: &str) -> DocumentTemplate {
         DocumentTemplate {
-            node_template: Some(format!("{prefix} {{{{ properties.doc }}}}")),
+            node_template: Some(format!("{prefix}{{{{ properties.doc }}}}")),
             edge_template: None,
         }
     }
 
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-    let port = 1751;
-    let name = "failing_vg";
-
-    let graph = Graph::new();
-    for node in ["alice", "bob"] {
-        graph
-            .add_node(0, node, [("doc", node.to_string())], None, None)
-            .unwrap();
-    }
-    graph.encode(tmp_work_dir.path().join(name)).unwrap();
-
-    let configs = AppConfigBuilder::new().build();
-    let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
-    let embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
-    let model = data
-        .inner
-        .vector_cache
-        .resolve()
-        .await
-        .unwrap()
-        .openai(
-            OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
-            None,
-        )
-        .await
-        .unwrap();
-    data.vectorise_folder(name, &template("first"), model.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        search_hits(&data, name, "first alice").await,
-        2,
-        "the first vectorise should have indexed both nodes"
-    );
-
-    // the model is already resolved, so the failure lands on the embedding calls that the
-    // vectorise itself makes rather than on setting the model up
-    embedding_server.stop().await;
-
-    let result = data
-        .vectorise_folder(name, &template("second"), model)
-        .await;
-    assert!(
-        result.is_err(),
-        "a vectorise that could not embed must report the failure"
-    );
-
-    let graph = data.get_graph_unchecked(name).await.unwrap();
-    assert!(
-        graph.vectors().is_some(),
-        "the graph must keep the vectors it had before the failed vectorise"
-    );
-    assert_eq!(
-        search_hits(&data, name, "first alice").await,
-        2,
-        "the previous index must still answer after a failed vectorise"
-    );
-}
-
-#[cfg(feature = "vectors")]
-#[tokio::test]
-async fn test_revectorise_removes_previous_generations() {
-    fn fake_embedding(text: &str) -> Vec<f32> {
-        vec![text.len() as f32, 1.0]
-    }
-
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-    let port = 1748;
-    let name = "revectorised_vg";
-
-    let graph = Graph::new();
-    for node in ["alice", "bob"] {
-        graph
-            .add_node(0, node, [("doc", node.to_string())], None, None)
-            .unwrap();
-    }
-    graph.encode(tmp_work_dir.path().join(name)).unwrap();
-
-    let configs = AppConfigBuilder::new().build();
-    let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
-    let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
-    let model = data
-        .inner
-        .vector_cache
-        .resolve()
-        .await
-        .unwrap()
-        .openai(
-            OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
-            None,
-        )
-        .await
-        .unwrap();
-    let template = DocumentTemplate {
-        node_template: Some("{{ properties.doc }}".to_owned()),
-        edge_template: None,
-    };
-
-    for _ in 0..3 {
-        data.vectorise_folder(name, &template, model.clone())
-            .await
-            .unwrap();
-    }
-
-    let graph = data.get_graph_unchecked(name).await.unwrap();
-    let db = graph
-        .folder()
-        .graph_folder()
-        .vectors_path()
-        .unwrap()
-        .join("db");
-    let mut tables: Vec<_> = fs::read_dir(db)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    tables.sort();
-    assert_eq!(tables, ["edges_2.lance", "nodes_2.lance"]);
-    assert_eq!(search_hits(&data, name, "alice").await, 2);
-}
-
-#[cfg(feature = "vectors")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn test_searches_survive_concurrent_revectorise_and_reload() {
-    fn fake_embedding(text: &str) -> Vec<f32> {
-        vec![text.len() as f32, 1.0]
-    }
-
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-    let port = 1747;
-    let name = "raced_vg";
-    let other = "evictor";
-
-    let graph = Graph::new();
-    for node in ["alice", "bob"] {
-        graph
-            .add_node(0, node, [("doc", node.to_string())], None, None)
-            .unwrap();
-    }
-    graph.encode(tmp_work_dir.path().join(name)).unwrap();
-    create_graph_folder(&tmp_work_dir.path().join(other));
-
-    // capacity 1: reading `other` evicts the vectorised graph, so its next read reloads it
-    let configs = AppConfigBuilder::new().with_cache_capacity(1).build();
-    let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
-    let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
-    let model = data
-        .inner
-        .vector_cache
-        .resolve()
-        .await
-        .unwrap()
-        .openai(
-            OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
-            None,
-        )
-        .await
-        .unwrap();
-    let template = DocumentTemplate {
-        node_template: Some("{{ properties.doc }}".to_owned()),
-        edge_template: None,
-    };
-    data.vectorise_folder(name, &template, model.clone())
-        .await
-        .unwrap();
-
-    let done = Arc::new(AtomicBool::new(false));
-    let readers: Vec<_> = (0..4)
-        .map(|reader| {
-            let (data, done) = (data.clone(), done.clone());
-            tokio::spawn(async move {
-                let mut searches = 0;
-                while !done.load(Ordering::Relaxed) {
-                    assert_eq!(search_hits(&data, name, "alice").await, 2);
-                    if reader == 0 {
-                        data.get_graph_unchecked(other).await.unwrap();
-                    }
-                    searches += 1;
-                }
-                searches
-            })
-        })
-        .collect();
-
-    let rounds = 10;
-    for _ in 0..rounds {
-        data.vectorise_folder(name, &template, model.clone())
-            .await
-            .unwrap();
-    }
-    done.store(true, Ordering::Relaxed);
-    for reader in readers {
-        assert!(reader.await.unwrap() > 0);
-    }
-
-    let graph = data.get_graph_unchecked(name).await.unwrap();
-    let db = graph
-        .folder()
-        .graph_folder()
-        .vectors_path()
-        .unwrap()
-        .join("db");
-    let mut tables: Vec<_> = fs::read_dir(db)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    tables.sort();
-    assert_eq!(
-        tables,
-        [
-            format!("edges_{rounds}.lance"),
-            format!("nodes_{rounds}.lance")
-        ]
-    );
-    assert_eq!(search_hits(&data, name, "alice").await, 2);
-}
-
-/// Number of documents a similarity search returns for `text`.
-#[cfg(feature = "vectors")]
-async fn search_hits(data: &Data, path: &str, text: &str) -> usize {
-    let graph = data.get_graph_unchecked(path).await.unwrap();
-    let vectors = graph.vectors().expect("graph has no vectors");
-    let embedding = vectors.embed_text(text).await.unwrap();
-    vectors
-        .nodes_by_similarity(&embedding, 10, None)
-        .execute()
-        .await
-        .unwrap()
-        .get_documents()
-        .await
-        .unwrap()
-        .len()
-}
-
-/// Vectorising has to work on a graph whose index was loaded from disk by an earlier read,
-/// which is what a restarted server does: something reads the graph, and only then does the
-/// client re-vectorise it.
-#[cfg(feature = "vectors")]
-#[tokio::test]
-async fn test_vectorise_after_reading_a_reloaded_graph() {
-    fn fake_embedding(text: &str) -> Vec<f32> {
-        vec![text.len() as f32, 1.0]
-    }
-
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-    let port = 1750;
-    let name = "reloaded_vg";
-
-    let graph = Graph::new();
-    graph
-        .add_node(0, name, [("doc", name.to_string())], None, None)
-        .unwrap();
-    graph.encode(tmp_work_dir.path().join(name)).unwrap();
-
-    let configs = AppConfigBuilder::new().build();
-    let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
-    let template = DocumentTemplate {
-        node_template: Some("{{ properties.doc }}".to_owned()),
-        edge_template: None,
-    };
-    let embeddings = OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}"));
-
-    // first server: builds and persists the index, then goes away
-    {
-        let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
-        let model = data
-            .inner
+    async fn model(data: &Data, port: u16) -> CachedEmbeddingModel {
+        let config = OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}"));
+        data.inner
             .vector_cache
             .resolve()
             .await
             .unwrap()
-            .openai(embeddings.clone().into(), None)
-            .await
-            .unwrap();
-        data.vectorise_folder(name, &template, model).await.unwrap();
-    }
-
-    // second server: the read loads the persisted index before anything else touches the
-    // embedding cache, and the re-vectorise afterwards must still work
-    let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
-    assert!(
-        data.get_graph_unchecked(name)
+            .openai(config.into(), None)
             .await
             .unwrap()
-            .vectors()
-            .is_some(),
-        "the persisted index should be loaded with the graph"
-    );
-
-    let model = data
-        .inner
-        .vector_cache
-        .resolve()
-        .await
-        .unwrap()
-        .openai(embeddings.into(), None)
-        .await
-        .unwrap();
-    data.vectorise_folder(name, &template, model).await.unwrap();
-
-    let graph = data.get_graph_unchecked(name).await.unwrap();
-    let vectors = graph
-        .vectors()
-        .expect("the graph should still have vectors after re-vectorising");
-    let embedding = vectors.embed_text(name).await.unwrap();
-    let docs = vectors
-        .nodes_by_similarity(&embedding, 1, None)
-        .execute()
-        .await
-        .unwrap()
-        .get_documents()
-        .await
-        .unwrap();
-    assert!(!docs.is_empty(), "index is empty after re-vectorising");
-}
-
-/// A vectorised graph that gets evicted has to come back with a working index when it is
-/// next read, because the vectors are reloaded from disk by a different code path than the
-/// one that built them.
-#[cfg(feature = "vectors")]
-#[tokio::test]
-async fn test_eviction_reloads_vectorised_graph() {
-    fn fake_embedding(text: &str) -> Vec<f32> {
-        vec![text.len() as f32, 1.0]
     }
 
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-    let port = 1749;
+    async fn search_hits(data: &Data, path: &str, text: &str) -> usize {
+        let graph = data.get_graph_unchecked(path).await.unwrap();
+        let vectors = graph.vectors().expect("graph has no vectors");
+        let embedding = vectors.embed_text(text).await.unwrap();
+        vectors
+            .nodes_by_similarity(&embedding, 10, None)
+            .execute()
+            .await
+            .unwrap()
+            .get_documents()
+            .await
+            .unwrap()
+            .len()
+    }
 
-    for name in ["test_vg", "test_vg2"] {
-        let graph = Graph::new();
-        graph
-            .add_node(0, name, [("doc", name.to_string())], None, None)
+    async fn check_generation(data: &Data, name: &str, generation: usize) {
+        let graph = data.get_graph_unchecked(name).await.unwrap();
+        let db = graph
+            .folder()
+            .graph_folder()
+            .vectors_path()
+            .unwrap()
+            .join("db");
+        let tables = fs::read_dir(db)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .sorted()
+            .collect_vec();
+        assert_eq!(
+            tables,
+            [
+                format!("edges_{generation}.lance"),
+                format!("nodes_{generation}.lance")
+            ]
+        );
+        assert_eq!(search_hits(data, name, "alice").await, 2);
+    }
+
+    #[tokio::test]
+    async fn test_failed_vectorise_reports_and_keeps_the_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = "failing_vg";
+        write_documents(tmp.path(), name, &["alice", "bob"]);
+        let data = Data::new(tmp.path(), &Default::default(), Default::default());
+        let server = serve_custom_embedding(None, 1751, fake_embedding).await;
+        let model = model(&data, 1751).await;
+        data.vectorise_folder(name, &template("first "), model.clone())
+            .await
             .unwrap();
-        graph.encode(tmp_work_dir.path().join(name)).unwrap();
+        assert_eq!(search_hits(&data, name, "first alice").await, 2);
+
+        // Fail embedding after model resolution, with a live index to preserve.
+        server.stop().await;
+        assert!(data
+            .vectorise_folder(name, &template("second "), model)
+            .await
+            .is_err());
+        assert_eq!(search_hits(&data, name, "first alice").await, 2);
     }
 
-    // capacity 1: reading either graph evicts the other, so the second read of each is a
-    // reload from disk
-    let configs = AppConfigBuilder::new().with_cache_capacity(1).build();
-    let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
+    #[tokio::test]
+    async fn test_revectorise_removes_previous_generations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = "revectorised_vg";
+        write_documents(tmp.path(), name, &["alice", "bob"]);
+        let data = Data::new(tmp.path(), &Default::default(), Default::default());
+        let _server = serve_custom_embedding(None, 1748, fake_embedding).await;
+        let model = model(&data, 1748).await;
+        for _ in 0..3 {
+            data.vectorise_folder(name, &template(""), model.clone())
+                .await
+                .unwrap();
+        }
+        check_generation(&data, name, 2).await;
+    }
 
-    let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
-    let template = DocumentTemplate {
-        node_template: Some("{{ properties.doc }}".to_owned()),
-        edge_template: None,
-    };
-    let model = data
-        .inner
-        .vector_cache
-        .resolve()
-        .await
-        .unwrap()
-        .openai(
-            OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
-            None,
-        )
-        .await
-        .unwrap();
-
-    for name in ["test_vg", "test_vg2"] {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_searches_survive_concurrent_revectorise_and_reload() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = "raced_vg";
+        let other = "evictor";
+        write_documents(tmp.path(), name, &["alice", "bob"]);
+        create_graph_folder(&tmp.path().join(other));
+        let config = AppConfigBuilder::new().with_cache_capacity(1).build();
+        let data = Data::new(tmp.path(), &config, Default::default());
+        let _server = serve_custom_embedding(None, 1747, fake_embedding).await;
+        let model = model(&data, 1747).await;
+        let template = template("");
         data.vectorise_folder(name, &template, model.clone())
             .await
             .unwrap();
-    }
 
-    // two passes: the first evicts what vectorising left cached, the second reads graphs
-    // that can only have come back from disk
-    for pass in 0..2 {
-        for name in ["test_vg", "test_vg2"] {
-            let graph = data.get_graph_unchecked(name).await.unwrap();
-            let vectors = graph
-                .vectors()
-                .unwrap_or_else(|| panic!("pass {pass}: {name} came back without vectors"));
-            let embedding = vectors.embed_text(name).await.unwrap();
-            let docs = vectors
-                .nodes_by_similarity(&embedding, 1, None)
-                .execute()
-                .await
-                .unwrap()
-                .get_documents()
+        let done = Arc::new(AtomicBool::new(false));
+        let readers: Vec<_> = (0..4)
+            .map(|reader| {
+                let (data, done) = (data.clone(), done.clone());
+                tokio::spawn(async move {
+                    let mut searches = 0;
+                    while !done.load(Ordering::Relaxed) {
+                        assert_eq!(search_hits(&data, name, "alice").await, 2);
+                        if reader == 0 {
+                            data.get_graph_unchecked(other).await.unwrap();
+                        }
+                        searches += 1;
+                    }
+                    searches
+                })
+            })
+            .collect();
+
+        let rounds = 10;
+        for _ in 0..rounds {
+            data.vectorise_folder(name, &template, model.clone())
                 .await
                 .unwrap();
-            assert!(
-                !docs.is_empty(),
-                "pass {pass}: {name} reloaded with an empty index"
-            );
-            // the graph has to be dropped for the cache to be allowed to evict it
-            drop(graph);
-            assert_eq!(
-                data.inner.cache.iter().count(),
-                1,
-                "pass {pass}: cache should hold only {name}, so the next read reloads"
-            );
         }
+        done.store(true, Ordering::Relaxed);
+        for reader in readers {
+            assert!(reader.await.unwrap() > 0);
+        }
+
+        check_generation(&data, name, rounds).await;
+    }
+
+    #[tokio::test]
+    async fn test_vectorise_after_reading_a_reloaded_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = "reloaded_vg";
+        write_documents(tmp.path(), name, &[name]);
+        let _server = serve_custom_embedding(None, 1750, fake_embedding).await;
+        let open = || Data::new(tmp.path(), &Default::default(), Default::default());
+        {
+            let data = open();
+            data.vectorise_folder(name, &template(""), model(&data, 1750).await)
+                .await
+                .unwrap();
+        }
+        // A read after restart loads the persisted index before the embedding cache is touched.
+        let data = open();
+        let graph = data.get_graph_unchecked(name).await.unwrap();
+        assert!(graph.vectors().is_some());
+        drop(graph);
+        data.vectorise_folder(name, &template(""), model(&data, 1750).await)
+            .await
+            .unwrap();
+        assert_eq!(search_hits(&data, name, name).await, 1);
+    }
+
+    #[tokio::test]
+    async fn test_eviction_reloads_vectorised_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let names = ["test_vg", "test_vg2"];
+        let config = AppConfigBuilder::new().with_cache_capacity(1).build();
+        let data = Data::new(tmp.path(), &config, Default::default());
+        let _server = serve_custom_embedding(None, 1749, fake_embedding).await;
+        let model = model(&data, 1749).await;
+        for name in names {
+            write_documents(tmp.path(), name, &[name]);
+            data.vectorise_folder(name, &template(""), model.clone())
+                .await
+                .unwrap();
+        }
+        // Each lookup evicts the other graph. The second pass must reload both.
+        for _ in 0..2 {
+            for name in names {
+                assert_eq!(search_hits(&data, name, name).await, 1);
+                assert_eq!(data.inner.cache.iter().count(), 1);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn index_folder_rejects_a_swapped_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_versions(&tmp.path().join("g"), 1, 0);
+        let data = read_only_data(tmp.path(), 8);
+        let port = 1768;
+        let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
+        let model = model(&data, port).await;
+        let template = DocumentTemplate {
+            node_template: Some("node".to_owned()),
+            edge_template: None,
+        };
+
+        let swapping = data.clone();
+        let result = data
+            .index_folder("g", move |graph, path| async move {
+                // The swap lands while version 0 is being indexed.
+                swap(&swapping, "g", 1).await.unwrap();
+                Ok(graph.vectorise(model, template, Some(&path), true).await?)
+            })
+            .await;
+        let error = result.expect_err("vectors of version 0 must not be attached");
+        assert!(
+            error.to_string().contains("simultaneous mutation"),
+            "{error}"
+        );
+
+        let kept = data
+            .inner
+            .cache
+            .get("g")
+            .expect("the swapped-in entry is kept");
+        assert_eq!(kept.folder().version(), 1);
+
+        let active = data.get_graph_unchecked("g").await.unwrap();
+        assert_eq!(active.folder().version(), 1);
+        assert!(active.vectors().is_none());
     }
 }
 
@@ -894,17 +633,9 @@ async fn test_eviction_reloads_vectorised_graph() {
 async fn test_eviction() {
     let tmp_work_dir = tempfile::tempdir().unwrap();
 
-    let graph = Graph::new();
-    graph
-        .add_edge(0, 1, 2, [("name", "test_e1")], None)
-        .unwrap();
-    graph
-        .add_edge(0, 1, 3, [("name", "test_e2")], None)
-        .unwrap();
-
-    graph.encode(tmp_work_dir.path().join("test_g")).unwrap();
-    graph.encode(tmp_work_dir.path().join("test_g2")).unwrap();
-
+    for name in ["test_g", "test_g2"] {
+        write_graph(tmp_work_dir.path(), name);
+    }
     let configs = AppConfigBuilder::new().with_cache_capacity(1).build();
 
     let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
@@ -926,78 +657,38 @@ async fn test_get_graph_paths() {
     let temp_dir = tempfile::tempdir().unwrap();
     let work_dir = temp_dir.path();
 
-    let g0_path = work_dir.join("g0");
-    let g1_path = work_dir.join("g1");
-    let g2_path = work_dir.join("shivam/investigations/2024-12-22/g2");
-    let g3_path = work_dir.join("shivam/investigations/g3.with.dots"); // Graph
-    let g4_path = work_dir.join("shivam/investigations/g4"); // Disk graph dir
-    let g5_path = work_dir.join("shivam/investigations/g5"); // Empty dir
-    let g6_path = work_dir.join("shivam/investigations/g6"); // File that is not a graph
-    let g7_path = work_dir.join(".graph"); // Invalid hidden path
-
-    // Users can create graphs with the names of marker files,
-    // but the server should not confuse the parent dir as a graph.
-    let g8_raph_path = work_dir.join("test/reserved/raph.json");
-    let g8_dirty_path = work_dir.join("test/reserved/dirty.json");
-    let g8_meta_path = work_dir.join("test/reserved/meta.json");
-
-    create_graph_folder(&g0_path);
-    create_graph_folder(&g1_path);
-    create_graph_folder(&g2_path);
-    create_graph_folder(&g3_path);
-    create_graph_folder(&g4_path);
-    create_graph_folder(&g7_path);
-    create_graph_folder(&g8_raph_path);
-    create_graph_folder(&g8_dirty_path);
-    create_graph_folder(&g8_meta_path);
-
-    // Empty, non-graph folder
-    fs::create_dir_all(&g5_path).unwrap();
-
-    // Simulate non-graph folder with random files
-    fs::create_dir_all(&g6_path).unwrap();
-    fs::write(g6_path.join("random-file"), "some-random-content").unwrap();
+    // Graph names can match marker files. Their parent must remain a namespace.
+    let names = [
+        "g0",
+        "g1",
+        "shivam/investigations/2024-12-22/g2",
+        "shivam/investigations/g3.with.dots",
+        "shivam/investigations/g4",
+        "test/reserved/dirty.json",
+        "test/reserved/meta.json",
+        "test/reserved/raph.json",
+    ];
+    for name in names {
+        create_graph_folder(&work_dir.join(name));
+    }
+    create_graph_folder(&work_dir.join(".graph"));
+    fs::create_dir_all(work_dir.join("shivam/investigations/g5")).unwrap();
+    let non_graph = work_dir.join("shivam/investigations/g6");
+    fs::create_dir_all(&non_graph).unwrap();
+    fs::write(non_graph.join("random-file"), "some-random-content").unwrap();
 
     let configs = AppConfigBuilder::new().with_cache_capacity(1).build();
-
     let data = Data::new(work_dir, &configs, Default::default());
-
     let paths = data
         .get_all_graph_folders()
         .await
         .map(|folder| folder.folder.root().to_path_buf())
+        .sorted()
         .collect_vec();
-
-    assert_eq!(paths.len(), 8);
-    assert!(paths.contains(&g0_path));
-    assert!(paths.contains(&g1_path));
-    assert!(paths.contains(&g2_path));
-    assert!(paths.contains(&g3_path));
-    assert!(paths.contains(&g4_path));
-    assert!(paths.contains(&g8_raph_path));
-    assert!(paths.contains(&g8_dirty_path));
-    assert!(paths.contains(&g8_meta_path));
-
-    assert!(!paths.contains(&g5_path)); // Empty folder is ignored
-    assert!(!paths.contains(&g6_path)); // Non-graph folder is ignored
-    assert!(!paths.contains(&g7_path)); // Hidden path is ignored
-
-    assert!(data
-        .get_graph_unchecked("shivam/investigations/2024-12-22/g2")
-        .await
-        .is_ok());
-    assert!(data
-        .get_graph_unchecked("test/reserved/raph.json")
-        .await
-        .is_ok());
-    assert!(data
-        .get_graph_unchecked("test/reserved/dirty.json")
-        .await
-        .is_ok());
-    assert!(data
-        .get_graph_unchecked("test/reserved/meta.json")
-        .await
-        .is_ok());
+    assert_eq!(paths, names.map(|name| work_dir.join(name)));
+    for name in names {
+        data.get_graph_unchecked(name).await.unwrap();
+    }
 
     for path in [
         "some/random/path",
@@ -1008,170 +699,6 @@ async fn test_get_graph_paths() {
         "shivam/investigations/g4/data0/graph0",
     ] {
         assert!(data.get_graph_unchecked(path).await.is_err());
-    }
-}
-
-#[tokio::test]
-async fn test_drop_skips_write_when_graph_is_not_dirty() {
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-
-    // Create two graphs and save them to disk
-    let graph1 = Graph::new();
-    graph1
-        .add_edge(0, 1, 2, [("name", "test_e1")], None)
-        .unwrap();
-    graph1
-        .add_edge(0, 1, 3, [("name", "test_e2")], None)
-        .unwrap();
-
-    let graph2 = Graph::new();
-    graph2
-        .add_edge(0, 2, 3, [("name", "test_e3")], None)
-        .unwrap();
-    graph2
-        .add_edge(0, 2, 4, [("name", "test_e4")], None)
-        .unwrap();
-
-    let graph1_path = tmp_work_dir.path().join("test_graph1");
-    let graph2_path = tmp_work_dir.path().join("test_graph2");
-    graph1.encode(&graph1_path).unwrap();
-    graph2.encode(&graph2_path).unwrap();
-
-    // Record modification times before any operations
-    let graph1_metadata = fs::metadata(&graph1_path).unwrap();
-    let graph2_metadata = fs::metadata(&graph2_path).unwrap();
-    let graph1_original_time = graph1_metadata.modified().unwrap();
-    let graph2_original_time = graph2_metadata.modified().unwrap();
-
-    let configs = AppConfigBuilder::new().with_cache_capacity(10).build();
-
-    let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
-
-    let loaded_graph1 = data.get_graph_unchecked("test_graph1").await.unwrap();
-    let loaded_graph2 = data.get_graph_unchecked("test_graph2").await.unwrap();
-
-    // Disk-backed graphs track persistence separately. Check both graphs to detect unintended writes.
-    if loaded_graph1.graph().disk_storage_path().is_some() {
-        assert!(
-            !loaded_graph1.is_dirty(),
-            "Graph1 should not be dirty when loaded from disk"
-        );
-        assert!(
-            !loaded_graph2.is_dirty(),
-            "Graph2 should not be dirty when loaded from disk"
-        );
-
-        // Modify only graph1 to make it dirty
-        loaded_graph1.set_dirty(true);
-        assert!(
-            loaded_graph1.is_dirty(),
-            "Graph1 should be dirty after modification"
-        );
-
-        // Drop the Data instance - this should trigger serialization
-        drop(data);
-
-        // Check modification times after drop
-        let graph1_metadata_after = fs::metadata(&graph1_path).unwrap();
-        let graph2_metadata_after = fs::metadata(&graph2_path).unwrap();
-        let graph1_modified_time = graph1_metadata_after.modified().unwrap();
-        let graph2_modified_time = graph2_metadata_after.modified().unwrap();
-
-        // Graph1 (dirty) modification time should be different
-        assert_ne!(
-            graph1_original_time, graph1_modified_time,
-            "Graph1 (dirty) should have been written to disk on drop"
-        );
-
-        // Graph2 (not dirty) modification time should be the same
-        assert_eq!(
-            graph2_original_time, graph2_modified_time,
-            "Graph2 (not dirty) should not have been written to disk on drop"
-        );
-    }
-}
-
-#[tokio::test]
-async fn test_eviction_skips_write_when_graph_is_not_dirty() {
-    let tmp_work_dir = tempfile::tempdir().unwrap();
-
-    // Create two graphs and save them to disk
-    let graph1 = Graph::new();
-    graph1
-        .add_edge(0, 1, 2, [("name", "test_e1")], None)
-        .unwrap();
-    graph1
-        .add_edge(0, 1, 3, [("name", "test_e2")], None)
-        .unwrap();
-
-    let graph2 = Graph::new();
-    graph2
-        .add_edge(0, 2, 3, [("name", "test_e3")], None)
-        .unwrap();
-    graph2
-        .add_edge(0, 2, 4, [("name", "test_e4")], None)
-        .unwrap();
-
-    let graph1_path = tmp_work_dir.path().join("test_graph1");
-    let graph2_path = tmp_work_dir.path().join("test_graph2");
-    graph1.encode(&graph1_path).unwrap();
-    graph2.encode(&graph2_path).unwrap();
-
-    // Record modification times before any operations
-    let graph1_metadata = fs::metadata(&graph1_path).unwrap();
-    let graph2_metadata = fs::metadata(&graph2_path).unwrap();
-    let graph1_original_time = graph1_metadata.modified().unwrap();
-    let graph2_original_time = graph2_metadata.modified().unwrap();
-
-    // Create cache with time to idle 3 seconds to force eviction
-    let configs = AppConfigBuilder::new().with_cache_capacity(10).build();
-
-    let data = Data::new(tmp_work_dir.path(), &configs, Default::default());
-
-    // Load first graph
-    let loaded_graph1 = data.get_graph_unchecked("test_graph1").await.unwrap();
-    assert!(
-        !loaded_graph1.is_dirty(),
-        "Graph1 should not be dirty when loaded from disk"
-    );
-
-    // Modify graph1 to make it dirty
-    loaded_graph1.set_dirty(true);
-    assert!(
-        loaded_graph1.is_dirty(),
-        "Graph1 should be dirty after modification"
-    );
-
-    // Load second graph
-    println!("Loading second graph");
-    let loaded_graph2 = data.get_graph_unchecked("test_graph2").await.unwrap();
-    assert!(
-        !loaded_graph2.is_dirty(),
-        "Graph2 should not be dirty when loaded from disk"
-    );
-
-    // Sleep to trigger eviction
-    sleep(Duration::from_secs(3)).await;
-
-    // Disk-backed graphs track persistence separately. Check both graphs to detect unintended writes.
-    if loaded_graph1.graph().disk_storage_path().is_some() {
-        // Check modification times after eviction
-        let graph1_metadata_after = fs::metadata(&graph1_path).unwrap();
-        let graph2_metadata_after = fs::metadata(&graph2_path).unwrap();
-        let graph1_modified_time = graph1_metadata_after.modified().unwrap();
-        let graph2_modified_time = graph2_metadata_after.modified().unwrap();
-
-        // Graph1 (dirty) modification time should be different
-        assert_ne!(
-            graph1_original_time, graph1_modified_time,
-            "Graph1 (dirty) should have been written to disk on eviction"
-        );
-
-        // Graph2 (not dirty) modification time should be the same
-        assert_eq!(
-            graph2_original_time, graph2_modified_time,
-            "Graph2 (not dirty) should not have been written to disk on eviction"
-        );
     }
 }
 
@@ -1209,7 +736,7 @@ async fn old_version_is_a_cache_entry() {
     assert_eq!(cached_versions(&data, "g"), [1]);
 
     let active = data.get_graph_version("g", Some(3)).await.unwrap();
-    let unversioned = data.get_graph_for_test("g").await.unwrap();
+    let unversioned = data.get_graph_unchecked("g").await.unwrap();
     assert_eq!(active.folder().version(), 3);
     // The active entry is served, never a second handle under (g, Some(3)).
     assert_eq!(unversioned.ref_count(), 3);
@@ -1229,7 +756,7 @@ async fn read_only_swap_preserves_readers_until_delete_can_finish() {
     write_versions(&tmp.path().join("g"), 1, 0);
     let data = read_only_data(tmp.path(), 8);
 
-    let held = data.get_graph_for_test("g").await.unwrap();
+    let held = data.get_graph_unchecked("g").await.unwrap();
     let view = held.graph().clone().into_dynamic();
     timeout(Duration::from_secs(2), swap(&data, "g", 1))
         .await
@@ -1238,7 +765,7 @@ async fn read_only_swap_preserves_readers_until_delete_can_finish() {
 
     assert_eq!(view.count_nodes(), 10);
     assert_eq!(held.graph().count_nodes(), 10);
-    let active = data.get_graph_for_test("g").await.unwrap();
+    let active = data.get_graph_unchecked("g").await.unwrap();
     assert_eq!(active.graph().count_nodes(), 11);
     drop(active);
     drop(held);
@@ -1269,7 +796,7 @@ async fn rollback_to_any_version() {
 
     for version in [0, 2, 0, 1, 4] {
         swap(&data, "g", version).await.unwrap();
-        let served = data.get_graph_for_test("g").await.unwrap();
+        let served = data.get_graph_unchecked("g").await.unwrap();
         assert_eq!(served.graph().count_nodes(), 10 + version as usize);
         assert_eq!(served.folder().version(), version);
         assert_eq!(root.active_version().unwrap(), version);
@@ -1396,7 +923,7 @@ async fn writable_graph_swap_unchanged() {
         Default::default(),
     );
 
-    let held = data.get_graph_for_test("g").await.unwrap();
+    let held = data.get_graph_unchecked("g").await.unwrap();
     let swapping = data.clone();
     let swap = tokio::spawn(async move { swap(&swapping, "g", 1).await });
     sleep(Duration::from_millis(300)).await;
@@ -1608,9 +1135,12 @@ async fn an_overwrite_keeps_the_version_the_hook_names_until_it_is_resolved() {
         *hold.lock() = None;
         let resolved = data.resolve_replaced("g", 1, Some(3), |listed| {
             assert_eq!(listed, [0, 1, 2, 3]);
-            vec![0, 1, 2]
+            listed.iter().copied().filter(|v| *v < 3).collect()
         });
         assert!(resolved.await.unwrap());
+        for version in [0, 1, 2] {
+            assert!(!root.join(format!("data{version}")).exists(), "{version}");
+        }
         assert_eq!(root.all_versions().unwrap(), [3]);
         assert!(root.replaced().unwrap().is_none());
         let again = data.resolve_replaced("g", 1, Some(3), |_| unreachable!());
@@ -1660,28 +1190,6 @@ async fn an_overwrite_that_is_abandoned_leaves_the_replaced_graph_whole() {
     }
     let active = data.get_graph_unchecked("g").await.unwrap();
     assert_eq!(active.folder().version(), 1);
-}
-
-#[tokio::test]
-async fn an_overwrite_that_is_accepted_removes_the_replaced_graph() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("g");
-    let (data, hold) = kept_on_overwrite(tmp.path());
-    overwrite(&data, "g", 20, false).await;
-    assert_eq!(root.all_versions().unwrap(), [0, 1, 2, 3]);
-
-    *hold.lock() = None;
-    let accepted = data.resolve_replaced("g", 1, Some(3), |listed| {
-        listed.iter().copied().filter(|v| *v < 3).collect()
-    });
-    assert!(accepted.await.unwrap());
-    assert_eq!(root.all_versions().unwrap(), [3]);
-    for version in [0, 1, 2] {
-        assert!(!root.join(format!("data{version}")).exists(), "{version}");
-    }
-    assert!(root.replaced().unwrap().is_none());
-    let read = data.get_graph_version("g", None).await.unwrap();
-    assert_eq!(read.graph().count_nodes(), 20);
 }
 
 #[tokio::test]
@@ -1868,7 +1376,7 @@ async fn many_readers_many_versions_back_to_back_swaps() {
     };
     let before = version_files();
     let data = read_only_data(tmp.path(), CAPACITY as u64);
-    let held = data.get_graph_for_test("g").await.unwrap();
+    let held = data.get_graph_unchecked("g").await.unwrap();
 
     let readers = (0..READERS)
         .map(|task| {
@@ -1961,7 +1469,7 @@ async fn a_claim_is_one_per_path() {
         .unwrap();
 
     // A replace waiting for a reader holds no claim, so a claim is not refused meanwhile.
-    let reader = data.get_graph_for_test("ns/g").await.unwrap();
+    let reader = data.get_graph_unchecked("ns/g").await.unwrap();
     let replacing = data.clone();
     let replace =
         tokio::spawn(async move { drop(replacing.write_work_dir_replacing("ns/g").await) });
@@ -1983,7 +1491,7 @@ async fn a_claim_is_one_per_path() {
             false => Ok(()),
         })
         .unwrap();
-    let reader = data.get_graph_for_test("ns/g").await.unwrap();
+    let reader = data.get_graph_unchecked("ns/g").await.unwrap();
     let claim = data.claim_graph("ns/g").unwrap();
     let replacing = data.clone();
     let delete = tokio::spawn(async move { replacing.delete_graph_checked("ns/g").await });
@@ -2003,61 +1511,6 @@ async fn a_claim_is_one_per_path() {
     assert!(matches!(deleted, Err(GQLError::WriteUnsupported { .. })));
     assert!(tmp.path().join("ns/g").join(ROOT_RAPH_PATH).is_file());
     drop(reader);
-}
-
-#[cfg(feature = "vectors")]
-#[tokio::test]
-async fn index_folder_rejects_a_swapped_graph() {
-    fn fake_embedding(text: &str) -> Vec<f32> {
-        vec![text.len() as f32, 1.0]
-    }
-
-    let tmp = tempfile::tempdir().unwrap();
-    write_versions(&tmp.path().join("g"), 1, 0);
-    let data = read_only_data(tmp.path(), 8);
-    let port = 1768;
-    let _embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
-    let model = data
-        .inner
-        .vector_cache
-        .resolve()
-        .await
-        .unwrap()
-        .openai(
-            OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}")).into(),
-            None,
-        )
-        .await
-        .unwrap();
-    let template = DocumentTemplate {
-        node_template: Some("node".to_owned()),
-        edge_template: None,
-    };
-
-    let swapping = data.clone();
-    let result = data
-        .index_folder("g", move |graph, path| async move {
-            // The swap lands while version 0 is being indexed.
-            swap(&swapping, "g", 1).await.unwrap();
-            Ok(graph.vectorise(model, template, Some(&path), true).await?)
-        })
-        .await;
-    let error = result.expect_err("vectors of version 0 must not be attached");
-    assert!(
-        error.to_string().contains("simultaneous mutation"),
-        "{error}"
-    );
-
-    let kept = data
-        .inner
-        .cache
-        .get("g")
-        .expect("the swapped-in entry is kept");
-    assert_eq!(kept.folder().version(), 1);
-
-    let active = data.get_graph_for_test("g").await.unwrap();
-    assert_eq!(active.folder().version(), 1);
-    assert!(active.vectors().is_none());
 }
 
 #[tokio::test]
@@ -2092,13 +1545,13 @@ async fn set_writable_flips_a_served_graph_from_its_next_open() {
     create_graph_folder(&tmp.path().join("g"));
     let data = read_only_data(tmp.path(), 8);
     let version = data
-        .get_graph_for_test("g")
+        .get_graph_unchecked("g")
         .await
         .unwrap()
         .folder()
         .version();
     let writable = |data: Data| async move {
-        let served = data.get_graph_for_test("g").await.unwrap();
+        let served = data.get_graph_unchecked("g").await.unwrap();
         let served = served.graph().clone().into_events().unwrap();
         served.add_node(1, 3, NO_PROPS, None, None).is_ok()
     };
@@ -2115,7 +1568,7 @@ async fn set_writable_flips_a_served_graph_from_its_next_open() {
     data.set_writable("g", false);
     swap(&data, "g", version).await.unwrap();
     assert!(!writable(data.clone()).await);
-    let served = data.get_graph_for_test("g").await.unwrap();
+    let served = data.get_graph_unchecked("g").await.unwrap();
     assert_eq!(
         served.graph().count_nodes(),
         1,
@@ -2294,7 +1747,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
     assert_eq!(take_calls(), vec![("dst".to_owned(), GraphWrite::Other)]);
     assert_eq!(hash_files(tmp.path()), before);
     assert_eq!(
-        data.get_graph_for_test("g")
+        data.get_graph_unchecked("g")
             .await
             .unwrap()
             .graph()
@@ -2350,7 +1803,7 @@ async fn a_write_gate_is_asked_before_every_write_and_its_refusal_changes_nothin
         Some(&("ns/h".to_owned(), GraphWrite::Other))
     );
     assert!(tmp.path().join("ns/h").exists());
-    assert!(data.get_graph_for_test("ns/h").await.is_ok());
+    assert!(data.get_graph_unchecked("ns/h").await.is_ok());
 
     // A namespace is asked about before it is created, and before it is deleted.
     *rule.lock() = |_, _| Ok(());

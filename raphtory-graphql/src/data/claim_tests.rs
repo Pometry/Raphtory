@@ -24,7 +24,7 @@ async fn a_claim_while_a_delete_or_overwrite_holds_it_is_refused_at_once() {
     let _claim = data.claim_graph("g").unwrap();
     swap(&data, "g", 2).await.unwrap();
     assert_eq!(root.active_version().unwrap(), 2);
-    let served = data.get_graph_for_test("g").await.unwrap();
+    let served = data.get_graph_unchecked("g").await.unwrap();
     assert_eq!(served.graph().count_nodes(), 12);
 }
 

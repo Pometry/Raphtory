@@ -49,7 +49,7 @@ async fn without_a_read_hold_reads_through_a_write_handle_get_that_handle() {
     let created = r#"mutation { newGraph(path: "g", graphType: EVENT) }"#;
     assert!(run_query(&schema, created).await.errors.is_empty());
 
-    let handle = data.get_graph_for_test("g").await.unwrap();
+    let handle = data.get_graph_unchecked("g").await.unwrap();
     // A read hold would load the graph, which waits for this lock.
     let locked = data.work_dir().write().await;
     let view = timeout(Duration::from_secs(5), data.read_view(&handle)).await;

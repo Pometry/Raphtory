@@ -52,7 +52,7 @@ async fn an_exact_version_swapped_out_while_it_loads_is_read_as_an_old_one() {
     loading.go();
 
     assert_eq!(read.await.unwrap(), (1, 11));
-    let active = data.get_graph_for_test("g").await.unwrap();
+    let active = data.get_graph_unchecked("g").await.unwrap();
     assert_eq!(
         (active.folder().version(), active.graph().count_nodes()),
         (2, 12)
@@ -90,7 +90,7 @@ async fn cancelling_a_swap_does_not_reopen_the_old_version_during_commit() {
 
     // Start a read before releasing the commit. It must see the new version
     // whether it completes here or only after the pointer moves.
-    let mut read = std::pin::pin!(server.get_graph_for_test("g"));
+    let mut read = std::pin::pin!(server.get_graph_unchecked("g"));
     let early = timeout(Duration::from_millis(100), &mut read).await;
     resume.send(()).unwrap();
     let _ = caller.await;
@@ -102,7 +102,7 @@ async fn cancelling_a_swap_does_not_reopen_the_old_version_during_commit() {
     assert_eq!(active.folder().version(), 2);
     assert_eq!(root.active_version().unwrap(), 2);
     let reopened = data(tmp.path(), true)
-        .get_graph_for_test("g")
+        .get_graph_unchecked("g")
         .await
         .unwrap();
     assert_eq!(reopened.graph().count_nodes(), active.graph().count_nodes());
@@ -126,7 +126,7 @@ async fn racing_swaps_leave_the_pointer_and_the_cache_on_one_version() {
             for swap in swaps.collect::<Vec<_>>() {
                 swap.await.unwrap().unwrap();
             }
-            let cached = data.get_graph_for_test("g").await.unwrap();
+            let cached = data.get_graph_unchecked("g").await.unwrap();
             let served = cached.folder().version();
             assert_eq!(root.active_version().unwrap(), served, "round {round}");
             assert_eq!(cached.graph().count_nodes(), 10 + served as usize);
@@ -140,7 +140,7 @@ async fn reopening_uses_the_committed_pointer_and_ignores_partial_temp_files() {
     let root = tmp.path().join("g");
     write_versions(&root, 2, 1);
     let served = |data: Data| async move {
-        let graph = data.get_graph_for_test("g").await.unwrap();
+        let graph = data.get_graph_unchecked("g").await.unwrap();
         (graph.folder().version(), graph.graph().count_nodes())
     };
 

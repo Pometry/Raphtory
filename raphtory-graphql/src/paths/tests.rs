@@ -141,10 +141,10 @@ async fn a_path_that_fails_validation_never_takes_a_valid_graphs_name() {
     write_versions(&tmp.path().join("g"), 0, 0);
     let data = data(tmp.path());
     assert!(validated(&data, "g/").await.is_err());
-    drop(data.get_graph_for_test("g").await.unwrap());
+    drop(data.get_graph_unchecked("g").await.unwrap());
     for path in ["g/", "g/."] {
         assert!(
-            data.get_graph_for_test(path).await.is_err(),
+            data.get_graph_unchecked(path).await.is_err(),
             "{path} was served the cached g"
         );
     }
@@ -255,7 +255,7 @@ async fn a_listing_uses_the_cached_graph_only_when_it_is_the_version_listed() {
     data.work_dir()
         .set_read_hold(move |_, _| *holding.lock())
         .unwrap();
-    let cached = data.get_graph_for_test("g").await.unwrap();
+    let cached = data.get_graph_unchecked("g").await.unwrap();
     assert_eq!(cached.folder().version(), 1);
     cached
         .graph()

@@ -1084,7 +1084,7 @@ mod tests {
             .await
             .unwrap();
 
-        let graph_with_vectors = data.get_graph_for_test(graph_name).await.unwrap();
+        let graph_with_vectors = data.get_graph_unchecked(graph_name).await.unwrap();
         let mutable_graph = GqlMutableGraph::new(
             graph_with_vectors,
             MutationContext::new(data.mutation_notifier(graph_name), None),
