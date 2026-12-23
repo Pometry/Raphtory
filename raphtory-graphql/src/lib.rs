@@ -40,7 +40,6 @@ use tracing::error;
 pub mod auth;
 pub mod auth_policy;
 pub mod permissions;
-pub mod publication;
 
 pub mod cache;
 pub mod cli;
@@ -51,6 +50,7 @@ mod graph;
 pub mod model;
 pub mod observability;
 mod paths;
+pub use paths::validate_path_for_namespace_create;
 pub mod rayon;
 mod routes;
 pub mod server;
@@ -90,7 +90,7 @@ pub enum GQLError {
     #[error(transparent)]
     Sparql(#[from] SparqlError),
     #[error("{0}")]
-    Publication(String),
+    Plugin(String),
     /// A namespace listing's filter or sort is malformed.
     #[error("Invalid filter: {0}")]
     InvalidFilter(String),
@@ -122,7 +122,7 @@ impl GQLError {
             | GQLError::BatchFailures(_)
             | GQLError::Permission(_)
             | GQLError::Auth(_)
-            | GQLError::Publication(_)
+            | GQLError::Plugin(_)
             | GQLError::InvalidFilter(_)
             | GQLError::AccessFilterMisconfigured => false,
             #[cfg(feature = "rdf")]

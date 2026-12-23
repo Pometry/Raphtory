@@ -100,7 +100,7 @@ impl PermissionError {
 
 /// Returns the namespace portion of a graph path: everything before the last `/`.
 /// For top-level graphs (no `/`), returns `""` (the root namespace).
-pub(crate) fn parent_namespace(path: &str) -> &str {
+pub fn parent_namespace(path: &str) -> &str {
     path.rfind('/').map(|i| &path[..i]).unwrap_or("")
 }
 
@@ -215,7 +215,7 @@ pub(crate) async fn refine(
     }
 }
 
-pub(crate) fn require_namespace_write(
+pub fn require_namespace_write(
     ctx: &Context<'_>,
     policy: &Option<Arc<dyn AuthorizationPolicy>>,
     ns_path: &str,

@@ -10,6 +10,14 @@ pub trait StageOps: Stageable {
         Stage::new(self).map_err(GraphError::from)
     }
 
+    /// Stage a new copy at an explicit version number.
+    fn stage_at_version(&self, version: u32) -> Result<Stage<Self>, GraphError>
+    where
+        Self: Sized,
+    {
+        Stage::at_version(self, version).map_err(GraphError::from)
+    }
+
     fn version(&self) -> Result<u32, GraphError> {
         Ok(self.core_graph().version()?)
     }

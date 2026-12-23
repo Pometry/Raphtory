@@ -150,6 +150,7 @@ impl From<ServerError> for io::Error {
 
 type SchemaDataInjector = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
 
+type StopHook = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send + Sync>;
 type StartHook = Box<
     dyn FnOnce(GraphServer) -> BoxFuture<'static, Result<GraphServer, ServerError>> + Send + Sync,
 >;
@@ -163,6 +164,7 @@ pub struct GraphServer {
     key_resolver: Option<Arc<dyn KeyResolver>>,
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
     start_hooks: Vec<StartHook>,
+    stop_hooks: Vec<StopHook>,
     log_layers: Vec<LogLayer>,
 }
 
@@ -196,6 +198,7 @@ impl GraphServer {
             key_resolver: None,
             schema_plugins: Vec::new(),
             start_hooks: Vec::new(),
+            stop_hooks: Vec::new(),
             log_layers: Vec::new(),
         };
         #[cfg(feature = "rdf")]
@@ -220,14 +223,30 @@ impl GraphServer {
         self.data.work_dir().path()
     }
 
-    /// Use immutable graph handles and let the workspace owner publish writes.
-    pub fn with_publisher(mut self, publisher: crate::publication::Publisher) -> Self {
-        self.data
-            .work_dir()
-            .publisher
-            .get_or_init(|| Arc::downgrade(&publisher));
+    /// Apply an extension to the server's GraphQL schemas.
+    pub fn with_schema_extension(
+        mut self,
+        extension: impl async_graphql::extensions::ExtensionFactory + Clone + 'static,
+    ) -> Self {
+        self.schema_data.push(Arc::new(move |builder| {
+            builder.extension(extension.clone())
+        }));
+        self
+    }
+
+    pub fn without_batching(mut self) -> Self {
         self.config.concurrency.disable_batching = true;
-        self.with_schema_data(publisher)
+        self
+    }
+
+    /// Run after the HTTP server drains, before releasing the workspace lock.
+    pub fn with_on_stop<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: FnOnce() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.stop_hooks.push(Box::new(move || hook().boxed()));
+        self
     }
 
     /// Register a custom JWT key resolver (e.g. an SSO/JWKS resolver from an auth extension). When
@@ -446,9 +465,7 @@ impl GraphServer {
             ),
         };
         let work_dir = server.work_dir().to_path_buf();
-        let owner = server
-            .schema_data::<crate::publication::Publisher>()
-            .cloned();
+        let stop_hooks = std::mem::take(&mut server.stop_hooks);
 
         // it is important that this runs after algorithms have been pushed to PLUGIN_ALGOS static variable
         let app = server
@@ -492,8 +509,8 @@ impl GraphServer {
                 .run_with_graceful_shutdown(app, termination, Some(SHUTDOWN_GRACE))
                 .await;
             // released only now, after the server has dropped its graphs, which flushes them
-            if let Some(owner) = owner {
-                owner.shutdown().await;
+            for stop in stop_hooks {
+                stop().await;
             }
             drop(work_dir_lock);
             drop(log_layers);
@@ -535,11 +552,8 @@ impl GraphServer {
     pub fn build_schema(self, tracer: Option<Tracer>) -> Result<Schema, ServerError> {
         let schema_cfg = &self.config.schema;
 
-        let schema = if self
-            .schema_data::<crate::publication::Publisher>()
-            .is_some()
-        {
-            App::create_published_schema(&self.schema_plugins)
+        let schema = if matches!(self.data.inner.read_only, ReadOnlyGraphs::Snapshots) {
+            App::create_snapshot_schema(&self.schema_plugins)
         } else {
             App::create_schema_with_plugins(&self.schema_plugins)
         };

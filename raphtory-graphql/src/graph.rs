@@ -281,14 +281,15 @@ impl GraphWithVectors {
         folder: &ExistingGraphFolder,
         #[cfg(feature = "vectors")] cache: &LazyDiskVectorCache,
         args: Args,
-        read_only: bool,
-        immutable: bool,
+        access: &crate::data::ReadOnlyGraphs,
     ) -> Result<Self, GraphError> {
+        let read_only = access.is_read_only(folder.local_path());
+        let snapshot = matches!(access, crate::data::ReadOnlyGraphs::Snapshots);
         let folder_clone = folder.clone();
         let graph_folder = folder.graph_folder();
         let graph = if graph_folder.read_graph_meta()?.meta.is_diskgraph {
             blocking_load(move || {
-                if immutable {
+                if snapshot {
                     MaterializedGraph::load_read_only_with_config(folder_clone.graph_folder(), args)
                 } else {
                     MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
@@ -304,11 +305,7 @@ impl GraphWithVectors {
 
         // Before the index is built, so the index is over the handle that is served and a search
         // counts as a reader of it.
-        let graph = if read_only || immutable {
-            graph.read_only()
-        } else {
-            graph
-        };
+        let graph = if read_only { graph.read_only() } else { graph };
 
         #[cfg(feature = "vectors")]
         let vectors = {

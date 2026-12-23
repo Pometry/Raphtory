@@ -30,6 +30,11 @@ pub trait ServerExtension: Debug + Send + Sync + 'static {
     /// hook called when the server is built, started or not: `GraphServer::with_on_start` defers work, which can be async, to start
     fn apply(&self, server: GraphServer) -> Result<GraphServer, ServerError>;
 
+    /// Open graph storage as read-only snapshots and let plugins supply the mutations.
+    fn uses_graph_snapshots(&self) -> bool {
+        false
+    }
+
     /// Whether to apply this extension after the others when `plugin_order` does not list it.
     fn apply_last(&self) -> bool {
         false

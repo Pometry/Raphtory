@@ -142,6 +142,8 @@ impl DeletionError {
 pub(crate) enum ReadOnlyGraphs {
     None,
     All,
+    /// Open storage read-only. New versions replace the cache entry while readers retain the old one.
+    Snapshots,
     Only(HashSet<String>),
 }
 
@@ -162,7 +164,7 @@ impl ReadOnlyGraphs {
     pub(crate) fn is_read_only(&self, path: &str) -> bool {
         match self {
             Self::None => false,
-            Self::All => true,
+            Self::All | Self::Snapshots => true,
             Self::Only(graphs) => graphs.contains(path),
         }
     }
@@ -175,8 +177,6 @@ pub struct WorkDir {
     path: PathBuf,
     /// Lock for filesystem operations.
     lock: Arc<RwLock<()>>,
-    // The owner holds Data. A weak link avoids keeping the server alive.
-    pub(crate) publisher: std::sync::OnceLock<std::sync::Weak<dyn crate::publication::Publication>>,
 }
 
 impl WorkDir {
@@ -184,7 +184,6 @@ impl WorkDir {
         Arc::new(Self {
             path: path.into(),
             lock: Arc::new(RwLock::new(())),
-            publisher: Default::default(),
         })
     }
 
@@ -236,11 +235,6 @@ impl WorkDirWriteGuard {
 
     pub fn to_path_buf(&self) -> PathBuf {
         self.path().to_path_buf()
-    }
-
-    /// Check a fresh graph or namespace destination without creating its parents.
-    pub fn unused_path(&self, path: &str) -> Result<PathBuf, PathValidationError> {
-        crate::paths::unused_path(self.to_path_buf(), path)
     }
 
     pub fn validate_path_for_insert(
@@ -296,16 +290,6 @@ impl Ord for WorkDirGuard {
 }
 
 impl WorkDirGuard {
-    pub(crate) fn published(&self, path: &str) -> bool {
-        let dir = match self {
-            Self::Read(r) => &r.dir,
-            Self::Write(w) => &w.dir,
-        };
-        dir.publisher
-            .get()
-            .is_none_or(|owner| owner.upgrade().is_some_and(|owner| owner.contains(path)))
-    }
-
     pub fn path(&self) -> &Path {
         match self {
             WorkDirGuard::Read(guard) => guard.path(),
@@ -444,7 +428,15 @@ impl Data {
                 #[cfg(feature = "vectors")]
                 vector_cache: LazyDiskVectorCache::new(work_dir.join(".vector-cache")),
                 graph_args,
-                read_only: ReadOnlyGraphs::from_config(cache_configs),
+                read_only: if configs
+                    .extensions
+                    .iter()
+                    .any(|ext| ext.uses_graph_snapshots())
+                {
+                    ReadOnlyGraphs::Snapshots
+                } else {
+                    ReadOnlyGraphs::from_config(cache_configs)
+                },
                 allowed_parquet_paths: configs.parquet.allowed_paths.clone(),
             }),
             auth_policy: None,
@@ -1022,18 +1014,23 @@ impl Data {
             })
     }
 
-    /// Switch immutable handles without waiting for readers. Cache misses wait for
-    /// the same entry guard until the new pointer and policy invalidation are visible.
-    pub async fn activate_committed(&self, path: &str, version: u32) -> Result<(), GQLError> {
-        if self.work_dir().publisher.get().is_none() {
-            return Err(GQLError::Publication("Immutable workspace required".into()));
+    /// Update the folder under the cache entry lock. Readers of an immutable
+    /// snapshot can finish on the old handle without a flush or a wait.
+    pub async fn replace_snapshot(
+        &self,
+        path: &str,
+        update: impl FnOnce(&Path) -> Result<(), GraphError> + Send + 'static,
+    ) -> Result<(), GQLError> {
+        if !matches!(self.inner.read_only, ReadOnlyGraphs::Snapshots) {
+            return Err(GQLError::Plugin("Snapshot storage required".into()));
         }
         let work_dir = self.inner.work_dir.read().await;
         let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
         self.inner
             .cache
             .invalidate_with(path, |_old| async move {
-                folder.root().set_active_version(version)?;
+                let root = folder.root().to_path_buf();
+                blocking_io(move || update(&root)).await?;
                 self.notify_graph_mutated(path);
                 Ok(())
             })
@@ -1097,8 +1094,7 @@ impl Data {
             #[cfg(feature = "vectors")]
             &cache,
             args,
-            self.inner.read_only.is_read_only(folder.local_path()),
-            self.work_dir().publisher.get().is_some(),
+            &self.inner.read_only,
         )
         .await
     }

@@ -244,7 +244,7 @@ impl ExistingGraphFolder {
         relative_path: &str,
     ) -> Result<Self, PathValidationError> {
         let graph_folder: GraphFolder = full_path.into_path().into();
-        if work_dir_guard.published(relative_path) && graph_folder.has_graph() {
+        if graph_folder.has_graph() {
             Ok(Self {
                 folder: ValidGraphFolder {
                     global_path: graph_folder,
@@ -338,43 +338,6 @@ fn extend_and_validate(
     path: &mut PathBuf,
     component: Component,
 ) -> Result<(), InternalPathValidationError> {
-    extend_path(path, component)?;
-    ensure_clean_folder(path)
-}
-
-/// Validate the entire destination without performing standalone crash cleanup.
-pub(crate) fn unused_path(mut full: PathBuf, path: &str) -> Result<PathBuf, PathValidationError> {
-    if path.is_empty() {
-        return Err(PathValidationError::EmptyPath);
-    }
-    let validate = || -> Result<PathBuf, InternalPathValidationError> {
-        validate_spelling(path)?;
-        for part in Path::new(path).components() {
-            extend_path(&mut full, part)?;
-            if full.try_exists()? && !full.is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotADirectory,
-                    "Path occupied by a file",
-                )
-                .into());
-            }
-        }
-        Ok(full)
-    };
-    let full = validate().with_path(path)?;
-    if full.join(ROOT_RAPH_PATH).is_file() {
-        return Err(PathValidationError::GraphExistsError(path.into()));
-    }
-    if full.exists() {
-        return Err(PathValidationError::NamespaceExistsError(path.into()));
-    }
-    Ok(full)
-}
-
-fn extend_path(
-    path: &mut PathBuf,
-    component: Component,
-) -> Result<(), InternalPathValidationError> {
     let component = validate_component(component)?;
 
     // Check if the path being extended already contains a graph.
@@ -387,6 +350,8 @@ fn extend_path(
     if path.is_symlink() {
         return Err(InvalidPathReason::SymlinkNotAllowed.into());
     }
+
+    ensure_clean_folder(&path)?;
 
     Ok(())
 }

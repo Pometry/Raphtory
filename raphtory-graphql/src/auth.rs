@@ -563,9 +563,6 @@ impl Extension for MutationAuth {
         next: NextParseQuery<'_>,
     ) -> ServerResult<ExecutableDocument> {
         next.run(ctx, query, variables).await.and_then(|doc| {
-            if let Some(owner) = ctx.data_opt::<crate::publication::Publisher>() {
-                owner.check(&doc)?;
-            }
             let mutation = doc
                 .operations
                 .iter()

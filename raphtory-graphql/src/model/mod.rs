@@ -17,7 +17,6 @@ use crate::{
     },
     paths::{ExistingGraphFolder, ValidGraphPaths},
     permissions::{parent_namespace, require_graph_write, require_namespace_write},
-    publication::{Create, Publisher},
     rayon::{blocking_compute, blocking_flush},
     url_encode::url_encode_graph,
     GQLError,
@@ -271,10 +270,6 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, ns, &path, "create")?;
-        if let Some(owner) = ctx.data_opt::<Publisher>() {
-            owner.create(ctx, &path, Create::Empty(graph_type)).await?;
-            return Ok(true);
-        }
         let overwrite = false;
         let work_dir = if overwrite {
             data.write_work_dir_replacing(&path).await
@@ -392,15 +387,6 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let dst_ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &path, "upload")?;
-        if let Some(owner) = ctx.data_opt::<Publisher>() {
-            if overwrite {
-                return Err(GQLError::Publication("Overwrite is disabled".into()));
-            }
-            owner
-                .create(ctx, &path, Create::Upload(graph.value(ctx)?.content))
-                .await?;
-            return Ok(path);
-        }
         let in_file = graph.value(ctx)?.content;
         let work_dir = if overwrite {
             data.write_work_dir_replacing(&path).await
@@ -431,11 +417,7 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let ns = parent_namespace(path);
         require_namespace_write(ctx, &data.auth_policy, ns, path, "create")?;
-        if let Some(owner) = ctx.data_opt::<Publisher>() {
-            owner.create(ctx, path, Create::Namespace).await?;
-        } else {
-            data.create_namespace(path).await?;
-        }
+        data.create_namespace(path).await?;
         Ok(path.to_string())
     }
 
@@ -556,9 +538,7 @@ impl Mut {
     }
 }
 
-/// Standalone compatibility fields that mutate graph data directly. Register
-/// these together so a publisher only exposes immutable graph views, including
-/// when clients reach them through a fragment or a derived view.
+/// Standalone writes exposed on query objects, including derived views.
 #[derive(App)]
 struct DirectGraphMutations(
     GraphUpdates,
@@ -568,14 +548,13 @@ struct DirectGraphMutations(
 );
 
 #[derive(App)]
-pub struct App(PublishedApp, DirectGraphMutations);
+pub struct App(SnapshotApp, Mut, DirectGraphMutations);
 
 #[derive(App)]
-struct PublishedApp(
+struct SnapshotApp(
     QueryRoot,
     MutRoot,
     #[cfg(feature = "vectors")] VectorQuery<'static>,
-    Mut,
     Plugins,
 );
 
@@ -586,10 +565,10 @@ impl App {
         Self::registry::<Self>(plugins).create_schema()
     }
 
-    pub(crate) fn create_published_schema(
+    pub(crate) fn create_snapshot_schema(
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
-        Self::registry::<PublishedApp>(plugins).create_schema()
+        Self::registry::<SnapshotApp>(plugins).create_schema()
     }
 
     /// As [`Self::create_schema_with_plugins`], with no mutation root.
@@ -597,7 +576,7 @@ impl App {
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
         let schema = Schema::build(QueryRoot::get_type_name().as_ref(), None, None);
-        Self::registry::<PublishedApp>(plugins).apply_into_schema_builder(schema)
+        Self::registry::<SnapshotApp>(plugins).apply_into_schema_builder(schema)
     }
 
     fn registry<A: Register + 'static>(

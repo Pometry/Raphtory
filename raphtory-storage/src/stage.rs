@@ -64,8 +64,8 @@ impl<G: Stageable> Stage<G> {
         src.core_graph().stage(src, None)
     }
 
-    /// Fork at the exact version reserved by the caller.
-    pub fn new_reserved(src: &G, version: u32) -> Result<Self, StageError> {
+    /// Fork at an explicit version. Fail if that version already exists.
+    pub fn at_version(src: &G, version: u32) -> Result<Self, StageError> {
         src.core_graph().stage(src, Some(version))
     }
 
@@ -135,7 +135,7 @@ impl GraphStorage {
     pub(crate) fn stage<G: Stageable>(
         self: &Self,
         src: &G,
-        reserved: Option<u32>,
+        version_id: Option<u32>,
     ) -> Result<Stage<G>, StageError> {
         let (src_graph, guard, bulk_load) = match self {
             GraphStorage::Unlocked(graph) => {
@@ -188,8 +188,8 @@ impl GraphStorage {
         let src_version = version(src_path)?;
         let src_event_id = src_graph.graph().read_event_id() as u64;
 
-        let staged_folder = match reserved {
-            Some(version) => src_folder.clone().init_reserved_swap(version),
+        let staged_folder = match version_id {
+            Some(version) => src_folder.clone().init_swap_at(version),
             None => src_folder.clone().init_swap(),
         }
         .map_err(StageError::Init)?;
