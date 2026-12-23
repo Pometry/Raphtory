@@ -636,17 +636,6 @@ impl GraphFolder {
         Ok(WriteableGraphFolder { path: self.root })
     }
 
-    /// Start a swap at an explicit version. Existing data is never reused.
-    pub fn init_swap_at(self, version: u32) -> Result<WriteableGraphFolder, GraphFolderError> {
-        if self.write_as_zip_format {
-            return Err(GraphFolderError::ZippedGraphCannotBeSwapped);
-        }
-        let pointer = Raph::from_version(version);
-        fs::create_dir(self.root.join(&pointer.path))?;
-        pointer.write(&self.root.join(DIRTY_PATH))?;
-        Ok(WriteableGraphFolder { path: self.root })
-    }
-
     /// Clears the folder of any contents.
     pub fn clear(&self) -> Result<(), GraphFolderError> {
         if self.is_zip() {
