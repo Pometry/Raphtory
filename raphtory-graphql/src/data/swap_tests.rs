@@ -297,3 +297,63 @@ async fn cleanup_defers_if_a_newly_selected_version_has_a_reader() {
         .unwrap());
     assert_eq!(root.all_versions().unwrap(), [0, 3]);
 }
+
+#[test]
+fn failed_writer_persistence_stays_dirty_for_retry_even_after_cancellation() {
+    use futures_util::FutureExt;
+    use raphtory::prelude::{AdditionOps, NO_PROPS};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for cancel in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("g");
+            write_versions(&root, 2, 1);
+            let server = data(tmp.path(), true);
+            server.set_writable("g", true);
+            let writer = server.get_graph_unchecked("g").await.unwrap();
+            writer.add_node(1, 99u64, NO_PROPS, None, None).unwrap();
+            writer.set_dirty(true);
+            drop(writer);
+            server.set_writable("g", false);
+
+            let current = root.join("data1");
+            let saved = root.join(".saved");
+            let prepare = async {
+                // Fail the old writer's flush after folder validation.
+                fs::rename(&current, &saved).unwrap();
+                fs::write(&current, b"not a folder").unwrap();
+                Ok(None)
+            };
+            let activate =
+                server.replace_graph_unchecked("g", prepare, |_| panic!("unexpected commit"));
+            if cancel {
+                // Occupy the only worker so the caller is gone before persistence starts.
+                let (resume, paused) = tokio::sync::oneshot::channel();
+                let blocked = tokio::task::spawn_blocking(move || paused.blocking_recv());
+                assert!(activate.now_or_never().is_none());
+                resume.send(()).unwrap();
+                blocked.await.unwrap().unwrap();
+                tokio::task::spawn_blocking(|| ()).await.unwrap();
+            } else {
+                assert!(activate.await.is_err());
+            }
+            assert!(current.is_file());
+            fs::remove_file(&current).unwrap();
+            fs::rename(&saved, &current).unwrap();
+            let cached = server.get_cached_graph("g").await.unwrap();
+            assert!(cached.is_dirty());
+            assert_eq!(cached.graph().count_nodes(), 12);
+            drop(cached);
+            server.replace_graph_with_version("g", 1).await.unwrap();
+            let reopened = data(tmp.path(), true)
+                .get_graph_unchecked("g")
+                .await
+                .unwrap();
+            assert_eq!(reopened.graph().count_nodes(), 12);
+        }
+    });
+}
