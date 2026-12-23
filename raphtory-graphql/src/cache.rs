@@ -254,6 +254,19 @@ impl GraphCache {
         }
     }
 
+    /// Remove the active graph and keep its cache key locked until the callback returns.
+    pub async fn invalidate_with<E, F>(
+        &self,
+        key: &str,
+        with: impl FnOnce(Option<GraphWithVectors>) -> F,
+    ) -> E
+    where
+        F: Future<Output = E>,
+    {
+        let mut entry = self.take_active(key).await;
+        with(entry.graph.take()).await
+    }
+
     /// The caller takes responsibility for the old handle, e.g. by retiring it.
     pub async fn insert_or_replace_with<E, F>(
         &self,
@@ -271,19 +284,13 @@ impl GraphCache {
     }
 }
 
+type ActiveGuard<'a> =
+    PlaceholderGuard<'a, GraphKey, GraphWithVectors, UnitWeighter, DefaultHashBuilder, ArcPinned>;
+
 /// Restore the handle under the same cache guard if preparation fails or a
 /// caller goes away while readers are draining. Clear it before changing disk.
 pub(crate) struct ActiveEntry<'a> {
-    guard: Option<
-        PlaceholderGuard<
-            'a,
-            GraphKey,
-            GraphWithVectors,
-            UnitWeighter,
-            DefaultHashBuilder,
-            ArcPinned,
-        >,
-    >,
+    guard: Option<ActiveGuard<'a>>,
     graph: Option<GraphWithVectors>,
 }
 

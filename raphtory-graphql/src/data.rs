@@ -52,7 +52,7 @@ mod hooks;
 mod read;
 pub use read::AccessFilterError;
 mod retained_move;
-pub use hooks::{graph_name, GraphWrite, ReadHold, VersionPicker, WriteRefused};
+pub use hooks::{graph_name, GraphWrite, ReadHold, WriteRefused};
 
 #[cfg(test)]
 mod claim_tests;
@@ -79,7 +79,6 @@ use {
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
     },
-    std::sync::atomic::{self, AtomicBool},
 };
 
 #[derive(thiserror::Error, Debug)]
@@ -1266,28 +1265,17 @@ impl Data {
         // another version.
         let replaced =
             || InsertionError::from_inner(path, MutationErrorInner::CacheReplacementError);
-        let swapped = &AtomicBool::new(false);
-        self.inner
-            .cache
-            .insert_or_replace_with(path, |old_graph| async move {
-                let current = old_graph.ok_or_else(replaced)?;
-                if current.folder().version() != version {
-                    // Put back as it was: an error would drop the entry unflushed.
-                    swapped.store(true, atomic::Ordering::Relaxed);
-                    return Ok(current);
-                }
-                if let Some(old) = current.vectors() {
-                    old.retire(&vectors);
-                }
-                let updated = GraphWithVectors::new(current.graph().clone(), Some(vectors), folder);
-                updated.set_dirty(current.is_dirty());
-                Ok::<_, GQLError>(updated)
-            })
-            .await?;
-        if swapped.load(atomic::Ordering::Relaxed) {
-            return Err(replaced().into());
+        let entry = self.inner.cache.take_active(path).await;
+        let current = entry
+            .graph()
+            .filter(|g| g.folder().version() == version)
+            .ok_or_else(replaced)?;
+        if let Some(old) = current.vectors() {
+            old.retire(&vectors);
         }
-        Ok(())
+        let updated = GraphWithVectors::new(current.graph().clone(), Some(vectors), folder);
+        updated.set_dirty(current.is_dirty());
+        Ok(entry.insert(path, updated)?)
     }
 
     pub async fn get_all_graph_folders(&self) -> impl Iterator<Item = ExistingGraphFolder> {
@@ -1346,27 +1334,12 @@ impl Data {
     ) -> Result<(), GQLError> {
         let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, path)?;
-        let root = folder.graph_folder().root().to_owned();
-
         if self.is_read_only(path) {
             if let Some(graph) = prepare.await? {
                 // The writer's drop flushes: keep it off async workers.
                 blocking_io(move || drop(graph)).await;
             }
-            let data = self.clone();
-            return self
-                .inner
-                .cache
-                .insert_or_replace_with(path, |old| async move {
-                    data.inner.cache.retire(old.as_ref());
-                    // A handle opened before `set_writable(path, false)` may hold unsaved writes.
-                    if let Some(old) = old.filter(|old| !old.core_graph().is_immutable()) {
-                        blocking_io(move || old.persist()).await?;
-                    }
-                    data.commit_activation(path, || commit(&root))?;
-                    Ok::<_, GQLError>(data.read_active_from_disk(folder).await?)
-                })
-                .await;
+            return self.activate_read_only(folder, None, commit).await;
         }
 
         let mut entry = self.inner.cache.take_active(path).await;
@@ -1376,8 +1349,8 @@ impl Data {
         self.flush_graph(&mut entry).await;
         let active = self
             .commit_activation(path, || {
-                commit(&root)?;
-                Ok(root.active_version()?)
+                commit(folder.root())?;
+                Ok(folder.root().active_version()?)
             })
             .map_err(|e| InsertionError::from_graph_err(path, e))?;
         let folder = folder
@@ -1411,26 +1384,38 @@ impl Data {
         }
         let work_dir = self.inner.work_dir.read().await.into();
         let folder = ExistingGraphFolder::try_from(work_dir, path)?.with_version(version)?;
-        let root = folder.graph_folder().root().to_owned();
-        let new = self.read_graph_from_disk(folder.clone()).await?;
-        let data = self.clone();
-        self.inner
-            .cache
-            .insert_or_replace_with(path, |old| async move {
-                data.inner.cache.retire(old.as_ref());
-                // A handle opened before `set_writable(path, false)` may hold unsaved writes.
-                let new = match old {
-                    Some(old) if !old.core_graph().is_immutable() => {
-                        drop(new);
-                        blocking_io(move || old.persist()).await?;
-                        data.read_graph_from_disk(folder).await?
-                    }
-                    _ => new,
-                };
-                data.commit_activation(path, || commit(&root))?;
-                Ok::<_, GQLError>(new)
-            })
-            .await
+        let opened = self.read_graph_from_disk(folder.clone()).await?;
+        self.activate_read_only(folder, Some(opened), commit).await
+    }
+
+    /// A named version is opened before activation. For a stage, only the commit
+    /// determines the version, so open it afterwards under the same cache guard.
+    async fn activate_read_only(
+        &self,
+        folder: ExistingGraphFolder,
+        mut opened: Option<GraphWithVectors>,
+        commit: impl FnOnce(&Path) -> Result<(), GraphError>,
+    ) -> Result<(), GQLError> {
+        let path = folder.local_path().to_owned();
+        let mut entry = self.inner.cache.take_active(&path).await;
+        // Switching a graph back to read-only may leave an earlier writer in
+        // the cache. Persist it before serving a view of the same files.
+        if let Some(old) = entry.graph().filter(|g| !g.core_graph().is_immutable()) {
+            let reopen = opened.take().is_some();
+            let writer = old.clone();
+            blocking_io(move || writer.persist()).await?;
+            if reopen {
+                opened = Some(self.read_graph_from_disk(folder.clone()).await?);
+            }
+        }
+        self.inner.cache.retire(entry.graph());
+        entry.clear();
+        self.commit_activation(&path, || commit(folder.root()))?;
+        let graph = match opened {
+            Some(graph) => graph,
+            None => self.read_active_from_disk(folder).await?,
+        };
+        Ok(entry.insert(&path, graph)?)
     }
 
     /// Resolve the retained generation identified by `kept`. A rollback to

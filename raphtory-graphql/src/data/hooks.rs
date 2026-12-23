@@ -13,7 +13,7 @@ use std::{
 };
 
 /// Allocate the next version number for a graph root.
-pub type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
+type VersionPicker = Box<dyn Fn(&Path) -> io::Result<u32> + Send + Sync>;
 
 /// What a request is about to do to a graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -139,19 +139,9 @@ impl GraphWithVectors {
 
     /// Waits until every other handle to the graph is dropped, then returns the graph.
     pub async fn into_inner(self) -> GraphWithVectorsInner {
-        let Self {
-            mut inner,
-            released,
-        } = self;
-        loop {
-            // Created before the check, so a handle dropped right after it still wakes us.
-            let handle_dropped = released.0.notified();
-            match Arc::try_unwrap(inner) {
-                Ok(inner) => return inner,
-                Err(shared) => inner = shared,
-            }
-            handle_dropped.await;
-        }
+        self.wait_for_handles().await;
+        // Only a live handle can clone the private Arc.
+        Arc::into_inner(self.inner).expect("all other graph handles have dropped")
     }
 
     /// Keep this handle available for rollback while other handles drain.
