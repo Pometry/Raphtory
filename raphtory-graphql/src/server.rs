@@ -19,7 +19,10 @@ use crate::{
     model::graph::rdf_graph::RdfSchema,
     sparql::{endpoint::SparqlEndpoint, jobs::RdfJobs},
 };
-use async_graphql::dynamic::{Schema, SchemaBuilder};
+use async_graphql::{
+    dynamic::{Schema, SchemaBuilder},
+    extensions::ExtensionFactory,
+};
 use futures_util::{future::BoxFuture, FutureExt};
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
@@ -34,6 +37,7 @@ use poem::{
     middleware::SetHeader,
 };
 use poem::{
+    endpoint::BoxEndpoint,
     get,
     listener::{Acceptor, Listener, TcpListener},
     middleware::{Compression, Cors},
@@ -150,6 +154,9 @@ impl From<ServerError> for io::Error {
 
 type SchemaDataInjector = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
 
+type HttpLayer = Box<dyn FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync>;
+
+type StopHook = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send + Sync>;
 type StartHook = Box<
     dyn FnOnce(GraphServer) -> BoxFuture<'static, Result<GraphServer, ServerError>> + Send + Sync,
 >;
@@ -163,6 +170,8 @@ pub struct GraphServer {
     key_resolver: Option<Arc<dyn KeyResolver>>,
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
     start_hooks: Vec<StartHook>,
+    stop_hooks: Vec<StopHook>,
+    http_layers: Vec<HttpLayer>,
     log_layers: Vec<LogLayer>,
 }
 
@@ -196,6 +205,8 @@ impl GraphServer {
             key_resolver: None,
             schema_plugins: Vec::new(),
             start_hooks: Vec::new(),
+            stop_hooks: Vec::new(),
+            http_layers: Vec::new(),
             log_layers: Vec::new(),
         };
         #[cfg(feature = "rdf")]
@@ -218,6 +229,42 @@ impl GraphServer {
     /// Returns the working directory for this server.
     pub fn work_dir(&self) -> &Path {
         self.data.work_dir().path()
+    }
+
+    /// Apply an extension to the server's GraphQL schemas.
+    pub fn with_schema_extension(
+        mut self,
+        extension: impl ExtensionFactory + Clone + 'static,
+    ) -> Self {
+        self.schema_data.push(Arc::new(move |builder| {
+            builder.extension(extension.clone())
+        }));
+        self
+    }
+
+    /// Wrap the HTTP routes before compression, including requests whose bodies
+    /// an extension must reject before GraphQL decodes a multipart upload.
+    pub fn with_http_layer(
+        mut self,
+        layer: impl FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync + 'static,
+    ) -> Self {
+        self.http_layers.push(Box::new(layer));
+        self
+    }
+
+    pub fn without_batching(mut self) -> Self {
+        self.config.concurrency.disable_batching = true;
+        self
+    }
+
+    /// Run after the HTTP server drains, before releasing the workspace lock.
+    pub fn with_on_stop<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: FnOnce() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.stop_hooks.push(Box::new(move || hook().boxed()));
+        self
     }
 
     /// Register a custom JWT key resolver (e.g. an SSO/JWKS resolver from an auth extension). When
@@ -436,6 +483,7 @@ impl GraphServer {
             ),
         };
         let work_dir = server.work_dir().to_path_buf();
+        let stop_hooks = take(&mut server.stop_hooks);
 
         // it is important that this runs after algorithms have been pushed to PLUGIN_ALGOS static variable
         let app = server
@@ -479,6 +527,9 @@ impl GraphServer {
                 .run_with_graceful_shutdown(app, termination, Some(SHUTDOWN_GRACE))
                 .await;
             // released only now, after the server has dropped its graphs, which flushes them
+            for stop in stop_hooks {
+                stop().await;
+            }
             drop(work_dir_lock);
             drop(log_layers);
             if cut_off.load(Ordering::Acquire) {
@@ -519,9 +570,12 @@ impl GraphServer {
     pub fn build_schema(self, tracer: Option<Tracer>) -> Result<Schema, ServerError> {
         let schema_cfg = &self.config.schema;
 
-        let mut schema_builder = App::create_schema_with_plugins(&self.schema_plugins)
-            .data(self.data)
-            .data(self.config.concurrency);
+        let schema = if matches!(self.data.inner.read_only, ReadOnlyGraphs::Snapshots) {
+            App::create_base_schema(&self.schema_plugins)
+        } else {
+            App::create_schema_with_plugins(&self.schema_plugins)
+        };
+        let mut schema_builder = schema.data(self.data).data(self.config.concurrency);
         #[cfg(feature = "rdf")]
         {
             schema_builder = schema_builder.data(self.config.rdf);
@@ -557,7 +611,11 @@ impl GraphServer {
         .map_err(|e| SchemaError(e.to_string()))
     }
 
-    async fn generate_endpoint(self, tracer: Option<Tracer>) -> Result<impl Endpoint, ServerError> {
+    async fn generate_endpoint(
+        mut self,
+        tracer: Option<Tracer>,
+    ) -> Result<impl Endpoint, ServerError> {
+        let layers = take(&mut self.http_layers);
         let config = self.config.clone();
         let key_resolver = self.key_resolver.clone();
         #[cfg(feature = "rdf")]
@@ -600,6 +658,9 @@ impl GraphServer {
             )
         }
         .nest_no_strip("/", app);
+        let app = layers
+            .into_iter()
+            .fold(app.map_to_response().boxed(), |app, layer| layer(app));
         Ok(app.with(Compression::new().with_quality(CompressionLevel::Fastest)))
     }
 

@@ -1,4 +1,5 @@
 use crate::{
+    data::ReadOnlyGraphs,
     paths::{ExistingGraphFolder, UnlockedGraphFolder, ValidGraphPaths},
     rayon::blocking_load,
 };
@@ -281,13 +282,19 @@ impl GraphWithVectors {
         folder: &ExistingGraphFolder,
         #[cfg(feature = "vectors")] cache: &LazyDiskVectorCache,
         args: Args,
-        read_only: bool,
+        access: &ReadOnlyGraphs,
     ) -> Result<Self, GraphError> {
+        let read_only = access.is_read_only(folder.local_path());
+        let snapshot = matches!(access, ReadOnlyGraphs::Snapshots);
         let folder_clone = folder.clone();
         let graph_folder = folder.graph_folder();
         let graph = if graph_folder.read_graph_meta()?.meta.is_diskgraph {
             blocking_load(move || {
-                MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
+                if snapshot {
+                    MaterializedGraph::load_read_only_with_config(folder_clone.graph_folder(), args)
+                } else {
+                    MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
+                }
             })
             .await?
         } else {

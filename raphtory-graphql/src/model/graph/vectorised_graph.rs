@@ -72,10 +72,10 @@ impl EmbeddingModel {
 }
 
 #[derive(ExpandObject)]
-pub struct VectorQuery<'a>(&'a QueryRoot); // expand Query object type
+pub(crate) struct VectorWrites<'a>(&'a QueryRoot);
 
 #[ExpandObjectFields]
-impl<'b> VectorQuery<'b> {
+impl<'b> VectorWrites<'b> {
     /// Builds (or rebuilds) the vector index of the graph at `path`, embedding a
     /// document for each node and edge. Returns true on success; fails with an
     /// error otherwise.
@@ -139,7 +139,13 @@ impl<'b> VectorQuery<'b> {
             .await?;
         Ok(true)
     }
+}
 
+#[derive(ExpandObject)]
+pub struct VectorQuery<'a>(&'a QueryRoot);
+
+#[ExpandObjectFields]
+impl<'b> VectorQuery<'b> {
     /// Returns the vectorised graph at `path` for similarity search. Null if the
     /// graph has no vector index, or the caller's read access is filtered.
     async fn vectorised_graph<'a>(
@@ -184,16 +190,23 @@ impl From<VectorisedGraph<MaterializedGraph>> for GqlVectorisedGraph {
     }
 }
 
-#[ResolvedObjectFields]
-impl GqlVectorisedGraph {
+#[derive(ExpandObject)]
+pub(crate) struct IndexWrites<'a>(&'a GqlVectorisedGraph);
+
+#[ExpandObjectFields]
+impl<'a> IndexWrites<'a> {
     /// Rebuild (or incrementally update) the on-disk vector indexes for nodes
     /// and edges so subsequent similarity searches hit the fresh embeddings.
     /// Safe to call repeatedly; returns true on success.
     pub async fn optimize_index(&self) -> Result<bool, GQLError> {
-        self.0.optimize_index().await?;
+        let graph = self.0;
+        graph.0.optimize_index().await?;
         Ok(true)
     }
+}
 
+#[ResolvedObjectFields]
+impl GqlVectorisedGraph {
     /// Returns an empty selection of documents.
     pub async fn empty_selection(&self) -> GqlVectorSelection {
         self.0.empty_selection().into()

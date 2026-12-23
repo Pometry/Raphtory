@@ -142,6 +142,8 @@ impl DeletionError {
 pub(crate) enum ReadOnlyGraphs {
     None,
     All,
+    /// Open storage read-only. New versions replace the cache entry while readers retain the old one.
+    Snapshots,
     Only(HashSet<String>),
 }
 
@@ -162,7 +164,7 @@ impl ReadOnlyGraphs {
     pub(crate) fn is_read_only(&self, path: &str) -> bool {
         match self {
             Self::None => false,
-            Self::All => true,
+            Self::All | Self::Snapshots => true,
             Self::Only(graphs) => graphs.contains(path),
         }
     }
@@ -426,11 +428,23 @@ impl Data {
                 #[cfg(feature = "vectors")]
                 vector_cache: LazyDiskVectorCache::new(work_dir.join(".vector-cache")),
                 graph_args,
-                read_only: ReadOnlyGraphs::from_config(cache_configs),
+                read_only: if configs
+                    .extensions
+                    .iter()
+                    .any(|ext| ext.uses_graph_snapshots())
+                {
+                    ReadOnlyGraphs::Snapshots
+                } else {
+                    ReadOnlyGraphs::from_config(cache_configs)
+                },
                 allowed_parquet_paths: configs.parquet.allowed_paths.clone(),
             }),
             auth_policy: None,
         }
+    }
+
+    pub fn graph_args(&self) -> Args {
+        self.inner.graph_args.clone()
     }
 
     pub fn work_dir(&self) -> &Arc<WorkDir> {
@@ -1000,6 +1014,29 @@ impl Data {
             })
     }
 
+    /// Update the folder under the cache entry lock. Readers of an immutable
+    /// snapshot can finish on the old handle without a flush or a wait.
+    pub async fn replace_snapshot(
+        &self,
+        path: &str,
+        update: impl FnOnce(&Path) -> Result<(), GraphError> + Send + 'static,
+    ) -> Result<(), GQLError> {
+        if !matches!(self.inner.read_only, ReadOnlyGraphs::Snapshots) {
+            return Err(GQLError::Plugin("Snapshot storage required".into()));
+        }
+        let work_dir = self.inner.work_dir.read().await;
+        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
+        self.inner
+            .cache
+            .invalidate_with(path, |_old| async move {
+                let root = folder.root().to_path_buf();
+                blocking_io(move || update(&root)).await?;
+                self.notify_graph_mutated(path);
+                Ok(())
+            })
+            .await
+    }
+
     /// Swaps the served graph: `prepare`, flush the old one, `commit` on its folder, serve the new.
     pub async fn replace_graph(
         &self,
@@ -1057,7 +1094,7 @@ impl Data {
             #[cfg(feature = "vectors")]
             &cache,
             args,
-            self.inner.read_only.is_read_only(folder.local_path()),
+            &self.inner.read_only,
         )
         .await
     }

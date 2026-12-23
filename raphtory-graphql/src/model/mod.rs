@@ -7,7 +7,7 @@ use crate::{
     data::Data,
     model::graph::{
         collection::GqlCollection,
-        graph::GqlGraph,
+        graph::{GqlGraph, GraphExport},
         meta_graph::MetaGraph,
         mutable_graph::{GqlMutableGraph, MutationContext},
         namespace::{is_namespace_visible, Namespace},
@@ -26,9 +26,9 @@ use async_graphql::{
     Context,
 };
 use dynamic_graphql::{
-    internal::{Registry, TypeName},
-    App, Mutation, MutationFields, MutationRoot, OneOfInput, ResolvedObject, ResolvedObjectFields,
-    Result, Upload,
+    internal::{Register, Registry, TypeName},
+    App, ExpandObject, ExpandObjectFields, Mutation, MutationFields, MutationRoot, OneOfInput,
+    ResolvedObject, ResolvedObjectFields, Result, Upload,
 };
 use itertools::Itertools;
 use raphtory::{
@@ -47,6 +47,8 @@ use tracing::{error, warn};
 
 #[cfg(feature = "vectors")]
 pub use crate::model::graph::vectorised_graph::VectorQuery;
+#[cfg(feature = "vectors")]
+use crate::model::graph::vectorised_graph::{IndexWrites, VectorWrites};
 use crate::{model::plugins::Plugins, plugin::schema::RegisterPlugin};
 
 use crate::paths::PathValidationError;
@@ -165,18 +167,6 @@ impl QueryRoot {
         Ok(Some(MetaGraph::new(folder)))
     }
 
-    /// Returns a mutable handle to the graph at `path` for adding updates.
-    /// Requires write permission; fails if the graph does not exist.
-    pub async fn update_graph<'a>(
-        ctx: &Context<'a>,
-        #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
-    ) -> Result<GqlMutableGraph, GQLError> {
-        let data = ctx.data_unchecked::<Data>();
-        let graph = data.get_graph_with_write_permission(ctx, &path).await?;
-        let context = MutationContext::new(data.mutation_notifier(&path), EmbeddingApiKey::of(ctx));
-        Ok(GqlMutableGraph::new(graph, context))
-    }
-
     /// Returns every namespace under the root, searched recursively, that the
     /// caller may see.
     pub async fn namespaces<'a>(ctx: &Context<'a>) -> Result<GqlCollection<Namespace>, GQLError> {
@@ -242,6 +232,24 @@ impl QueryRoot {
     /// Version string of the running `raphtory-graphql` server build.
     pub async fn version<'a>(_ctx: &Context<'a>) -> String {
         String::from(version())
+    }
+}
+
+#[derive(ExpandObject)]
+struct GraphUpdates(QueryRoot);
+
+#[ExpandObjectFields]
+impl GraphUpdates {
+    /// Returns a mutable handle to the graph at `path` for adding updates.
+    /// Requires write permission; fails if the graph does not exist.
+    pub async fn update_graph<'a>(
+        ctx: &Context<'a>,
+        #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
+    ) -> Result<GqlMutableGraph, GQLError> {
+        let data = ctx.data_unchecked::<Data>();
+        let graph = data.get_graph_with_write_permission(ctx, &path).await?;
+        let context = MutationContext::new(data.mutation_notifier(&path), EmbeddingApiKey::of(ctx));
+        Ok(GqlMutableGraph::new(graph, context))
     }
 }
 
@@ -532,12 +540,23 @@ impl Mut {
     }
 }
 
+/// Standalone writes exposed on query objects, including derived views.
 #[derive(App)]
-pub struct App(
+struct DirectGraphMutations(
+    GraphUpdates,
+    GraphExport<'static>,
+    #[cfg(feature = "vectors")] VectorWrites<'static>,
+    #[cfg(feature = "vectors")] IndexWrites<'static>,
+);
+
+#[derive(App)]
+pub struct App(BaseApp, Mut, DirectGraphMutations);
+
+#[derive(App)]
+struct BaseApp(
     QueryRoot,
     MutRoot,
     #[cfg(feature = "vectors")] VectorQuery<'static>,
-    Mut,
     Plugins,
 );
 
@@ -545,7 +564,13 @@ impl App {
     pub fn create_schema_with_plugins(
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
-        Self::registry(plugins).create_schema()
+        Self::registry::<Self>(plugins).create_schema()
+    }
+
+    pub(crate) fn create_base_schema(
+        plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
+    ) -> SchemaBuilder {
+        Self::registry::<BaseApp>(plugins).create_schema()
     }
 
     /// As [`Self::create_schema_with_plugins`], with no mutation root.
@@ -553,12 +578,14 @@ impl App {
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
         let schema = Schema::build(QueryRoot::get_type_name().as_ref(), None, None);
-        Self::registry(plugins).apply_into_schema_builder(schema)
+        Self::registry::<BaseApp>(plugins).apply_into_schema_builder(schema)
     }
 
-    fn registry(plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>) -> Registry {
+    fn registry<A: Register + 'static>(
+        plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
+    ) -> Registry {
         let mut registry = Registry::new();
-        registry = registry.register::<Self>();
+        registry = registry.register::<A>();
         for plugin in plugins {
             registry = plugin.as_ref().register(registry);
         }
