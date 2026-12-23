@@ -1,7 +1,7 @@
 //! Server extensions register callbacks once per work directory. Registering the same hook
 //! twice fails startup and leaves the original callback in place. A standalone server can leave every hook unset.
 
-use super::{retained_move::MoveRetention, Data, WorkDir};
+use super::{moves::MoveRetention, Data, WorkDir};
 use crate::GQLError;
 use async_graphql::Context;
 use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphFolderError};

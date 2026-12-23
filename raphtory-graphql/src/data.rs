@@ -14,7 +14,7 @@ use crate::{
     paths::{
         create_dir_all_marked, get_relative_path, mark_dirty, validate_path_for_namespace_create,
         ExistingGraphFolder, InternalPathValidationError, PathValidationError, ValidGraphPaths,
-        ValidPath, ValidWriteableGraphFolder, WriteMode, REPLACED,
+        ValidPath, ValidWriteableGraphFolder, WriteMode,
     },
     rayon::{blocking_flush, blocking_io},
     GQLError,
@@ -34,7 +34,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::sync::{
     Mutex, Notify, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock,
@@ -47,7 +47,7 @@ mod install;
 pub(crate) use install::GraphInput;
 mod read;
 pub use read::AccessFilterError;
-mod retained_move;
+mod moves;
 pub use hooks::{graph_name, GraphWrite, ReadHold, WriteRefused};
 
 #[cfg(test)]
@@ -479,15 +479,6 @@ impl Drop for PathLock {
     }
 }
 
-/// A validated move keeps both graph claims and the directory lock through publication.
-struct LockedMove {
-    work_dir: WorkDirWriteGuard,
-    claims: (GraphClaim, Option<GraphClaim>),
-    src: PathBuf,
-    dst: PathBuf,
-    replace: bool,
-}
-
 impl Drop for DataInner {
     fn drop(&mut self) {
         self.cache.flush_and_clear();
@@ -763,182 +754,6 @@ impl Data {
             Ok(())
         })
         .await
-    }
-
-    /// Wait for readers outside the directory lock. If a reader reopened either
-    /// graph before we acquired the lock, release it and retry with reloads held.
-    async fn lock_move(
-        &self,
-        path: &str,
-        new_path: &str,
-        overwrite: bool,
-    ) -> Result<LockedMove, GQLError> {
-        let io_err = |e: io::Error| InsertionError::from_inner(new_path, e.into());
-        let mut release_dst = overwrite;
-        let mut came_back = None;
-        loop {
-            // A claim holder can need the directory lock to finish.
-            drop(self.claim_lock(path).lock_owned().await);
-            drop(self.claim_lock(new_path).lock_owned().await);
-            self.check_write(path, GraphWrite::Other)?;
-            self.check_write(new_path, GraphWrite::Other)?;
-            // The graph that came back is taken out last, with queries kept from loading it again.
-            let (first, last) = match came_back {
-                Some(held) if held == new_path => (path, new_path),
-                _ => (new_path, path),
-            };
-            if first == path || release_dst {
-                self.take_out_saved(first).await?;
-            }
-            // Held for this round only: a query that has one graph may be waiting to load the other.
-            let _hold = came_back.map(|held| self.hold_reloads(held));
-            if last == path || release_dst {
-                self.take_out_saved(last).await?;
-            }
-            // Always claim in path order before locking the directory.
-            let (low, high) = (path.min(new_path), path.max(new_path));
-            let Some(low_claim) = self.claim_graph(low) else {
-                continue;
-            };
-            let high_claim = match self.claim_graph(high) {
-                None if low != high => continue,
-                claim => claim,
-            };
-            let work_dir = self.inner.work_dir.write().await;
-            // The answer cannot change while the claims are held.
-            self.check_write(path, GraphWrite::Other)?;
-            self.check_write(new_path, GraphWrite::Other)?;
-            let src = ExistingGraphFolder::try_from(work_dir.clone().into(), path)?
-                .root()
-                .to_path_buf();
-            let dst = ValidPath::try_new(work_dir.to_path_buf(), new_path)?;
-            let (is_graph, is_namespace) = (dst.is_graph(), dst.is_namespace());
-            let dst = dst.into_path();
-            let same = is_graph
-                && fs::canonicalize(&dst).map_err(io_err)?
-                    == fs::canonicalize(&src).map_err(io_err)?;
-            if same && self.work_dir().move_retention().is_some() {
-                return Err(PathValidationError::GraphExistsError(new_path.into()).into());
-            }
-            if is_namespace {
-                return Err(PathValidationError::NamespaceExistsError(new_path.into()).into());
-            }
-            if is_graph && !same && !overwrite {
-                return Err(PathValidationError::GraphExistsError(new_path.into()).into());
-            }
-            let source_loaded = self.is_cached(path);
-            if !source_loaded && !self.is_cached(new_path) {
-                return Ok(LockedMove {
-                    work_dir,
-                    claims: (low_claim, high_claim),
-                    src,
-                    dst,
-                    replace: is_graph && !same,
-                });
-            }
-            release_dst = true;
-            came_back = Some(if source_loaded { path } else { new_path });
-        }
-    }
-
-    /// Rename under the directory lock, or copy when an extension retains the source.
-    /// A move-retention hook supplies the complete set of versions to transfer.
-    /// Refuse an overwrite when retention is required but the source inventory is unavailable.
-    pub(crate) async fn move_graph(
-        &self,
-        path: &str,
-        new_path: &str,
-        overwrite: bool,
-        granted: impl FnOnce() -> Result<(), GQLError>,
-    ) -> Result<(), GQLError> {
-        let locked = self.lock_move(path, new_path, overwrite).await?;
-        let retention = self.work_dir().move_retention();
-        if locked.replace && self.work_dir().retains_overwrites() && retention.is_none() {
-            return Err(GQLError::WriteUnsupported {
-                graph: new_path.into(),
-            });
-        }
-        let io_err = |e: io::Error| InsertionError::from_inner(new_path, e.into());
-        let internal_err =
-            |e: InternalPathValidationError| InsertionError::from_inner(new_path, e.into());
-        let parent = locked
-            .dst
-            .parent()
-            .ok_or_else(|| internal_err(InternalPathValidationError::MissingParent))?
-            .to_owned();
-        let held = locked.work_dir.clone();
-        blocking_io(move || {
-            let _held = held;
-            create_dir_all_marked(&parent)
-        })
-        .await
-        .map_err(internal_err)?;
-        if let Some(hooks) = retention {
-            let source = graph_name(path);
-            let target = graph_name(new_path);
-            hooks.move_graph(locked, &source, &target, granted).await?;
-            self.notify_graph_mutated(path);
-            self.notify_graph_mutated(new_path);
-            return Ok(());
-        }
-        let LockedMove {
-            work_dir,
-            claims: _claims,
-            src,
-            dst,
-            replace,
-        } = locked;
-        // No await from here on: a dropped request cannot stop part way.
-        let replaced = replace
-            .then(|| set_aside(&dst))
-            .transpose()
-            .map_err(internal_err)?;
-        let moved = match fs::rename(&src, &dst) {
-            Err(err) => Err(io_err(err).into()),
-            Ok(()) => granted().or_else(|refused| {
-                fs::rename(&dst, &src).map_err(|err| {
-                    error!(
-                        "Graph {path} stayed at {new_path} without its grant ({refused}): {err}"
-                    );
-                    io_err(err)
-                })?;
-                Err(refused)
-            }),
-        };
-        if let Some(replaced) = replaced {
-            match &moved {
-                Ok(()) => replaced.remove(work_dir.clone()),
-                Err(_) if !dst.exists() => replaced.put_back(&dst),
-                Err(_) => replaced.keep(new_path),
-            }
-        }
-        moved?;
-        drop(work_dir);
-        self.notify_graph_mutated(path);
-        self.notify_graph_mutated(new_path);
-        Ok(())
-    }
-
-    /// Waits for the graph's users, then saves it; spawned, so a dropped request still saves it.
-    async fn take_out_saved(&self, path: &str) -> Result<(), InsertionError> {
-        let (data, key) = (self.clone(), path.to_owned());
-        let taken = tokio::spawn(async move {
-            let mut entry = data.inner.cache.take_active(&key).await;
-            if let Some(graph) = entry.graph() {
-                data.wait_for_readers(graph).await;
-                if let Err(err) = save_graph(graph.clone()).await {
-                    graph.set_dirty(true);
-                    return Err(err);
-                }
-                entry.clear();
-            }
-            Ok(())
-        });
-        let taken = taken.await.map_err(io::Error::other);
-        let err = |err: MutationErrorInner| InsertionError::from_inner(path, err);
-        taken.map_err(|e| err(e.into()))?.map_err(err)?;
-        self.release_versions(path, |_| true).await;
-        Ok(())
     }
 
     pub async fn delete_namespace(
@@ -1392,16 +1207,6 @@ impl Data {
     }
 }
 
-/// Saves `graph` to its folder, writes held only in memory included, so a rename takes them along.
-async fn save_graph(graph: GraphWithVectors) -> Result<(), MutationErrorInner> {
-    let saved = blocking_flush(move || match graph.is_dirty() {
-        true => graph.persist(),
-        false if graph.graph().core_graph().is_immutable() => Ok(()),
-        false => graph.graph().flush(),
-    });
-    Ok(saved.await.map_err(io::Error::other)??)
-}
-
 /// The caller owns the directory lock and the affected claims throughout.
 fn remove_marked(path: &str, root: &Path) -> Result<(), DeletionError> {
     let remove = || {
@@ -1411,66 +1216,6 @@ fn remove_marked(path: &str, root: &Path) -> Result<(), DeletionError> {
         Ok::<_, MutationErrorInner>(())
     };
     remove().map_err(|err| DeletionError::from_inner(path, err))
-}
-
-/// A graph a move renamed to a hidden sibling, under a crash marker that names it.
-struct Replaced {
-    aside: PathBuf,
-    marker: PathBuf,
-}
-
-/// Renames the graph at `dst` aside, so a move that fails can put it back.
-fn set_aside(dst: &Path) -> Result<Replaced, InternalPathValidationError> {
-    let aside = dst.with_file_name(REPLACED);
-    let marker = mark_dirty(&aside)?;
-    if let Err(err) = fs::rename(dst, &aside) {
-        fs::remove_file(&marker)?;
-        return Err(err.into());
-    }
-    Ok(Replaced { aside, marker })
-}
-
-impl Replaced {
-    fn put_back(self, dst: &Path) {
-        match fs::rename(&self.aside, dst).and_then(|()| fs::remove_file(&self.marker)) {
-            Ok(()) => {}
-            Err(err) => error!("Failed to put back {}: {err}", dst.display()),
-        }
-    }
-
-    /// Leaves the graph on disk under a name of its own, out of reach of the crash cleanup.
-    fn keep(self, new_path: &str) {
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis());
-        let kept = self.aside.with_file_name(format!("{REPLACED}-{millis}"));
-        let at = match fs::rename(&self.aside, &kept) {
-            Ok(()) => kept,
-            Err(_) => self.aside,
-        };
-        if let Err(err) = fs::remove_file(&self.marker) {
-            error!("Failed to remove {}: {err}", self.marker.display());
-        }
-        error!(
-            "Graph {new_path} was replaced by a failed move and is kept at {}",
-            at.display()
-        );
-    }
-
-    /// Runs on after the request, holding `work_dir` until the graph is gone.
-    fn remove(self, work_dir: WorkDirWriteGuard) {
-        tokio::task::spawn_blocking(move || {
-            let _held = work_dir;
-            let removed =
-                fs::remove_dir_all(&self.aside).and_then(|()| fs::remove_file(&self.marker));
-            if let Err(err) = removed {
-                warn!(
-                    "Failed to remove {}, left to clean up: {err}",
-                    self.aside.display()
-                );
-            }
-        });
-    }
 }
 
 #[cfg(test)]
