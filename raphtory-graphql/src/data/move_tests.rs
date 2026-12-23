@@ -506,14 +506,13 @@ async fn failed_reopen_restores_the_destination_before_grant() {
         let folder = guard.validate_path_for_insert(target, true).unwrap();
         // A metadata file passes the folder check. Only the subsequent reopen decodes it.
         let result = data
-            .insert_graph_written_by::<GQLError>(
+            .insert_granted::<GQLError>(
                 folder,
-                false,
-                || panic!("an unreadable graph must never be granted"),
-                |folder| {
+                super::GraphInput::files(false, |folder| {
                     fs::write(folder.graph_folder().graph_meta_path().unwrap(), b"{").unwrap();
                     Ok(())
-                },
+                }),
+                || panic!("an unreadable graph must never be granted"),
             )
             .await;
         assert!(matches!(
@@ -543,16 +542,15 @@ async fn cancelled_creation_rolls_back_after_the_installer_finishes() {
     let folder = guard.validate_path_for_insert("dst", true).unwrap();
     let (started, installing) = tokio::sync::oneshot::channel();
     let (resume, wait) = std::sync::mpsc::channel();
-    let install = data.insert_graph_written_by::<GQLError>(
+    let install = data.insert_granted::<GQLError>(
         folder,
-        false,
-        || panic!("cancelled request reached the grant"),
-        move |folder| {
+        super::GraphInput::files(false, move |folder| {
             started.send(()).unwrap();
             wait.recv_timeout(Duration::from_secs(5)).unwrap();
             folder.write_graph_data(graph(5), Default::default())?;
             Ok(())
-        },
+        }),
+        || panic!("cancelled request reached the grant"),
     );
     let mut install = Box::pin(install);
     tokio::select! {
@@ -629,7 +627,7 @@ async fn failed_creation_grant_blocks_a_second_replacement_until_rollback() {
     let folder = guard.validate_path_for_insert("dst", true).unwrap();
     let mut next = Box::pin(data.write_work_dir_replacing("dst"));
     let refused = data
-        .insert_graph_granted(folder, graph(3), || {
+        .insert_granted(folder, super::GraphInput::Graph(graph(3)), || {
             assert_eq!(dst.active_version().unwrap(), 3);
             assert!(data.claim_graph("dst").is_none());
             assert!(futures_util::FutureExt::now_or_never(next.as_mut()).is_none());

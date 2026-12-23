@@ -4,7 +4,7 @@
 use crate::{
     auth::{EmbeddingApiKey, Roles},
     auth_policy::AuthorizationPolicy,
-    data::{Data, GraphWrite},
+    data::{Data, GraphInput, GraphWrite},
     model::graph::{
         collection::GqlCollection,
         graph::GqlGraph,
@@ -277,8 +277,7 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, ns, &path, "create")?;
-        let work_dir = data.work_dir().write().await;
-        let folder = work_dir.validate_path_for_insert(&path, false)?;
+        let folder = data.folder_for_insert(&path, false).await?;
         let graph_path = folder.graph_folder();
         let graph: MaterializedGraph = if Extension::disk_storage_enabled() {
             match graph_type {
@@ -292,7 +291,7 @@ impl Mut {
             }
         };
 
-        data.insert_graph_granted(folder, graph, || {
+        data.insert_granted(folder, GraphInput::Graph(graph), || {
             auto_grant_on_create(ctx, &data.auth_policy, &path)
         })
         .await?;
@@ -388,13 +387,8 @@ impl Mut {
         let dst_ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &path, "upload")?;
         let in_file = graph.value(ctx)?.content;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await?
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
-        data.insert_bytes_granted(folder, in_file, || {
+        let folder = data.folder_for_insert(&path, overwrite).await?;
+        data.insert_granted(folder, data.upload(in_file), || {
             auto_grant_on_create(ctx, &data.auth_policy, &path)
         })
         .await?;

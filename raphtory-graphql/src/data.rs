@@ -16,20 +16,19 @@ use crate::{
         ExistingGraphFolder, InternalPathValidationError, PathValidationError, ValidGraphPaths,
         ValidPath, ValidWriteableGraphFolder, WriteMode, REPLACED,
     },
-    rayon::{blocking_compute, blocking_flush, blocking_io},
+    rayon::{blocking_flush, blocking_io},
     GQLError,
 };
 use async_graphql::Context;
-use itertools::Either;
 use raphtory::{
     db::api::{
-        storage::storage::{Args, Extension, PersistenceStrategy},
-        view::{internal::InternalStorageOps, GraphViewOps, MaterializedGraph, StaticGraphViewOps},
+        storage::storage::Args,
+        view::{internal::InternalStorageOps, MaterializedGraph},
     },
     errors::GraphError,
     prelude::AdditionOps,
 };
-use raphtory_api::core::storage::graph_folder::{DataFolder, GraphFolder, GraphPaths};
+use raphtory_api::core::storage::graph_folder::{GraphFolder, GraphPaths};
 use raphtory_storage::core_ops::CoreGraphOps;
 use std::{
     cmp::Ordering,
@@ -37,7 +36,6 @@ use std::{
     convert::Infallible,
     fmt::{self, Debug, Formatter},
     fs, io,
-    io::{Read, Seek},
     path::{Path, PathBuf},
     sync::{Arc, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -49,6 +47,8 @@ use tracing::{error, warn};
 use walkdir::WalkDir;
 
 mod hooks;
+mod install;
+pub(crate) use install::GraphInput;
 mod read;
 pub use read::AccessFilterError;
 mod retained_move;
@@ -747,183 +747,8 @@ impl Data {
         self.inner.cache.iter().any(|((p, _), _)| p == path)
     }
 
-    /// Inserts a copy of `view` at `path`, replacing the graph there if `overwrite`.
-    ///
-    /// The copy shares nothing with `view`, and `view` is dropped before the replaced graph's
-    /// readers are waited for, as it can be one of them. With disk storage the copy is written
-    /// once, to a scratch folder in the work dir, and moved into place, so it is never held in
-    /// memory. A `whole` graph opened read-only from disk is copied file by file instead.
-    pub(crate) async fn insert_copy(
-        &self,
-        view: impl StaticGraphViewOps,
-        whole: bool,
-        path: &str,
-        overwrite: bool,
-        grant: impl FnOnce() -> Result<(), GQLError>,
-    ) -> Result<(), GQLError> {
-        // Nothing writes the files of a graph opened read-only.
-        let read_only = whole && view.core_graph().is_immutable();
-        let files = view.disk_storage_path().and_then(Path::parent);
-        let files = files.filter(|_| read_only).map(DataFolder::new);
-        let copy = if Extension::disk_storage_enabled() {
-            let scratch = tempfile::Builder::new()
-                .prefix(".copy-")
-                .tempdir_in(self.inner.work_dir.path())?;
-            let scratch_dir = scratch.path().to_path_buf();
-            let args = self.inner.graph_args.clone();
-            let recover = files.is_none();
-            blocking_compute(move || match files {
-                Some(files) => Ok(scratch_dir.data_path()?.copy_from(&files)?),
-                None => view.materialize_at_with_config(&scratch_dir, args)?.flush(),
-            })
-            .await??;
-            Either::Right((scratch, recover))
-        } else {
-            Either::Left(blocking_compute(move || view.materialize()).await??)
-        };
-        let work_dir = if overwrite {
-            self.write_work_dir_replacing(path).await?
-        } else {
-            self.inner.work_dir.write().await
-        };
-        let folder = work_dir.validate_path_for_insert(path, overwrite)?;
-        match copy {
-            Either::Left(graph) => self.insert_graph_granted(folder, graph, grant).await?,
-            Either::Right((scratch, recover)) => {
-                self.insert_graph_written_by(folder, recover, grant, move |folder| {
-                    folder.move_graph_from(&scratch)
-                })
-                .await?
-            }
-        }
-        Ok(())
-    }
-
     pub async fn get_cached_graph(&self, path: &str) -> Option<GraphWithVectors> {
         self.inner.cache.get(path)
-    }
-
-    pub async fn insert_graph(
-        &self,
-        writeable_folder: ValidWriteableGraphFolder,
-        graph: MaterializedGraph,
-    ) -> Result<(), InsertionError> {
-        self.insert_graph_granted(writeable_folder, graph, || Ok(()))
-            .await
-    }
-
-    pub(crate) async fn insert_graph_granted<E: From<InsertionError>>(
-        &self,
-        folder: ValidWriteableGraphFolder,
-        graph: MaterializedGraph,
-        grant: impl FnOnce() -> Result<(), E>,
-    ) -> Result<(), E> {
-        let data = self.clone();
-        self.insert_prepared(folder, grant, move |folder| async move {
-            let key = folder.local_path().to_owned();
-            let args = data.inner.graph_args.clone();
-            let (graph, existing) = blocking_compute(move || {
-                let (is_dirty, new_graph) = folder.write_graph_data(graph, args)?;
-                let existing = folder.finish()?.as_existing()?;
-                let graph = GraphWithVectors::new(new_graph, None, existing.clone());
-                graph.set_dirty(is_dirty);
-                Ok::<_, InsertionError>((graph, existing))
-            })
-            .await??;
-            data.serve_written(graph, existing)
-                .await
-                .map_err(|e| InsertionError::from_graph_err(&key, e))
-        })
-        .await
-    }
-
-    /// Insert a graph serialized from a graph folder.
-    pub async fn insert_graph_as_bytes<R: Read + Seek + Send + 'static>(
-        &self,
-        folder: ValidWriteableGraphFolder,
-        bytes: R,
-    ) -> Result<(), InsertionError> {
-        self.insert_bytes_granted(folder, bytes, || Ok(())).await
-    }
-
-    pub(crate) async fn insert_bytes_granted<E: From<InsertionError>>(
-        &self,
-        folder: ValidWriteableGraphFolder,
-        bytes: impl Read + Seek + Send + 'static,
-        grant: impl FnOnce() -> Result<(), E>,
-    ) -> Result<(), E> {
-        let args = self.inner.graph_args.clone();
-        self.insert_graph_written_by(folder, true, grant, move |folder| {
-            folder.write_graph_bytes(bytes, args)
-        })
-        .await
-    }
-
-    /// Inserts the graph that `write` puts into `folder`, loaded back from there.
-    async fn insert_graph_written_by<E: From<InsertionError>>(
-        &self,
-        folder: ValidWriteableGraphFolder,
-        recover: bool,
-        grant: impl FnOnce() -> Result<(), E>,
-        write: impl FnOnce(&ValidWriteableGraphFolder) -> Result<(), PathValidationError>
-            + Send
-            + 'static,
-    ) -> Result<(), E> {
-        let data = self.clone();
-        self.insert_prepared(folder, grant, move |folder| async move {
-            let path = folder.local_path().to_owned();
-            let existing = blocking_io(move || {
-                write(&folder)?;
-                folder.finish()?.as_existing()
-            })
-            .await?;
-
-            async {
-                if !recover {
-                    return data.read_graph_from_disk(existing).await;
-                }
-                // Recovers a folder zipped from a live writer; its drop shuts it down.
-                let graph = data.open_folder(existing.clone(), false).await?;
-                data.serve_written(graph, existing).await
-            }
-            .await
-            .map_err(|e| InsertionError::from_graph_err(&path, e))
-        })
-        .await
-    }
-
-    /// Grant only after opening the written graph, but before exposing it in the cache.
-    /// The destination stays locked through rollback, so no later writer can be undone.
-    async fn insert_prepared<E: From<InsertionError>, F>(
-        &self,
-        mut folder: ValidWriteableGraphFolder,
-        grant: impl FnOnce() -> Result<(), E>,
-        prepare: impl FnOnce(ValidWriteableGraphFolder) -> F,
-    ) -> Result<(), E>
-    where
-        F: std::future::Future<Output = Result<GraphWithVectors, InsertionError>> + Send + 'static,
-    {
-        let key = folder.local_path().to_owned();
-        let mut entry = self.inner.cache.take_active(&key).await;
-        self.flush_graph(&mut entry).await;
-        let pending = folder.pending_grant().map_err(InsertionError::from)?;
-        let install = prepare(folder);
-        // Blocking writes can outlive the request. Keep rollback with the installer
-        // through reopen, then hand both back to the request for the grant.
-        let (prepared, pending) = tokio::spawn(async move { (install.await, pending) })
-            .await
-            .expect("graph installation task failed");
-        let result = prepared.map_err(E::from).and_then(|graph| {
-            grant()?;
-            Ok(graph)
-        });
-        let granted = result.is_ok();
-        blocking_io(move || pending.complete(granted, &[]))
-            .await
-            .map_err(|e| InsertionError::from_inner(&key, e.into()))?;
-        entry.insert(&key, result?)?;
-        self.notify_graph_mutated(&key);
-        Ok(())
     }
 
     pub async fn delete_graph(&self, path: &str) -> Result<(), DeletionError> {
@@ -1537,24 +1362,6 @@ impl Data {
             read_only,
         )
         .await
-    }
-
-    /// A read-only disk graph is served from a read-only open, never from the writer that built it.
-    async fn serve_written(
-        &self,
-        graph: GraphWithVectors,
-        folder: ExistingGraphFolder,
-    ) -> Result<GraphWithVectors, GraphError> {
-        if !self.is_read_only(folder.local_path()) {
-            return Ok(graph);
-        }
-        // Reopening an in-memory graph would decode it again.
-        if graph.graph().disk_storage_path().is_none() {
-            return Ok(graph.into_read_only());
-        }
-        // The writer's drop flushes and marks the folder shut down.
-        blocking_io(move || drop(graph)).await;
-        self.read_graph_from_disk(folder).await
     }
 }
 

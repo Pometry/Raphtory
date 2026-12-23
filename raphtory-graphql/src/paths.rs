@@ -30,7 +30,6 @@ pub(crate) const DIRTY_DIRECTORY: &str = ".dirty_directory";
 pub(crate) const REPLACED: &str = ".replaced";
 
 use std::{
-    cmp::Ordering,
     fs,
     fs::File,
     future::Future,
@@ -412,34 +411,10 @@ fn extend_and_validate(
     Ok(())
 }
 
-#[derive(Clone, Debug)]
-pub struct NewPath {
-    path: PathBuf,
-    cleanup: Option<CleanupPath>,
-}
-
-impl NewPath {
-    pub fn is_new(&self) -> bool {
-        self.cleanup.is_some()
-    }
-}
-
-impl PartialEq for NewPath {
-    fn eq(&self, other: &Self) -> bool {
-        self.path.eq(&other.path)
-    }
-}
-
-impl PartialOrd for NewPath {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        self.path.partial_cmp(&other.path)
-    }
-}
-
 fn create_valid_path(
     base_path: PathBuf,
     relative_path: &str,
-) -> Result<NewPath, InternalPathValidationError> {
+) -> Result<(PathBuf, Option<CleanupPath>), InternalPathValidationError> {
     ensure_clean_folder(&base_path)?;
     let user_facing_path = PathBuf::from(relative_path);
 
@@ -468,10 +443,7 @@ fn create_valid_path(
             }
         }
     }
-    Ok(NewPath {
-        path: full_path,
-        cleanup: cleanup_marker,
-    })
+    Ok((full_path, cleanup_marker))
 }
 
 #[derive(Debug, Clone)]
@@ -544,14 +516,14 @@ impl ValidWriteableGraphFolder {
     ) -> Result<Self, PathValidationError> {
         let path = create_valid_path(work_dir_write_guard.to_path_buf(), graph_name);
         // Preserve the creation API's error shape for invalid paths.
-        let valid_path = match mode {
+        let (path, cleanup) = match mode {
             WriteMode::Create => path.map_err(|error| PathValidationError::InternalError {
                 graph: graph_name.to_owned(),
                 error,
             })?,
             _ => path.with_path(graph_name)?,
         };
-        let mode = match (&valid_path.cleanup, mode) {
+        let mode = match (&cleanup, mode) {
             (None, WriteMode::Create) => {
                 return Err(PathValidationError::GraphExistsError(graph_name.into()))
             }
@@ -562,7 +534,7 @@ impl ValidWriteableGraphFolder {
             (Some(_), _) => WriteMode::Create,
             (None, mode) => mode,
         };
-        let graph_folder = GraphFolder::from(valid_path.path);
+        let graph_folder = GraphFolder::from(path);
 
         if mode != WriteMode::Create && !graph_folder.has_graph() {
             return Err(PathValidationError::InternalError {
@@ -586,7 +558,7 @@ impl ValidWriteableGraphFolder {
         let picked = work_dir_write_guard.dir.pick_version(graph_folder.root());
         if picked.is_err() {
             // A refused new graph must not leave its empty folder behind.
-            if let Some(created) = &valid_path.cleanup {
+            if let Some(created) = &cleanup {
                 created.cleanup().with_path(graph_name)?;
             }
         }
@@ -596,7 +568,7 @@ impl ValidWriteableGraphFolder {
         Ok(Self {
             work_dir_write_guard,
             global_path: data_path,
-            dirty_marker: valid_path.cleanup,
+            dirty_marker: cleanup,
             local_path: graph_name.to_owned(),
             mode,
             defer_cleanup: false,
