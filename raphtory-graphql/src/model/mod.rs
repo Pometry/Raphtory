@@ -550,10 +550,10 @@ struct DirectGraphMutations(
 );
 
 #[derive(App)]
-pub struct App(SnapshotApp, Mut, DirectGraphMutations);
+pub struct App(BaseApp, Mut, DirectGraphMutations);
 
 #[derive(App)]
-struct SnapshotApp(
+struct BaseApp(
     QueryRoot,
     MutRoot,
     #[cfg(feature = "vectors")] VectorQuery<'static>,
@@ -570,7 +570,7 @@ impl App {
     pub(crate) fn create_snapshot_schema(
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
-        Self::registry::<SnapshotApp>(plugins).create_schema()
+        Self::registry::<BaseApp>(plugins).create_schema()
     }
 
     /// As [`Self::create_schema_with_plugins`], with no mutation root.
@@ -578,7 +578,7 @@ impl App {
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
         let schema = Schema::build(QueryRoot::get_type_name().as_ref(), None, None);
-        Self::registry::<SnapshotApp>(plugins).apply_into_schema_builder(schema)
+        Self::registry::<BaseApp>(plugins).apply_into_schema_builder(schema)
     }
 
     fn registry<A: Register + 'static>(
