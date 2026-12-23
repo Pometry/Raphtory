@@ -567,7 +567,7 @@ impl App {
         Self::registry::<Self>(plugins).create_schema()
     }
 
-    pub(crate) fn create_snapshot_schema(
+    pub(crate) fn create_base_schema(
         plugins: impl IntoIterator<Item: AsRef<dyn RegisterPlugin>>,
     ) -> SchemaBuilder {
         Self::registry::<BaseApp>(plugins).create_schema()

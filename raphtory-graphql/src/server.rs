@@ -556,7 +556,7 @@ impl GraphServer {
         let schema_cfg = &self.config.schema;
 
         let schema = if matches!(self.data.inner.read_only, ReadOnlyGraphs::Snapshots) {
-            App::create_snapshot_schema(&self.schema_plugins)
+            App::create_base_schema(&self.schema_plugins)
         } else {
             App::create_schema_with_plugins(&self.schema_plugins)
         };
