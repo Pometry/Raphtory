@@ -21,6 +21,7 @@ use crate::{
 };
 use async_graphql::Context;
 use raphtory::{db::api::storage::storage::Args, errors::GraphError, prelude::AdditionOps};
+use raphtory_api::core::storage::graph_folder::GraphPaths;
 use raphtory_storage::core_ops::CoreGraphOps;
 use std::{
     cmp::Ordering,
@@ -68,7 +69,6 @@ use pause::Gap;
 use {
     crate::error_chain,
     raphtory::db::api::view::MaterializedGraph,
-    raphtory_api::core::storage::graph_folder::GraphPaths,
     raphtory_vectors::{
         cache::CachedEmbeddingModel, storage::LazyDiskVectorCache, template::DocumentTemplate,
         vectorisable::Vectorisable, vectorised_graph::VectorisedGraph,
