@@ -261,12 +261,17 @@ pub trait AuthorizationPolicy: Send + Sync + 'static {
     /// so an implementation may perform I/O (further lookups, queries) while deciding the final
     /// permission.
     ///
+    /// `version` is the version being read; `None` is the active version. A view the policy
+    /// builds must be over it (`Data::load_filtered_pinned(path, version, ..)`). Views of `None`
+    /// must not outlive [`Self::on_graph_mutated`].
+    ///
     /// The default returns `perm` unchanged: policies that need no refinement — and the no-policy
     /// case — are unaffected. Returning `Err` denies the request.
     fn refine_permission<'a>(
         &'a self,
         _ctx: &'a async_graphql::Context<'_>,
         _path: &'a str,
+        _version: Option<u32>,
         _graph_type: Option<GqlGraphType>,
         perm: GraphPermission,
     ) -> BoxFuture<'a, Result<MaybeCachedFilteredRead, AuthPolicyError>> {
@@ -297,13 +302,15 @@ pub trait AuthorizationPolicy: Send + Sync + 'static {
     /// deleted. Default no-op.
     fn on_graph_mutated(&self, _path: &str) {}
 
-    /// Called before the graph at `path` is evicted, deleted or replaced while something still
-    /// holds a view of it, and possibly more than once. The policy must drop every view of the
-    /// graph it holds, as the graph stays loaded while one is left. It runs while the graph cache
-    /// is locked, so it must not block or call back into the cache. Default no-op.
-    fn on_graph_evicted(&self, _path: &str) {}
+    /// Called before `version` of the graph at `path` is evicted, deleted or replaced while
+    /// something still holds a view of it, and possibly more than once. The policy must drop every
+    /// view it holds over that version, and over the active version, as the graph stays loaded
+    /// while one is left. It runs while the graph cache is locked, so it must not block or call
+    /// back into the cache. Default no-op.
+    fn on_graph_evicted(&self, _path: &str, _version: u32) {}
 
     /// Called after a graph is successfully created to auto-grant `Write` for the creator's role.
+    /// Runs with the destination locked. Do not re-enter the graph cache or work directory.
     /// Returns an error if the grant cannot be persisted; the caller is responsible for rolling
     /// back the graph creation so the store and filesystem stay consistent.
     /// Default no-op — only meaningful when a policy and a role claim are present.

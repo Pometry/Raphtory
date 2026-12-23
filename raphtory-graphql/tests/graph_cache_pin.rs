@@ -320,6 +320,7 @@ impl AuthorizationPolicy for DenyOnRefine {
         &'a self,
         _ctx: &'a async_graphql::Context<'_>,
         _path: &'a str,
+        _version: Option<u32>,
         _graph_type: Option<GqlGraphType>,
         _perm: GraphPermission,
     ) -> BoxFuture<'a, Result<MaybeCachedFilteredRead, AuthPolicyError>> {
@@ -673,6 +674,7 @@ impl AuthorizationPolicy for CachesViews {
         &'a self,
         _ctx: &'a async_graphql::Context<'_>,
         path: &'a str,
+        version: Option<u32>,
         graph_type: Option<GqlGraphType>,
         _perm: GraphPermission,
     ) -> BoxFuture<'a, Result<MaybeCachedFilteredRead, AuthPolicyError>> {
@@ -681,7 +683,7 @@ impl AuthorizationPolicy for CachesViews {
                 .data
                 .get()
                 .unwrap()
-                .load_filtered_pinned(path, graph_type, None)
+                .load_filtered_pinned(path, version, graph_type, None)
                 .await
                 .map_err(AuthPolicyError::read_failed)?;
             self.views
@@ -692,7 +694,7 @@ impl AuthorizationPolicy for CachesViews {
         })
     }
 
-    fn on_graph_evicted(&self, path: &str) {
+    fn on_graph_evicted(&self, path: &str, _version: u32) {
         self.views
             .lock()
             .unwrap()
@@ -1083,6 +1085,7 @@ impl AuthorizationPolicy for LoadsToRefine {
         &'a self,
         _ctx: &'a async_graphql::Context<'_>,
         path: &'a str,
+        version: Option<u32>,
         graph_type: Option<GqlGraphType>,
         _perm: GraphPermission,
     ) -> BoxFuture<'a, Result<MaybeCachedFilteredRead, AuthPolicyError>> {
@@ -1093,7 +1096,7 @@ impl AuthorizationPolicy for LoadsToRefine {
                 .data
                 .get()
                 .unwrap()
-                .load_filtered_pinned(path, graph_type, None)
+                .load_filtered_pinned(path, version, graph_type, None)
                 .await
                 .map_err(AuthPolicyError::read_failed)?;
             Ok(MaybeCachedFilteredRead::FromCache(view))

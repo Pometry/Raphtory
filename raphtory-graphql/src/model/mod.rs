@@ -4,7 +4,7 @@
 use crate::{
     auth::{EmbeddingApiKey, Roles},
     auth_policy::AuthorizationPolicy,
-    data::Data,
+    data::{Data, GraphInput, GraphWrite},
     model::graph::{
         collection::GqlCollection,
         graph::GqlGraph,
@@ -42,7 +42,7 @@ use raphtory::{
     prelude::*,
     version,
 };
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use tracing::{error, warn};
 
 #[cfg(feature = "vectors")]
@@ -70,6 +70,17 @@ fn auto_grant_on_create(
         policy.on_graph_created(ctx, path)?;
     }
     Ok(())
+}
+
+/// Exact versions supplied by a paging client for this request only.
+/// The normal graph resolver still checks permissions and applies filters.
+#[derive(Clone)]
+pub struct GraphPins(pub Arc<BTreeMap<String, u32>>);
+
+impl GraphPins {
+    pub fn version(ctx: &Context<'_>, path: &str) -> Option<u32> {
+        ctx.data_opt::<Self>()?.0.get(path).copied()
+    }
 }
 
 #[derive(ResolvedObject)]
@@ -118,7 +129,7 @@ impl QueryRoot {
         let data = ctx.data_unchecked::<Data>();
         // Ok(None) = permission denied (hides existence/access level); Err = load failed.
         let Some((folder, graph, plugin_data)) = data
-            .get_graph_with_read_permission(ctx, path, graph_type)
+            .get_graph_with_read_permission(ctx, path, graph_type, GraphPins::version(ctx, path))
             .await?
         else {
             return Ok(None);
@@ -161,7 +172,7 @@ impl QueryRoot {
         }
 
         let work_dir = data.work_dir().read().await.into();
-        let folder = ExistingGraphFolder::try_from(work_dir, &path)?;
+        let folder = ExistingGraphFolder::try_from(work_dir, &path)?.served()?;
         Ok(Some(MetaGraph::new(folder)))
     }
 
@@ -172,7 +183,9 @@ impl QueryRoot {
         #[graphql(desc = "Graph path relative to the root namespace.")] path: String,
     ) -> Result<GqlMutableGraph, GQLError> {
         let data = ctx.data_unchecked::<Data>();
-        let graph = data.get_graph_with_write_permission(ctx, &path).await?;
+        let graph = data
+            .get_graph_with_write_permission(ctx, &path, GraphWrite::Update)
+            .await?;
         let context = MutationContext::new(data.mutation_notifier(&path), EmbeddingApiKey::of(ctx));
         Ok(GqlMutableGraph::new(graph, context))
     }
@@ -264,13 +277,7 @@ impl Mut {
         let data = ctx.data_unchecked::<Data>();
         let ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, ns, &path, "create")?;
-        let overwrite = false;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
+        let folder = data.folder_for_insert(&path, false).await?;
         let graph_path = folder.graph_folder();
         let graph: MaterializedGraph = if Extension::disk_storage_enabled() {
             match graph_type {
@@ -284,11 +291,10 @@ impl Mut {
             }
         };
 
-        data.insert_graph(folder, graph).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &path) {
-            let _ = data.delete_graph(&path).await;
-            return Err(e);
-        }
+        data.insert_granted(folder, GraphInput::Graph(graph), || {
+            auto_grant_on_create(ctx, &data.auth_policy, &path)
+        })
+        .await?;
 
         Ok(true)
     }
@@ -303,7 +309,7 @@ impl Mut {
         require_graph_write(ctx, &data.auth_policy, &path)?;
         let src_ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, src_ns, &path, "delete")?;
-        data.delete_graph(&path).await?;
+        data.delete_graph_checked(&path).await?;
         Ok(true)
     }
 
@@ -359,11 +365,10 @@ impl Mut {
         let src = data.get_raw_graph_with_read_permission(ctx, path).await?;
         let graph = src.graph().clone();
         drop(src);
-        data.insert_copy(graph, new_path, overwrite).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, new_path) {
-            let _ = data.delete_graph(new_path).await;
-            return Err(e);
-        }
+        data.insert_copy(graph, true, new_path, overwrite, || {
+            auto_grant_on_create(ctx, &data.auth_policy, new_path)
+        })
+        .await?;
 
         Ok(true)
     }
@@ -382,17 +387,11 @@ impl Mut {
         let dst_ns = parent_namespace(&path);
         require_namespace_write(ctx, &data.auth_policy, dst_ns, &path, "upload")?;
         let in_file = graph.value(ctx)?.content;
-        let work_dir = if overwrite {
-            data.write_work_dir_replacing(&path).await
-        } else {
-            data.work_dir().write().await
-        };
-        let folder = work_dir.validate_path_for_insert(&path, overwrite)?;
-        data.insert_graph_as_bytes(folder, in_file).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &path) {
-            let _ = data.delete_graph(&path).await;
-            return Err(e);
-        }
+        let folder = data.folder_for_insert(&path, overwrite).await?;
+        data.insert_granted(folder, data.upload(in_file), || {
+            auto_grant_on_create(ctx, &data.auth_policy, &path)
+        })
+        .await?;
 
         Ok(path)
     }
@@ -454,6 +453,7 @@ impl Mut {
                     }
                     NamespacedItem::MetaGraph(g) => {
                         require_graph_write(ctx, &data.auth_policy, g.local_path())?;
+                        data.check_write(g.local_path(), GraphWrite::Other)?;
                     }
                 }
             }
@@ -502,11 +502,10 @@ impl Mut {
         let view = parent_graph.subgraph(nodes);
         // Kept, it would be waited for when the parent is the graph replaced.
         drop(parent_graph);
-        data.insert_copy(view, &new_path, overwrite).await?;
-        if let Err(e) = auto_grant_on_create(ctx, &data.auth_policy, &new_path) {
-            let _ = data.delete_graph(&new_path).await;
-            return Err(e);
-        }
+        data.insert_copy(view, false, &new_path, overwrite, || {
+            auto_grant_on_create(ctx, &data.auth_policy, &new_path)
+        })
+        .await?;
         Ok(new_path)
     }
 
@@ -518,16 +517,9 @@ impl Mut {
     ) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let graph = data
-            .get_graph_with_write_permission(ctx, &graph_path)
+            .get_graph_with_write_permission(ctx, &graph_path, GraphWrite::Flush)
             .await?;
-        blocking_flush(move || {
-            let res = graph.persist();
-            if res.is_err() {
-                graph.set_dirty(true);
-            }
-            res
-        })
-        .await??;
+        blocking_flush(move || graph.persist_cached()).await??;
         Ok(true)
     }
 }

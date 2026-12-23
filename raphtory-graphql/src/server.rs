@@ -11,7 +11,7 @@ use crate::{
     observability::open_telemetry::OpenTelemetry,
     plugin::schema::RegisterPlugin,
     rayon::{configure_pools, PoolSettings},
-    routes::{health, version, PublicFilesEndpoint},
+    routes::{health, ready, version, PublicFilesEndpoint},
     server::ServerError::SchemaError,
 };
 #[cfg(feature = "rdf")]
@@ -19,7 +19,10 @@ use crate::{
     model::graph::rdf_graph::RdfSchema,
     sparql::{endpoint::SparqlEndpoint, jobs::RdfJobs},
 };
-use async_graphql::dynamic::{Schema, SchemaBuilder};
+use async_graphql::{
+    dynamic::{Schema, SchemaBuilder},
+    extensions::ExtensionFactory,
+};
 use futures_util::{future::BoxFuture, FutureExt};
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
@@ -27,27 +30,27 @@ use opentelemetry_sdk::{
     logs::SdkLoggerProvider,
     trace::{SdkTracerProvider, Tracer},
 };
-#[cfg(feature = "rdf")]
 use poem::{
-    endpoint::make_sync,
-    http::{header::VARY, StatusCode},
-    middleware::SetHeader,
-};
-use poem::{
+    endpoint::{make_sync, BoxEndpoint},
     get,
     listener::{Acceptor, Listener, TcpListener},
     middleware::{Compression, Cors},
     web::CompressionLevel,
     Endpoint, EndpointExt, Route, Server,
 };
+#[cfg(feature = "rdf")]
+use poem::{
+    http::{header::VARY, StatusCode},
+    middleware::SetHeader,
+};
 use raphtory::db::api::storage::storage::Args;
 use raphtory_api::core::utils::logging::{
-    add_global_log_layers, install_global_logger, GlobalLogger, LogLayer,
+    add_global_log_layers, install_global_logger, GlobalLogger, LogLayer, SourceFilter,
 };
 use serde_json::json;
 use std::{
     any::{Any, TypeId},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     error::Error,
     fs::{create_dir_all, File, TryLockError},
     future::Future,
@@ -71,10 +74,11 @@ use tokio::{
     sync::{
         mpsc,
         mpsc::{Receiver, Sender},
+        watch,
     },
     task::JoinHandle,
 };
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, warn, Level};
 use tracing_subscriber::{
     fmt::{self, format::FmtSpan},
     layer::SubscriberExt,
@@ -96,6 +100,22 @@ pub const DEFAULT_PORT: u16 = 1736;
 
 /// In the root of a working directory, locked while a server that can write to it is running.
 const WORK_DIR_LOCK_FILE: &str = ".raphtory-server.lock";
+
+/// Acquire the server's writer lock for an operation such as offline restore.
+/// Keep the returned file open until all changes to the directory are durable.
+/// The lock file must stay in place so all writers contend on the same inode.
+pub fn lock_work_dir(path: &Path) -> Result<File, ServerError> {
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.join(WORK_DIR_LOCK_FILE))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(ServerError::WorkDirInUse(path.to_path_buf())),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
 
 /// How long a stopping server waits for the requests in flight. After it, their connections are
 /// closed, so that a request that never completes cannot keep the server from stopping, and the
@@ -154,6 +174,12 @@ type StartHook = Box<
     dyn FnOnce(GraphServer) -> BoxFuture<'static, Result<GraphServer, ServerError>> + Send + Sync,
 >;
 
+type ReadyCheck = Box<dyn Fn() -> Option<String> + Send + Sync>;
+
+type GraphqlWrapper = Box<dyn FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync>;
+
+type SchemaExtension = Box<dyn FnOnce(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
+
 /// A struct for defining and running a Raphtory GraphQL server
 pub struct GraphServer {
     data: Data,
@@ -162,8 +188,14 @@ pub struct GraphServer {
     schema_data_by_type: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     key_resolver: Option<Arc<dyn KeyResolver>>,
     schema_plugins: Vec<Box<dyn RegisterPlugin>>,
-    start_hooks: Vec<StartHook>,
+    start_hooks: VecDeque<StartHook>,
+    schema_extensions: Vec<SchemaExtension>,
+    ready_checks: Vec<ReadyCheck>,
+    graphql_wrappers: Vec<GraphqlWrapper>,
+    routes: Vec<(String, BoxEndpoint<'static>)>,
     log_layers: Vec<LogLayer>,
+    log_sources: Vec<(String, Level)>,
+    stop: watch::Sender<()>,
 }
 
 impl GraphServer {
@@ -195,8 +227,14 @@ impl GraphServer {
             schema_data_by_type: HashMap::new(),
             key_resolver: None,
             schema_plugins: Vec::new(),
-            start_hooks: Vec::new(),
+            start_hooks: VecDeque::new(),
+            schema_extensions: Vec::new(),
+            ready_checks: Vec::new(),
+            graphql_wrappers: Vec::new(),
+            routes: Vec::new(),
             log_layers: Vec::new(),
+            log_sources: Vec::new(),
+            stop: watch::channel(()).0,
         };
         #[cfg(feature = "rdf")]
         let server = if server.config.schema.disable_rdf {
@@ -233,14 +271,7 @@ impl GraphServer {
         if matches!(self.data.inner.read_only, ReadOnlyGraphs::All) {
             return Ok(None);
         }
-        let file = File::create(self.work_dir().join(WORK_DIR_LOCK_FILE))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(TryLockError::WouldBlock) => {
-                Err(ServerError::WorkDirInUse(self.work_dir().to_path_buf()))
-            }
-            Err(TryLockError::Error(error)) => Err(error.into()),
-        }
+        lock_work_dir(self.work_dir()).map(Some)
     }
 
     /// Returns the resolved application config.
@@ -282,7 +313,33 @@ impl GraphServer {
         Fut: Future<Output = Result<GraphServer, ServerError>> + Send + 'static,
     {
         self.start_hooks
-            .push(Box::new(move |server| hook(server).boxed()));
+            .push_back(Box::new(move |server| hook(server).boxed()));
+        self
+    }
+
+    /// Add a check to `/ready` that returns why the server is not ready, or none when it is. The
+    /// answer of `/ready` gives the first reason as `reason`.
+    pub fn with_ready_reason(
+        mut self,
+        check: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.ready_checks.push(Box::new(check));
+        self
+    }
+
+    /// Wrap the GraphQL endpoint. The last wrapper added receives requests first.
+    pub fn with_graphql_wrapper(
+        mut self,
+        wrap: impl FnOnce(BoxEndpoint<'static>) -> BoxEndpoint<'static> + Send + Sync + 'static,
+    ) -> Self {
+        self.graphql_wrappers.push(Box::new(wrap));
+        self
+    }
+
+    /// Register a route outside the GraphQL base path. The server skips token checks.
+    /// The endpoint handles authentication. Conflicts prevent startup.
+    pub fn with_route(mut self, path: &str, endpoint: BoxEndpoint<'static>) -> Self {
+        self.routes.push((path.to_owned(), endpoint));
         self
     }
 
@@ -292,9 +349,28 @@ impl GraphServer {
         self
     }
 
+    /// While the server runs, also log events whose target starts with `source`, at `level` or
+    /// above, whatever the log level; fails the start as [`Self::with_log_layer`] does.
+    pub fn with_log_source(mut self, source: &str, level: Level) -> Self {
+        self.log_sources.push((source.to_owned(), level));
+        self
+    }
+
+    /// For background tasks: `changed()` on it fails once the server stops or is dropped unstarted.
+    pub fn stop_signal(&self) -> watch::Receiver<()> {
+        self.stop.subscribe()
+    }
+
     /// Inject resolver plugins into hte GQL schema
     pub fn with_schema_plugin(mut self, plugin: impl RegisterPlugin) -> Self {
         self.schema_plugins.push(Box::new(plugin));
+        self
+    }
+
+    /// Add an async-graphql extension to the schema that serves requests.
+    pub fn with_schema_extension(mut self, extension: impl ExtensionFactory) -> Self {
+        self.schema_extensions
+            .push(Box::new(move |builder| builder.extension(extension)));
         self
     }
 
@@ -366,12 +442,12 @@ impl GraphServer {
         self.start_with_acceptor(acceptor).await
     }
     async fn start_with_acceptor(self, acceptor: TcpAcceptor) -> IoResult<RunningGraphServer> {
-        // taken first, so that a start refused for its working directory runs no hook
+        // Acquire the directory before running hooks. On failure, drop and flush
+        // the server before releasing the directory to another process.
         let work_dir_lock = self.lock_work_dir()?;
-        // declared after the lock, so that a failed start drops the server, flushing it, first
         let mut server = self;
-        while !server.start_hooks.is_empty() {
-            let hook = server.start_hooks.remove(0);
+        // A hook can append further hooks to the server it returns.
+        while let Some(hook) = server.start_hooks.pop_front() {
             server = hook(server).await?;
         }
         // Setup opentelemetry tracing and logging providers.
@@ -383,7 +459,7 @@ impl GraphServer {
         let log_level = &config.logging.log_level;
         let logger = install_global_logger(Some(log_level), |base| {
             let registry = base
-                .with(filter)
+                .with(SourceFilter(filter))
                 .with(fmt::layer().pretty().with_span_events(FmtSpan::NONE));
             let traced = tp.clone().map(|(span, log)| {
                 let spans =
@@ -428,14 +504,16 @@ impl GraphServer {
         }
 
         let log_layers = take(&mut server.log_layers);
-        let log_layers = match log_layers.is_empty() {
+        let log_sources = take(&mut server.log_sources);
+        let log_layers = match log_layers.is_empty() && log_sources.is_empty() {
             true => None,
             false => Some(
-                add_global_log_layers(log_layers)
+                add_global_log_layers(log_layers, log_sources)
                     .map_err(|_| ServerError::LogSubscriberNotRaphtorys)?,
             ),
         };
         let work_dir = server.work_dir().to_path_buf();
+        let stop = server.stop.clone();
 
         // it is important that this runs after algorithms have been pushed to PLUGIN_ALGOS static variable
         let app = server
@@ -474,6 +552,7 @@ impl GraphServer {
             let termination = async move {
                 server_termination(signal_receiver, tp).await;
                 stopping.store(true, Ordering::Release);
+                drop(stop);
             };
             let result = Server::new_with_acceptor(acceptor)
                 .run_with_graceful_shutdown(app, termination, Some(SHUTDOWN_GRACE))
@@ -530,6 +609,9 @@ impl GraphServer {
         for inject in &self.schema_data {
             schema_builder = inject(schema_builder);
         }
+        for extend in self.schema_extensions {
+            schema_builder = extend(schema_builder);
+        }
         schema_builder = schema_builder.extension(MutationAuth);
         if let Some(depth) = schema_cfg.max_query_depth {
             schema_builder = schema_builder.limit_depth(depth);
@@ -557,9 +639,15 @@ impl GraphServer {
         .map_err(|e| SchemaError(e.to_string()))
     }
 
-    async fn generate_endpoint(self, tracer: Option<Tracer>) -> Result<impl Endpoint, ServerError> {
+    async fn generate_endpoint(
+        mut self,
+        tracer: Option<Tracer>,
+    ) -> Result<impl Endpoint, ServerError> {
         let config = self.config.clone();
         let key_resolver = self.key_resolver.clone();
+        let ready_checks = take(&mut self.ready_checks);
+        let wrappers = take(&mut self.graphql_wrappers);
+        let routes = take(&mut self.routes);
         #[cfg(feature = "rdf")]
         let jobs = RdfJobs::new(&config.concurrency);
         #[cfg(feature = "rdf")]
@@ -572,6 +660,9 @@ impl GraphServer {
             config.clone(),
             key_resolver,
         ));
+        let served = wrappers
+            .into_iter()
+            .fold(graphql.clone().boxed(), |endpoint, wrap| wrap(endpoint));
 
         let app = Route::new()
             .nest(
@@ -579,13 +670,25 @@ impl GraphServer {
                 PublicFilesEndpoint::new(
                     config.public_dir.clone(),
                     config.schema.disable_ui,
-                    graphql.clone(),
+                    served,
                 )
                 .with_base_path(config.base_path.clone()),
             )
             .at("/health", get(health))
-            .at("/version", get(version))
-            .with(Cors::new());
+            .at(
+                "/ready",
+                get(make_sync(move |_| {
+                    ready(ready_checks.iter().find_map(|check| check()))
+                })),
+            )
+            .at("/version", get(version));
+        let mut app = app;
+        for (path, endpoint) in routes {
+            app = app
+                .try_at(&path, endpoint)
+                .map_err(|e| ServerError::EndpointError(format!("route {path}: {e}")))?;
+        }
+        let app = app.with(Cors::new());
         // `Cors` replaces `Vary`, so `Vary: Accept` is added outside it
         #[cfg(feature = "rdf")]
         let app = if config.schema.disable_rdf || config.schema.disable_sparql_endpoint {
@@ -738,16 +841,24 @@ async fn server_termination(
 }
 
 #[cfg(test)]
+mod hook_tests;
+#[cfg(test)]
 mod start_hook_tests;
 
 #[cfg(test)]
 mod server_tests {
     use crate::{config::app_config::AppConfigBuilder, server::GraphServer};
     use chrono::prelude::*;
+    use poem::{http::StatusCode, Endpoint, EndpointExt, IntoResponse};
     use raphtory::prelude::Args;
     use raphtory_api::core::utils::logging::global_info_logger;
+    use serde_json::json;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
     use tempfile::tempdir;
-    use tokio::time::{sleep, Duration};
+    use tokio::time::{sleep, timeout, Duration};
     use tracing::info;
 
     #[cfg(feature = "vectors")]
@@ -761,9 +872,7 @@ mod server_tests {
     #[cfg(feature = "vectors")]
     use raphtory_vectors::{storage::OpenAIEmbeddings, template::DocumentTemplate};
     #[cfg(feature = "vectors")]
-    use serde_json::{json, Value};
-    #[cfg(feature = "vectors")]
-    use std::sync::Arc;
+    use serde_json::Value;
     #[cfg(feature = "vectors")]
     use url::Url;
 
@@ -869,6 +978,7 @@ mod server_tests {
             Args::default(),
         )
         .unwrap();
+        let graphs = server.data().clone();
         let running = server.start_with_port(0).await.unwrap();
         let (proxy_port, proxy) = start_prefix_proxy(PREFIX, running.port()).await;
         let site = format!("http://localhost:{proxy_port}");
@@ -919,7 +1029,10 @@ mod server_tests {
         assert_eq!(post.status(), 404);
 
         proxy.abort();
-        running.stop().await
+        running.stop().await;
+        running.wait().await.unwrap();
+        // Drain cached graphs before the temporary working directory disappears.
+        graphs.inner.cache.flush_and_clear();
     }
 
     // It reads /health, which fails while another test jams the process-global pools.
@@ -974,6 +1087,93 @@ mod server_tests {
 
         assert_eq!(server.schema_data::<usize>(), Some(&7));
         assert_eq!(server.schema_data::<String>(), None);
+    }
+
+    #[tokio::test]
+    async fn test_ready_reports_the_first_failing_check() {
+        let work_dir = tempdir().unwrap();
+        let passed = Arc::new(AtomicUsize::new(0));
+        let first = passed.clone();
+        let second = passed.clone();
+        let running = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
+            .unwrap()
+            .with_ready_reason(move || (first.load(Ordering::Acquire) == 0).then(String::new))
+            .with_ready_reason(move || {
+                (second.load(Ordering::Acquire) < 2).then(|| "still loading".to_owned())
+            })
+            .start_with_port(0)
+            .await
+            .unwrap();
+        let url = format!("http://localhost:{}/ready", running.port());
+
+        for (checks, status, body) in [
+            (0, 503, json!({"ready": false})),
+            (1, 503, json!({"ready": false, "reason": "still loading"})),
+            (2, 200, json!({"ready": true})),
+        ] {
+            passed.store(checks, Ordering::Release);
+            let response = reqwest::get(&url).await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(response.json::<serde_json::Value>().await.unwrap(), body);
+        }
+
+        running.stop().await
+    }
+
+    #[tokio::test]
+    async fn test_graphql_wrapper_sees_requests_and_the_inner_endpoint() {
+        let work_dir = tempdir().unwrap();
+        let running = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
+            .unwrap()
+            .with_graphql_wrapper(|inner| {
+                inner
+                    .around(|inner, request| async move {
+                        if request.header("x-refuse").is_some() {
+                            return Ok(StatusCode::IM_A_TEAPOT.into_response());
+                        }
+                        inner.call(request).await
+                    })
+                    .boxed()
+            })
+            .start_with_port(0)
+            .await
+            .unwrap();
+        let post = || {
+            reqwest::Client::new()
+                .post(format!("http://localhost:{}/", running.port()))
+                .json(&json!({ "query": "{ version }" }))
+        };
+
+        let refused = post().header("x-refuse", "1").send().await.unwrap();
+        assert_eq!(refused.status(), 418);
+        let passed = post().send().await.unwrap();
+        assert_eq!(passed.status(), 200);
+        assert!(passed.text().await.unwrap().contains(r#""version""#));
+
+        running.stop().await
+    }
+
+    #[tokio::test]
+    async fn test_stop_signal_fires_on_stop_and_on_drop() {
+        let work_dir = tempdir().unwrap();
+        let new = || GraphServer::new(work_dir.path().to_path_buf(), None, Args::default());
+
+        let unstarted = new().unwrap();
+        let mut stop = unstarted.stop_signal();
+        drop(unstarted);
+        assert!(stop.changed().await.is_err());
+
+        let server = new().unwrap();
+        let mut stop = server.stop_signal();
+        let running = server.start_with_port(0).await.unwrap();
+        assert!(timeout(Duration::from_millis(300), stop.changed())
+            .await
+            .is_err());
+        running.stop().await;
+        assert!(timeout(Duration::from_secs(5), stop.changed())
+            .await
+            .unwrap()
+            .is_err());
     }
 
     #[tokio::test]

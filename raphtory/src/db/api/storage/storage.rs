@@ -84,7 +84,11 @@ impl Storage {
 #[cfg(feature = "io")]
 mod io {
     use super::*;
-    use raphtory_storage::{graph::locked::ReadLockedGraph, recovery_ops::RecoveryOps};
+    use raphtory_storage::{
+        durability_ops::DurabilityOps, graph::locked::ReadLockedGraph, recovery_ops::RecoveryOps,
+    };
+    use storage::persist::control_file::{ControlFileOps, DBState};
+    use tracing::warn;
 
     impl Storage {
         pub fn new_at_path_with_config(
@@ -120,6 +124,17 @@ mod io {
             // Skip crash recovery: recovery mutates the graph and is unsafe
             // when other handles are attached to the same directory.
             let temporal_graph = TemporalGraph::load_read_only(path, ext)?;
+
+            // Only read here: a read-only open never changes the folder.
+            let state = temporal_graph.control_file()?.db_state();
+            if matches!(state, DBState::Running | DBState::CrashRecovery) {
+                warn!(
+                    "Graph at {} is opened read-only but was not shut down cleanly, or a writer \
+                     still has it open: writes after its last flush are not served. Open it \
+                     writable once to recover them.",
+                    path.display()
+                );
+            }
 
             // `ReadLockedGraph` holds read locks on the underlying segments, so
             // every mutation entry point that goes through

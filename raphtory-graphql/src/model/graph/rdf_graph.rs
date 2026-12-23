@@ -57,7 +57,7 @@ impl<'a> RdfGraphQuery<'a> {
     ) -> Result<Option<GqlRdfGraph>, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         let graph = data
-            .get_graph_with_read_permission(ctx, path, Some(GqlGraphType::Persistent))
+            .get_graph_with_read_permission(ctx, path, Some(GqlGraphType::Persistent), None)
             .await?;
         Ok(graph.map(|(folder, graph, plugin_data)| {
             GqlGraph::new(folder, graph)

@@ -97,7 +97,7 @@ fn error_code(error: &JsonValue) -> Option<&str> {
 /// missing one does, so both map to `GraphNotFound` and **never** to a
 /// permission error. Classifying one of them as a permission error would restore
 /// the distinction the server took care to remove.
-pub(crate) fn classify_graphql_errors(errors: &JsonValue, query: &str) -> ClientError {
+pub fn classify_graphql_errors(errors: &JsonValue, query: &str) -> ClientError {
     let mut access_denied = false;
     let mut graph_not_found = false;
     let mut not_found_message: Option<String> = None;

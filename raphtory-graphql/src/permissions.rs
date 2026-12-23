@@ -1,6 +1,7 @@
 use crate::{
     auth::ContextValidation,
     auth_policy::{AuthPolicyError, AuthorizationPolicy, GraphPermission, NamespacePermission},
+    data::{Data, GraphWrite},
     model::graph::GqlGraphType,
     GQLError, MaybeCachedFilteredRead,
 };
@@ -63,6 +64,16 @@ impl From<AuthPolicyError> for PermissionError {
 pub const CODE_ACCESS_DENIED: &str = "ACCESS_DENIED";
 pub const CODE_GRAPH_NOT_FOUND: &str = "GRAPH_NOT_FOUND";
 pub const CODE_AUTH_ERROR: &str = "AUTH_ERROR";
+/// A version of a graph's data folder was named that is not on disk or not finished.
+pub const CODE_VERSION_NOT_FOUND: &str = "VERSION_NOT_FOUND";
+/// An old version of a writable graph was asked for.
+pub const CODE_VERSION_UNSUPPORTED: &str = "VERSION_UNSUPPORTED";
+/// This server does not take the write now.
+pub const CODE_WRITE_ELSEWHERE: &str = "WRITE_ELSEWHERE";
+/// The previous write to this graph is still pending.
+pub const CODE_GRAPH_BUSY: &str = "GRAPH_BUSY";
+/// This kind of write is not available for the graph.
+pub const CODE_WRITE_UNSUPPORTED: &str = "WRITE_UNSUPPORTED";
 
 /// Build an `async_graphql::Error` carrying a `code` in its extensions. The
 /// human-readable message is preserved unchanged; only the structured code is
@@ -190,12 +201,13 @@ pub(crate) async fn refine(
     ctx: &Context<'_>,
     policy: &Option<Arc<dyn AuthorizationPolicy>>,
     path: &str,
+    version: Option<u32>,
     graph_type: Option<GqlGraphType>,
     perm: GraphPermission,
 ) -> Result<MaybeCachedFilteredRead, GQLError> {
     match policy {
         Some(policy) => policy
-            .refine_permission(ctx, path, graph_type, perm)
+            .refine_permission(ctx, path, version, graph_type, perm)
             .await
             .map_err(|e| match e.into_read_error() {
                 Ok(read) => read,
@@ -226,7 +238,7 @@ pub(crate) fn require_namespace_write(
         return Err(PermissionError::ReadOnlyContext.into());
     }
     match policy {
-        None => Ok(ctx.require_jwt_write_access()?),
+        None => ctx.require_jwt_write_access()?,
         Some(p) => {
             let ns_perm = p.namespace_permissions(ctx, ns_path).map_err(|e| {
                 error!(
@@ -244,12 +256,14 @@ pub(crate) fn require_namespace_write(
                 }
                 .into());
             }
-            Ok(())
         }
     }
+    ctx.data_unchecked::<Data>()
+        .check_write(new_path, GraphWrite::Other)
 }
 
-pub(crate) fn require_graph_write(
+/// Fails unless the caller may write the graph at `path`. Server plugins may call it.
+pub fn require_graph_write(
     ctx: &Context<'_>,
     policy: &Option<Arc<dyn AuthorizationPolicy>>,
     path: &str,

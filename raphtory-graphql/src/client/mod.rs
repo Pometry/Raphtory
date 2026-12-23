@@ -17,7 +17,7 @@ pub mod remote;
 pub mod remote_client;
 pub mod transport;
 
-pub use error::ClientError;
+pub use error::{classify_graphql_errors, ClientError};
 pub use graphql_transport::GraphqlTransport;
 pub use op::{
     AddEdge, AddEdgeMetadata, AddEdgeUpdates, AddEdges, AddGraphMetadata, AddGraphProperty,

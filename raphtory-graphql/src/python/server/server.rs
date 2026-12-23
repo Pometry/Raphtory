@@ -9,7 +9,10 @@ use crate::{
 use crossbeam_channel::RecvTimeoutError;
 use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyDict};
 use pythonize::{depythonize, pythonize};
-use raphtory::{db::api::storage::storage::Args, python::utils::block_on};
+use raphtory::{
+    db::api::storage::storage::Args,
+    python::utils::{block_on, get_runtime},
+};
 use raphtory_api::python::error::adapt_err_value;
 use std::{path::PathBuf, thread, time::Duration};
 
@@ -186,8 +189,11 @@ impl PyGraphServer {
         let app_config = Some(app_config_builder.build());
         // An extension may block during startup (a role source syncs before the server is ready);
         // release the GIL so it doesn't freeze the interpreter and an in-process dependency can
-        // still respond.
-        let server = py.detach(|| GraphServer::new(work_dir, app_config, Args::default()))?;
+        // still respond. Extensions are applied inside the runtime the server later runs on.
+        let server = py.detach(|| {
+            let _runtime = get_runtime().enter();
+            GraphServer::new(work_dir, app_config, Args::default())
+        })?;
         Ok(PyGraphServer(Some(server)))
     }
 

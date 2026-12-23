@@ -18,7 +18,11 @@ use crate::{
     data::{DeletionError, InsertionError, ParquetPathError},
     model::graph::mutable_graph::BatchFailures,
     paths::PathValidationError,
-    permissions::{gql_error_with_code, PermissionError, CODE_ACCESS_DENIED},
+    permissions::{
+        gql_error_with_code, PermissionError, CODE_ACCESS_DENIED, CODE_GRAPH_BUSY,
+        CODE_VERSION_NOT_FOUND, CODE_VERSION_UNSUPPORTED, CODE_WRITE_ELSEWHERE,
+        CODE_WRITE_UNSUPPORTED,
+    },
 };
 use itertools::Itertools;
 pub use raphtory::db::graph::views::{PropertyRedactedGraph, PropertyRedaction};
@@ -94,6 +98,20 @@ pub enum GQLError {
     /// A grant's row filter failed to apply; what the filter said is logged, not shown.
     #[error("access filter could not be applied; the grant is misconfigured")]
     AccessFilterMisconfigured,
+    #[error("graph {graph} is writable: only its active version {active} can be read, not {version}; old versions of writable graphs are not supported yet")]
+    VersionUnsupported {
+        graph: String,
+        version: u32,
+        active: u32,
+    },
+    #[error("graph {graph} does not take writes on this server now")]
+    WriteElsewhere { graph: String },
+    #[error("a write to {graph} is still pending; retry once it commits")]
+    WriteBusy { graph: String },
+    #[error("this write is not available for graph {graph}")]
+    WriteUnsupported { graph: String },
+    #[error("graph {graph} is in use by another operation")]
+    GraphClaimed { graph: String },
     /// A server-side I/O failure; never shown to the client.
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -120,7 +138,12 @@ impl GQLError {
             | GQLError::Permission(_)
             | GQLError::Auth(_)
             | GQLError::InvalidFilter(_)
-            | GQLError::AccessFilterMisconfigured => false,
+            | GQLError::AccessFilterMisconfigured
+            | GQLError::VersionUnsupported { .. }
+            | GQLError::WriteElsewhere { .. }
+            | GQLError::WriteBusy { .. }
+            | GQLError::WriteUnsupported { .. }
+            | GQLError::GraphClaimed { .. } => false,
             #[cfg(feature = "rdf")]
             GQLError::Sparql(_) => false,
         }
@@ -149,6 +172,22 @@ impl From<GQLError> for async_graphql::Error {
             GQLError::Permission(error) => error.into_gql_error(),
             GQLError::Auth(error @ (AuthError::RequireRead | AuthError::RequireWrite)) => {
                 gql_error_with_code(error.to_string(), CODE_ACCESS_DENIED)
+            }
+            GQLError::GraphError(GraphError::GraphFolder(
+                error @ (GraphFolderError::VersionNotFound(_)
+                | GraphFolderError::VersionInProgress(_)),
+            )) => gql_error_with_code(error.to_string(), CODE_VERSION_NOT_FOUND),
+            error @ GQLError::VersionUnsupported { .. } => {
+                gql_error_with_code(error.to_string(), CODE_VERSION_UNSUPPORTED)
+            }
+            error @ GQLError::WriteElsewhere { .. } => {
+                gql_error_with_code(error.to_string(), CODE_WRITE_ELSEWHERE)
+            }
+            error @ GQLError::WriteBusy { .. } => {
+                gql_error_with_code(error.to_string(), CODE_GRAPH_BUSY)
+            }
+            error @ GQLError::WriteUnsupported { .. } => {
+                gql_error_with_code(error.to_string(), CODE_WRITE_UNSUPPORTED)
             }
             #[cfg(feature = "rdf")]
             GQLError::Sparql(error) => match error.code() {
@@ -224,7 +263,7 @@ mod graphql_test {
         auth::Access,
         auth_policy::{auth_policy_tests::FakePolicy, GraphPermission, NamespacePermission},
         config::app_config::AppConfig,
-        data::{data_tests::save_graphs_to_work_dir, Data},
+        data::Data,
         model::App,
         permissions::PermissionError,
         test_support::{
@@ -251,11 +290,7 @@ mod graphql_test {
         storage::{arc_str::ArcStr, graph_folder::GraphFolder},
     };
     use serde_json::{json, Value};
-    use std::{
-        collections::{HashMap, HashSet},
-        fs,
-        sync::Arc,
-    };
+    use std::{collections::HashSet, fs, sync::Arc};
     use tempfile::{tempdir, TempDir};
 
     #[tokio::test]
@@ -359,13 +394,10 @@ mod graphql_test {
             .expect("Could not add node!");
         graph.add_metadata([("name", "lotr")]).unwrap();
 
-        let graph: MaterializedGraph = graph.into();
-        let graphs = HashMap::from([("lotr".to_string(), graph)]);
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&[("lotr", graph.into())], tmp_dir.path())
+            .await
+            .schema;
 
         let query = r#"
         {
@@ -471,14 +503,10 @@ mod graphql_test {
             .unwrap()
             .add_metadata([("static", "test")], None)
             .unwrap();
-        let graph: MaterializedGraph = graph.into();
-
-        let graphs = HashMap::from([("graph".to_string(), graph)]);
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&[("graph", graph.into())], tmp_dir.path())
+            .await
+            .schema;
         let prop_has_key_filter = r#"
         {
           graph(path: "graph") {
@@ -567,14 +595,10 @@ mod graphql_test {
         graph
             .add_node(0, 1, [("pgraph", Prop::I32(0))], None, None)
             .unwrap();
-        let graph: MaterializedGraph = graph.into();
-
-        let graphs = HashMap::from([("graph".to_string(), graph)]);
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&[("graph", graph.into())], tmp_dir.path())
+            .await
+            .schema;
         let prop_has_key_filter = r#"
         {
           graph(path: "graph") {
@@ -873,8 +897,7 @@ mod graphql_test {
         );
     }
 
-    #[tokio::test]
-    async fn test_unique_temporal_properties() {
+    fn temporal_graph() -> Graph {
         let g = Graph::new();
         g.add_metadata([("name", "graph")]).unwrap();
         g.add_properties(1, [("state", "abc")]).unwrap();
@@ -895,14 +918,17 @@ mod graphql_test {
         g.add_node(11, 3, [("name", "phone")], None, None).unwrap();
         g.add_node(12, 3, [("name", "fax")], None, None).unwrap();
         g.add_node(13, 3, [("name", "fax")], None, None).unwrap();
+        g
+    }
 
-        let graph: MaterializedGraph = g.into();
-        let graphs = HashMap::from([("graph".to_string(), graph)]);
+    #[tokio::test]
+    async fn test_unique_temporal_properties() {
+        let g = temporal_graph();
+
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&[("graph", g.into())], tmp_dir.path())
+            .await
+            .schema;
 
         // Query each `unique` by key so we can assert the typed element shape
         // (strings for string props, bools for bool props — not stringified).
@@ -969,34 +995,12 @@ mod graphql_test {
 
     #[tokio::test]
     async fn test_ordered_dedupe_temporal_properties() {
-        let g = Graph::new();
-        g.add_metadata([("name", "graph")]).unwrap();
-        g.add_properties(1, [("state", "abc")]).unwrap();
-        g.add_properties(2, [("state", "abc")]).unwrap();
-        g.add_properties(3, [("state", "xyz")]).unwrap();
-        g.add_properties(4, [("state", "abc")]).unwrap();
-        g.add_edge(1, 1, 2, [("status", "open")], None).unwrap();
-        g.add_edge(2, 1, 2, [("status", "open")], None).unwrap();
-        g.add_edge(3, 1, 2, [("status", "review")], None).unwrap();
-        g.add_edge(4, 1, 2, [("status", "open")], None).unwrap();
-        g.add_edge(5, 1, 2, [("status", "in-progress")], None)
-            .unwrap();
-        g.add_edge(10, 1, 2, [("status", "in-progress")], None)
-            .unwrap();
-        g.add_edge(9, 1, 2, [("state", true)], None).unwrap();
-        g.add_edge(10, 1, 2, [("state", false)], None).unwrap();
-        g.add_edge(6, 1, 2, NO_PROPS, None).unwrap();
-        g.add_node(11, 3, [("name", "phone")], None, None).unwrap();
-        g.add_node(12, 3, [("name", "fax")], None, None).unwrap();
-        g.add_node(13, 3, [("name", "fax")], None, None).unwrap();
+        let g = temporal_graph();
 
-        let g = g.into();
-        let graphs = HashMap::from([("graph".to_string(), g)]);
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&[("graph", g.into())], tmp_dir.path())
+            .await
+            .schema;
 
         let prop_has_key_filter = r#"
         {
@@ -1312,13 +1316,10 @@ mod graphql_test {
             .add_node(0, 1, [("pgraph", Prop::I32(0))], None, None)
             .unwrap();
 
-        let graph = graph.into();
-        let graphs = HashMap::from([("graph".to_string(), graph)]);
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&[("graph", graph.into())], tmp_dir.path())
+            .await
+            .schema;
         let prop_has_key_filter = r#"
         {
           graph(path: "graph") {
@@ -1453,8 +1454,7 @@ mod graphql_test {
         assert_eq!(g, graph_roundtrip);
     }
 
-    #[tokio::test]
-    async fn test_type_filter() {
+    fn typed_graph() -> Graph {
         let graph = Graph::new();
         graph.add_metadata([("name", "graph")]).unwrap();
         graph.add_node(1, 1, NO_PROPS, Some("a"), None).unwrap();
@@ -1470,14 +1470,17 @@ mod graphql_test {
         graph.add_edge(2, 4, 5, NO_PROPS, Some("a")).unwrap();
         graph.add_edge(2, 5, 6, NO_PROPS, Some("a")).unwrap();
         graph.add_edge(2, 3, 6, NO_PROPS, Some("a")).unwrap();
+        graph
+    }
 
-        let graph = graph.into();
-        let graphs = HashMap::from([("graph".to_string(), graph)]);
+    #[tokio::test]
+    async fn test_type_filter() {
+        let graph = typed_graph();
+
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&[("graph", graph.into())], tmp_dir.path())
+            .await
+            .schema;
 
         let req = r#"
         {
@@ -1622,34 +1625,15 @@ mod graphql_test {
             all_edges.iter().cloned().sorted().collect_vec(),
             [(1, 2), (2, 4), (3, 2), (3, 6), (4, 5), (4, 6), (5, 6),]
         );
-        let graph2 = Graph::new();
-        graph2.add_metadata([("name", "graph2")]).unwrap();
-        graph2.add_node(1, 1, NO_PROPS, Some("a"), None).unwrap();
-        let graph3 = Graph::new();
-        graph3.add_metadata([("name", "graph3")]).unwrap();
-        graph3.add_node(1, 1, NO_PROPS, Some("a"), None).unwrap();
-        let graph4 = Graph::new();
-        graph4.add_metadata([("name", "graph4")]).unwrap();
-        graph4.add_node(1, 1, NO_PROPS, Some("a"), None).unwrap();
-        let graph5 = Graph::new();
-        graph5.add_metadata([("name", "graph5")]).unwrap();
-        graph5.add_node(1, 1, NO_PROPS, Some("a"), None).unwrap();
-        let graph6 = Graph::new();
-        graph6.add_metadata([("name", "graph6")]).unwrap();
-        graph6.add_node(1, 1, NO_PROPS, Some("a"), None).unwrap();
-
-        let graphs = HashMap::from([
-            ("graph1".to_string(), graph1.into()),
-            ("graph2".to_string(), graph2.into()),
-            ("graph3".to_string(), graph3.into()),
-            ("graph4".to_string(), graph4.into()),
-            ("graph5".to_string(), graph5.into()),
-            ("graph6".to_string(), graph6.into()),
-        ]);
+        let mut graphs = vec![("graph1", graph1.into())];
+        for name in ["graph2", "graph3", "graph4", "graph5", "graph6"] {
+            let graph = Graph::new();
+            graph.add_metadata([("name", name)]).unwrap();
+            graph.add_node(1, 1, NO_PROPS, Some("a"), None).unwrap();
+            graphs.push((name, graph.into()));
+        }
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&graphs, tmp_dir.path()).await.schema;
 
         let all = r#"{
             graph(path: "graph1") {
@@ -1893,28 +1877,12 @@ mod graphql_test {
 
     #[tokio::test]
     async fn test_query_namespace() {
-        let graph = Graph::new();
-        graph.add_metadata([("name", "graph")]).unwrap();
-        graph.add_node(1, 1, NO_PROPS, Some("a"), None).unwrap();
-        graph.add_node(1, 2, NO_PROPS, Some("b"), None).unwrap();
-        graph.add_node(1, 3, NO_PROPS, Some("b"), None).unwrap();
-        graph.add_node(1, 4, NO_PROPS, Some("a"), None).unwrap();
-        graph.add_node(1, 5, NO_PROPS, Some("c"), None).unwrap();
-        graph.add_node(1, 6, NO_PROPS, Some("e"), None).unwrap();
-        graph.add_edge(2, 1, 2, NO_PROPS, Some("a")).unwrap();
-        graph.add_edge(2, 3, 2, NO_PROPS, Some("a")).unwrap();
-        graph.add_edge(2, 2, 4, NO_PROPS, Some("a")).unwrap();
-        graph.add_edge(2, 4, 5, NO_PROPS, Some("a")).unwrap();
-        graph.add_edge(2, 4, 5, NO_PROPS, Some("a")).unwrap();
-        graph.add_edge(2, 5, 6, NO_PROPS, Some("a")).unwrap();
-        graph.add_edge(2, 3, 6, NO_PROPS, Some("a")).unwrap();
+        let graph = typed_graph();
 
-        let graph = graph.into();
-        let graphs = HashMap::from([("graph".to_string(), graph)]);
         let tmp_dir = tempdir().unwrap();
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-        let schema = App::create_schema().data(data).finish().unwrap();
+        let schema = setup_with_graphs(&[("graph", graph.into())], tmp_dir.path())
+            .await
+            .schema;
 
         let req = r#"
         {
@@ -2346,13 +2314,8 @@ mod graphql_test {
 
         let tmp_dir = tempdir().unwrap();
         let graph_name = "graph_with_node_types";
-        let graphs = HashMap::from([(graph_name.to_string(), graph.into())]);
-        let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
-
-        save_graphs_to_work_dir(&data, &graphs).await.unwrap();
-
         // Drop and reload data to mimic server restart.
-        drop(data);
+        drop(setup_with_graphs(&[(graph_name, graph.into())], tmp_dir.path()).await);
 
         let data: Data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
         let schema = App::create_schema().data(data).finish().unwrap();
@@ -2502,7 +2465,7 @@ mod graphql_test {
             let res = run_query(&setup.schema, r#"mutation { createNamespace(path: "g") }"#).await;
             assert!(!res.errors.is_empty(), "expected error, got {:?}", res);
 
-            assert!(setup.data.get_graph_for_test("g").await.is_ok());
+            assert!(setup.data.get_graph_unchecked("g").await.is_ok());
         }
     }
 
@@ -2924,8 +2887,8 @@ mod graphql_test {
             );
 
             assert!(work_dir.path().join("ns").is_dir());
-            assert!(setup.data.get_graph_for_test("ns/g1").await.is_ok());
-            assert!(setup.data.get_graph_for_test("ns/g2").await.is_ok());
+            assert!(setup.data.get_graph_unchecked("ns/g1").await.is_ok());
+            assert!(setup.data.get_graph_unchecked("ns/g2").await.is_ok());
         }
     }
 
@@ -2958,7 +2921,7 @@ mod graphql_test {
             );
 
             assert!(work_dir.path().join("ns").is_dir());
-            assert!(setup.data.get_graph_for_test("ns/g").await.is_ok());
+            assert!(setup.data.get_graph_unchecked("ns/g").await.is_ok());
         }
     }
 
@@ -2991,7 +2954,7 @@ mod graphql_test {
             );
 
             assert!(work_dir.path().join("ns").is_dir());
-            assert!(setup.data.get_graph_for_test("ns/g").await.is_ok());
+            assert!(setup.data.get_graph_unchecked("ns/g").await.is_ok());
         }
     }
 
@@ -3026,7 +2989,7 @@ mod graphql_test {
 
             assert!(work_dir.path().join("ns").is_dir());
             assert!(work_dir.path().join("ns/sub").is_dir());
-            assert!(setup.data.get_graph_for_test("ns/sub/g").await.is_ok());
+            assert!(setup.data.get_graph_unchecked("ns/sub/g").await.is_ok());
         }
     }
 
@@ -3039,7 +3002,7 @@ mod graphql_test {
             let g: MaterializedGraph = g.into();
             let setup = setup_with_graphs(&[("ns/g", g)], work_dir.path()).await;
 
-            setup.data.get_graph_for_test("ns/g").await.unwrap();
+            setup.data.get_graph_unchecked("ns/g").await.unwrap();
             assert!(setup.data.get_cached_graph("ns/g").await.is_some());
 
             let res = run_query(&setup.schema, r#"mutation { deleteNamespace(path: "ns") }"#).await;

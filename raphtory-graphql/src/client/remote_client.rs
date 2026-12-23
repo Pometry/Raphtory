@@ -10,7 +10,7 @@ use raphtory::{
     prelude::{Args, StableEncode},
 };
 use raphtory_api::core::storage::graph_folder::GraphFolder;
-use reqwest::{multipart, multipart::Part, Client};
+use reqwest::{multipart, multipart::Part, Client, RequestBuilder};
 use serde_json::{json, Value as JsonValue};
 use std::{collections::HashMap, path::Path};
 use tempfile::NamedTempFile;
@@ -95,6 +95,25 @@ impl RemoteClient {
         }
     }
 
+    /// Return a copy of this client that sends its requests with `client`, for a caller that
+    /// needs its own HTTP settings such as timeouts.
+    pub fn with_http_client(&self, client: Client) -> Self {
+        Self {
+            client,
+            ..self.clone()
+        }
+    }
+
+    /// Start a POST to the server carrying this client's credentials, for a request the
+    /// client has no method for.
+    pub fn post(&self) -> RequestBuilder {
+        let request = self.client.post(self.url.clone()).bearer_auth(&self.token);
+        match &self.embedding_api_key {
+            Some(key) => request.header(EMBEDDING_API_KEY_HEADER, key),
+            None => request,
+        }
+    }
+
     /// Returns true if the server could be reached and returns a healthy response.
     pub async fn is_healthy(&self) -> bool {
         // `join` fails for cannot-be-a-base URLs (`mailto:` and friends); such a
@@ -135,11 +154,7 @@ impl RemoteClient {
             "variables": variables
         });
 
-        let mut request = self.client.post(self.url.clone()).bearer_auth(&self.token);
-        if let Some(key) = &self.embedding_api_key {
-            request = request.header(EMBEDDING_API_KEY_HEADER, key);
-        }
-        let response = request.json(&request_body).send().await?;
+        let response = self.post().json(&request_body).send().await?;
 
         if !response.status().is_success() {
             let status = response.status().as_u16();
@@ -410,7 +425,7 @@ mod tests {
             .upload_graph("g", GraphSource::Graph(&materialized), false)
             .await
             .unwrap();
-        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        let server_graph = data.get_graph_unchecked("g").await.unwrap().graph().clone();
         assert_graph_equal(&graph, &server_graph);
 
         drop(client);
@@ -443,7 +458,7 @@ mod tests {
             .upload_graph("g", GraphSource::Path(&path), false)
             .await
             .unwrap();
-        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        let server_graph = data.get_graph_unchecked("g").await.unwrap().graph().clone();
         assert_graph_equal(&graph, &server_graph);
 
         drop(client);
@@ -476,7 +491,7 @@ mod tests {
             .upload_graph("g", GraphSource::Path(&zip), false)
             .await
             .unwrap();
-        let server_graph = data.get_graph_for_test("g").await.unwrap().graph().clone();
+        let server_graph = data.get_graph_unchecked("g").await.unwrap().graph().clone();
         assert_graph_equal(&graph, &server_graph);
 
         drop(client);

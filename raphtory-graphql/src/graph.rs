@@ -139,26 +139,19 @@ impl GraphWithVectors {
 
     /// Waits until every other handle to the graph is dropped, then returns the graph.
     pub async fn into_inner(self) -> GraphWithVectorsInner {
-        let Self {
-            mut inner,
-            released,
-        } = self;
-        loop {
-            // Created before the check, so a handle dropped right after it still wakes us.
-            let handle_dropped = released.0.notified();
-            match Arc::try_unwrap(inner) {
-                Ok(inner) => return inner,
-                Err(shared) => inner = shared,
-            }
-            handle_dropped.await;
-        }
+        self.wait_for_handles().await;
+        // Only a live handle can clone the private Arc.
+        Arc::into_inner(self.inner).expect("all other graph handles have dropped")
     }
 
-    /// The only handle to a graph that [`Self::into_inner`] gave up.
-    pub(crate) fn from_inner(inner: GraphWithVectorsInner) -> Self {
-        Self {
-            inner: Arc::new(inner),
-            released: Released::default(),
+    /// Keep this handle available for rollback while other handles drain.
+    pub(crate) async fn wait_for_handles(&self) {
+        loop {
+            let dropped = self.released.0.notified();
+            if self.ref_count() == 1 {
+                return;
+            }
+            dropped.await;
         }
     }
 
@@ -212,6 +205,10 @@ impl GraphWithVectors {
         self.inner.is_flushing.store(is_flushing, Ordering::Release)
     }
 
+    pub(crate) fn same_handle(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
     pub fn ref_count(&self) -> usize {
         Arc::strong_count(&self.inner)
     }
@@ -243,6 +240,11 @@ impl GraphWithVectors {
         } else {
             Ok(())
         }
+    }
+
+    /// Keep a cached writer eligible for retry even when the worker outlives its caller.
+    pub(crate) fn persist_cached(&self) -> Result<(), GraphError> {
+        self.persist().inspect_err(|_| self.set_dirty(true))
     }
 
     /// Generates and stores embeddings for a batch of nodes, using the caller's `api_key` if given.
@@ -278,24 +280,23 @@ impl GraphWithVectors {
     }
 
     pub(crate) async fn read_from_folder(
-        folder: &ExistingGraphFolder,
+        folder: ExistingGraphFolder,
         #[cfg(feature = "vectors")] cache: &LazyDiskVectorCache,
         args: Args,
         read_only: bool,
     ) -> Result<Self, GraphError> {
-        let folder_clone = folder.clone();
-        let graph_folder = folder.graph_folder();
-        let graph = if graph_folder.read_graph_meta()?.meta.is_diskgraph {
-            blocking_load(move || {
-                MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
-            })
-            .await?
-        } else {
-            blocking_load(move || {
-                MaterializedGraph::decode_with_config(folder_clone.graph_folder(), args)
-            })
-            .await?
-        };
+        let (graph, folder) = blocking_load(move || {
+            let source = folder.graph_folder();
+            let graph = if !source.read_graph_meta()?.meta.is_diskgraph {
+                MaterializedGraph::decode_with_config(source, args)
+            } else if read_only {
+                MaterializedGraph::load_read_only_with_config(source, args)
+            } else {
+                MaterializedGraph::load_with_config(source, args)
+            }?;
+            Ok::<_, GraphError>((graph, folder))
+        })
+        .await?;
 
         // Before the index is built, so the index is over the handle that is served and a search
         // counts as a reader of it.
@@ -324,7 +325,7 @@ impl GraphWithVectors {
 
         debug!("Graph loaded = {}", folder.local_path());
 
-        Ok(Self::new(graph, vectors, folder.clone()))
+        Ok(Self::new(graph, vectors, folder))
     }
 }
 
