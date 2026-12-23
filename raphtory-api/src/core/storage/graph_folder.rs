@@ -39,6 +39,8 @@ pub const DEFAULT_GRAPH_PATH: &str = "graph0";
 pub const VECTORS_PATH: &str = "vectors";
 /// Temporary metadata file for atomic replacement.
 pub const DIRTY_PATH: &str = "dirty.json";
+/// Optional archive entry mapping repeated file names to their original file.
+pub const UPLOAD_LINKS: &str = ".raphtory-hardlinks.json";
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Raph {
@@ -636,6 +638,21 @@ impl GraphFolder {
         Ok(WriteableGraphFolder { path: self.root })
     }
 
+    /// Open a fresh stage at a number already reserved by a workspace owner.
+    /// Never recycle an interrupted swap or remove a completed version.
+    pub fn init_reserved_swap(
+        self,
+        version: u32,
+    ) -> Result<WriteableGraphFolder, GraphFolderError> {
+        if self.is_zip() {
+            return Err(GraphFolderError::ZippedGraphCannotBeSwapped);
+        }
+        let pointer = Raph::from_version(version);
+        fs::create_dir(self.root.join(&pointer.path))?;
+        pointer.write(&self.root.join(DIRTY_PATH))?;
+        Ok(WriteableGraphFolder { path: self.root })
+    }
+
     /// Clears the folder of any contents.
     pub fn clear(&self) -> Result<(), GraphFolderError> {
         if self.is_zip() {
@@ -673,31 +690,80 @@ impl GraphFolder {
             let mut reader = File::open(&self.root)?;
             io::copy(&mut reader, &mut writer)?;
         } else {
-            let mut zip = ZipWriter::new(writer);
-            for entry in WalkDir::new(&self.root).into_iter().filter_map(Result::ok) {
-                let path = entry.path();
-                let rel_path = path.strip_prefix(&self.root).map_err(|e| {
-                    GraphFolderError::IOErrorMsg(format!("Failed to strip prefix from path: {}", e))
-                })?;
-
-                let zip_entry_name = rel_path
-                    .components()
-                    .map(|name| name.as_os_str().to_string_lossy())
-                    .join("/");
-
-                if path.is_file() {
-                    zip.start_file::<_, ()>(zip_entry_name, FileOptions::default())?;
-
-                    let mut file = File::open(path)?;
-                    std::io::copy(&mut file, &mut zip)?;
-                } else if path.is_dir() && !zip_entry_name.is_empty() {
-                    // Add empty directories to the zip
-                    zip.add_directory::<_, ()>(zip_entry_name, FileOptions::default())?;
-                }
-            }
-
-            zip.finish()?;
+            self.write_zip(ZipWriter::new(writer), false, None)?;
         }
+        Ok(())
+    }
+
+    /// Keep full file payloads for standalone receivers. Batch receivers can
+    /// additionally reconstruct links across versions from the optional index.
+    pub fn zip_for_upload<W: Write + Seek>(
+        &self,
+        zip: ZipWriter<W>,
+        active_meta: Option<Metadata>,
+    ) -> Result<(), GraphFolderError> {
+        self.write_zip(zip, true, active_meta)
+    }
+
+    fn write_zip<W: Write + Seek>(
+        &self,
+        mut zip: ZipWriter<W>,
+        upload: bool,
+        active_meta: Option<Metadata>,
+    ) -> Result<(), GraphFolderError> {
+        #[cfg(unix)]
+        let mut seen = std::collections::HashMap::new();
+        let mut links = std::collections::BTreeMap::<String, String>::new();
+        let meta_path = active_meta
+            .as_ref()
+            .map(|_| self.graph_meta_path())
+            .transpose()?;
+        for entry in WalkDir::new(&self.root) {
+            let entry = entry.map_err(io::Error::from)?;
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(&self.root)
+                .map_err(|e| GraphFolderError::IOErrorMsg(e.to_string()))?;
+            let name = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .join("/");
+            if entry.file_type().is_symlink() && upload {
+                return Err(GraphFolderError::InvalidGraphPath(path.into()));
+            }
+            if path.is_file() {
+                zip.start_file::<_, ()>(name.clone(), FileOptions::default().large_file(upload))?;
+                if let Some(meta) = active_meta
+                    .as_ref()
+                    .filter(|_| meta_path.as_deref() == Some(path))
+                {
+                    serde_json::to_writer(&mut zip, meta)?;
+                    continue;
+                }
+                let mut file = File::open(path)?;
+                #[cfg(unix)]
+                if upload {
+                    use std::os::unix::fs::MetadataExt;
+                    let stat = file.metadata()?;
+                    if stat.nlink() > 1 {
+                        let original = seen
+                            .entry((stat.dev(), stat.ino()))
+                            .or_insert_with(|| name.clone());
+                        if *original != name {
+                            links.insert(name, original.clone());
+                        }
+                    }
+                }
+                io::copy(&mut file, &mut zip)?;
+            } else if path.is_dir() && !name.is_empty() {
+                zip.add_directory::<_, ()>(name, FileOptions::default())?;
+            }
+        }
+        if !links.is_empty() {
+            zip.start_file::<_, ()>(UPLOAD_LINKS, FileOptions::default())?;
+            serde_json::to_writer(&mut zip, &links)?;
+        }
+        zip.finish()?;
         Ok(())
     }
 

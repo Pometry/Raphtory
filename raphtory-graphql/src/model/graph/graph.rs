@@ -80,6 +80,11 @@ impl GqlGraph {
         }
     }
 
+    /// The path used by workspace metadata, independent of the server's root.
+    pub fn local_path(&self) -> &str {
+        self.path.local_path()
+    }
+
     /// The folder the served graph is stored in.
     pub fn folder(&self) -> &Path {
         self.path.graph_folder().root()

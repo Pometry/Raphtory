@@ -61,7 +61,12 @@ pub trait Stageable: CoreGraphOps + Sized {
 
 impl<G: Stageable> Stage<G> {
     pub fn new(src: &G) -> Result<Self, StageError> {
-        src.core_graph().stage(src)
+        src.core_graph().stage(src, None)
+    }
+
+    /// Fork at the exact version reserved by the caller.
+    pub fn new_reserved(src: &G, version: u32) -> Result<Self, StageError> {
+        src.core_graph().stage(src, Some(version))
     }
 
     /// Get a reference to the staged graph.
@@ -127,7 +132,11 @@ impl<G: Stageable> Stage<G> {
 }
 
 impl GraphStorage {
-    pub(crate) fn stage<G: Stageable>(self: &Self, src: &G) -> Result<Stage<G>, StageError> {
+    pub(crate) fn stage<G: Stageable>(
+        self: &Self,
+        src: &G,
+        reserved: Option<u32>,
+    ) -> Result<Stage<G>, StageError> {
         let (src_graph, guard, bulk_load) = match self {
             GraphStorage::Unlocked(graph) => {
                 let guard = graph.try_stage_guard().ok_or(StageError::InProgress)?;
@@ -179,7 +188,11 @@ impl GraphStorage {
         let src_version = version(src_path)?;
         let src_event_id = src_graph.graph().read_event_id() as u64;
 
-        let staged_folder = src_folder.clone().init_swap().map_err(StageError::Init)?;
+        let staged_folder = match reserved {
+            Some(version) => src_folder.clone().init_reserved_swap(version),
+            None => src_folder.clone().init_swap(),
+        }
+        .map_err(StageError::Init)?;
         let staged_graph_path = staged_folder.graph_path().map_err(StageError::Init)?;
 
         // Copy existing flushed data to the staged graph to create a fork.

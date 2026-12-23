@@ -61,6 +61,17 @@ impl<T: ParquetEncoder + StaticGraphViewOps + AdditionOps> StableEncode for T {
         // the bulk_load_guard to prevent incoming writes.
         let _bulk_load_guard = write_locked_graph.into_bulk_load_guard();
 
+        // A server graph is a versioned folder. The current handle's counts
+        // may have changed since the last metadata refresh.
+        if let Ok(folder) = GraphFolder::from_graph_path(graph_path) {
+            if folder.graph_path()? == graph_path {
+                let mut meta = folder.read_graph_meta()?;
+                meta.meta = build_graph_metadata(self);
+                folder.zip_for_upload(writer, Some(meta))?;
+                return Ok(());
+            }
+        }
+
         let is_diskgraph = true;
         let graph_prefix = start_graph_zip(&mut writer, self, is_diskgraph)?;
         let options = SimpleFileOptions::default().large_file(true);

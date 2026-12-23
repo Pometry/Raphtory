@@ -132,16 +132,15 @@ impl Namespace {
         current_dir: ValidPath,
         relative_path: impl Into<String>,
     ) -> Result<Self, PathValidationError> {
-        if current_dir.is_namespace() {
+        let relative_path = relative_path.into();
+        if guard.published(&relative_path) && current_dir.is_namespace() {
             Ok(Self {
                 guard,
                 current_dir: current_dir.into_path(),
-                relative_path: relative_path.into(),
+                relative_path,
             })
         } else {
-            Err(PathValidationError::NamespaceDoesNotExist(
-                relative_path.into(),
-            ))
+            Err(PathValidationError::NamespaceDoesNotExist(relative_path))
         }
     }
 

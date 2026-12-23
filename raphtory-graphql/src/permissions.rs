@@ -249,7 +249,7 @@ pub(crate) fn require_namespace_write(
     }
 }
 
-pub(crate) fn require_graph_write(
+pub fn require_graph_write(
     ctx: &Context<'_>,
     policy: &Option<Arc<dyn AuthorizationPolicy>>,
     path: &str,

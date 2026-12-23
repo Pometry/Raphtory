@@ -175,6 +175,8 @@ pub struct WorkDir {
     path: PathBuf,
     /// Lock for filesystem operations.
     lock: Arc<RwLock<()>>,
+    // The owner holds Data. A weak link avoids keeping the server alive.
+    pub(crate) publisher: std::sync::OnceLock<std::sync::Weak<dyn crate::publication::Publication>>,
 }
 
 impl WorkDir {
@@ -182,6 +184,7 @@ impl WorkDir {
         Arc::new(Self {
             path: path.into(),
             lock: Arc::new(RwLock::new(())),
+            publisher: Default::default(),
         })
     }
 
@@ -233,6 +236,11 @@ impl WorkDirWriteGuard {
 
     pub fn to_path_buf(&self) -> PathBuf {
         self.path().to_path_buf()
+    }
+
+    /// Check a fresh graph or namespace destination without creating its parents.
+    pub fn unused_path(&self, path: &str) -> Result<PathBuf, PathValidationError> {
+        crate::paths::unused_path(self.to_path_buf(), path)
     }
 
     pub fn validate_path_for_insert(
@@ -288,6 +296,16 @@ impl Ord for WorkDirGuard {
 }
 
 impl WorkDirGuard {
+    pub(crate) fn published(&self, path: &str) -> bool {
+        let dir = match self {
+            Self::Read(r) => &r.dir,
+            Self::Write(w) => &w.dir,
+        };
+        dir.publisher
+            .get()
+            .is_none_or(|owner| owner.upgrade().is_some_and(|owner| owner.contains(path)))
+    }
+
     pub fn path(&self) -> &Path {
         match self {
             WorkDirGuard::Read(guard) => guard.path(),
@@ -431,6 +449,10 @@ impl Data {
             }),
             auth_policy: None,
         }
+    }
+
+    pub fn graph_args(&self) -> Args {
+        self.inner.graph_args.clone()
     }
 
     pub fn work_dir(&self) -> &Arc<WorkDir> {
@@ -1000,6 +1022,24 @@ impl Data {
             })
     }
 
+    /// Switch immutable handles without waiting for readers. Cache misses wait for
+    /// the same entry guard until the new pointer and policy invalidation are visible.
+    pub async fn activate_committed(&self, path: &str, version: u32) -> Result<(), GQLError> {
+        if self.work_dir().publisher.get().is_none() {
+            return Err(GQLError::Publication("Immutable workspace required".into()));
+        }
+        let work_dir = self.inner.work_dir.read().await;
+        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
+        self.inner
+            .cache
+            .invalidate_with(path, |_old| async move {
+                folder.root().set_active_version(version)?;
+                self.notify_graph_mutated(path);
+                Ok(())
+            })
+            .await
+    }
+
     /// Swaps the served graph: `prepare`, flush the old one, `commit` on its folder, serve the new.
     pub async fn replace_graph(
         &self,
@@ -1058,6 +1098,7 @@ impl Data {
             &cache,
             args,
             self.inner.read_only.is_read_only(folder.local_path()),
+            self.work_dir().publisher.get().is_some(),
         )
         .await
     }

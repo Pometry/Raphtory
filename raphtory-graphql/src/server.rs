@@ -220,6 +220,16 @@ impl GraphServer {
         self.data.work_dir().path()
     }
 
+    /// Use immutable graph handles and let the workspace owner publish writes.
+    pub fn with_publisher(mut self, publisher: crate::publication::Publisher) -> Self {
+        self.data
+            .work_dir()
+            .publisher
+            .get_or_init(|| Arc::downgrade(&publisher));
+        self.config.concurrency.disable_batching = true;
+        self.with_schema_data(publisher)
+    }
+
     /// Register a custom JWT key resolver (e.g. an SSO/JWKS resolver from an auth extension). When
     /// set, it replaces the static `auth.public_key` for token verification.
     pub fn with_key_resolver(mut self, resolver: Arc<dyn KeyResolver>) -> Self {
@@ -436,6 +446,9 @@ impl GraphServer {
             ),
         };
         let work_dir = server.work_dir().to_path_buf();
+        let owner = server
+            .schema_data::<crate::publication::Publisher>()
+            .cloned();
 
         // it is important that this runs after algorithms have been pushed to PLUGIN_ALGOS static variable
         let app = server
@@ -479,6 +492,9 @@ impl GraphServer {
                 .run_with_graceful_shutdown(app, termination, Some(SHUTDOWN_GRACE))
                 .await;
             // released only now, after the server has dropped its graphs, which flushes them
+            if let Some(owner) = owner {
+                owner.shutdown().await;
+            }
             drop(work_dir_lock);
             drop(log_layers);
             if cut_off.load(Ordering::Acquire) {
