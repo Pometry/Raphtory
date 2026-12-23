@@ -21,10 +21,7 @@ use crate::{
 };
 use async_graphql::Context;
 use raphtory::{
-    db::api::{
-        storage::storage::Args,
-        view::{internal::InternalStorageOps, MaterializedGraph},
-    },
+    db::api::{storage::storage::Args, view::MaterializedGraph},
     errors::GraphError,
     prelude::AdditionOps,
 };

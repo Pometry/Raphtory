@@ -17,7 +17,6 @@ use raphtory::{
     prelude::AdditionOps,
 };
 use raphtory_api::core::storage::graph_folder::{DataFolder, GraphPaths};
-use raphtory_storage::core_ops::CoreGraphOps;
 use std::{
     io::{Read, Seek},
     path::Path,
