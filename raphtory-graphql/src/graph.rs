@@ -280,28 +280,23 @@ impl GraphWithVectors {
     }
 
     pub(crate) async fn read_from_folder(
-        folder: &ExistingGraphFolder,
+        folder: ExistingGraphFolder,
         #[cfg(feature = "vectors")] cache: &LazyDiskVectorCache,
         args: Args,
         read_only: bool,
     ) -> Result<Self, GraphError> {
-        let folder_clone = folder.clone();
-        let graph_folder = folder.graph_folder();
-        let graph = if graph_folder.read_graph_meta()?.meta.is_diskgraph {
-            blocking_load(move || {
-                if read_only {
-                    MaterializedGraph::load_read_only_with_config(folder_clone.graph_folder(), args)
-                } else {
-                    MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
-                }
-            })
-            .await?
-        } else {
-            blocking_load(move || {
-                MaterializedGraph::decode_with_config(folder_clone.graph_folder(), args)
-            })
-            .await?
-        };
+        let (graph, folder) = blocking_load(move || {
+            let source = folder.graph_folder();
+            let graph = if !source.read_graph_meta()?.meta.is_diskgraph {
+                MaterializedGraph::decode_with_config(source, args)
+            } else if read_only {
+                MaterializedGraph::load_read_only_with_config(source, args)
+            } else {
+                MaterializedGraph::load_with_config(source, args)
+            }?;
+            Ok::<_, GraphError>((graph, folder))
+        })
+        .await?;
 
         // Before the index is built, so the index is over the handle that is served and a search
         // counts as a reader of it.
@@ -330,7 +325,7 @@ impl GraphWithVectors {
 
         debug!("Graph loaded = {}", folder.local_path());
 
-        Ok(Self::new(graph, vectors, folder.clone()))
+        Ok(Self::new(graph, vectors, folder))
     }
 }
 

@@ -206,7 +206,7 @@ impl Data {
         // Standalone reads need only the active pointer.
         if !self.work_dir().has_read_hold() {
             let folder = folder.clone();
-            let active = blocking_compute(move || folder.graph_folder().root().active_version());
+            let active = blocking_compute(move || folder.root().active_version());
             return Ok(active.await??);
         }
         let work_dir = self.inner.work_dir.read().await.into();
@@ -428,6 +428,43 @@ impl Data {
         #[cfg(test)]
         pause::at(Gap::WriteHandleLoaded).await;
         Ok(graph)
+    }
+
+    /// Opens the version active now: a swap may have moved the pointer since `folder` was pinned.
+    pub(super) async fn read_active_from_disk(
+        &self,
+        folder: ExistingGraphFolder,
+    ) -> Result<GraphWithVectors, GraphError> {
+        let active = folder.root().active_version()?;
+        let folder = if active == folder.version() {
+            folder
+        } else {
+            folder.with_version(active)?
+        };
+        self.read_graph_from_disk(folder).await
+    }
+
+    pub(super) async fn read_graph_from_disk(
+        &self,
+        folder: ExistingGraphFolder,
+    ) -> Result<GraphWithVectors, GraphError> {
+        let read_only = self.is_read_only(folder.local_path());
+        self.open_folder(folder, read_only).await
+    }
+
+    pub(super) async fn open_folder(
+        &self,
+        folder: ExistingGraphFolder,
+        read_only: bool,
+    ) -> Result<GraphWithVectors, GraphError> {
+        GraphWithVectors::read_from_folder(
+            folder,
+            #[cfg(feature = "vectors")]
+            &self.inner.vector_cache,
+            self.inner.graph_args.clone(),
+            read_only,
+        )
+        .await
     }
 
     /// Checks read permission then returns the vectorised graph, if any.

@@ -10,8 +10,7 @@ use crate::{
     graph::GraphWithVectors,
     paths::{
         create_dir_all_marked, mark_dirty, ExistingGraphFolder, InternalPathValidationError,
-        PathValidationError, ValidGraphPaths, ValidPath, ValidWriteableGraphFolder, WriteMode,
-        REPLACED,
+        PathValidationError, ValidPath, ValidWriteableGraphFolder, WriteMode, REPLACED,
     },
     rayon::{blocking_flush, blocking_io},
     GQLError,
