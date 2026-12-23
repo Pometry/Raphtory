@@ -7,7 +7,7 @@ use crate::{
     data::Data,
     model::graph::{
         collection::GqlCollection,
-        graph::GqlGraph,
+        graph::{GqlGraph, GraphExport},
         meta_graph::MetaGraph,
         mutable_graph::{GqlMutableGraph, MutationContext},
         namespace::{is_namespace_visible, Namespace},
@@ -47,6 +47,8 @@ use tracing::{error, warn};
 
 #[cfg(feature = "vectors")]
 pub use crate::model::graph::vectorised_graph::VectorQuery;
+#[cfg(feature = "vectors")]
+use crate::model::graph::vectorised_graph::{IndexWrites, VectorWrites};
 use crate::{model::plugins::Plugins, plugin::schema::RegisterPlugin};
 
 use crate::paths::PathValidationError;
@@ -542,9 +544,9 @@ impl Mut {
 #[derive(App)]
 struct DirectGraphMutations(
     GraphUpdates,
-    graph::graph::GraphExport<'static>,
-    #[cfg(feature = "vectors")] graph::vectorised_graph::VectorWrites<'static>,
-    #[cfg(feature = "vectors")] graph::vectorised_graph::IndexWrites<'static>,
+    GraphExport<'static>,
+    #[cfg(feature = "vectors")] VectorWrites<'static>,
+    #[cfg(feature = "vectors")] IndexWrites<'static>,
 );
 
 #[derive(App)]
