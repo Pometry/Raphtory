@@ -93,6 +93,7 @@ fn what_a_removal_cut_short_left_does_not_stay_for_good() {
     let root = dir.path();
     fs::rename(root.join("data0"), root.join("removing0")).unwrap();
     File::create(root.join("removing0/graph0/segment")).unwrap();
+    fs::create_dir(root.join("removing-backup")).unwrap();
 
     // opened again after the crash, staged and swapped, nothing removed
     let folder = GraphFolder::from(root);
@@ -104,6 +105,7 @@ fn what_a_removal_cut_short_left_does_not_stay_for_good() {
     folder.set_active_version(1).unwrap();
     assert_eq!(folder.all_versions().unwrap(), [1, 2]);
     assert!(!root.join("removing0").exists(), "{:?}", names(root));
+    assert!(root.join("removing-backup").is_dir());
 }
 
 /// A zip file pinned to a version is read at that version, like a folder.

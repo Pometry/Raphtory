@@ -77,30 +77,41 @@ const REMOVING: &str = "removing";
 fn remove_leftovers(root: &Path) -> io::Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with(REMOVING) {
+        let name = entry.file_name();
+        let Some(suffix) = name.to_str().and_then(|n| n.strip_prefix(REMOVING)) else {
+            continue;
+        };
+        if suffix
+            .parse::<u32>()
+            .is_ok_and(|version| version.to_string() == suffix)
+        {
             remove_dir_if_present(&entry.path())?;
         }
     }
     Ok(())
 }
 
-/// Removes `data{version}` from `root`, renamed first so that a removal cut short leaves no
-/// partial version. What an earlier removal left goes first.
-fn remove_version(root: &Path, version: u32) -> io::Result<()> {
-    remove_leftovers(root)?;
-    let data = Raph::from_version(version).path;
-    let removing = root.join(format!("{REMOVING}{version}"));
-    match fs::rename(root.join(data), &removing) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-        Ok(()) => {
-            #[cfg(test)]
-            if tests::CUT_REMOVAL_SHORT.take() {
-                return Err(io::Error::other("removal cut short"));
-            }
-            remove_dir_if_present(&removing)
+/// Rename each version before deletion so a crash never leaves a partial
+/// version visible. Scan for leftovers only once for the entire batch.
+fn remove_versions(root: &Path, versions: impl Iterator<Item = u32>) -> io::Result<()> {
+    for (index, version) in versions.enumerate() {
+        if index == 0 {
+            remove_leftovers(root)?;
         }
+        let data = Raph::from_version(version).path;
+        let removing = root.join(format!("{REMOVING}{version}"));
+        match fs::rename(root.join(data), &removing) {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+            Ok(()) => {}
+        }
+        #[cfg(test)]
+        if tests::CUT_REMOVAL_SHORT.take() {
+            return Err(io::Error::other("removal cut short"));
+        }
+        remove_dir_if_present(&removing)?;
     }
+    Ok(())
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -550,8 +561,7 @@ pub trait GraphPaths {
     /// All versions available for this graph, excluding any versions that are being modified.
     fn all_versions(&self) -> Result<Vec<u32>, GraphFolderError> {
         let mut versions = BTreeSet::new();
-
-        if self.is_zip() {
+        let dirty = if self.is_zip() {
             let mut zip = self.read_zip()?;
 
             for i in 0..zip.len() {
@@ -569,16 +579,9 @@ pub trait GraphPaths {
                 }
             }
 
-            let dirty_path = match zip.by_name(DIRTY_PATH) {
-                Ok(file) => Some(read_path_from_file(file, DATA_PATH)?),
-                Err(_) => None,
-            };
-
-            // Versions in dirty are in-progress and not available.
-            if let Some(dirty_path) = dirty_path {
-                let dirty_version = parse_path_pointer(&dirty_path, DATA_PATH)?;
-                versions.remove(&dirty_version);
-            }
+            let file = zip.by_name(DIRTY_PATH).ok();
+            file.map(|file| read_path_from_file(file, DATA_PATH))
+                .transpose()?
         } else {
             for entry in fs::read_dir(self.root())? {
                 let entry = entry?;
@@ -596,11 +599,10 @@ pub trait GraphPaths {
                 }
             }
 
-            // Versions in dirty are in-progress and not available.
-            if let Some(dirty_path) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
-                let dirty_version = parse_path_pointer(&dirty_path, DATA_PATH)?;
-                versions.remove(&dirty_version);
-            }
+            read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)?
+        };
+        if let Some(path) = dirty {
+            versions.remove(&parse_path_pointer(&path, DATA_PATH)?);
         }
 
         Ok(versions.into_iter().collect())
@@ -742,55 +744,40 @@ impl GraphFolder {
         Ok(WriteableGraphFolder { path: self.root })
     }
 
-    /// Prepare a new data folder for an atomic swap via a `dirty` file.
-    ///
-    /// Fails if the folder is to be encoded as zip. If a prior swap was interrupted
-    /// (`dirty` already exists), its data folder is cleared and reused.
+    /// Remove the interrupted write's data, leaving its number reserved until
+    /// the caller reuses, replaces or removes the dirty pointer.
+    fn clear_interrupted(&self) -> Result<Option<String>, GraphFolderError> {
+        let dirty = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)?;
+        if let Some(path) = &dirty {
+            remove_dir_if_present(&self.root.join(path))?;
+        }
+        Ok(dirty)
+    }
+
+    /// Prepare an atomic swap, reusing an interrupted write's number if present.
     pub fn init_swap(self) -> Result<WriteableGraphFolder, GraphFolderError> {
         if self.write_as_zip_format {
             return Err(GraphFolderError::ZippedGraphCannotBeSwapped);
         }
 
-        let old_swap = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)?;
         fs::create_dir_all(self.root())?;
         remove_leftovers(self.root())?;
-
-        let swap_path = match old_swap {
-            Some(relative_path) => {
-                // There was a prior swap, clear data folder and reuse.
-                let swap_path = self.root.join(relative_path);
-
-                if swap_path.exists() {
-                    fs::remove_dir_all(&swap_path)?;
-                }
-
-                swap_path
-            }
+        let path = match self.clear_interrupted()? {
+            Some(path) => path,
             None => {
-                // Prepare a new data folder with an incremented id for the swap.
-                let new_relative_data_path = make_path_pointer(self.root(), DATA_PATH)?;
-
-                // Point the dirty file to the new data folder.
-                Raph::new(new_relative_data_path.clone()).write(&self.root.join(DIRTY_PATH))?;
-
-                self.root.join(new_relative_data_path)
+                let next = Raph::new(make_path_pointer(self.root(), DATA_PATH)?);
+                next.write(&self.root.join(DIRTY_PATH))?;
+                next.path
             }
         };
-
-        fs::create_dir_all(swap_path)?;
-
+        fs::create_dir_all(self.root.join(path))?;
         Ok(WriteableGraphFolder { path: self.root })
     }
 
     /// Makes the next [`init_swap`](Self::init_swap) write `data{version}`, which must not exist.
     /// An interrupted swap's folder is removed, as `init_swap` would clear it.
     pub fn swap_at(&self, version: u32) -> Result<(), GraphFolderError> {
-        if let Some(interrupted) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
-            let interrupted = self.root.join(interrupted);
-            if interrupted.exists() {
-                fs::remove_dir_all(interrupted)?;
-            }
-        }
+        self.clear_interrupted()?;
         let data_path = self.root.join(Raph::from_version(version).path);
         if data_path.exists() {
             return Err(GraphFolderError::NonEmptyGraphFolder(data_path));
@@ -814,12 +801,12 @@ impl GraphFolder {
         remove: impl Fn(u32) -> bool,
     ) -> Result<(), GraphFolderError> {
         let active = self.root.active_version()?;
-        for version in self.root.all_versions()? {
-            if version != active && remove(version) {
-                remove_version(&self.root, version)?;
-            }
-        }
-        Ok(())
+        let versions = self
+            .root
+            .all_versions()?
+            .into_iter()
+            .filter(|&v| v != active && remove(v));
+        Ok(remove_versions(&self.root, versions)?)
     }
 
     /// Resolves the overwrite that kept `kept`: serves `active`, then removes the finished versions
@@ -830,13 +817,12 @@ impl GraphFolder {
         &self,
         kept: u32,
         active: u32,
-        remove: impl Fn(&[u32]) -> Vec<u32>,
+        remove: impl FnOnce(&[u32]) -> Vec<u32>,
     ) -> Result<bool, GraphFolderError> {
         if self.replaced()?.map(|replaced| replaced.kept) != Some(kept) {
             return Ok(false);
         }
-        if let Some(dirty) = read_path_pointer(self.root(), DIRTY_PATH, DATA_PATH)? {
-            remove_dir_if_present(&self.root.join(dirty))?;
+        if self.clear_interrupted()?.is_some() {
             fs::remove_file(self.root.join(DIRTY_PATH))?;
         }
         if self.root.active_version()? != active {
@@ -846,11 +832,10 @@ impl GraphFolder {
             Raph::from_version(active).write(&self.root_raph_path())?;
         }
         let listed = self.root.all_versions()?;
-        for version in remove(&listed) {
-            if version != active {
-                remove_version(&self.root, version)?;
-            }
-        }
+        remove_versions(
+            &self.root,
+            remove(&listed).into_iter().filter(|&v| v != active),
+        )?;
         fs::remove_file(self.root.join(REPLACED_PATH))?;
         sync_dir(&self.root)?;
         Ok(true)

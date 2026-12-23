@@ -1098,7 +1098,7 @@ impl Data {
                 if !data.inner.cache.release_versions(&key, removing) {
                     return Ok::<_, GraphError>(Err(selected));
                 }
-                let resolved = folder.resolve_replaced(kept, target, |_| selected.clone())?;
+                let resolved = folder.resolve_replaced(kept, target, |_| selected)?;
                 data.notify_graph_mutated(&key);
                 Ok(Ok(resolved))
             })
