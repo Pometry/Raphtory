@@ -56,23 +56,7 @@ impl Data {
             }
         }
 
-        // Fast path without the work_dir guard if the graph is in the cache.
-        if let Some(graph) = self.inner.cache.get(path) {
-            return Ok(graph);
-        }
-
-        // Waited for before the work_dir guard, which whatever replaces the graph needs.
-        self.inner.held_reloads.wait(path).await;
-
-        // Acquire the work_dir guard to read the graph from disk.
-        let work_dir = self.inner.work_dir.read().await;
-        let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
-
-        Ok(self
-            .inner
-            .cache
-            .get_or_insert(path, self.read_active_from_disk(folder))
-            .await?)
+        self.load_version(path, None).await
     }
 
     /// Resolve a read against the extension's visibility rules. Explicit versions
@@ -107,42 +91,51 @@ impl Data {
         if let Some(named) = named.filter(|named| !self.inner.work_dir.reads(path, *named)) {
             return Err(GraphError::from(GraphFolderError::VersionNotFound(named)).into());
         }
-        let Some(version) = version else {
-            return self.get_graph_unchecked(path).await;
-        };
-        // One handle under two keys would count as in use in both and never be evicted.
-        if let Some(graph) = self
-            .inner
-            .cache
-            .get(path)
-            .filter(|graph| graph.folder().version() == version)
-        {
-            return Ok(graph);
-        }
-        if self.is_read_only(path) {
-            if let Some(graph) = self.inner.cache.get_version(path, version) {
+        self.load_version(path, version).await
+    }
+
+    /// A cache hit needs no directory lock. On a miss, wait out any replacement
+    /// before taking the lock it needs to finish.
+    async fn load_version(
+        &self,
+        path: &str,
+        version: Option<u32>,
+    ) -> Result<GraphWithVectors, GQLError> {
+        let cache = &self.inner.cache;
+        if let Some(graph) = cache.get(path) {
+            if version.is_none_or(|v| graph.folder().version() == v) {
                 return Ok(graph);
             }
         }
-        // A replace that holds reloads would otherwise find the graph loaded again each time.
+        if let Some(version) = version.filter(|_| self.is_read_only(path)) {
+            if let Some(graph) = cache.get_version(path, version) {
+                return Ok(graph);
+            }
+        }
         self.inner.held_reloads.wait(path).await;
         let work_dir = self.inner.work_dir.read().await;
         let folder = ExistingGraphFolder::try_from(work_dir.into(), path)?;
-        let mut active = folder.version();
-        if active == version {
-            #[cfg(test)]
-            pause::at(Gap::ExactVersionActive).await;
-            let graph = self
-                .inner
-                .cache
-                .get_or_insert(path, self.read_active_from_disk(folder.clone()))
-                .await?;
-            // Otherwise a swap moved on meanwhile and `version` is now an old one.
-            if graph.folder().version() == version {
-                return Ok(graph);
-            }
-            active = graph.folder().version();
+        let active = folder.version();
+        let Some(version) = version else {
+            return Ok(cache
+                .get_or_insert(path, self.read_active_from_disk(folder))
+                .await?);
+        };
+        if active != version {
+            return self.read_old_version(path, folder, version, active).await;
         }
+        // Never cache one handle under two keys. A swap between checking the
+        // pointer and filling the active key can make this an old-version read.
+        #[cfg(test)]
+        pause::at(Gap::ExactVersionActive).await;
+        let graph = cache
+            .get_or_insert(path, self.read_active_from_disk(folder.clone()))
+            .await?;
+        let active = graph.folder().version();
+        if active == version {
+            return Ok(graph);
+        }
+        drop(graph);
         self.read_old_version(path, folder, version, active).await
     }
 
@@ -260,15 +253,6 @@ impl Data {
             .map_err(AccessFilterError::DoesNotApply)
     }
 
-    /// Test-only: direct graph load without permission checks.
-    #[cfg(test)]
-    pub(crate) async fn get_graph_for_test(
-        &self,
-        path: &str,
-    ) -> Result<GraphWithVectors, GQLError> {
-        self.get_graph_unchecked(path).await
-    }
-
     /// Loads and filters the graph, pinned in the cache until the [`GraphPin`] drops.
     /// `version` is the version to read; `None` follows the version visible to readers.
     ///
@@ -290,22 +274,14 @@ impl Data {
         graph_type: Option<GqlGraphType>,
         filter: Option<&GraphAccessFilter>,
     ) -> Result<(DynGraphWithFolder, GraphPin), GQLError> {
-        let typed_graph = match graph_type {
-            Some(GqlGraphType::Event) => match gwv.graph() {
-                MaterializedGraph::EventGraph(g) => MaterializedGraph::EventGraph(g.clone()),
-                MaterializedGraph::PersistentGraph(g) => {
-                    MaterializedGraph::EventGraph(g.event_graph())
-                }
-            },
-            Some(GqlGraphType::Persistent) => match gwv.graph() {
-                MaterializedGraph::EventGraph(g) => {
-                    MaterializedGraph::PersistentGraph(g.persistent_graph())
-                }
-                MaterializedGraph::PersistentGraph(g) => {
-                    MaterializedGraph::PersistentGraph(g.clone())
-                }
-            },
-            None => gwv.graph().clone(),
+        let typed_graph = match (graph_type, gwv.graph()) {
+            (Some(GqlGraphType::Event), MaterializedGraph::PersistentGraph(graph)) => {
+                MaterializedGraph::from(graph.event_graph())
+            }
+            (Some(GqlGraphType::Persistent), MaterializedGraph::EventGraph(graph)) => {
+                MaterializedGraph::from(graph.persistent_graph())
+            }
+            (_, graph) => graph.clone(),
         };
 
         let raw = typed_graph.into_dynamic();
@@ -317,53 +293,46 @@ impl Data {
         Ok((view, GraphPin::new(gwv)))
     }
 
-    /// The read a refinement of `gwv` resolved to, applying its filter if it has one, with the
-    /// plugin data of `gwv`.
+    /// Resolve once for both policy refinement and plugin data. Refine even a
+    /// failed load before returning its error, so a denial hides missing graphs.
     async fn load_refined(
-        gwv: GraphWithVectors,
-        refined: MaybeCachedFilteredRead,
-        graph_type: Option<GqlGraphType>,
-    ) -> Result<(UnlockedGraphFolder, DynamicGraph, PluginData), GQLError> {
-        let plugin_data = gwv.plugin_data().clone();
-        let view = match refined {
-            MaybeCachedFilteredRead::FromCache(prepared) => prepared,
-            MaybeCachedFilteredRead::Filter(filter) => {
-                Self::filter_loaded(gwv, graph_type, filter.as_ref())
-                    .await?
-                    .0
-            }
-        };
-        let (folder, graph) = view.into_parts();
-        Ok((folder, graph, plugin_data))
-    }
-
-    /// Refines a read of `loaded`, the graph at `path`, which the policy gets if it loads it again.
-    async fn refine_loaded(
         &self,
         ctx: &Context<'_>,
         path: &str,
         version: Option<u32>,
         graph_type: Option<GqlGraphType>,
         perm: GraphPermission,
-        loaded: &Result<GraphWithVectors, GQLError>,
-    ) -> Result<MaybeCachedFilteredRead, GQLError> {
-        // A held read can start before a commit and refine after the policy cache was
-        // invalidated. Cache its view under the version actually loaded, so the next
-        // current read cannot reuse the old view.
+    ) -> Result<(UnlockedGraphFolder, DynamicGraph, PluginData), GQLError> {
+        let loaded = self.get_graph_version(path, version).await;
+        // A held read can span policy cache invalidation. Key the refined
+        // view by the version it loaded to prevent stale current reads.
         let version = if self.work_dir().has_read_hold() {
             version.or_else(|| loaded.as_ref().ok().map(|graph| graph.folder().version()))
         } else {
             version
         };
         let refining = refine(ctx, &self.auth_policy, path, version, graph_type, perm);
-        match loaded {
-            Ok(graph) => {
-                REFINING
-                    .scope((path.to_owned(), version, graph.clone()), refining)
-                    .await
+        let graph = match loaded {
+            Ok(graph) => graph,
+            Err(error) => {
+                refining.await?;
+                return Err(error);
             }
-            Err(_) => refining.await,
-        }
+        };
+        let refined = REFINING
+            .scope((path.to_owned(), version, graph.clone()), refining)
+            .await?;
+        let plugin_data = graph.plugin_data().clone();
+        let view = match refined {
+            MaybeCachedFilteredRead::FromCache(prepared) => prepared,
+            MaybeCachedFilteredRead::Filter(filter) => {
+                Self::filter_loaded(graph, graph_type, filter.as_ref())
+                    .await?
+                    .0
+            }
+        };
+        let (folder, graph) = view.into_parts();
+        Ok((folder, graph, plugin_data))
     }
 
     /// For the `graph()` resolver: permission denial → `Ok(None)` (null to client, hides
@@ -396,27 +365,16 @@ impl Data {
         graph_type: Option<GqlGraphType>,
         version: Option<u32>,
     ) -> Result<Option<(UnlockedGraphFolder, DynamicGraph, PluginData)>, GQLError> {
-        match require_at_least_read(ctx, &self.auth_policy, path) {
-            Ok(perm) => {
-                // Loaded before refining, so the plugin data is of the graph the view is over.
-                // A load error waits for the refinement, so a caller it denies cannot tell a
-                // missing graph from a hidden one.
-                let loaded = self.get_graph_version(path, version).await;
-                let refined = self
-                    .refine_loaded(ctx, path, version, graph_type, perm, &loaded)
-                    .await;
-                match refined {
-                    Ok(refined) => {
-                        let loaded = Self::load_refined(loaded?, refined, graph_type).await?;
-                        Ok(Some(loaded))
-                    }
-                    // Refinement denied access — hide the graph, as with any other read denial.
-                    Err(GQLError::Permission(_)) => Ok(None),
-                    // The read was allowed but could not be prepared, as `load_refined` reports it.
-                    Err(e) => Err(e),
-                }
-            }
-            Err(_) => Ok(None),
+        let Ok(perm) = require_at_least_read(ctx, &self.auth_policy, path) else {
+            return Ok(None);
+        };
+        match self
+            .load_refined(ctx, path, version, graph_type, perm)
+            .await
+        {
+            Ok(graph) => Ok(Some(graph)),
+            Err(GQLError::Permission(_)) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
@@ -431,11 +389,7 @@ impl Data {
         graph_type: Option<GqlGraphType>,
     ) -> Result<(UnlockedGraphFolder, DynamicGraph), GQLError> {
         let perm = require_at_least_read(ctx, &self.auth_policy, path)?;
-        let loaded = self.get_graph_version(path, None).await;
-        let refined = self
-            .refine_loaded(ctx, path, None, graph_type, perm, &loaded)
-            .await?;
-        let (folder, graph, _) = Self::load_refined(loaded?, refined, graph_type).await?;
+        let (folder, graph, _) = self.load_refined(ctx, path, None, graph_type, perm).await?;
         self.served(ctx, path, folder.version());
         Ok((folder, graph))
     }
