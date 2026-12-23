@@ -535,9 +535,15 @@ impl GraphServer {
     pub fn build_schema(self, tracer: Option<Tracer>) -> Result<Schema, ServerError> {
         let schema_cfg = &self.config.schema;
 
-        let mut schema_builder = App::create_schema_with_plugins(&self.schema_plugins)
-            .data(self.data)
-            .data(self.config.concurrency);
+        let schema = if self
+            .schema_data::<crate::publication::Publisher>()
+            .is_some()
+        {
+            App::create_published_schema(&self.schema_plugins)
+        } else {
+            App::create_schema_with_plugins(&self.schema_plugins)
+        };
+        let mut schema_builder = schema.data(self.data).data(self.config.concurrency);
         #[cfg(feature = "rdf")]
         {
             schema_builder = schema_builder.data(self.config.rdf);

@@ -22,7 +22,9 @@ use crate::{
     GQLError,
 };
 use async_graphql::Context;
-use dynamic_graphql::{ResolvedObject, ResolvedObjectFields, Result};
+use dynamic_graphql::{
+    ExpandObject, ExpandObjectFields, ResolvedObject, ResolvedObjectFields, Result,
+};
 use itertools::Itertools;
 use raphtory::{
     core::{
@@ -725,33 +727,6 @@ impl GqlGraph {
         .await?)
     }
 
-    /// Copy all nodes and edges of the current graph view into another already-
-    /// existing graph stored on the server. The destination graph is preserved
-    /// — this only adds; it does not replace.
-    pub async fn export_to<'a>(
-        &self,
-        ctx: &Context<'a>,
-        #[graphql(desc = "Destination graph path relative to the root namespace.")] path: String,
-    ) -> Result<bool, GQLError> {
-        let data = ctx.data_unchecked::<Data>();
-        let other_g = data
-            .get_graph_with_write_permission(ctx, path.as_ref())
-            .await?;
-        let g = self.graph.clone();
-        // A write: on the compute pool a reader of `other_g` can pick this job up while it holds
-        // the segment read locks the import needs, and never release them.
-        blocking_write(move || {
-            // dirty before the import, so what a failed import did write is persisted too
-            other_g.set_dirty(true);
-            other_g.graph().import_nodes(g.nodes(), true)?;
-            other_g.graph().import_edges(g.edges(), true)?;
-            Ok::<_, raphtory::errors::GraphError>(())
-        })
-        .await??;
-        data.notify_graph_mutated(&path);
-        Ok(true)
-    }
-
     /// Returns a filtered view of the graph. Applies a mixed node/edge filter
     /// expression and narrows nodes, edges, and their properties to what matches.
     pub async fn filter(
@@ -780,5 +755,39 @@ impl GqlGraph {
             })
         })
         .await?
+    }
+}
+
+/// A write to the destination, even when the source is a read-only view.
+#[derive(ExpandObject)]
+pub(crate) struct GraphExport<'a>(&'a GqlGraph);
+
+#[ExpandObjectFields]
+impl<'g> GraphExport<'g> {
+    /// Copy all nodes and edges of the current graph view into another already-
+    /// existing graph stored on the server. The destination graph is preserved
+    /// — this only adds; it does not replace.
+    pub async fn export_to<'a>(
+        &self,
+        ctx: &Context<'a>,
+        #[graphql(desc = "Destination graph path relative to the root namespace.")] path: String,
+    ) -> Result<bool, GQLError> {
+        let data = ctx.data_unchecked::<Data>();
+        let other_g = data
+            .get_graph_with_write_permission(ctx, path.as_ref())
+            .await?;
+        let g = self.0.graph.clone();
+        // A write: on the compute pool a reader of `other_g` can pick this job up while it holds
+        // the segment read locks the import needs, and never release them.
+        blocking_write(move || {
+            // dirty before the import, so what a failed import did write is persisted too
+            other_g.set_dirty(true);
+            other_g.graph().import_nodes(g.nodes(), true)?;
+            other_g.graph().import_edges(g.edges(), true)?;
+            Ok::<_, raphtory::errors::GraphError>(())
+        })
+        .await??;
+        data.notify_graph_mutated(&path);
+        Ok(true)
     }
 }
