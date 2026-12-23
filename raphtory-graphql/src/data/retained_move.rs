@@ -4,7 +4,9 @@
 
 use super::{blocking_io, InsertionError, LockedMove, Replaced, WorkDir};
 use crate::{
-    paths::{mark_dirty, InternalPathValidationError, ValidWriteableGraphFolder, REPLACED},
+    paths::{
+        mark_dirty, InternalPathValidationError, ValidWriteableGraphFolder, WriteMode, REPLACED,
+    },
     GQLError,
 };
 use raphtory_api::core::storage::graph_folder::{
@@ -37,10 +39,10 @@ impl MoveRetention {
             return Err(io::Error::other("the active source version is not published").into());
         }
         let folder = if locked.replace {
-            Some(ValidWriteableGraphFolder::try_existing_or_new(
+            Some(ValidWriteableGraphFolder::try_new(
                 locked.work_dir.clone(),
                 to,
-                true,
+                WriteMode::RetainedMove,
             )?)
         } else {
             None
@@ -69,9 +71,7 @@ impl MoveRetention {
                 install_history(&work_dir.dir, &copy.aside, &dst, versions, &mut installed)
                     .map_err(|e| GQLError::from(graph_err(e)))
                     .and_then(|()| granted());
-            pending
-                .complete_move(result.is_ok(), &installed)
-                .map_err(err)?;
+            pending.complete(result.is_ok(), &installed).map_err(err)?;
             copy.remove(work_dir.clone());
             result?;
         } else {

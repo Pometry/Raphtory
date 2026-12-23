@@ -436,7 +436,7 @@ impl PartialOrd for NewPath {
     }
 }
 
-pub(crate) fn create_valid_path(
+fn create_valid_path(
     base_path: PathBuf,
     relative_path: &str,
 ) -> Result<NewPath, InternalPathValidationError> {
@@ -499,8 +499,7 @@ pub struct ValidWriteableGraphFolder {
     global_path: WriteableGraphFolder,
     local_path: String,
     dirty_marker: Option<CleanupPath>,
-    /// Replaces a graph, so the work dir may keep one of its versions.
-    overwrite: bool,
+    mode: WriteMode,
     defer_cleanup: bool,
 }
 
@@ -514,53 +513,58 @@ impl ValidGraphPaths for ValidWriteableGraphFolder {
     }
 }
 
-fn require_kept_version(keep: Option<u32>) -> Result<u32, GraphFolderError> {
-    keep.ok_or_else(|| {
-        io::Error::other("the destination cannot retain its published version").into()
-    })
+/// The same retention rule is checked before allocation and when the pointer moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WriteMode {
+    Create,
+    Overwrite,
+    RetainedMove,
+}
+
+impl WriteMode {
+    fn keep(self, guard: &WorkDirWriteGuard, path: &str) -> Result<Option<u32>, GraphFolderError> {
+        if self == Self::Create {
+            return Ok(None);
+        }
+        let keep = guard.dir.overwrite_keeps(path)?;
+        if self == Self::RetainedMove && keep.is_none() {
+            return Err(
+                io::Error::other("the destination cannot retain its published version").into(),
+            );
+        }
+        Ok(keep)
+    }
 }
 
 impl ValidWriteableGraphFolder {
     pub(crate) fn try_new(
         work_dir_write_guard: WorkDirWriteGuard,
-        relative_path: &str,
-    ) -> Result<Self, PathValidationError> {
-        let path = create_valid_path(work_dir_write_guard.to_path_buf(), relative_path).map_err(
-            |error| PathValidationError::InternalError {
-                graph: relative_path.to_string(),
-                error,
-            },
-        )?;
-
-        if path.cleanup.is_none() {
-            return Err(PathValidationError::GraphExistsError(
-                relative_path.to_string(),
-            ));
-        }
-
-        Self::new(work_dir_write_guard, path, relative_path, false)
-    }
-
-    pub(crate) fn try_existing_or_new(
-        work_dir_write_guard: WorkDirWriteGuard,
-        relative_path: &str,
-        require_retention: bool,
-    ) -> Result<Self, PathValidationError> {
-        let path = create_valid_path(work_dir_write_guard.to_path_buf(), relative_path)
-            .with_path(relative_path)?;
-        Self::new(work_dir_write_guard, path, relative_path, require_retention)
-    }
-
-    fn new(
-        work_dir_write_guard: WorkDirWriteGuard,
-        valid_path: NewPath,
         graph_name: &str,
-        require_retention: bool,
+        mode: WriteMode,
     ) -> Result<Self, PathValidationError> {
-        let is_new = valid_path.is_new();
+        let path = create_valid_path(work_dir_write_guard.to_path_buf(), graph_name);
+        // Preserve the creation API's error shape for invalid paths.
+        let valid_path = match mode {
+            WriteMode::Create => path.map_err(|error| PathValidationError::InternalError {
+                graph: graph_name.to_owned(),
+                error,
+            })?,
+            _ => path.with_path(graph_name)?,
+        };
+        let mode = match (&valid_path.cleanup, mode) {
+            (None, WriteMode::Create) => {
+                return Err(PathValidationError::GraphExistsError(graph_name.into()))
+            }
+            (Some(created), WriteMode::RetainedMove) => {
+                created.cleanup().with_path(graph_name)?;
+                return Err(PathValidationError::GraphNotExistsError(graph_name.into()));
+            }
+            (Some(_), _) => WriteMode::Create,
+            (None, mode) => mode,
+        };
         let graph_folder = GraphFolder::from(valid_path.path);
 
-        if !is_new && !graph_folder.has_graph() {
+        if mode != WriteMode::Create && !graph_folder.has_graph() {
             return Err(PathValidationError::InternalError {
                 graph: graph_name.to_string(),
                 error: InternalPathValidationError::GraphIsNamespace,
@@ -572,14 +576,9 @@ impl ValidWriteableGraphFolder {
             error,
         };
         // Asked before the number is picked: it may refuse the overwrite.
-        if !is_new {
-            let keep = work_dir_write_guard
-                .dir
-                .overwrite_keeps(graph_name)
+        if mode != WriteMode::Create {
+            mode.keep(&work_dir_write_guard, graph_name)
                 .map_err(refused)?;
-            if require_retention {
-                require_kept_version(keep).map_err(refused)?;
-            }
             graph_folder.check_overwrite().map_err(refused)?;
         }
         // Only the first missing folder of the path is made above; the picker reads this one.
@@ -599,7 +598,7 @@ impl ValidWriteableGraphFolder {
             global_path: data_path,
             dirty_marker: valid_path.cleanup,
             local_path: graph_name.to_owned(),
-            overwrite: !is_new,
+            mode,
             defer_cleanup: false,
         })
     }
@@ -694,22 +693,14 @@ impl ValidWriteableGraphFolder {
             .global_path
             .active_version()
             .with_path(&self.local_path)?;
-        // Without the marker, grant cleanup would remove the entire moved history.
-        let finished = self
-            .work_dir_write_guard
-            .dir
-            .overwrite_keeps(&self.local_path)
-            .and_then(require_kept_version)
-            .and_then(|kept| self.global_path.clone().finish_keeping(kept))
-            .with_path(&self.local_path);
-        if let Err(error) = finished {
+        if let Err(error) = self.clone().finish() {
             let active = self
                 .global_path
                 .root()
                 .active_version()
                 .with_path(&self.local_path)?;
             if active == version {
-                pending.complete(false).with_path(&self.local_path)?;
+                pending.complete(false, &[]).with_path(&self.local_path)?;
             } else {
                 self.global_path.discard().with_path(&self.local_path)?;
             }
@@ -722,8 +713,7 @@ impl ValidWriteableGraphFolder {
     /// grant is decided, even when no extension requests a retained version.
     pub(crate) fn pending_grant(&mut self) -> Result<PendingGrant, PathValidationError> {
         let root = self.global_path.root();
-        let previous = self
-            .overwrite
+        let previous = (self.mode != WriteMode::Create)
             .then(|| root.active_version())
             .transpose()
             .with_path(&self.local_path)?;
@@ -740,13 +730,7 @@ impl ValidWriteableGraphFolder {
     pub fn finish(self) -> Result<ValidGraphFolder, PathValidationError> {
         let cleanup_old = !self.defer_cleanup;
         // Asked again: what the graph serves may have changed during the build.
-        let keep = match self.overwrite {
-            true => self
-                .work_dir_write_guard
-                .dir
-                .overwrite_keeps(&self.local_path),
-            false => Ok(None),
-        };
+        let keep = self.mode.keep(&self.work_dir_write_guard, &self.local_path);
         let data_path = match keep.with_path(&self.local_path)? {
             Some(kept) => self.global_path.finish_keeping(kept),
             None => self.global_path.finish(cleanup_old),
@@ -785,12 +769,8 @@ impl Drop for PendingGrant {
 }
 
 impl PendingGrant {
-    pub(crate) fn complete(self, granted: bool) -> Result<(), InternalPathValidationError> {
-        self.complete_move(granted, &[])
-    }
-
     /// A move may install additional inactive versions before its grant is decided.
-    pub(crate) fn complete_move(
+    pub(crate) fn complete(
         mut self,
         granted: bool,
         installed: &[u32],

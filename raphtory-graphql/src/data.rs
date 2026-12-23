@@ -14,7 +14,7 @@ use crate::{
     paths::{
         create_dir_all_marked, get_relative_path, mark_dirty, validate_path_for_namespace_create,
         ExistingGraphFolder, InternalPathValidationError, PathValidationError, ValidGraphPaths,
-        ValidPath, ValidWriteableGraphFolder, REPLACED,
+        ValidPath, ValidWriteableGraphFolder, WriteMode, REPLACED,
     },
     rayon::{blocking_compute, blocking_flush, blocking_io},
     GQLError,
@@ -274,11 +274,12 @@ impl WorkDirWriteGuard {
         path: &str,
         overwrite: bool,
     ) -> Result<ValidWriteableGraphFolder, PathValidationError> {
-        if overwrite {
-            ValidWriteableGraphFolder::try_existing_or_new(self, path, false)
+        let mode = if overwrite {
+            WriteMode::Overwrite
         } else {
-            ValidWriteableGraphFolder::try_new(self, path)
-        }
+            WriteMode::Create
+        };
+        ValidWriteableGraphFolder::try_new(self, path, mode)
     }
 
     /// Removes what a create or delete that a crash interrupted left along `path`, as the next
@@ -917,7 +918,7 @@ impl Data {
             Ok(graph)
         });
         let granted = result.is_ok();
-        blocking_io(move || pending.complete(granted))
+        blocking_io(move || pending.complete(granted, &[]))
             .await
             .map_err(|e| InsertionError::from_inner(&key, e.into()))?;
         entry.insert(&key, result?)?;
