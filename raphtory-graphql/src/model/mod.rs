@@ -519,14 +519,7 @@ impl Mut {
         let graph = data
             .get_graph_with_write_permission(ctx, &graph_path, GraphWrite::Flush)
             .await?;
-        blocking_flush(move || {
-            let res = graph.persist();
-            if res.is_err() {
-                graph.set_dirty(true);
-            }
-            res
-        })
-        .await??;
+        blocking_flush(move || graph.persist_cached()).await??;
         Ok(true)
     }
 }

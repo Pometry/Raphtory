@@ -1014,9 +1014,7 @@ impl Data {
         if let Some(old) = entry.graph().filter(|g| !g.core_graph().is_immutable()) {
             let reopen = opened.take().is_some();
             let writer = old.clone();
-            // The worker may outlive the caller. Restore the dirty bit here
-            // so cancellation cannot leave failed writes looking persisted.
-            blocking_io(move || writer.persist().inspect_err(|_| writer.set_dirty(true))).await?;
+            blocking_io(move || writer.persist_cached()).await?;
             if reopen {
                 opened = Some(self.read_graph_from_disk(folder.clone()).await?);
             }

@@ -615,15 +615,9 @@ impl GqlMutableGraph {
     pub async fn flush(&self, ctx: &Context<'_>) -> Result<bool, GQLError> {
         let data = ctx.data_unchecked::<Data>();
         data.check_write(self.graph.folder().local_path(), GraphWrite::Flush)?;
-        let self_clone = self.clone();
-        Ok(blocking_flush(move || {
-            let res = self_clone.graph.persist();
-            if res.is_err() {
-                self_clone.graph.set_dirty(true);
-            }
-            res.map(|_| true)
-        })
-        .await??)
+        let graph = self.graph.clone();
+        blocking_flush(move || graph.persist_cached()).await??;
+        Ok(true)
     }
 
     /// The node property names that index builds consider, or null when every

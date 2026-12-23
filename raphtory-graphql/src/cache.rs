@@ -40,7 +40,7 @@ pub struct ArcPinned {
 }
 
 fn flush_graph(val: GraphWithVectors) {
-    if let Err(e) = val.persist() {
+    if let Err(e) = val.persist_cached() {
         error!("Failed to flush graph {}: {e}", val.folder().local_path())
     }
 }
@@ -359,6 +359,17 @@ async fn drop_and_eviction_skip_clean_graphs() {
         assert!(dirty.is_dirty());
         let disk = dirty.graph().disk_storage_path().is_some();
         if evict {
+            // Fail the eviction worker once. The cache must keep the dirty
+            // handle so the next eviction attempt can retry its flush.
+            let current = tmp.path().join("dirty/data0");
+            let saved = tmp.path().join("saved");
+            fs::rename(&current, &saved).unwrap();
+            fs::write(&current, b"not a directory").unwrap();
+            flush_graph(dirty.clone());
+            assert!(dirty.is_dirty());
+            fs::remove_file(&current).unwrap();
+            fs::rename(&saved, &current).unwrap();
+
             // Use the actual eviction predicate without depending on the
             // cache replacement algorithm to pick a particular victim.
             drop((dirty, clean));

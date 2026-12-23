@@ -242,6 +242,11 @@ impl GraphWithVectors {
         }
     }
 
+    /// Keep a cached writer eligible for retry even when the worker outlives its caller.
+    pub(crate) fn persist_cached(&self) -> Result<(), GraphError> {
+        self.persist().inspect_err(|_| self.set_dirty(true))
+    }
+
     /// Generates and stores embeddings for a batch of nodes, using the caller's `api_key` if given.
     pub(crate) async fn update_node_embeddings<T: AsNodeRef>(
         &self,
