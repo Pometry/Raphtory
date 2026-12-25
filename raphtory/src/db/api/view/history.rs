@@ -202,15 +202,52 @@ impl<'a, T: InternalHistoryOps + 'a> IntoIterator for History<'a, T> {
     }
 }
 
-impl<'b, T: InternalHistoryOps + 'b, L, I: Copy> PartialEq<L> for History<'b, T>
-where
-    for<'a> &'a L: IntoIterator<Item = &'a I>,
-    EventTime: PartialEq<I>,
-{
-    fn eq(&self, other: &L) -> bool {
-        self.iter().eq(other.into_iter().copied())
-    }
+/// `PartialEq` against a slice, a `Vec` or an array of items each view's items compare
+/// with. Concrete on purpose: a blanket `PartialEq<L>` over any `L` whose references
+/// iterate leaves the item type free, and with a crate in the build that makes a wrapper's
+/// reference iterate when its content's does (regalloc2's `UnsafeSendSync`), deciding
+/// `History == History` overflows the trait solver.
+macro_rules! eq_to_items {
+    ([$($gen:tt)*] $ty:ty, $item:ty) => {
+        impl<$($gen)*, I: Copy> PartialEq<[I]> for $ty
+        where
+            $item: PartialEq<I>,
+        {
+            fn eq(&self, other: &[I]) -> bool {
+                self.iter().eq(other.iter().copied())
+            }
+        }
+
+        impl<'r, $($gen)*, I: Copy> PartialEq<&'r [I]> for $ty
+        where
+            $item: PartialEq<I>,
+        {
+            fn eq(&self, other: &&'r [I]) -> bool {
+                self.iter().eq(other.iter().copied())
+            }
+        }
+
+        impl<$($gen)*, I: Copy> PartialEq<Vec<I>> for $ty
+        where
+            $item: PartialEq<I>,
+        {
+            fn eq(&self, other: &Vec<I>) -> bool {
+                self.iter().eq(other.iter().copied())
+            }
+        }
+
+        impl<$($gen)*, I: Copy, const N: usize> PartialEq<[I; N]> for $ty
+        where
+            $item: PartialEq<I>,
+        {
+            fn eq(&self, other: &[I; N]) -> bool {
+                self.iter().eq(other.iter().copied())
+            }
+        }
+    };
 }
+
+eq_to_items!(['b, T: InternalHistoryOps + 'b] History<'b, T>, EventTime);
 
 impl<'a, T: InternalHistoryOps + 'a> PartialEq for History<'a, T> {
     fn eq(&self, other: &Self) -> bool {
@@ -828,15 +865,7 @@ impl<T: InternalHistoryOps + 'static> IntoIterator for HistoryTimestamp<T> {
     }
 }
 
-impl<T: InternalHistoryOps, L, I: Copy> PartialEq<L> for HistoryTimestamp<T>
-where
-    for<'a> &'a L: IntoIterator<Item = &'a I>,
-    i64: PartialEq<I>,
-{
-    fn eq(&self, other: &L) -> bool {
-        self.iter().eq(other.into_iter().copied())
-    }
-}
+eq_to_items!([T: InternalHistoryOps] HistoryTimestamp<T>, i64);
 
 impl<T: InternalHistoryOps> PartialEq for HistoryTimestamp<T> {
     fn eq(&self, other: &Self) -> bool {
@@ -887,15 +916,7 @@ impl<T: InternalHistoryOps + 'static> IntoIterator for HistoryDateTime<T> {
     }
 }
 
-impl<T: InternalHistoryOps, L, I: Copy> PartialEq<L> for HistoryDateTime<T>
-where
-    for<'a> &'a L: IntoIterator<Item = &'a I>,
-    Result<DateTime<Utc>, TimeError>: PartialEq<I>,
-{
-    fn eq(&self, other: &L) -> bool {
-        self.iter().eq(other.into_iter().copied())
-    }
-}
+eq_to_items!([T: InternalHistoryOps] HistoryDateTime<T>, Result<DateTime<Utc>, TimeError>);
 
 impl<T: InternalHistoryOps> PartialEq for HistoryDateTime<T> {
     fn eq(&self, other: &Self) -> bool {
@@ -940,15 +961,7 @@ impl<T: InternalHistoryOps + 'static> IntoIterator for HistoryEventId<T> {
     }
 }
 
-impl<T: InternalHistoryOps, L, I: Copy> PartialEq<L> for HistoryEventId<T>
-where
-    for<'a> &'a L: IntoIterator<Item = &'a I>,
-    usize: PartialEq<I>,
-{
-    fn eq(&self, other: &L) -> bool {
-        self.iter().eq(other.into_iter().copied())
-    }
-}
+eq_to_items!([T: InternalHistoryOps] HistoryEventId<T>, usize);
 
 impl<T: InternalHistoryOps> PartialEq for HistoryEventId<T> {
     fn eq(&self, other: &Self) -> bool {
@@ -1043,15 +1056,7 @@ impl<T: InternalHistoryOps + 'static> IntoIterator for Intervals<T> {
     }
 }
 
-impl<T: InternalHistoryOps, L, I: Copy> PartialEq<L> for Intervals<T>
-where
-    for<'a> &'a L: IntoIterator<Item = &'a I>,
-    i64: PartialEq<I>,
-{
-    fn eq(&self, other: &L) -> bool {
-        self.iter().eq(other.into_iter().copied())
-    }
-}
+eq_to_items!([T: InternalHistoryOps] Intervals<T>, i64);
 
 impl<T: InternalHistoryOps> PartialEq for Intervals<T> {
     fn eq(&self, other: &Self) -> bool {

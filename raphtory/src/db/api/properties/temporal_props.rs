@@ -44,14 +44,46 @@ impl<P: InternalPropertiesOps + Clone> PartialEq for TemporalPropertyView<P> {
     }
 }
 
-impl<P: InternalPropertiesOps + Clone, RHS, V> PartialEq<RHS> for TemporalPropertyView<P>
-where
-    for<'a> &'a RHS: IntoIterator<Item = &'a (EventTime, V)>,
-    V: Clone + Into<Prop>,
-{
-    fn eq(&self, other: &RHS) -> bool {
+impl<P: InternalPropertiesOps + Clone> TemporalPropertyView<P> {
+    /// Whether its updates are `other`'s, in order.
+    fn eq_updates<V: Clone + Into<Prop>>(&self, other: &[(EventTime, V)]) -> bool {
         self.iter()
-            .eq(other.into_iter().map(|(t, v)| (*t, v.clone().into())))
+            .eq(other.iter().map(|(t, v)| (*t, v.clone().into())))
+    }
+}
+
+// Against a slice, a `Vec` or an array of updates, concretely: a blanket `PartialEq<RHS>`
+// over any `RHS` whose references iterate leaves `V` free, which can overflow the trait
+// solver (see `eq_to_items` in `db/api/view/history.rs`).
+impl<P: InternalPropertiesOps + Clone, V: Clone + Into<Prop>> PartialEq<[(EventTime, V)]>
+    for TemporalPropertyView<P>
+{
+    fn eq(&self, other: &[(EventTime, V)]) -> bool {
+        self.eq_updates(other)
+    }
+}
+
+impl<'r, P: InternalPropertiesOps + Clone, V: Clone + Into<Prop>> PartialEq<&'r [(EventTime, V)]>
+    for TemporalPropertyView<P>
+{
+    fn eq(&self, other: &&'r [(EventTime, V)]) -> bool {
+        self.eq_updates(other)
+    }
+}
+
+impl<P: InternalPropertiesOps + Clone, V: Clone + Into<Prop>> PartialEq<Vec<(EventTime, V)>>
+    for TemporalPropertyView<P>
+{
+    fn eq(&self, other: &Vec<(EventTime, V)>) -> bool {
+        self.eq_updates(other)
+    }
+}
+
+impl<P: InternalPropertiesOps + Clone, V: Clone + Into<Prop>, const N: usize>
+    PartialEq<[(EventTime, V); N]> for TemporalPropertyView<P>
+{
+    fn eq(&self, other: &[(EventTime, V); N]) -> bool {
+        self.eq_updates(other)
     }
 }
 
