@@ -6,7 +6,7 @@ use crate::{
             view::{
                 filter_ops::Select,
                 history::History,
-                internal::{DynGraphArc, GraphView, InternalFilter, Static},
+                internal::{DynGraphArc, GraphView, InternalFilter, IntoDynGraphArc, Static},
                 BaseNodeViewOps, BoxedLIter, DynamicGraph, IntoDynBoxed, IntoDynamic,
                 StaticGraphViewOps,
             },
@@ -22,7 +22,10 @@ use crate::{
     prelude::*,
 };
 use raphtory_storage::{core_ops::CoreGraphOps, graph::graph::GraphStorage};
-use std::sync::Arc;
+use std::{
+    fmt::{Debug, Formatter},
+    sync::Arc,
+};
 
 type GraphPathOp<'graph> =
     Arc<dyn Fn(DynGraphArc<'graph>, VID) -> BoxedLIter<'graph, VID> + Send + Sync + 'graph>;
@@ -33,6 +36,19 @@ pub struct PathFromGraph<'graph, G> {
     pub(crate) select: DynGraphArc<'graph>,
     pub(crate) nodes: Arc<dyn Fn() -> BoxedLIter<'graph, VID> + Send + Sync + 'graph>,
     pub(crate) op: GraphPathOp<'graph>,
+}
+
+impl<'graph, G: GraphView + 'graph> Debug for PathFromGraph<'graph, G> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let mut iter = self.iter();
+        let mut dbg = f.debug_list();
+        dbg.entries(iter.by_ref().take(10));
+        if iter.next().is_some() {
+            dbg.finish_non_exhaustive()
+        } else {
+            dbg.finish()
+        }
+    }
 }
 
 impl<'graph, G: GraphViewOps<'graph>> PathFromGraph<'graph, G> {
@@ -301,20 +317,11 @@ where
         &self,
         filter: F,
     ) -> Result<PathFromGraph<'graph, G>, GraphError> {
-        let filter = filter.create_node_filter(self.base_graph.clone())?;
-        let select = self.select.clone();
-
+        let select = filter.create_path_filter(self.base_graph.clone(), self.select.clone())?;
         let op = self.op.clone();
-        let op = Arc::new(move |graph: DynGraphArc<'graph>, node| {
-            let filter = filter.clone();
-            let storage = graph.core_graph().clone();
-            op(graph, node)
-                .filter(move |node| filter.apply(&storage, *node))
-                .into_dyn_boxed()
-        });
         Ok(PathFromGraph::new_filtered(
             self.base_graph.clone(),
-            select,
+            select.into_dyn_graph_arc(),
             self.nodes.clone(),
             op,
         ))
@@ -341,6 +348,19 @@ pub struct PathFromNode<'graph, G: 'graph> {
     pub(crate) base_graph: G,
     pub(crate) select: DynGraphArc<'graph>,
     pub(crate) op: NodePathOp<'graph>,
+}
+
+impl<'graph, G: GraphView + 'graph> Debug for PathFromNode<'graph, G> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let mut nodes = self.iter();
+        let mut dbg = f.debug_list();
+        dbg.entries(nodes.as_mut().take(10));
+        if nodes.next().is_some() {
+            dbg.finish_non_exhaustive()
+        } else {
+            dbg.finish()
+        }
+    }
 }
 
 impl<'graph, G: IntoDynamic> PathFromNode<'graph, G> {
@@ -546,17 +566,11 @@ where
         &self,
         filter: F,
     ) -> Result<PathFromNode<'graph, G>, GraphError> {
-        let op = self.op.clone();
-        let select = self.select.clone();
-        let filter_op = filter.create_node_filter(self.base_graph.clone())?;
+        let select = filter.create_path_filter(self.base_graph.clone(), self.select.clone())?;
         Ok(PathFromNode {
             base_graph: self.base_graph.clone(),
-            select,
-            op: Arc::new(move |graph| {
-                let filter_op = filter_op.clone();
-                let storage = graph.core_graph().clone();
-                Box::new(op(graph).filter(move |node| filter_op.apply(&storage, *node)))
-            }),
+            select: select.into_dyn_graph_arc(),
+            op: self.op.clone(),
         })
     }
 }

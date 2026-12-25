@@ -106,13 +106,13 @@ async fn test_cli_parsing_extension() {
     let args_input: Vec<&str> = vec![r"raphtory-server", "server", "--test", "test"];
     let args = raphtory_graphql::cli::Args::try_parse_from(args_input).unwrap();
     let server = match args.command {
-        Commands::Server(server_args) => GraphServer::new_from_args(server_args).await.unwrap(),
+        Commands::Server(server_args) => GraphServer::new_from_args(server_args).unwrap(),
         Commands::Schema => {
             panic!("expected server args")
         }
     };
 
-    let schema = server.build_schema(None).await.unwrap();
+    let schema = server.build_schema(None).unwrap();
     let query = r"{ test }";
     let request = Request::new(query);
     let result = schema.execute(request).await;
@@ -123,13 +123,13 @@ async fn test_cli_parsing_extension() {
     let args_input: Vec<&str> = vec![r"raphtory-server", "server"];
     let args = raphtory_graphql::cli::Args::try_parse_from(args_input).unwrap();
     let server = match args.command {
-        Commands::Server(server_args) => GraphServer::new_from_args(server_args).await.unwrap(),
+        Commands::Server(server_args) => GraphServer::new_from_args(server_args).unwrap(),
         Commands::Schema => {
             panic!("expected server args")
         }
     };
 
-    let schema = server.build_schema(None).await.unwrap();
+    let schema = server.build_schema(None).unwrap();
     let query = r"{ test }";
     let request = Request::new(query);
     let result = schema.execute(request).await;
@@ -148,12 +148,10 @@ async fn test_extension_via_conf() {
         })
         .build();
 
-    let server = GraphServer::new(PathBuf::new(), Some(args), Args::default())
-        .await
-        .unwrap();
+    let server = GraphServer::new(PathBuf::new(), Some(args), Args::default()).unwrap();
 
     // check the processing works
-    let schema = server.build_schema(None).await.unwrap();
+    let schema = server.build_schema(None).unwrap();
     let query = r"{ test }";
     let request = Request::new(query);
     let result = schema.execute(request).await;
@@ -161,11 +159,9 @@ async fn test_extension_via_conf() {
     assert_eq!(result.data.into_json().unwrap(), json!({ "test": "test2"}));
 
     // check the plugins are local so a server without the test argument doesn't have the query
-    let server = GraphServer::new(PathBuf::new(), None, Args::default())
-        .await
-        .unwrap();
+    let server = GraphServer::new(PathBuf::new(), None, Args::default()).unwrap();
 
-    let schema = server.build_schema(None).await.unwrap();
+    let schema = server.build_schema(None).unwrap();
     let query = r"{ test }";
     let request = Request::new(query);
     let result = schema.execute(request).await;
@@ -199,14 +195,14 @@ async fn test_config_file_cmd_override() {
     ];
     let args = raphtory_graphql::cli::Args::try_parse_from(args_input).unwrap();
     let server = match args.command {
-        Commands::Server(server_args) => GraphServer::new_from_args(server_args).await.unwrap(),
+        Commands::Server(server_args) => GraphServer::new_from_args(server_args).unwrap(),
         Commands::Schema => {
             panic!("expected server args")
         }
     };
 
     // check the processing works
-    let schema = server.build_schema(None).await.unwrap();
+    let schema = server.build_schema(None).unwrap();
     let query = r"{ test }";
     let request = Request::new(query);
     let result = schema.execute(request).await;
@@ -235,14 +231,14 @@ async fn test_config_file() {
     ];
     let args = raphtory_graphql::cli::Args::try_parse_from(args_input).unwrap();
     let server = match args.command {
-        Commands::Server(server_args) => GraphServer::new_from_args(server_args).await.unwrap(),
+        Commands::Server(server_args) => GraphServer::new_from_args(server_args).unwrap(),
         Commands::Schema => {
             panic!("expected server args")
         }
     };
 
     // check the processing works
-    let schema = server.build_schema(None).await.unwrap();
+    let schema = server.build_schema(None).unwrap();
     let query = r"{ test }";
     let request = Request::new(query);
     let result = schema.execute(request).await;

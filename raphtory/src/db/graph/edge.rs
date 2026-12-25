@@ -11,7 +11,7 @@ use crate::{
     },
     db::{
         api::{
-            mutation::{time_from_input, time_from_input_session},
+            mutation::IntoEvent,
             properties::{
                 internal::{
                     EdgePropertySchemaOps, InternalMetadataOps, InternalTemporalPropertiesOps,
@@ -120,7 +120,7 @@ impl<G: GraphView> EdgeView<G> {
         let e = self.edge;
         if edge_valid_layer(g, e) {
             let time_semantics = g.edge_time_semantics();
-            let edge = g.core_edge(Either::Right(e));
+            let edge = g.core_edge(Either::Right(e), e.dir());
             match e.time() {
                 Some(t) => {
                     let layer = e.layer().expect("exploded edge should have layer");
@@ -168,12 +168,14 @@ impl<G: StaticGraphViewOps + InternalAdditionOps> EdgeView<G> {
         let dst = self.dst();
         let edge_id = self.edge.pid();
 
-        let t = time_from_input(&self.graph, t)?;
+        let ti = t.try_into_input_time()?;
 
         let mut writer = mutable_graph
             .atomic_add_edge(src.as_node_ref(), dst.as_node_ref(), None)
             .map_err(into_graph_err)?;
+
         let layer_id = self.resolve_layer(layer, true)?;
+        let t = ti.into_event(mutable_graph);
 
         let src_name = None;
         let dst_name = None;
@@ -335,7 +337,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
 
         if self
             .graph
-            .core_edge(Either::Right(self.edge))
+            .core_edge(Either::Right(self.edge), self.edge.dir())
             .has_layer(&LayerIds::One(layer_id))
         {
             Ok(layer_id)
@@ -404,6 +406,8 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
             writer.check_metadata(input_layer_id, validated_props.resolved())?;
         }
         // we are modifying the graph at this point, no failure allowed!
+        let event_id = mutable_graph.next_event_id();
+
         let (prop_names, props) = validated_props.into_props_and_names();
         mutable_graph
             .edge_meta()
@@ -416,7 +420,13 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
             .collect::<Vec<_>>();
 
         let eid = self.edge.pid();
-        let lsn = wal.log_add_edge_metadata(transaction_id, eid, input_layer_id, props_for_wal)?;
+        let lsn = wal.log_add_edge_metadata(
+            transaction_id,
+            eid,
+            input_layer_id,
+            props_for_wal,
+            event_id,
+        )?;
         writer.update_metadata(input_layer_id, props);
 
         writer.set_lsn(lsn);
@@ -445,7 +455,8 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
         let transaction_manager = mutable_graph.transaction_manager()?;
         let wal = mutable_graph.wal()?;
         let transaction_id = transaction_manager.begin_transaction();
-        let t = time_from_input_session(&mutable_graph, time)?;
+        let t = time.try_into_input_time()?;
+
         let validated_props =
             mutable_graph.validate_props(false, mutable_graph.edge_meta(), props)?;
 
@@ -461,6 +472,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
             Some(edge_id),
         )?;
         let layer_id = self.resolve_layer(layer, true)?;
+        let t = t.into_event(mutable_graph);
 
         let (prop_names, props) = validated_props.into_props_and_names();
         mutable_graph
@@ -521,7 +533,9 @@ impl<'graph, G: GraphViewOps<'graph> + EdgePropertySchemaOps> InternalMetadataOp
         if !self.graph.edge_shows_metadata(id) {
             return None;
         }
-        let edge = self.graph.core_edge(Either::Right(self.edge));
+        let edge = self
+            .graph
+            .core_edge(Either::Right(self.edge), self.edge.dir());
         edge_reads::metadata(&self.graph, edge.as_ref(), EdgeAt::of(self.edge), id)
     }
 }
@@ -539,7 +553,9 @@ impl<G: GraphView> InternalTemporalPropertyViewOps for EdgeView<G> {
         if !self.graph.edge_shows_temporal_prop(id) {
             return None;
         }
-        let edge = self.graph.core_edge(Either::Right(self.edge));
+        let edge = self
+            .graph
+            .core_edge(Either::Right(self.edge), self.edge.dir());
         edge_reads::temporal_value(&self.graph, edge.as_ref(), EdgeAt::of(self.edge), id)
     }
 
@@ -547,7 +563,9 @@ impl<G: GraphView> InternalTemporalPropertyViewOps for EdgeView<G> {
         if !self.graph.edge_shows_temporal_prop(id) {
             return iter::empty().into_dyn_boxed();
         }
-        let edge = self.graph.core_edge(Either::Right(self.edge));
+        let edge = self
+            .graph
+            .core_edge(Either::Right(self.edge), self.edge.dir());
         let graph = &self.graph;
         let at = EdgeAt::of(self.edge);
         GenLockedIter::from(edge, move |edge| {
@@ -559,7 +577,9 @@ impl<G: GraphView> InternalTemporalPropertyViewOps for EdgeView<G> {
     fn temporal_iter_rev(&self, id: usize) -> BoxedLIter<'_, (EventTime, Prop)> {
         if self.graph.edge_shows_temporal_prop(id) && edge_valid_layer(&self.graph, self.edge) {
             let time_semantics = self.graph.edge_time_semantics();
-            let edge = self.graph.core_edge(Either::Right(self.edge));
+            let edge = self
+                .graph
+                .core_edge(Either::Right(self.edge), self.edge.dir());
             let graph = &self.graph;
             match self.edge.time() {
                 None => match self.edge.layer() {
@@ -603,7 +623,9 @@ impl<G: GraphView> InternalTemporalPropertyViewOps for EdgeView<G> {
     fn temporal_value_at(&self, id: usize, t: EventTime) -> Option<Prop> {
         if self.graph.edge_shows_temporal_prop(id) && edge_valid_layer(&self.graph, self.edge) {
             let time_semantics = self.graph.edge_time_semantics();
-            let edge = self.graph.core_edge(Either::Right(self.edge));
+            let edge = self
+                .graph
+                .core_edge(Either::Right(self.edge), self.edge.dir());
 
             match self.edge.time() {
                 None => match self.edge.layer() {

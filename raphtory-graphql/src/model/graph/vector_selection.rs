@@ -3,14 +3,16 @@ use super::{
     vectorised_graph::VectorisedGraphWindow,
 };
 use crate::{
+    auth::EmbeddingApiKey,
     model::graph::vectorised_graph::IntoWindowTuple,
     rayon::{blocking_compute, ComputeError},
     GQLError,
 };
+use async_graphql::Context;
 use dynamic_graphql::{InputObject, ResolvedObject, ResolvedObjectFields};
 use futures_util::{future::BoxFuture, FutureExt};
 use parking_lot::Mutex;
-use raphtory::{db::api::view::MaterializedGraph, errors::GraphResult};
+use raphtory::db::api::view::MaterializedGraph;
 use raphtory_vectors::{
     vector_selection::{QueryPair, VectorSelection},
     Embedding, VectorsQuery,
@@ -156,6 +158,7 @@ impl GqlVectorSelection {
     /// edges); the loop continues until `limit` entities have been added.
     pub async fn expand_entities_by_similarity(
         &self,
+        ctx: &Context<'_>,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
         #[graphql(desc = "Total number of entities to add across all passes.")] limit: usize,
         #[graphql(
@@ -163,7 +166,7 @@ impl GqlVectorSelection {
         )]
         window: Option<VectorisedGraphWindow>,
     ) -> Result<Self, GQLError> {
-        let vector = self.embed_text(query).await?;
+        let vector = self.embed_text(query, EmbeddingApiKey::of(ctx)).await?;
         let window = window.into_window_tuple();
         let mut selection = self.cloned();
         let compute = ComputeExecutor::default();
@@ -178,6 +181,7 @@ impl GqlVectorSelection {
     /// add the highest-scoring adjacent nodes to the selection.
     pub async fn expand_nodes_by_similarity(
         &self,
+        ctx: &Context<'_>,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
         #[graphql(desc = "Total number of nodes to add across all passes.")] limit: usize,
         #[graphql(
@@ -185,7 +189,7 @@ impl GqlVectorSelection {
         )]
         window: Option<VectorisedGraphWindow>,
     ) -> Result<Self, GQLError> {
-        let vector = self.embed_text(query).await?;
+        let vector = self.embed_text(query, EmbeddingApiKey::of(ctx)).await?;
         let window = window.into_window_tuple();
         let mut selection = self.cloned();
         let compute = ComputeExecutor::default();
@@ -200,6 +204,7 @@ impl GqlVectorSelection {
     /// add the highest-scoring adjacent edges to the selection.
     pub async fn expand_edges_by_similarity(
         &self,
+        ctx: &Context<'_>,
         #[graphql(desc = "Natural-language search string; embedded by the server.")] query: String,
         #[graphql(desc = "Total number of edges to add across all passes.")] limit: usize,
         #[graphql(
@@ -207,7 +212,7 @@ impl GqlVectorSelection {
         )]
         window: Option<VectorisedGraphWindow>,
     ) -> Result<Self, GQLError> {
-        let vector = self.embed_text(query).await?;
+        let vector = self.embed_text(query, EmbeddingApiKey::of(ctx)).await?;
         let window = window.into_window_tuple();
         let mut selection = self.cloned();
         let compute = ComputeExecutor::default();
@@ -224,7 +229,12 @@ impl GqlVectorSelection {
         self.0.clone()
     }
 
-    async fn embed_text(&self, text: String) -> GraphResult<Embedding> {
-        Ok(self.0.get_vectorised_graph().embed_text(text).await?)
+    async fn embed_text(
+        &self,
+        text: String,
+        api_key: Option<String>,
+    ) -> Result<Embedding, GQLError> {
+        let graph = self.0.get_vectorised_graph().with_api_key(api_key);
+        Ok(graph.embed_text(text).await?)
     }
 }

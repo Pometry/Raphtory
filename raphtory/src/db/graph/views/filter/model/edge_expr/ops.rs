@@ -2,12 +2,22 @@
 //!
 //! Parallel to `node_expr/ops.rs` — same design, different subject.
 
+use super::EdgeOp;
 use crate::db::{
     api::{
-        state::ops::Const,
+        state::ops::{Const, NodeOp},
         view::internal::{FilterOps, GraphView},
     },
-    graph::edge_reads::{self, EdgeAt},
+    graph::{
+        edge_reads::{self, EdgeAt},
+        views::filter::model::{
+            edge_filter::Endpoint,
+            expr::{
+                typing::{BinaryKernel, UnaryKernel},
+                Truthy,
+            },
+        },
+    },
 };
 use raphtory_api::core::{
     entities::{
@@ -17,18 +27,8 @@ use raphtory_api::core::{
     storage::timeindex::EventTime,
 };
 use raphtory_storage::graph::{edges::edge_storage_ops::EdgeStorageOps, graph::GraphStorage};
-use storage::EdgeEntryRef;
-
-use super::EdgeOp;
-use crate::db::{
-    api::state::ops::NodeOp,
-    graph::views::filter::model::{
-        edge_filter::Endpoint,
-        expr::typing::{truthy, BinaryKernel, UnaryKernel},
-    },
-};
 use std::sync::Arc;
-
+use storage::EdgeEntryRef;
 // ─────────────────────────────────────────────────────────────────────────────
 // Arc<dyn EdgeOp> — blanket impl so Arc-boxed ops satisfy EdgeOp
 // ─────────────────────────────────────────────────────────────────────────────
@@ -255,23 +255,24 @@ impl<G: GraphView> EdgeOp for TemporalEdgePropOp<G> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
-pub(crate) struct EdgeEndpointNodeOp<'g> {
-    pub(crate) node_op: Arc<dyn NodeOp<Output = Option<Prop>> + 'g>,
+pub struct EdgeEndpointNodeOp<'g, V> {
+    pub(crate) node_op: Arc<dyn NodeOp<Output = V> + 'g>,
     pub(crate) endpoint: Endpoint,
 }
 
-impl<'g> EdgeEndpointNodeOp<'g> {
-    fn at_endpoint(&self, storage: &GraphStorage, edge: EdgeEntryRef) -> Option<Prop> {
+impl<'g, V: Clone + Send + Sync> EdgeEndpointNodeOp<'g, V> {
+    fn at_endpoint(&self, storage: &GraphStorage, edge: EdgeEntryRef) -> V {
         let vid = match self.endpoint {
             Endpoint::Src => edge.src(),
             Endpoint::Dst => edge.dst(),
+            Endpoint::Nbr => edge.nbr(),
         };
         self.node_op.apply(storage, vid)
     }
 }
 
-impl<'g> EdgeOp for EdgeEndpointNodeOp<'g> {
-    type Output = Option<Prop>;
+impl<'g, V: Clone + Send + Sync> EdgeOp for EdgeEndpointNodeOp<'g, V> {
+    type Output = V;
 
     fn prop_type(&self) -> PropType {
         self.node_op.prop_type()
@@ -281,16 +282,11 @@ impl<'g> EdgeOp for EdgeEndpointNodeOp<'g> {
         self.node_op.const_value()
     }
 
-    fn apply(&self, storage: &GraphStorage, edge: EdgeEntryRef) -> Option<Prop> {
+    fn apply(&self, storage: &GraphStorage, edge: EdgeEntryRef) -> V {
         self.at_endpoint(storage, edge)
     }
 
-    fn apply_layer(
-        &self,
-        storage: &GraphStorage,
-        edge: EdgeEntryRef,
-        _layer: LayerId,
-    ) -> Option<Prop> {
+    fn apply_layer(&self, storage: &GraphStorage, edge: EdgeEntryRef, _layer: LayerId) -> V {
         self.at_endpoint(storage, edge)
     }
 
@@ -300,7 +296,7 @@ impl<'g> EdgeOp for EdgeEndpointNodeOp<'g> {
         edge: EdgeEntryRef,
         _layer: LayerId,
         _t: EventTime,
-    ) -> Option<Prop> {
+    ) -> V {
         self.at_endpoint(storage, edge)
     }
 }
@@ -516,7 +512,7 @@ impl<G: GraphView> EdgeOp for EdgeExistsOp<G> {
         t: EventTime,
     ) -> bool {
         self.graph
-            .filter_exploded_edge(ELID::new(edge.eid(), layer), t)
+            .filter_exploded_edge(ELID::new_addition(edge.eid(), layer, edge.dir()), t)
     }
 
     fn prop_type(&self) -> PropType {
@@ -625,11 +621,11 @@ impl<'g, P: Send + Sync> EdgeOp for UnaryValueEdgeOp<'g, P> {
 }
 
 /// `and` over boolean values, stopping at the first that does not hold.
-pub struct AllOfEdgeOp<'g> {
-    pub(crate) items: Vec<Arc<dyn EdgeOp<Output = Option<Prop>> + 'g>>,
+pub struct AllOfEdgeOp<'g, V> {
+    pub(crate) items: Vec<Arc<dyn EdgeOp<Output = V> + 'g>>,
 }
 
-impl<'g> EdgeOp for AllOfEdgeOp<'g> {
+impl<'g, V: Truthy> EdgeOp for AllOfEdgeOp<'g, V> {
     type Output = Option<Prop>;
 
     fn prop_type(&self) -> PropType {
@@ -640,7 +636,7 @@ impl<'g> EdgeOp for AllOfEdgeOp<'g> {
         let hit = self
             .items
             .iter()
-            .all(|item| truthy(&item.apply(storage, edge)));
+            .all(|item| item.apply(storage, edge).truthy());
         Some(Prop::Bool(hit))
     }
 
@@ -653,7 +649,7 @@ impl<'g> EdgeOp for AllOfEdgeOp<'g> {
         let hit = self
             .items
             .iter()
-            .all(|item| truthy(&item.apply_layer(storage, edge, layer)));
+            .all(|item| item.apply_layer(storage, edge, layer).truthy());
         Some(Prop::Bool(hit))
     }
 
@@ -667,17 +663,17 @@ impl<'g> EdgeOp for AllOfEdgeOp<'g> {
         let hit = self
             .items
             .iter()
-            .all(|item| truthy(&item.apply_exploded(storage, edge, layer, t)));
+            .all(|item| item.apply_exploded(storage, edge, layer, t).truthy());
         Some(Prop::Bool(hit))
     }
 }
 
 /// `or` over boolean values, stopping at the first that holds.
-pub struct AnyOfEdgeOp<'g> {
-    pub(crate) items: Vec<Arc<dyn EdgeOp<Output = Option<Prop>> + 'g>>,
+pub struct AnyOfEdgeOp<'g, V> {
+    pub(crate) items: Vec<Arc<dyn EdgeOp<Output = V> + 'g>>,
 }
 
-impl<'g> EdgeOp for AnyOfEdgeOp<'g> {
+impl<'g, V: Truthy> EdgeOp for AnyOfEdgeOp<'g, V> {
     type Output = Option<Prop>;
 
     fn prop_type(&self) -> PropType {
@@ -688,7 +684,7 @@ impl<'g> EdgeOp for AnyOfEdgeOp<'g> {
         let hit = self
             .items
             .iter()
-            .any(|item| truthy(&item.apply(storage, edge)));
+            .any(|item| item.apply(storage, edge).truthy());
         Some(Prop::Bool(hit))
     }
 
@@ -701,7 +697,7 @@ impl<'g> EdgeOp for AnyOfEdgeOp<'g> {
         let hit = self
             .items
             .iter()
-            .any(|item| truthy(&item.apply_layer(storage, edge, layer)));
+            .any(|item| item.apply_layer(storage, edge, layer).truthy());
         Some(Prop::Bool(hit))
     }
 
@@ -715,7 +711,7 @@ impl<'g> EdgeOp for AnyOfEdgeOp<'g> {
         let hit = self
             .items
             .iter()
-            .any(|item| truthy(&item.apply_exploded(storage, edge, layer, t)));
+            .any(|item| item.apply_exploded(storage, edge, layer, t).truthy());
         Some(Prop::Bool(hit))
     }
 }

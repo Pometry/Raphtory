@@ -19,7 +19,7 @@ use crate::{
     model::graph::rdf_graph::RdfSchema,
     sparql::{endpoint::SparqlEndpoint, jobs::RdfJobs},
 };
-use async_graphql::dynamic::Schema;
+use async_graphql::dynamic::{Schema, SchemaBuilder};
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_sdk::{
@@ -142,11 +142,7 @@ impl From<ServerError> for io::Error {
     }
 }
 
-type SchemaDataInjector = Arc<
-    dyn Fn(async_graphql::dynamic::SchemaBuilder) -> async_graphql::dynamic::SchemaBuilder
-        + Send
-        + Sync,
->;
+type SchemaDataInjector = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
 
 /// A struct for defining and running a Raphtory GraphQL server
 pub struct GraphServer {
@@ -163,7 +159,7 @@ impl GraphServer {
     ///
     /// Returns:
     ///     IoResult:
-    pub async fn new(
+    pub fn new(
         work_dir: PathBuf,
         app_config: Option<AppConfig>,
         graph_args: Args,
@@ -198,11 +194,11 @@ impl GraphServer {
         extensions.process(server)
     }
 
-    pub async fn new_from_args(args: ServerArgs) -> Result<Self, ServerError> {
+    pub fn new_from_args(args: ServerArgs) -> Result<Self, ServerError> {
         let app_config = AppConfigBuilder::new_from_args(args.config_args)?.build();
         let work_dir = args.work_dir;
         let graph_config = args.graph_config;
-        GraphServer::new(work_dir, Some(app_config), graph_config).await
+        GraphServer::new(work_dir, Some(app_config), graph_config)
     }
 
     /// Returns the working directory for this server.
@@ -286,7 +282,7 @@ impl GraphServer {
         embeddings: OpenAIEmbeddings,
     ) -> Result<(), GQLError> {
         let vector_cache = self.data.inner.vector_cache.resolve().await?;
-        let model = vector_cache.openai(embeddings.into()).await?;
+        let model = vector_cache.openai(embeddings.into(), None).await?;
         for folder in self.data.get_all_graph_folders().await {
             self.data
                 .vectorise_folder(folder.local_path(), template, model.clone())
@@ -308,7 +304,7 @@ impl GraphServer {
         embeddings: OpenAIEmbeddings,
     ) -> Result<(), GQLError> {
         let vector = self.data.inner.vector_cache.resolve();
-        let model = vector.await?.openai(embeddings.into()).await?;
+        let model = vector.await?.openai(embeddings.into(), None).await?;
         self.data.vectorise_folder(path, template, model).await
     }
 
@@ -440,12 +436,23 @@ impl GraphServer {
         })
     }
 
-    pub async fn build_schema(self, tracer: Option<Tracer>) -> Result<Schema, ServerError> {
+    /// A schema over `data` with no mutations and none of the server's query limits, for an
+    /// extension that runs its own queries. It has the schema plugins and data added so far.
+    pub fn query_schema(&self, data: Data) -> SchemaBuilder {
+        let builder = App::create_query_schema_with_plugins(&self.schema_plugins).data(data);
+        (self.schema_data.iter()).fold(builder, |builder, inject| inject(builder))
+    }
+
+    pub fn build_schema(self, tracer: Option<Tracer>) -> Result<Schema, ServerError> {
         let schema_cfg = &self.config.schema;
 
         let mut schema_builder = App::create_schema_with_plugins(&self.schema_plugins)
             .data(self.data)
             .data(self.config.concurrency);
+        #[cfg(feature = "rdf")]
+        {
+            schema_builder = schema_builder.data(self.config.rdf);
+        }
 
         for inject in &self.schema_data {
             schema_builder = inject(schema_builder);
@@ -486,7 +493,7 @@ impl GraphServer {
         let server = self.with_schema_data(jobs.clone());
         #[cfg(not(feature = "rdf"))]
         let server = self;
-        let schema = server.build_schema(tracer).await?;
+        let schema = server.build_schema(tracer)?;
         let graphql = Arc::new(AuthenticatedGraphQL::new(
             schema,
             config.clone(),
@@ -668,9 +675,21 @@ mod server_tests {
     use tracing::info;
 
     #[cfg(feature = "vectors")]
+    use crate::client::remote_client::RemoteClient;
+    #[cfg(feature = "vectors")]
+    use parking_lot::Mutex;
+    #[cfg(feature = "vectors")]
+    use poem::{listener::TcpAcceptor, post, web::Json, Route, Server};
+    #[cfg(feature = "vectors")]
     use raphtory::prelude::*;
     #[cfg(feature = "vectors")]
     use raphtory_vectors::{storage::OpenAIEmbeddings, template::DocumentTemplate};
+    #[cfg(feature = "vectors")]
+    use serde_json::{json, Value};
+    #[cfg(feature = "vectors")]
+    use std::sync::Arc;
+    #[cfg(feature = "vectors")]
+    use url::Url;
 
     #[tokio::test]
     async fn test_public_dir_serves_index_for_subpages() {
@@ -686,7 +705,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -774,7 +792,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let (proxy_port, proxy) = start_prefix_proxy(PREFIX, running.port()).await;
@@ -841,7 +858,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -877,7 +893,6 @@ mod server_tests {
     async fn test_schema_data_is_returned_by_type() {
         let work_dir = tempdir().unwrap();
         let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
-            .await
             .unwrap()
             .with_schema_data(7usize);
 
@@ -894,7 +909,6 @@ mod server_tests {
                 .with_cache_read_only(read_only)
                 .build();
             GraphServer::new(work_dir.to_path_buf(), Some(config), Args::default())
-                .await
                 .unwrap()
                 .start_with_port(0)
                 .await
@@ -922,9 +936,8 @@ mod server_tests {
     async fn test_stop_does_not_wait_forever_for_a_stuck_request() {
         let _serial = crate::rayon::TEST_SERIAL.lock();
         let work_dir = tempdir().unwrap();
-        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server =
+            GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
 
@@ -974,9 +987,8 @@ mod server_tests {
     async fn test_batch_size_limit_enforced() {
         let work_dir = tempdir().unwrap();
         // Default config: max_batch_size defaults to 10.
-        let server = GraphServer::new(work_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server =
+            GraphServer::new(work_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
 
@@ -994,7 +1006,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -1011,7 +1022,6 @@ mod server_tests {
             Some(app_config),
             Args::default(),
         )
-        .await
         .unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
@@ -1031,9 +1041,7 @@ mod server_tests {
     async fn test_server_start_stop() {
         global_info_logger();
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         info!("Calling start at time {}", Local::now());
         let handler = server.start_with_port(0);
         sleep(Duration::from_secs(1)).await;
@@ -1050,9 +1058,7 @@ mod server_tests {
         graph.encode(tmp_dir.path().join("g")).unwrap();
 
         global_info_logger();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let template = DocumentTemplate {
             node_template: Some("{{ name }}".to_owned()),
             ..Default::default()
@@ -1063,5 +1069,70 @@ mod server_tests {
         let handler = server.start_with_port(0);
         sleep(Duration::from_secs(5)).await;
         handler.await.unwrap().stop().await
+    }
+
+    #[cfg(feature = "vectors")]
+    #[tokio::test]
+    async fn test_embedding_api_key_header_is_sent_to_the_embedding_api() {
+        let seen_keys = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorder = seen_keys.clone();
+        let embeddings_api = poem::endpoint::make(move |req: poem::Request| {
+            let recorder = recorder.clone();
+            async move {
+                let key = req.header("authorization").unwrap_or_default().to_owned();
+                recorder.lock().push(key);
+                let body: Value = req.into_body().into_json().await.unwrap();
+                let data: Vec<_> = (0..body["input"].as_array().unwrap().len())
+                    .map(|index| json!({"object": "embedding", "index": index, "embedding": [1.0, 2.0]}))
+                    .collect();
+                Json(json!({
+                    "object": "list",
+                    "data": data,
+                    "model": "",
+                    "usage": {"prompt_tokens": 0, "total_tokens": 0},
+                }))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_port = listener.local_addr().unwrap().port();
+        tokio::spawn(
+            Server::new_with_acceptor(TcpAcceptor::from_tokio(listener).unwrap())
+                .run(Route::new().at("/embeddings", post(embeddings_api))),
+        );
+
+        let tmp_dir = tempdir().unwrap();
+        let graph = Graph::new();
+        graph.add_node(0, "a", NO_PROPS, None, None).unwrap();
+        graph.encode(tmp_dir.path().join("g")).unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
+        let template = DocumentTemplate {
+            node_template: Some("{{ name }}".to_owned()),
+            ..Default::default()
+        };
+        let model = OpenAIEmbeddings::new("whatever", format!("http://localhost:{api_port}"));
+        server.vectorise_graph("g", &template, model).await.unwrap();
+        let running = server.start_with_port(0).await.unwrap();
+
+        let search = |text: &str| {
+            format!(
+                r#"{{ vectorisedGraph(path: "g") {{ nodesBySimilarity(query: "{text}", limit: 1) {{ getDocuments {{ content }} }} }} }}"#
+            )
+        };
+        let url = Url::parse(&format!("http://localhost:{}/", running.port())).unwrap();
+        let client = RemoteClient::new(url, None);
+
+        let with_key = client.with_embedding_api_key("caller-key");
+        with_key
+            .query(&search("with key"), json!({}))
+            .await
+            .unwrap();
+        assert_eq!(seen_keys.lock().last().unwrap(), "Bearer caller-key");
+
+        client
+            .query(&search("without key"), json!({}))
+            .await
+            .unwrap();
+        assert_ne!(seen_keys.lock().last().unwrap(), "Bearer caller-key");
+        running.stop().await;
     }
 }

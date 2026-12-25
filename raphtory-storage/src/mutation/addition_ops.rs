@@ -48,6 +48,7 @@ pub trait GraphMutationOps: Send + Sync {
         &self,
         node: NodeRef,
         node_type: Option<&str>,
+        fail_if_exists: bool,
     ) -> Result<AtomicAddNode<'_>, MutationError>;
 
     fn atomic_update_graph_props(&self) -> GraphPropWriterT<'_>;
@@ -64,22 +65,6 @@ pub trait GraphMutationOps: Send + Sync {
         id: GidRef<'_>,
     ) -> Result<(MaybeNew<VID>, Option<ArcRwLockWriteGuard<MemNodeSegment>>), MutationError>;
     fn resolve_layer(&self, layer: Option<&str>) -> MaybeNew<LayerId>;
-
-    fn read_event_id(&self) -> usize;
-
-    /// Sets the event_id to the provided event_id.
-    fn set_event_id(&self, event_id: usize) -> ();
-
-    /// get the sequence id for the next event
-    fn next_event_id(&self) -> usize;
-
-    /// Reserve a consecutive block of event_ids with length num_ids.
-    /// Returns the starting event_id of the reserved block.
-    fn reserve_event_ids(&self, num_ids: usize) -> usize;
-
-    /// Sets the event_id to the maximum of the current event_id and the provided event_id.
-    /// Returns the old value before the update.
-    fn set_max_event_id(&self, event_id: usize) -> usize;
 
     fn set_node(&self, gid: GidRef, vid: VID) -> Result<(), MutationError>;
 

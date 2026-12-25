@@ -4,11 +4,12 @@ use crate::{
 };
 use arrow_schema::ArrowError;
 use bigdecimal::{num_bigint::BigInt, BigDecimal};
+use indexmap::IndexMap;
 use lazy_vec::LazyVec;
 use raphtory_api::core::entities::properties::prop::{
     prop_col::PropCol, AsPropRef, Prop, PropMap, PropRef, PropType,
 };
-use std::{borrow::Cow, collections::HashMap, fmt::Debug, sync::Arc};
+use std::{borrow::Cow, fmt::Debug, sync::Arc};
 use thiserror::Error;
 
 use crate::storage::string_col::StringCol;
@@ -166,7 +167,7 @@ impl PropColumn {
             PropColumn::F64(_) => PropType::F64,
             PropColumn::Str(_) => PropType::Str,
             PropColumn::List(_) => PropType::List(Box::new(PropType::Empty)),
-            PropColumn::Map(_) => PropType::Map(HashMap::new().into()),
+            PropColumn::Map(_) => PropType::Map(IndexMap::new().into()),
             PropColumn::NDTime(_) => PropType::NDTime,
             PropColumn::DTime(_) => PropType::DTime,
             PropColumn::Decimal(_) => PropType::Decimal { scale: 0 },

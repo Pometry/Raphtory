@@ -1,8 +1,13 @@
 use crate::db::{api::state::node_state_ops::NodeStateOps, graph::node::NodeView};
+use chrono::{DateTime, Utc};
 use num_traits::float::FloatCore;
 use ordered_float::OrderedFloat;
 use parking_lot::RwLock;
-use rayon::iter::{IntoParallelIterator, ParallelIterator};
+use raphtory_api::core::storage::{arc_str::ArcStr, timeindex::EventTime};
+use rayon::{
+    iter::{IntoParallelIterator, ParallelIterator},
+    slice::ParallelSliceMut,
+};
 use std::{
     cmp::{Ordering, Reverse},
     collections::BinaryHeap,
@@ -276,6 +281,206 @@ where
     fn median_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
         self.median_item_by(|a, b| a.as_ord().cmp(b.as_ord()))
     }
+}
+
+/// A value found inside an optional node state, and the order it is ranked by.
+trait OrdKey {
+    type Ordered: ?Sized + Ord;
+    fn ord_key(&self) -> &Self::Ordered;
+}
+
+impl OrdKey for f64 {
+    type Ordered = OrderedFloat<f64>;
+    fn ord_key(&self) -> &OrderedFloat<f64> {
+        self.into()
+    }
+}
+
+impl OrdKey for i64 {
+    type Ordered = i64;
+    fn ord_key(&self) -> &i64 {
+        self
+    }
+}
+
+impl OrdKey for usize {
+    type Ordered = usize;
+    fn ord_key(&self) -> &usize {
+        self
+    }
+}
+
+impl OrdKey for EventTime {
+    type Ordered = EventTime;
+    fn ord_key(&self) -> &EventTime {
+        self
+    }
+}
+
+impl OrdKey for DateTime<Utc> {
+    type Ordered = DateTime<Utc>;
+    fn ord_key(&self) -> &DateTime<Utc> {
+        self
+    }
+}
+
+impl OrdKey for ArcStr {
+    type Ordered = ArcStr;
+    fn ord_key(&self) -> &ArcStr {
+        self
+    }
+}
+
+/// A value that may be missing: `Some` holds a value to order by, `None` is missing.
+trait AsOptionalOrd {
+    type Ordered: ?Sized + Ord;
+    fn as_optional_ord(&self) -> Option<&Self::Ordered>;
+}
+
+impl<T: OrdKey> AsOptionalOrd for Option<T> {
+    type Ordered = T::Ordered;
+    fn as_optional_ord(&self) -> Option<&T::Ordered> {
+        self.as_ref().map(OrdKey::ord_key)
+    }
+}
+
+impl<T: OrdKey> AsOptionalOrd for &Option<T> {
+    type Ordered = T::Ordered;
+    fn as_optional_ord(&self) -> Option<&T::Ordered> {
+        (*self).as_ref().map(OrdKey::ord_key)
+    }
+}
+
+/// Orders two values that may be missing; `missing` is how a missing value
+/// compares to one that is present.
+fn cmp_missing<V: AsOptionalOrd>(a: &V, b: &V, missing: Ordering) -> Ordering {
+    match (a.as_optional_ord(), b.as_optional_ord()) {
+        (Some(a), Some(b)) => a.cmp(b),
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => missing,
+        (Some(_), None) => missing.reverse(),
+    }
+}
+
+/// The ordering operations on a node state whose values may be missing.
+///
+/// `min`, `max`, `median`, `top_k`, `bottom_k` and the `_item` forms leave the
+/// missing values out, so they give `None` (or an empty state) only when no
+/// value is present. `sort_by_values` keeps every node, with the missing
+/// values last in either direction.
+pub trait OptionalOrderedNodeStateOps<'a, 'graph: 'a>: NodeStateOps<'a, 'graph> {
+    fn sort_by_values(&'a self, reverse: bool) -> Self::OutputType
+    where
+        Self::BaseGraph: 'graph,
+        Self::Graph: 'graph;
+
+    /// The `k` largest present values.
+    fn top_k(&'a self, k: usize) -> Self::OutputType
+    where
+        Self::BaseGraph: 'graph,
+        Self::Graph: 'graph;
+
+    /// The `k` smallest present values.
+    fn bottom_k(&'a self, k: usize) -> Self::OutputType
+    where
+        Self::BaseGraph: 'graph,
+        Self::Graph: 'graph;
+
+    fn min_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)>;
+
+    fn min(&'a self) -> Option<Self::Value> {
+        self.min_item().map(|(_, v)| v)
+    }
+
+    fn max_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)>;
+
+    fn max(&'a self) -> Option<Self::Value> {
+        self.max_item().map(|(_, v)| v)
+    }
+
+    fn median_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)>;
+
+    fn median(&'a self) -> Option<Self::Value> {
+        self.median_item().map(|(_, v)| v)
+    }
+}
+
+impl<'a, 'graph: 'a, V: NodeStateOps<'a, 'graph>> OptionalOrderedNodeStateOps<'a, 'graph> for V
+where
+    V::Value: AsOptionalOrd,
+{
+    fn sort_by_values(&'a self, reverse: bool) -> Self::OutputType
+    where
+        Self::BaseGraph: 'graph,
+        Self::Graph: 'graph,
+    {
+        if reverse {
+            self.sort_by_values_by(|a, b| cmp_missing(b, a, Ordering::Less))
+        } else {
+            self.sort_by_values_by(|a, b| cmp_missing(a, b, Ordering::Greater))
+        }
+    }
+
+    fn top_k(&'a self, k: usize) -> Self::OutputType
+    where
+        Self::BaseGraph: 'graph,
+        Self::Graph: 'graph,
+    {
+        let k = k.min(present_count(self));
+        self.top_k_by(|a, b| cmp_missing(a, b, Ordering::Less), k)
+    }
+
+    fn bottom_k(&'a self, k: usize) -> Self::OutputType
+    where
+        Self::BaseGraph: 'graph,
+        Self::Graph: 'graph,
+    {
+        let k = k.min(present_count(self));
+        self.bottom_k_by(|a, b| cmp_missing(a, b, Ordering::Greater), k)
+    }
+
+    fn min_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
+        self.min_item_by(|a, b| cmp_missing(a, b, Ordering::Greater))
+            .filter(|(_, v)| v.as_optional_ord().is_some())
+    }
+
+    fn max_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
+        self.max_item_by(|a, b| cmp_missing(a, b, Ordering::Less))
+            .filter(|(_, v)| v.as_optional_ord().is_some())
+    }
+
+    fn median_item(&'a self) -> Option<(NodeView<'a, &'a Self::Graph>, Self::Value)> {
+        median(
+            self.par_iter()
+                .filter(|(_, v)| v.as_optional_ord().is_some())
+                .collect(),
+            |(_, a), (_, b)| cmp_missing(a, b, Ordering::Greater),
+        )
+    }
+}
+
+fn present_count<'a, 'graph: 'a, V: NodeStateOps<'a, 'graph>>(state: &'a V) -> usize
+where
+    V::Value: AsOptionalOrd,
+{
+    state
+        .par_iter_values()
+        .filter(|v| v.as_optional_ord().is_some())
+        .count()
+}
+
+/// The middle item by `cmp` (the upper of the two middle items for an even
+/// count), or `None` if there are none.
+pub(crate) fn median<V: Send, F: Fn(&V, &V) -> Ordering + Sync>(
+    mut values: Vec<V>,
+    cmp: F,
+) -> Option<V> {
+    if values.is_empty() {
+        return None;
+    }
+    values.par_sort_by(cmp);
+    let median_index = values.len() / 2;
+    values.into_iter().nth(median_index)
 }
 
 struct Ordered<V, F> {

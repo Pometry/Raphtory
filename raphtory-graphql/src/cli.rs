@@ -288,6 +288,14 @@ pub struct ConfigArgs {
     )]
     pub(crate) disable_shacl: Option<bool>,
 
+    #[cfg(feature = "rdf")]
+    #[arg(
+        long,
+        env = "RAPHTORY_RDF_CHUNK_ROWS",
+        help = help_with_default!("Triples per chunk an RDF document is loaded in.", 65536)
+    )]
+    pub(crate) rdf_chunk_rows: Option<usize>,
+
     #[arg(long, env = "RAPHTORY_PUBLIC_DIR", help = "Public directory path")]
     pub(crate) public_dir: Option<PathBuf>,
 
@@ -297,6 +305,14 @@ pub struct ConfigArgs {
         help = "Path prefix the server is reached under behind a reverse proxy, e.g. /proxy/1736"
     )]
     pub(crate) base_path: Option<String>,
+
+    #[arg(
+        long,
+        env = "RAPHTORY_PLUGIN_ORDER",
+        value_delimiter = ',',
+        help = "Server extensions to apply first, in order, e.g. a,b. One can use what those before it added"
+    )]
+    pub(crate) plugin_order: Option<Vec<String>>,
 
     #[command(flatten)]
     pub(crate) extensions: ArgExtensions,
@@ -347,7 +363,7 @@ where
             let port = server_args.port;
             let print_config = server_args.print_config;
             let print_config_schema = server_args.print_config_schema;
-            let server = GraphServer::new_from_args(server_args).await?;
+            let server = GraphServer::new_from_args(server_args)?;
             if print_config_schema {
                 let schema = server.config().config_schema_json()?;
                 println!("{}", schema);

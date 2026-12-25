@@ -180,7 +180,7 @@ fn current(c: &mut Criterion, versions: &Versions) {
     let doc = ntriples(&versions.last);
     let (pg, time, growth) = measure(|| {
         let rg = RdfGraph::new();
-        rg.load_rdf(t, doc.as_slice(), RdfFormat::NTriples, None)
+        rg.load_rdf(t, doc.as_slice(), RdfFormat::NTriples, None, None)
             .expect("load_rdf");
         rg.graph().clone()
     });

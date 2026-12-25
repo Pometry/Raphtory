@@ -102,6 +102,10 @@ impl<'a> Initialiser for Init<'a> {
         self.mapping.uninitialised.remove(&self.init_id);
         Ok(())
     }
+
+    fn gid(&self) -> GidRef<'_> {
+        self.gid.as_ref()
+    }
 }
 
 impl MappingResolver {

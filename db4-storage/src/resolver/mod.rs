@@ -28,6 +28,8 @@ impl<I> PartialEq for MaybeInit<I> {
 
 pub trait Initialiser {
     fn init(self, vid: VID) -> Result<(), StorageError>;
+
+    fn gid(&self) -> GidRef<'_>;
 }
 
 pub trait GIDResolverOps {

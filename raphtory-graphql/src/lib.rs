@@ -5,6 +5,7 @@ pub use crate::{
         Access, KeyResolver, ReadOnly, Roles, RolesMissing, StaticKeyResolver, TokenClaimValues,
     },
     auth_policy::{DynGraphWithFolder, GraphPin, MaybeCachedFilteredRead},
+    graph::GraphWithVectors,
     model::graph::{filter_expr_input::GqlFilter, filtering::GraphAccessFilter, property::Value},
     server::GraphServer,
 };
@@ -15,10 +16,11 @@ use crate::{
     auth::AuthError,
     auth_policy::AuthPolicyError,
     data::{DeletionError, InsertionError, ParquetPathError},
-    model::{graph::mutable_graph::BatchFailures, stage::GqlStageError},
+    model::graph::mutable_graph::BatchFailures,
     paths::PathValidationError,
     permissions::{gql_error_with_code, PermissionError, CODE_ACCESS_DENIED},
 };
+use itertools::Itertools;
 pub use raphtory::db::graph::views::{PropertyRedactedGraph, PropertyRedaction};
 use raphtory::{
     algorithms::dynamics::temporal::epidemics::SeedError, db::api::storage::storage::StorageError,
@@ -32,7 +34,7 @@ use raphtory_api::core::{
 use raphtory_rdf::RdfError;
 #[cfg(feature = "vectors")]
 use raphtory_vectors::errors::VectorError;
-use std::sync::Arc;
+use std::{error::Error, sync::Arc};
 use tracing::error;
 
 pub mod auth;
@@ -53,6 +55,8 @@ mod routes;
 pub mod server;
 #[cfg(feature = "rdf")]
 mod sparql;
+#[cfg(feature = "rdf")]
+pub use sparql::format::GqlSparqlFormat;
 pub mod url_encode;
 
 #[cfg(all(feature = "python", not(doctest)))]
@@ -77,8 +81,6 @@ pub enum GQLError {
     ParquetPath(#[from] ParquetPathError),
     #[error(transparent)]
     BatchFailures(#[from] BatchFailures),
-    #[error(transparent)]
-    Stage(#[from] GqlStageError),
     #[error(transparent)]
     Permission(#[from] PermissionError),
     #[error(transparent)]
@@ -115,7 +117,6 @@ impl GQLError {
             | GQLError::Deletion(_)
             | GQLError::ParquetPath(_)
             | GQLError::BatchFailures(_)
-            | GQLError::Stage(_)
             | GQLError::Permission(_)
             | GQLError::Auth(_)
             | GQLError::InvalidFilter(_)
@@ -205,8 +206,16 @@ impl From<RdfError> for GQLError {
 #[cfg(feature = "vectors")]
 impl From<VectorError> for GQLError {
     fn from(error: VectorError) -> Self {
+        if matches!(error, VectorError::EmbeddingError { .. }) {
+            error!(error = %error_chain(&error), "embedding failed");
+        }
         GraphError::from(error).into()
     }
+}
+
+/// An error followed by each of its causes, on one line.
+pub(crate) fn error_chain(error: &(dyn Error + 'static)) -> String {
+    std::iter::successors(Some(error), |&error| error.source()).join(": ")
 }
 
 #[cfg(test)]
@@ -222,7 +231,7 @@ mod graphql_test {
             assert_is_namespace_dir, run_query, run_query_as_user, setup_with_graphs,
             setup_with_policy,
         },
-        url_encode::{url_decode_graph_at, url_encode_graph},
+        url_encode::url_decode_graph_at,
     };
     use async_graphql::{dynamic::Schema, UploadValue};
     use dynamic_graphql::{Request, Variables};
@@ -1070,21 +1079,21 @@ mod graphql_test {
                         {
                           "time": {
                             "timestamp": 2,
-                            "eventId": 1
+                            "eventId": 2
                           },
                           "value": "abc"
                         },
                         {
                           "time": {
                             "timestamp": 3,
-                            "eventId": 2
+                            "eventId": 3
                           },
                           "value": "xyz"
                         },
                         {
                           "time": {
                             "timestamp": 4,
-                            "eventId": 3
+                            "eventId": 4
                           },
                           "value": "abc"
                         }
@@ -1093,21 +1102,21 @@ mod graphql_test {
                         {
                           "time": {
                             "timestamp": 1,
-                            "eventId": 0
+                            "eventId": 1
                           },
                           "value": "abc"
                         },
                         {
                           "time": {
                             "timestamp": 3,
-                            "eventId": 2
+                            "eventId": 3
                           },
                           "value": "xyz"
                         },
                         {
                           "time": {
                             "timestamp": 4,
-                            "eventId": 3
+                            "eventId": 4
                           },
                           "value": "abc"
                         }
@@ -1125,14 +1134,14 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 11,
-                              "eventId": 13
+                              "eventId": 14
                             },
                             "value": "phone"
                           },
                           {
                             "time": {
                               "timestamp": 13,
-                              "eventId": 15
+                              "eventId": 16
                             },
                             "value": "fax"
                           }
@@ -1141,14 +1150,14 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 11,
-                              "eventId": 13
+                              "eventId": 14
                             },
                             "value": "phone"
                           },
                           {
                             "time": {
                               "timestamp": 12,
-                              "eventId": 14
+                              "eventId": 15
                             },
                             "value": "fax"
                           }
@@ -1167,28 +1176,28 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 2,
-                              "eventId": 5
+                              "eventId": 6
                             },
                             "value": "open"
                           },
                           {
                             "time": {
                               "timestamp": 3,
-                              "eventId": 6
+                              "eventId": 7
                             },
                             "value": "review"
                           },
                           {
                             "time": {
                               "timestamp": 4,
-                              "eventId": 7
+                              "eventId": 8
                             },
                             "value": "open"
                           },
                           {
                             "time": {
                               "timestamp": 10,
-                              "eventId": 9
+                              "eventId": 10
                             },
                             "value": "in-progress"
                           }
@@ -1197,28 +1206,28 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 1,
-                              "eventId": 4
+                              "eventId": 5
                             },
                             "value": "open"
                           },
                           {
                             "time": {
                               "timestamp": 3,
-                              "eventId": 6
+                              "eventId": 7
                             },
                             "value": "review"
                           },
                           {
                             "time": {
                               "timestamp": 4,
-                              "eventId": 7
+                              "eventId": 8
                             },
                             "value": "open"
                           },
                           {
                             "time": {
                               "timestamp": 5,
-                              "eventId": 8
+                              "eventId": 9
                             },
                             "value": "in-progress"
                           }
@@ -1229,14 +1238,14 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 9,
-                              "eventId": 10
+                              "eventId": 11
                             },
                             "value": true
                           },
                           {
                             "time": {
                               "timestamp": 10,
-                              "eventId": 11
+                              "eventId": 12
                             },
                             "value": false
                           }
@@ -1245,14 +1254,14 @@ mod graphql_test {
                           {
                             "time": {
                               "timestamp": 9,
-                              "eventId": 10
+                              "eventId": 11
                             },
                             "value": true
                           },
                           {
                             "time": {
                               "timestamp": 10,
-                              "eventId": 11
+                              "eventId": 12
                             },
                             "value": false
                           }
@@ -1399,32 +1408,14 @@ mod graphql_test {
     }
 
     #[tokio::test]
-    async fn test_graph_send_receive_base64() {
+    async fn test_graph_receive_base64() {
         let g = PersistentGraph::new();
         g.add_node(0, 1, NO_PROPS, None, None).unwrap();
 
-        let graph_str = url_encode_graph(g.clone()).unwrap();
-
         let tmp_dir = tempdir().unwrap();
+        g.encode(tmp_dir.path().join("test")).unwrap();
         let data = Data::new(tmp_dir.path(), &AppConfig::default(), Args::default());
         let schema = App::create_schema().data(data).finish().unwrap();
-
-        let query = r#"
-        mutation($graph: String!, $overwrite: Boolean!) {
-            sendGraph(path: "test", graph: $graph, overwrite: $overwrite)
-        }
-        "#;
-
-        let req = Request::new(query)
-            .variables(Variables::from_json(
-                json!({ "graph": graph_str, "overwrite": false }),
-            ))
-            .data(Access::Rw);
-
-        let res = schema.execute(req).await;
-        assert_eq!(res.errors, []);
-        let res_json = res.data.into_json().unwrap();
-        assert_eq!(res_json, json!({"sendGraph": "test"}));
 
         let list_nodes = r#"
         query {

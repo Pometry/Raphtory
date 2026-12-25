@@ -33,7 +33,7 @@ fn bsbm_1000_to_rdf_round_trip() {
     MultiBzDecoder::new(file).read_to_end(&mut source).unwrap();
 
     let rg = RdfGraph::new();
-    rg.load_rdf(1, source.as_slice(), RdfFormat::NTriples, None)
+    rg.load_rdf(1, source.as_slice(), RdfFormat::NTriples, None, None)
         .unwrap();
     let mut exported = Vec::new();
     let stats = rg.to_rdf(&mut exported, RdfFormat::NTriples).unwrap();

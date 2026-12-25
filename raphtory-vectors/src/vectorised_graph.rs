@@ -26,6 +26,14 @@ pub struct VectorisedGraph<G: StaticGraphViewOps> {
     pub(super) edge_db: EdgeDb<LanceDbCollection>,
 }
 
+impl<G: StaticGraphViewOps> VectorisedGraph<G> {
+    /// Deletes this index from disk once nothing uses it any more, unless `live` is the same index.
+    pub fn retire(&self, live: &Self) {
+        self.node_db.retire(&live.node_db);
+        self.edge_db.retire(&live.edge_db);
+    }
+}
+
 impl<G: StaticGraphViewOps + IntoDynamic> VectorisedGraph<G> {
     pub fn into_dynamic(self) -> VectorisedGraph<DynamicGraph> {
         VectorisedGraph {
@@ -166,5 +174,14 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
 
     pub fn model(&self) -> &CachedEmbeddingModel {
         &self.model
+    }
+
+    /// This graph, embedding queries and updated entities with `api_key` instead of the model's
+    /// configured key.
+    pub fn with_api_key(&self, api_key: Option<String>) -> Self {
+        Self {
+            model: self.model.with_api_key(api_key),
+            ..self.clone()
+        }
     }
 }

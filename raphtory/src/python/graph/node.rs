@@ -13,7 +13,7 @@ use crate::{
                     node::Degree,
                     DynNodeFilter, IntoDynNodeOp, NodeFilterOp,
                 },
-                LazyNodeState, NodeStateOps,
+                NodeStateOps,
             },
             view::{
                 filter_ops::Select,
@@ -37,6 +37,7 @@ use crate::{
         filter::filter_expr::PyFilterExpr,
         graph::{
             history::{NestedHistoryIterable, PyHistory},
+            node_state::DynLazyNodeState,
             properties::{MetadataListList, MetadataView, PropertiesView, PyNestedPropsIterable},
             sorting::PyNodeSortBy,
         },
@@ -431,14 +432,16 @@ impl PyMutableNode {
     }
 }
 
+pub type DynNodes = Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>;
+
 /// A list of nodes that can be iterated over.
 #[derive(Clone)]
 #[pyclass(name = "Nodes", module = "raphtory", frozen, from_py_object)]
 pub struct PyNodes {
-    pub(crate) nodes: Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>,
+    pub(crate) nodes: DynNodes,
 }
 
-impl<'py> FromPyObject<'_, 'py> for Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+impl<'py> FromPyObject<'_, 'py> for DynNodes {
     type Error = PyErr;
     fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
         Ok(ob.cast::<PyNodes>()?.get().nodes.clone())
@@ -466,7 +469,7 @@ impl<'py> FromPyObject<'_, 'py> for Nodes<'static, DynamicGraph> {
 impl_nodeviewops!(
     PyNodes,
     nodes,
-    Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>,
+    DynNodes,
     "Nodes",
     "NestedEdges",
     "PathFromGraph"
@@ -585,7 +588,7 @@ impl PyNodes {
     /// Returns:
     ///     IdView: a view of the node ids
     #[getter]
-    fn id(&self) -> LazyNodeState<'static, ops::Id, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn id(&self) -> DynLazyNodeState<ops::Id> {
         self.nodes.id()
     }
 
@@ -594,7 +597,7 @@ impl PyNodes {
     /// Returns:
     ///     NameView: a view of the node names
     #[getter]
-    fn name(&self) -> LazyNodeState<'static, ops::Name, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn name(&self) -> DynLazyNodeState<ops::Name> {
         self.nodes.name()
     }
 
@@ -603,15 +606,7 @@ impl PyNodes {
     /// Returns:
     ///     EarliestTimeView: a view of the earliest active times
     #[getter]
-    fn earliest_time(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        ops::EarliestTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn earliest_time(&self) -> DynLazyNodeState<ops::EarliestTime<DynamicGraph>> {
         self.nodes.earliest_time()
     }
 
@@ -620,15 +615,7 @@ impl PyNodes {
     /// Returns:
     ///     LatestTimeView: a view of the latest active times
     #[getter]
-    fn latest_time(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        ops::LatestTime<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn latest_time(&self) -> DynLazyNodeState<ops::LatestTime<DynamicGraph>> {
         self.nodes.latest_time()
     }
 
@@ -637,15 +624,7 @@ impl PyNodes {
     /// Returns:
     ///    HistoryView: a view of the node histories
     #[getter]
-    fn history(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        ops::HistoryOp<'static, DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn history(&self) -> DynLazyNodeState<ops::HistoryOp<'static, DynamicGraph>> {
         self.nodes.history()
     }
 
@@ -653,15 +632,7 @@ impl PyNodes {
     ///
     /// Returns:
     ///     EdgeHistoryCountView: a view of the edge history counts
-    fn edge_history_count(
-        &self,
-    ) -> LazyNodeState<
-        'static,
-        ops::EdgeHistoryCount<DynamicGraph>,
-        DynamicGraph,
-        DynamicGraph,
-        DynNodeFilter,
-    > {
+    fn edge_history_count(&self) -> DynLazyNodeState<ops::EdgeHistoryCount<DynamicGraph>> {
         self.nodes.edge_history_count()
     }
 
@@ -670,9 +641,7 @@ impl PyNodes {
     /// Returns:
     ///     NodeTypeView: a view of the node types
     #[getter]
-    fn node_type(
-        &self,
-    ) -> LazyNodeState<'static, ops::Type, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn node_type(&self) -> DynLazyNodeState<ops::Type> {
         self.nodes.node_type()
     }
 
@@ -700,10 +669,7 @@ impl PyNodes {
     ///
     /// Returns:
     ///     DegreeView: a view of the undirected node degrees.
-    fn degree(
-        &self,
-    ) -> LazyNodeState<'static, Degree<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
-    {
+    fn degree(&self) -> DynLazyNodeState<Degree<DynamicGraph>> {
         self.nodes.degree()
     }
 
@@ -711,10 +677,7 @@ impl PyNodes {
     ///
     /// Returns:
     ///     DegreeView: a view of the in-degrees of the nodes
-    fn in_degree(
-        &self,
-    ) -> LazyNodeState<'static, Degree<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
-    {
+    fn in_degree(&self) -> DynLazyNodeState<Degree<DynamicGraph>> {
         self.nodes.in_degree()
     }
 
@@ -722,10 +685,7 @@ impl PyNodes {
     ///
     /// Returns:
     ///     DegreeView: a view of the out-degrees of the nodes.
-    fn out_degree(
-        &self,
-    ) -> LazyNodeState<'static, Degree<DynamicGraph>, DynamicGraph, DynamicGraph, DynNodeFilter>
-    {
+    fn out_degree(&self) -> DynLazyNodeState<Degree<DynamicGraph>> {
         self.nodes.out_degree()
     }
 
@@ -819,7 +779,8 @@ impl PyNodes {
     pub fn type_filter(
         &self,
         node_types: Vec<String>,
-    ) -> Nodes<'static, DynamicGraph, DynamicGraph, AndOp<DynNodeFilter, NodeTypeFilterOp>> {
+    ) -> Nodes<'static, DynamicGraph, DynamicGraph, AndOp<DynNodeFilter<'static>, NodeTypeFilterOp>>
+    {
         self.nodes.type_filter(&node_types)
     }
 }

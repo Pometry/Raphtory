@@ -96,11 +96,16 @@ use {
 ///                                `disable_shacl` (bool, leave `validateShacl` out of the schema)
 ///                              * `parquet`: `allowed_paths` (list[str | PathLike]) - the paths
 ///                                parquet loading is restricted to
+///                              * `rdf`: `chunk_rows` (int, triples per chunk an RDF document
+///                                is loaded in; default 65536)
 ///                              * `public_dir` (str | PathLike): directory served as static
 ///                                files
 ///                              * `base_path` (str): the path prefix the server is reached
 ///                                under behind a reverse proxy, e.g. `/proxy/1736`; the UI
 ///                                then builds its routes and requests under it
+///                              * `plugin_order` (list[str]): server extensions to apply
+///                                first, in order; one can use what those before it added.
+///                                Default: empty
 ///
 ///                              A section naming none of the above is taken as a server
 ///                              extension's settings, so which further sections are accepted
@@ -182,8 +187,7 @@ impl PyGraphServer {
         // An extension may block during startup (a role source syncs before the server is ready);
         // release the GIL so it doesn't freeze the interpreter and an in-process dependency can
         // still respond.
-        let server =
-            py.detach(|| block_on(GraphServer::new(work_dir, app_config, Args::default())))?;
+        let server = py.detach(|| GraphServer::new(work_dir, app_config, Args::default()))?;
         Ok(PyGraphServer(Some(server)))
     }
 

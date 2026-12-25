@@ -78,6 +78,9 @@ impl<
 }
 
 /// Nodes grouped by their value in a node state. Each group is a (value, nodes) tuple.
+///
+/// Groups are ordered by their first node, and the nodes of a group are in
+/// node order, so a group index names the same group on every call.
 #[pyclass(name = "NodeGroups", module = "raphtory.node_state", frozen)]
 pub struct PyNodeGroups {
     inner: Box<dyn PyNodeGroupOps>,

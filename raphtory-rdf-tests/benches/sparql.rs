@@ -56,6 +56,7 @@ fn load(bsbm: &Bsbm) -> Engines {
         bsbm.dataset.as_slice(),
         RdfFormat::NTriples,
         None,
+        None,
     )
     .expect("load_rdf");
     report("raphtory", start.elapsed());

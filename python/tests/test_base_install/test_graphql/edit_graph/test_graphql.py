@@ -66,7 +66,7 @@ def test_server_start_on_default_port():
     with GraphServer(tmp_work_dir).start() as server:
         port = server.port()
         client = RaphtoryClient(f"http://localhost:{port}")
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query) == {
@@ -87,7 +87,7 @@ def test_server_start_on_custom_port():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start(port=1737):
         client = RaphtoryClient("http://localhost:1737")
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query) == {
@@ -121,37 +121,37 @@ def test_namespaces():
         client = server.get_client()
 
         # Default namespace, graph is saved in the work dir
-        client.send_graph(path=path, graph=g, overwrite=True)
+        client.upload_graph(path=path, graph=g, overwrite=True)
         expected_path = os.path.join(tmp_work_dir, path)
         assert os.path.exists(expected_path)
 
         path = "shivam/g"
-        client.send_graph(path=path, graph=g, overwrite=True)
+        client.upload_graph(path=path, graph=g, overwrite=True)
         expected_path = os.path.join(tmp_work_dir, path)
         assert os.path.exists(expected_path)
         assert_graph_fetch(path)
 
         path = "shivam/investigation/g"
-        client.send_graph(path=path, graph=g, overwrite=True)
+        client.upload_graph(path=path, graph=g, overwrite=True)
         expected_path = os.path.join(tmp_work_dir, path)
         assert os.path.exists(expected_path)
         assert_graph_fetch(path)
 
         path = "shivam/investigation/2024/12/12/g"
-        client.send_graph(path=path, graph=g, overwrite=True)
+        client.upload_graph(path=path, graph=g, overwrite=True)
         expected_path = os.path.join(tmp_work_dir, path)
         assert os.path.exists(expected_path)
         assert_graph_fetch(path)
 
         path = "shivam/investigation/2024-12-12/g"
-        client.send_graph(path=path, graph=g, overwrite=True)
+        client.upload_graph(path=path, graph=g, overwrite=True)
         expected_path = os.path.join(tmp_work_dir, path)
         assert os.path.exists(expected_path)
         assert_graph_fetch(path)
 
         path = "../shivam/g"
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path=path, graph=g, overwrite=True)
+            client.upload_graph(path=path, graph=g, overwrite=True)
         assert (
             "Invalid path '../shivam/g': References to the parent dir are not allowed within the path"
             in str(excinfo.value)
@@ -159,7 +159,7 @@ def test_namespaces():
 
         path = "./shivam/g"
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path=path, graph=g, overwrite=True)
+            client.upload_graph(path=path, graph=g, overwrite=True)
         assert (
             "Invalid path './shivam/g': References to the current dir are not allowed within the path"
             in str(excinfo.value)
@@ -167,7 +167,7 @@ def test_namespaces():
 
         path = "shivam/../../../../investigation/g"
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path=path, graph=g, overwrite=True)
+            client.upload_graph(path=path, graph=g, overwrite=True)
         assert (
             "Invalid path 'shivam/../../../../investigation/g': References to the parent dir are not allowed within the path"
             in str(excinfo.value)
@@ -175,7 +175,7 @@ def test_namespaces():
 
         path = "//shivam/investigation/g"
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path=path, graph=g, overwrite=True)
+            client.upload_graph(path=path, graph=g, overwrite=True)
         assert (
             "Invalid path '//shivam/investigation/g': Double forward slashes are not allowed in path"
             in str(excinfo.value)
@@ -183,7 +183,7 @@ def test_namespaces():
 
         path = "shivam/investigation//2024-12-12/g"
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path=path, graph=g, overwrite=True)
+            client.upload_graph(path=path, graph=g, overwrite=True)
         assert (
             "Invalid path 'shivam/investigation//2024-12-12/g': Double forward slashes are not allowed in path"
             in str(excinfo.value)
@@ -191,7 +191,7 @@ def test_namespaces():
 
         path = r"shivam/investigation\2024-12-12"
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path=path, graph=g, overwrite=True)
+            client.upload_graph(path=path, graph=g, overwrite=True)
         assert r"Backslash not allowed in path" in str(excinfo.value)
         # Test if we can escape through a symlink
         tmp_dir2 = tempfile.mkdtemp()
@@ -202,7 +202,7 @@ def test_namespaces():
 
         path = "shivam/graphs/not_a_symlink_i_promise/escaped"
         with pytest.raises(Exception) as excinfo:
-            client.send_graph(path=path, graph=g, overwrite=True)
+            client.upload_graph(path=path, graph=g, overwrite=True)
         assert (
             "Invalid path 'shivam/graphs/not_a_symlink_i_promise/escaped': A component of the given path was a symlink"
             in str(excinfo.value)
@@ -220,8 +220,8 @@ def test_graph_windows_and_layers_query():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="lotr", graph=g1)
-        client.send_graph(path="layers", graph=g2)
+        client.upload_graph(path="lotr", graph=g1)
+        client.upload_graph(path="layers", graph=g2)
 
         q = """
         query GetEdges {
@@ -370,7 +370,7 @@ def test_graph_properties_query():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
         q = """
         query GetEdges {
           graph(path: "g") {
@@ -419,15 +419,15 @@ def test_graph_properties_query():
                                                 "list": [
                                                     {
                                                         "timestamp": 1,
-                                                        "eventId": 0,
-                                                    },
-                                                    {
-                                                        "timestamp": 2,
                                                         "eventId": 1,
                                                     },
                                                     {
-                                                        "timestamp": 3,
+                                                        "timestamp": 2,
                                                         "eventId": 2,
+                                                    },
+                                                    {
+                                                        "timestamp": 3,
+                                                        "eventId": 3,
                                                     },
                                                 ]
                                             },
@@ -474,7 +474,7 @@ def test_create_node():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query_nodes = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query_nodes) == {
@@ -495,7 +495,7 @@ def test_create_node():
         with pytest.raises(Exception) as excinfo:
             client.query(create_node_query)
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_create_node_using_client():
@@ -505,7 +505,7 @@ def test_create_node_using_client():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query_nodes = """{graph(path: "g") {nodes {list {name}}}}"""
         assert client.query(query_nodes) == {
@@ -523,7 +523,7 @@ def test_create_node_using_client():
         with pytest.raises(Exception) as excinfo:
             remote_graph.create_node(timestamp=0, id="oogway")
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_create_node_using_client_with_properties():
@@ -533,7 +533,7 @@ def test_create_node_using_client_with_properties():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query_nodes = (
             """{graph(path: "g") {nodes {list {name, properties { keys }}}}}"""
@@ -586,7 +586,7 @@ def test_create_node_using_client_with_properties():
                 },
             )
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_create_node_using_client_with_properties_node_type():
@@ -596,7 +596,7 @@ def test_create_node_using_client_with_properties_node_type():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query_nodes = """{graph(path: "g") {nodes {list {name, nodeType, properties { keys }}}}}"""
         assert client.query(query_nodes) == {
@@ -654,7 +654,7 @@ def test_create_node_using_client_with_properties_node_type():
                 node_type="master",
             )
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_create_node_using_client_with_node_type():
@@ -664,7 +664,7 @@ def test_create_node_using_client_with_node_type():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query_nodes = """{graph(path: "g") {nodes {list {name, nodeType}}}}"""
 
@@ -690,7 +690,7 @@ def test_create_node_using_client_with_node_type():
         with pytest.raises(Exception) as excinfo:
             remote_graph.create_node(timestamp=0, id="oogway", node_type="master")
 
-        assert "Node already exists" in str(excinfo.value)
+        assert "Node 'oogway' already exists" in str(excinfo.value)
 
 
 def test_edge_id():
@@ -702,7 +702,7 @@ def test_edge_id():
     tmp_work_dir = tempfile.mkdtemp()
     with GraphServer(tmp_work_dir).start() as server:
         client = server.get_client()
-        client.send_graph(path="g", graph=g)
+        client.upload_graph(path="g", graph=g)
 
         query_nodes = """{graph(path: "g") {edges {list {id}}}}"""
         assert sort_by_gql_name_or_id(client.query(query_nodes)) == {

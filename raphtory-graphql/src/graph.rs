@@ -76,10 +76,24 @@ pub struct GraphWithVectorsInner {
     pub is_dirty: AtomicBool,
     pub is_flushing: AtomicBool,
     pub plugin_data: PluginData,
+    /// How many handles to the storage of `graph` this struct holds itself.
+    own_storage_refs: usize,
+}
+
+impl GraphWithVectorsInner {
+    /// Whether anything else holds the graph or a view of it. Anything that keeps a view for as
+    /// long as the graph is served must be counted in `own_storage_refs`, or the graph is never
+    /// evicted.
+    pub fn has_readers(&self) -> bool {
+        self.graph.storage_ref_count() > self.own_storage_refs
+    }
 }
 
 /// Values server plugins keep for one served graph, one per type, dropped when the server drops
 /// the graph.
+///
+/// A value must not hold the graph or a view of it: the graph would count as being read for as
+/// long as it is served, so it would never be evicted, and deleting it would wait forever.
 #[derive(Clone, Default)]
 pub struct PluginData(Arc<Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>);
 
@@ -104,6 +118,8 @@ impl GraphWithVectors {
         folder: ExistingGraphFolder,
     ) -> Self {
         let inner = Arc::new(GraphWithVectorsInner {
+            // the graph, and the clone of it the vector index was built over
+            own_storage_refs: 1 + usize::from(vectors.is_some()),
             graph,
             vectors,
             folder: folder.unlock(),
@@ -144,6 +160,8 @@ impl GraphWithVectors {
         match Arc::try_unwrap(self.inner) {
             Ok(mut inner) => {
                 inner.graph = inner.graph.read_only();
+                // a new handle: the vector index keeps the one it was built over
+                inner.own_storage_refs = 1;
                 Self {
                     inner: Arc::new(inner),
                     released: self.released,
@@ -190,6 +208,11 @@ impl GraphWithVectors {
         Arc::strong_count(&self.inner)
     }
 
+    /// See [`GraphWithVectorsInner::has_readers`].
+    pub fn has_readers(&self) -> bool {
+        self.inner.has_readers()
+    }
+
     /// Flush in-memory writes to the storage engine and rewrite the on-disk
     /// metadata sidecar, so cache-miss namespace listings report accurate
     /// counts. The dirty flag is cleared up front so a mutation racing the
@@ -214,32 +237,34 @@ impl GraphWithVectors {
         }
     }
 
-    /// Generates and stores embeddings for a batch of nodes.
+    /// Generates and stores embeddings for a batch of nodes, using the caller's `api_key` if given.
     pub(crate) async fn update_node_embeddings<T: AsNodeRef>(
         &self,
         nodes: Vec<T>,
+        api_key: Option<String>,
     ) -> GraphResult<()> {
         #[cfg(feature = "vectors")]
         if let Some(vectors) = &self.inner.vectors {
-            vectors.update_nodes(nodes).await?;
+            vectors.with_api_key(api_key).update_nodes(nodes).await?;
         }
         #[cfg(not(feature = "vectors"))]
-        let _ = nodes;
+        let _ = (nodes, api_key);
 
         Ok(())
     }
 
-    /// Generates and stores embeddings for a batch of edges.
+    /// Generates and stores embeddings for a batch of edges, using the caller's `api_key` if given.
     pub(crate) async fn update_edge_embeddings<T: AsNodeRef>(
         &self,
         edges: Vec<(T, T)>,
+        api_key: Option<String>,
     ) -> GraphResult<()> {
         #[cfg(feature = "vectors")]
         if let Some(vectors) = &self.inner.vectors {
-            vectors.update_edges(edges).await?;
+            vectors.with_api_key(api_key).update_edges(edges).await?;
         }
         #[cfg(not(feature = "vectors"))]
-        let _ = edges;
+        let _ = (edges, api_key);
 
         Ok(())
     }
@@ -248,6 +273,7 @@ impl GraphWithVectors {
         folder: &ExistingGraphFolder,
         #[cfg(feature = "vectors")] cache: &LazyDiskVectorCache,
         args: Args,
+        read_only: bool,
     ) -> Result<Self, GraphError> {
         let folder_clone = folder.clone();
         let graph_folder = folder.graph_folder();
@@ -262,6 +288,10 @@ impl GraphWithVectors {
             })
             .await?
         };
+
+        // Before the index is built, so the index is over the handle that is served and a search
+        // counts as a reader of it.
+        let graph = if read_only { graph.read_only() } else { graph };
 
         #[cfg(feature = "vectors")]
         let vectors = {
@@ -315,19 +345,21 @@ impl InheritMutationOps for GraphWithVectors {}
 impl InheritStorageOps for GraphWithVectors {}
 
 pub(crate) trait UpdateEmbeddings {
-    async fn update_embeddings(&self) -> GraphResult<()>;
+    async fn update_embeddings(&self, api_key: Option<String>) -> GraphResult<()>;
 }
 
 impl UpdateEmbeddings for NodeView<'static, GraphWithVectors> {
-    async fn update_embeddings(&self) -> GraphResult<()> {
-        self.graph.update_node_embeddings(vec![self.node]).await
+    async fn update_embeddings(&self, api_key: Option<String>) -> GraphResult<()> {
+        self.graph
+            .update_node_embeddings(vec![self.node], api_key)
+            .await
     }
 }
 
 impl UpdateEmbeddings for EdgeView<GraphWithVectors> {
-    async fn update_embeddings(&self) -> GraphResult<()> {
+    async fn update_embeddings(&self, api_key: Option<String>) -> GraphResult<()> {
         self.graph
-            .update_edge_embeddings(vec![(self.src().node, self.dst().node)])
+            .update_edge_embeddings(vec![(self.src().node, self.dst().node)], api_key)
             .await
     }
 }

@@ -21,7 +21,7 @@ use crate::{
     db::{
         api::view::internal::DynGraphArc,
         graph::views::filter::{
-            model::expr::{typing::truthy, EdgeOps, Expr, Leaf},
+            model::expr::{EdgeOps, Expr, Leaf, Truthy},
             DynEdgeFilter,
         },
     },
@@ -45,9 +45,7 @@ impl<L: Leaf<Ops = EdgeOps>> Expr<L> {
         &self,
         graph: DynGraphArc<'g>,
     ) -> Result<DynEdgeFilter<'g>, GraphError> {
-        Ok(Arc::new(
-            self.filter_value(graph)?.map(|value| truthy(&value)),
-        ))
+        Ok(Arc::new(self.filter_value(graph)?.map(Truthy::truthy)))
     }
 }
 

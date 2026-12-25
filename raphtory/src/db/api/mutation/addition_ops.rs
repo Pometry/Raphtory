@@ -1,10 +1,7 @@
 use crate::{
     core::entities::{edges::edge_ref::EdgeRef, nodes::node_ref::AsNodeRef},
     db::{
-        api::{
-            mutation::time_from_input_session,
-            view::{graph::GraphViewOps, node::NodeViewOps, StaticGraphViewOps},
-        },
+        api::{mutation::IntoEvent, view::StaticGraphViewOps},
         graph::{edge::EdgeView, node::NodeView},
     },
     errors::{into_graph_err, GraphError},
@@ -222,7 +219,7 @@ impl<G: InternalAdditionOps + StaticGraphViewOps> AdditionOps for G {
             .validate_props(false, self.edge_meta(), props)
             .map_err(into_graph_err)?;
 
-        let ti = time_from_input_session(mutable_graph, t)?;
+        let ti = t.try_into_input_time()?;
         let src_gid = src.as_gid_ref();
         let dst_gid = dst.as_gid_ref();
 
@@ -230,12 +227,10 @@ impl<G: InternalAdditionOps + StaticGraphViewOps> AdditionOps for G {
         let mut writer = mutable_graph
             .atomic_add_edge(src, dst, None)
             .map_err(into_graph_err)?;
+
+        let ti = ti.into_event(mutable_graph);
         let (prop_names, props) = prop_writer.into_props_and_names();
         let layer_id = mutable_graph.resolve_layer(layer).inner();
-        mutable_graph
-            .edge_meta()
-            .temporal_prop_mapper()
-            .mark_props_in_layer(layer_id, props.iter().map(|(id, _)| *id));
 
         let src_id = writer.src().inner();
         let dst_id = writer.dst().inner();
@@ -267,6 +262,7 @@ impl<G: InternalAdditionOps + StaticGraphViewOps> AdditionOps for G {
             .edge_meta()
             .temporal_prop_mapper()
             .mark_props_in_layer(layer_id, props.iter().map(|(id, _)| *id));
+
         writer.update_properties(ti, layer_id, props);
 
         // Update the src, dst and edge segments with the lsn of the wal entry.
@@ -323,22 +319,16 @@ fn add_node_impl<
 
     let node_ref = v.as_node_ref();
     let node_gid = node_ref.as_gid_ref();
-    let ti = time_from_input_session(&mutable_graph, t)?;
+    let ti = t.try_into_input_time()?;
     let validated_properties =
         mutable_graph.validate_props(false, mutable_graph.node_meta(), props)?;
+
     let mut atomic = mutable_graph
-        .atomic_add_node(node_ref, node_type)
+        .atomic_add_node(node_ref, node_type, fail_if_exists)
         .map_err(into_graph_err)?;
 
-    let node_exists = !atomic.node().is_new();
+    let ti = ti.into_event(mutable_graph);
     let node_id = atomic.node().inner();
-
-    if fail_if_exists && node_exists {
-        drop(atomic);
-        let node_id = graph.node(node_id).unwrap().id();
-        return Err(GraphError::NodeExistsError(node_id));
-    }
-
     let node_type_id = match node_type {
         None => DEFAULT_NODE_TYPE_ID,
         Some(_) => atomic.get_type(),

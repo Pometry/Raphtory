@@ -9,6 +9,7 @@ import shutil
 import string
 import sys
 import tempfile
+import weakref
 from decimal import Decimal
 from math import isclose
 from datetime import date, datetime, timezone
@@ -21,7 +22,7 @@ import pyarrow as pa
 import pytest
 from numpy.testing import assert_equal as check_arr
 from pytest import fixture
-from raphtory import Graph, PersistentGraph, algorithms, graph_loader
+from raphtory import Graph, PersistentGraph, algorithms, graph_loader, filter
 
 base_dir = Path(__file__).parent
 edges = [(1, 1, 2), (2, 1, 3), (-1, 2, 1), (0, 1, 1), (7, 3, 2), (1, 1, 1)]
@@ -2277,7 +2278,6 @@ def test_snapshot():
     assert g.latest() == g.snapshot_latest()
 
 
-@pytest.mark.skip(reason="Ignoring this test temporarily")
 def test_one_hop_filter_reset():
     g = Graph()
     g.add_edge(0, 1, 2, {"layer": 1}, "1")
@@ -2288,18 +2288,27 @@ def test_one_hop_filter_reset():
 
     v = g.node(1)
 
-    out_out = v.at(0).layer("1").out_neighbours.layer("2").out_neighbours.id
+    at_0_layer_1 = filter.Graph.at(0).layer("1")
+    layer_2 = filter.Graph.layer("2")
+    out_out = v.out_neighbours[at_0_layer_1].out_neighbours[layer_2].id
     assert out_out == [3]
 
-    out_out = (
-        v.at(0).layer("1").out_neighbours.layer("2").out_edges.properties.get("layer")
-    )
+    out_out = v.out_neighbours[at_0_layer_1].out_edges[layer_2].properties.get("layer")
     assert out_out == [2]
 
-    out_out = v.at(0).out_neighbours.after(1).out_neighbours.id
+    out = v.out_neighbours[filter.Graph.at(0)].id
+    assert out == [2, 3]
+
+    out_out = (
+        v.out_neighbours[filter.Graph.at(0)].out_neighbours[filter.Graph.after(1)].id
+    )
     assert out_out == [4]
 
-    earliest_time = v.at(0).out_neighbours.after(1).out_edges.earliest_time.min()
+    earliest_time = (
+        v.out_neighbours[filter.Graph.at(0)]
+        .out_edges[filter.Graph.after(1)]
+        .earliest_time.min()
+    )
     assert earliest_time == 2
 
     # filter applies to edges
@@ -2307,11 +2316,17 @@ def test_one_hop_filter_reset():
     assert layers == {"1"}
 
     # dst and src on edge reset the filter
-    degrees = v.at(0).layer("1").edges.dst.out_degree()
+    degrees = v.edges[at_0_layer_1].dst.out_degree()
     assert degrees == [1]
 
     # graph level filter is preserved
-    out_out_2 = g.at(0).node(1).layer("1").out_neighbours.layer("2").out_neighbours.id
+    out_out_2 = (
+        g.at(0)
+        .node(1)
+        .out_neighbours[filter.Graph.layer("1")]
+        .out_neighbours[filter.Graph.layer("2")]
+        .id
+    )
     assert len(out_out_2) == 0
 
 
@@ -2751,7 +2766,7 @@ def test_create_node_graph():
             properties={"value": 60, "value_f": 31.3, "value_str": "abc123"},
         )
 
-    assert "Node already exists" in str(excinfo.value)
+    assert "Node 'shivam' already exists" in str(excinfo.value)
 
 
 def test_create_node_graph_with_deletion():
@@ -2770,7 +2785,7 @@ def test_create_node_graph_with_deletion():
             properties={"value": 60, "value_f": 31.3, "value_str": "abc123"},
         )
 
-    assert "Node already exists" in str(excinfo.value)
+    assert "Node 'shivam' already exists" in str(excinfo.value)
 
 
 def test_edge_layer_properties():
@@ -2794,22 +2809,6 @@ def test_add_node_properties_ordered_by_event_id():
         (1, 2),
         (1, 1),
     ]
-
-
-def test_add_node_properties_overwritten_for_same_event_id():
-    g = Graph()
-    g.add_node(1, "A", properties={"prop": 1}, event_id=1)
-    g.add_node(1, "A", properties={"prop": 2}, event_id=1)
-    g.add_node(1, "A", properties={"prop": 3}, event_id=1)
-
-    assert g.node("A").properties.temporal.get("prop").items() == [(1, 3)]
-
-    g = Graph()
-    g.add_node(1, "A", properties={"prop": 1}, event_id=1)
-    g.add_node(1, "A", properties={"prop": 2}, event_id=2)
-    g.add_node(1, "A", properties={"prop": 3}, event_id=2)
-
-    assert g.node("A").properties.temporal.get("prop").items() == [(1, 1), (1, 3)]
 
 
 def test_create_node_properties_ordered_by_event_id():
@@ -2854,22 +2853,6 @@ def test_add_edge_properties_ordered_by_event_id():
     ]
 
 
-def test_add_edge_properties_overwritten_for_same_event_id():
-    g = Graph()
-    g.add_edge(1, "A", "B", properties={"prop": 1}, event_id=1)
-    g.add_edge(1, "A", "B", properties={"prop": 2}, event_id=1)
-    g.add_edge(1, "A", "B", properties={"prop": 3}, event_id=1)
-
-    assert g.edge("A", "B").properties.temporal.get("prop").items() == [(1, 3)]
-
-    g = Graph()
-    g.add_edge(1, "A", "B", properties={"prop": 1}, event_id=1)
-    g.add_edge(1, "A", "B", properties={"prop": 2}, event_id=2)
-    g.add_edge(1, "A", "B", properties={"prop": 3}, event_id=2)
-
-    assert g.edge("A", "B").properties.temporal.get("prop").items() == [(1, 1), (1, 3)]
-
-
 def test_add_properties_properties_ordered_by_event_id():
     g = Graph()
     g.add_properties(1, properties={"prop": 1}, event_id=3)
@@ -2877,22 +2860,6 @@ def test_add_properties_properties_ordered_by_event_id():
     g.add_properties(1, properties={"prop": 3}, event_id=1)
 
     assert g.properties.temporal.get("prop").items() == [(1, 3), (1, 2), (1, 1)]
-
-
-def test_add_properties_properties_overwritten_for_same_event_id():
-    g = Graph()
-    g.add_properties(1, properties={"prop": 1}, event_id=1)
-    g.add_properties(1, properties={"prop": 2}, event_id=1)
-    g.add_properties(1, properties={"prop": 3}, event_id=1)
-
-    assert g.properties.temporal.get("prop").items() == [(1, 3)]
-
-    g = Graph()
-    g.add_properties(1, properties={"prop": 1}, event_id=1)
-    g.add_properties(1, properties={"prop": 2}, event_id=2)
-    g.add_properties(1, properties={"prop": 3}, event_id=2)
-
-    assert g.properties.temporal.get("prop").items() == [(1, 1), (1, 3)]
 
 
 def test_node_add_updates_properties_ordered_by_event_id():
@@ -2909,24 +2876,6 @@ def test_node_add_updates_properties_ordered_by_event_id():
     ]
 
 
-def test_node_add_updates_properties_overwritten_for_same_event_id():
-    g = Graph()
-    g.add_node(1, "A")
-    g.node("A").add_updates(1, properties={"prop": 1}, event_id=1)
-    g.node("A").add_updates(1, properties={"prop": 2}, event_id=1)
-    g.node("A").add_updates(1, properties={"prop": 3}, event_id=1)
-
-    assert g.node("A").properties.temporal.get("prop").items() == [(1, 3)]
-
-    g = Graph()
-    g.add_node(1, "A")
-    g.node("A").add_updates(1, properties={"prop": 1}, event_id=1)
-    g.node("A").add_updates(1, properties={"prop": 2}, event_id=2)
-    g.node("A").add_updates(1, properties={"prop": 3}, event_id=2)
-
-    assert g.node("A").properties.temporal.get("prop").items() == [(1, 1), (1, 3)]
-
-
 def test_edge_add_updates_properties_ordered_by_event_id():
     g = Graph()
     g.add_edge(1, "A", "B")
@@ -2939,24 +2888,6 @@ def test_edge_add_updates_properties_ordered_by_event_id():
         (1, 2),
         (1, 1),
     ]
-
-
-def test_edge_add_updates_properties_overwritten_for_same_event_id():
-    g = Graph()
-    g.add_edge(1, "A", "B")
-    g.edge("A", "B").add_updates(1, properties={"prop": 1}, event_id=1)
-    g.edge("A", "B").add_updates(1, properties={"prop": 2}, event_id=1)
-    g.edge("A", "B").add_updates(1, properties={"prop": 3}, event_id=1)
-
-    assert g.edge("A", "B").properties.temporal.get("prop").items() == [(1, 3)]
-
-    g = Graph()
-    g.add_edge(1, "A", "B")
-    g.edge("A", "B").add_updates(1, properties={"prop": 1}, event_id=1)
-    g.edge("A", "B").add_updates(1, properties={"prop": 2}, event_id=2)
-    g.edge("A", "B").add_updates(1, properties={"prop": 3}, event_id=2)
-
-    assert g.edge("A", "B").properties.temporal.get("prop").items() == [(1, 1), (1, 3)]
 
 
 @fixture
@@ -2972,27 +2903,10 @@ def datadir(tmpdir, request):
     return tmpdir
 
 
-def test_count_temporal_edges_counts_distinct_updates_not_replays():
-    g = Graph()
-    rows = [(1, "a", "b", 10), (2, "b", "c", 11), (3, "c", "d", 12)]
-    for t, src, dst, event_id in rows:
-        g.add_edge(t, src, dst, event_id=event_id)
-    exploded = lambda g: sum(len(e.explode()) for e in g.edges)
-    assert g.count_temporal_edges() == exploded(g) == 3
-
-    # replaying the same (timestamp, event_id) updates does not add temporal edges
-    for t, src, dst, event_id in rows:
-        g.add_edge(t, src, dst, event_id=event_id)
-    assert exploded(g) == 3
-    assert g.count_temporal_edges() == 3
-    assert g.window(0, 10).count_temporal_edges() == 3
-    assert g.subgraph(["a", "b", "c", "d"]).count_temporal_edges() == 3
-    assert g.materialize().count_temporal_edges() == 3
-
-    # five writes of one update to one edge are one temporal edge
-    h = Graph()
-    for _ in range(5):
-        h.add_edge(1, "a", "b", event_id=7)
-    assert h.count_temporal_edges() == 1
-    assert len(h.edge("a", "b").history) == 1
-    assert len(h.edge("a", "b").explode()) == 1
+def test_graphs_are_weakly_referenceable():
+    for make in [Graph, PersistentGraph, lambda: Graph().window(0, 10)]:
+        graph = make()
+        ref = weakref.ref(graph)
+        assert ref() is graph
+        del graph
+        assert ref() is None

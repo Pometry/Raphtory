@@ -1,4 +1,6 @@
 use super::auth_config::{AuthConfig, AuthConfigFieldName, PublicKeyError};
+#[cfg(feature = "rdf")]
+use crate::config::rdf_config::{RdfConfig, RdfConfigFieldName};
 use crate::{
     cli::ConfigArgs,
     config::{
@@ -33,9 +35,13 @@ pub struct AppConfig {
     pub concurrency: ConcurrencyConfig,
     pub schema: SchemaConfig,
     pub parquet: ParquetConfig,
+    #[cfg(feature = "rdf")]
+    pub rdf: RdfConfig,
     pub public_dir: Option<PathBuf>,
     /// The path prefix the server is reached under behind a reverse proxy, e.g. `/proxy/1736`.
     pub base_path: Option<String>,
+    /// The server extensions to apply first, in order. One can use what those before it added.
+    pub plugin_order: Vec<String>,
     // extensions are top-level and not prefixed with extensions, skip it
     #[serde(flatten)]
     #[field_name(skip)]
@@ -139,6 +145,9 @@ impl AppConfigBuilder {
         if let Some(base_path) = server_args.base_path.clone() {
             builder.with_base_path(Some(base_path));
         }
+        if let Some(plugin_order) = server_args.plugin_order.clone() {
+            builder.with_plugin_order(plugin_order);
+        }
         if let Some(require_auth_for_reads) = server_args.require_auth_for_reads {
             builder.with_require_auth_for_reads(require_auth_for_reads);
         }
@@ -214,6 +223,10 @@ impl AppConfigBuilder {
         #[cfg(feature = "rdf")]
         if let Some(disable_shacl) = server_args.disable_shacl {
             builder.with_disable_shacl(disable_shacl);
+        }
+        #[cfg(feature = "rdf")]
+        if let Some(rdf_chunk_rows) = server_args.rdf_chunk_rows {
+            builder.with_rdf_chunk_rows(Some(rdf_chunk_rows));
         }
         Ok(builder)
     }
@@ -582,6 +595,24 @@ impl AppConfigBuilder {
                         }
                     }
                 }
+                #[cfg(feature = "rdf")]
+                AppConfigFieldName::Rdf => {
+                    let map = value.as_object().ok_or_else(|| {
+                        ConfigError::Message(format!("Invalid rdf config: {value}"))
+                    })?;
+                    for (sub_path, value) in map {
+                        match RdfConfigFieldName::by_name(sub_path)
+                            .ok_or_else(|| invalid_path([path, sub_path]))?
+                        {
+                            RdfConfigFieldName::ChunkRows => {
+                                self.with_rdf_chunk_rows(
+                                    Deserialize::deserialize(value)
+                                        .map_err(|e| invalid_value([path, sub_path], e))?,
+                                );
+                            }
+                        }
+                    }
+                }
                 AppConfigFieldName::PublicDir => {
                     self.with_public_dir(
                         Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
@@ -589,6 +620,11 @@ impl AppConfigBuilder {
                 }
                 AppConfigFieldName::BasePath => {
                     self.with_base_path(
+                        Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
+                    );
+                }
+                AppConfigFieldName::PluginOrder => {
+                    self.with_plugin_order(
                         Deserialize::deserialize(value).map_err(|e| invalid_value([path], e))?,
                     );
                 }
@@ -866,6 +902,12 @@ impl AppConfigBuilder {
         self
     }
 
+    #[cfg(feature = "rdf")]
+    pub fn with_rdf_chunk_rows(&mut self, chunk_rows: Option<usize>) -> &mut Self {
+        self.config.rdf.chunk_rows = chunk_rows;
+        self
+    }
+
     pub fn with_public_dir(&mut self, public_dir: Option<PathBuf>) -> &mut Self {
         self.config.public_dir = public_dir;
         self
@@ -873,6 +915,11 @@ impl AppConfigBuilder {
 
     pub fn with_base_path(&mut self, base_path: Option<String>) -> &mut Self {
         self.config.base_path = base_path;
+        self
+    }
+
+    pub fn with_plugin_order(&mut self, plugin_order: Vec<String>) -> &mut Self {
+        self.config.plugin_order = plugin_order;
         self
     }
 

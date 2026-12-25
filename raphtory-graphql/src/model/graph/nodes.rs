@@ -37,7 +37,7 @@ use rayon::iter::ParallelIterator;
 #[derive(ResolvedObject, Clone)]
 #[graphql(name = "Nodes")]
 pub struct GqlNodes {
-    pub(crate) nn: Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>,
+    pub(crate) nn: Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>,
 }
 
 impl GqlNodes {

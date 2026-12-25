@@ -143,11 +143,16 @@ class GraphServer(object):
                                    `disable_shacl` (bool, leave `validateShacl` out of the schema)
                                  * `parquet`: `allowed_paths` (list[str | PathLike]) - the paths
                                    parquet loading is restricted to
+                                 * `rdf`: `chunk_rows` (int, triples per chunk an RDF document
+                                   is loaded in; default 65536)
                                  * `public_dir` (str | PathLike): directory served as static
                                    files
                                  * `base_path` (str): the path prefix the server is reached
                                    under behind a reverse proxy, e.g. `/proxy/1736`; the UI
                                    then builds its routes and requests under it
+                                 * `plugin_order` (list[str]): server extensions to apply
+                                   first, in order; one can use what those before it added.
+                                   Default: empty
 
                                  A section naming none of the above is taken as a server
                                  extension's settings, so which further sections are accepted
@@ -416,32 +421,43 @@ class RaphtoryClient(object):
 
         """
 
-    def send_graph(
-        self, path: str, graph: Graph | PersistentGraph, overwrite: bool = False
+    def upload_graph(
+        self,
+        path: str,
+        graph: Graph | PersistentGraph | str | PathLike,
+        overwrite: bool = False,
     ) -> None:
         """
-        Send a graph to the server
+        Upload a graph to the server, either a loaded graph or one saved on the client.
+
+        The graph is streamed from disk, so it does not have to fit in memory. A loaded disk
+        graph is sent as its own storage files, which the server opens without re-ingesting.
 
         Arguments:
-            path (str): the path of the graph
-            graph (Graph | PersistentGraph): the graph to send
+            path (str): the path of the graph on the server
+            graph (Graph | PersistentGraph | str | PathLike): the graph to upload, or the path
+                of a saved graph (a folder or a zip) on the client
             overwrite (bool): overwrite existing graph. Defaults to False.
 
         Returns:
             None:
         """
 
-    def upload_graph(self, path: str, file_path: str, overwrite: bool = False) -> None:
+    def with_embedding_api_key(self, key: str) -> RaphtoryClient:
         """
-        Upload graph file from a path file_path on the client
+        Return a new client identical to this one but sending `key` as the
+        caller's embedding API key with every query.
+
+        The server uses it, instead of its own key, for the embedding calls the
+        query makes: similarity searches, vectorising, and re-embedding updated
+        entities. Purely client-side: no server round-trip is made, so a
+        short-lived key can be swapped for a fresh one by calling this again.
 
         Arguments:
-            path (str): the name of the graph
-            file_path (str): the path of the graph on the client
-            overwrite (bool): overwrite existing graph. Defaults to False.
+            key (str): the embedding API key the returned client should send.
 
         Returns:
-            None:
+            RaphtoryClient: a new client sending the given key.
         """
 
     def with_token(self, token: str) -> RaphtoryClient:

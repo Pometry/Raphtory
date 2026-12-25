@@ -1,5 +1,6 @@
 [package]
 name = "db4-graph"
+description = "Raphtory graph layer over db4-storage"
 version.workspace = true
 documentation.workspace = true
 repository.workspace = true

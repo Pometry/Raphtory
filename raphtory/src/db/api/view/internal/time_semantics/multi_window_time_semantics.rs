@@ -177,47 +177,47 @@ impl NodeTimeSemanticsOps for MultiWindowTimeSemantics {
     fn node_tprop_iter<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         let semantics = self.semantics;
         self.ranges()
-            .flat_map(move |w| semantics.node_tprop_iter_window(node, view.clone(), prop_id, w))
+            .flat_map(move |w| semantics.node_tprop_iter_window(node, view, prop_id, w))
     }
 
     fn node_tprop_iter_rev<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> impl Iterator<Item = (EventTime, Prop)> + Send + Sync + 'graph {
         let semantics = self.semantics;
         self.ranges_rev()
-            .flat_map(move |w| semantics.node_tprop_iter_window_rev(node, view.clone(), prop_id, w))
+            .flat_map(move |w| semantics.node_tprop_iter_window_rev(node, view, prop_id, w))
     }
 
     fn node_tprop_last<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
     ) -> Option<(EventTime, Prop)> {
         self.windows.iter().rev().find_map(|w| {
             self.semantics
-                .node_tprop_last_window(node, view.clone(), prop_id, w.clone())
+                .node_tprop_last_window(node, view, prop_id, w.clone())
         })
     }
 
     fn node_tprop_last_at<'graph, G: GraphView + 'graph>(
         &self,
         node: NodeStorageRef<'graph>,
-        view: G,
+        view: &'graph G,
         prop_id: usize,
         t: EventTime,
     ) -> Option<(EventTime, Prop)> {
         self.windows.iter().rev().find_map(|w| {
             self.semantics
-                .node_tprop_last_at_window(node, view.clone(), prop_id, t, w.clone())
+                .node_tprop_last_at_window(node, view, prop_id, t, w.clone())
         })
     }
 }

@@ -1,4 +1,5 @@
 use crate::pages::SegmentCounts;
+use itertools::Itertools;
 use rayon::prelude::*;
 use std::{
     borrow::Borrow,
@@ -72,13 +73,16 @@ impl<I: From<usize> + Into<usize>> StateIndex<I> {
         }
     }
 
+    fn chunk_sizes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.offsets.windows(2).map(|w| w[1] - w[0])
+    }
+
     /// Create a new StateIndex for mapping the union of both indexes
     pub fn union(&self, other: &Self) -> Self {
         let counts = self
-            .offsets
-            .iter()
-            .zip(other.offsets.iter())
-            .map(|(l, r)| *l.max(r));
+            .chunk_sizes()
+            .zip_longest(other.chunk_sizes())
+            .map(|sizes| sizes.reduce(usize::max));
         let max_page_len = self.max_page_len.max(other.max_page_len);
         Self::new(counts, max_page_len)
     }

@@ -11,11 +11,11 @@ def test_import_into_graph():
     gg = Graph()
     res = gg.import_node(g_a)
     assert res.name == g_a.name
-    assert res.history == g_a.history
+    assert res.history.t == g_a.history.t
 
     res = gg.import_node(g_b)
     assert res.name == g_b.name
-    assert res.history == g_b.history
+    assert res.history.t == g_b.history.t
     assert res.properties.get("temp") == True
     assert res.metadata.get("con") == 11
 
@@ -89,7 +89,7 @@ def test_import_node_as():
     with pytest.raises(Exception) as excinfo:
         gg.import_node_as(b, "Y")
 
-    assert "Node already exists" in str(excinfo.value)
+    assert "Node 'Y' already exists" in str(excinfo.value)
 
     assert gg.nodes.name == ["X", "Y"]
     y = gg.node("Y")

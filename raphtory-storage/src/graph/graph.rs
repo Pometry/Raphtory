@@ -11,6 +11,7 @@ use db4_graph::TemporalGraph;
 use itertools::Either;
 use raphtory_api::core::{
     entities::{
+        edges::edge_ref::Dir,
         properties::meta::{LayerPresenceRef, Meta},
         LayerId, LayerIds, LayerVariants, EID, VID,
     },
@@ -365,11 +366,13 @@ impl GraphStorage {
     }
 
     #[inline(always)]
-    pub fn edge_entry(&self, eid: Either<EID, EdgeRef>) -> EdgeStorageEntry<'_> {
+    pub fn edge_entry(&self, eid: Either<EID, EdgeRef>, dir: Dir) -> EdgeStorageEntry<'_> {
         match self {
-            GraphStorage::Locked(storage) => EdgeStorageEntry::Mem(storage.edges().edge_ref(eid)),
+            GraphStorage::Locked(storage) => {
+                EdgeStorageEntry::Mem(storage.edges().edge_ref(eid, dir))
+            }
             GraphStorage::Unlocked(storage) => {
-                EdgeStorageEntry::Unlocked(storage.storage().edges().edge(eid))
+                EdgeStorageEntry::Unlocked(storage.storage().edges().edge(eid, dir))
             }
         }
     }
@@ -506,6 +509,7 @@ impl GraphStorage {
     }
 }
 
+// Methods for staging and versioning.
 impl GraphStorage {
     /// The currently loaded version of this graph.
     pub fn version(&self) -> Result<u32, StorageError> {

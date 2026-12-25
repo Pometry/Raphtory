@@ -3547,9 +3547,7 @@ mod tests {
     #[tokio::test]
     async fn test_end_to_end_add_node_and_degree() {
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
 
@@ -3653,9 +3651,7 @@ mod tests {
         use tempfile::tempdir;
 
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
@@ -3809,9 +3805,7 @@ mod tests {
     #[tokio::test]
     async fn test_earliest_latest() {
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
@@ -3936,9 +3930,7 @@ mod tests {
     #[tokio::test]
     async fn test_id() {
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
@@ -3969,9 +3961,8 @@ mod tests {
     async fn test_u64_property_above_i64_max() {
         let check = |p: Prop| async move {
             let tmp_dir = tempdir().unwrap();
-            let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-                .await
-                .unwrap();
+            let server =
+                GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
             let running = server.start_with_port(0).await.unwrap();
             let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
             let client = RemoteClient::new(url, None);
@@ -3995,9 +3986,7 @@ mod tests {
     #[tokio::test]
     async fn test_properties() {
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
@@ -4269,9 +4258,7 @@ mod tests {
     #[tokio::test]
     async fn test_remote_graph() {
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);
@@ -4343,9 +4330,7 @@ mod tests {
     #[tokio::test]
     async fn test_exploded_collect_pins_events() {
         let tmp_dir = tempdir().unwrap();
-        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tmp_dir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let url = Url::parse(&format!("http://localhost:{}", running.port())).unwrap();
         let client = RemoteClient::new(url, None);

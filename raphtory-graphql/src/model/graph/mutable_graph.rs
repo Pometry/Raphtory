@@ -1,5 +1,6 @@
 use crate::{
     auth_policy::MutationNotifier,
+    error_chain,
     graph::{GraphWithVectors, UpdateEmbeddings},
     model::graph::{
         edge::GqlEdge, graph::GqlGraph, node::GqlNode, node_id::GqlNodeId, property::Value,
@@ -127,6 +128,24 @@ pub struct EdgeAddition {
     updates: Option<Vec<TemporalPropertyInput>>,
 }
 
+/// What a mutable handle carries over from the request that opened it, handed on to every handle
+/// it returns.
+#[derive(Clone)]
+pub struct MutationContext {
+    notifier: MutationNotifier,
+    /// The caller's own embedding API key, used to embed what the handles write.
+    embedding_api_key: Option<String>,
+}
+
+impl MutationContext {
+    pub fn new(notifier: MutationNotifier, embedding_api_key: Option<String>) -> Self {
+        Self {
+            notifier,
+            embedding_api_key,
+        }
+    }
+}
+
 /// Write-enabled handle for a graph. Obtained by calling `updateGraph(path)`
 /// on the root query with a path you have write permission for. Supports
 /// adding nodes and edges (individually or in batches), attaching
@@ -136,12 +155,12 @@ pub struct EdgeAddition {
 #[graphql(name = "MutableGraph")]
 pub struct GqlMutableGraph {
     graph: GraphWithVectors,
-    notifier: MutationNotifier,
+    context: MutationContext,
 }
 
 impl GqlMutableGraph {
-    pub fn new(graph: GraphWithVectors, notifier: MutationNotifier) -> Self {
-        Self { graph, notifier }
+    pub fn new(graph: GraphWithVectors, context: MutationContext) -> Self {
+        Self { graph, context }
     }
 }
 
@@ -176,7 +195,7 @@ impl GqlMutableGraph {
         graph_type: Option<GqlGraphType>,
     ) -> GqlGraph {
         let folder = self.graph.folder().clone();
-        match graph_type {
+        let view = match graph_type {
             Some(GqlGraphType::Event) => match self.graph.graph().clone() {
                 MaterializedGraph::EventGraph(g) => GqlGraph::new(folder, g),
                 MaterializedGraph::PersistentGraph(g) => GqlGraph::new(folder, g.event_graph()),
@@ -186,7 +205,8 @@ impl GqlMutableGraph {
                 MaterializedGraph::PersistentGraph(g) => GqlGraph::new(folder, g),
             },
             None => GqlGraph::new(folder, self.graph.graph().clone()),
-        }
+        };
+        view.with_plugin_data(self.graph.plugin_data().clone())
     }
 
     /// Look up an existing node for mutation. Returns null if the node doesn't
@@ -196,7 +216,7 @@ impl GqlMutableGraph {
         #[graphql(desc = "Node id.")] name: GqlNodeId,
     ) -> Option<GqlMutableNode> {
         let node = self.graph.node(name)?;
-        Some(GqlMutableNode::new(node, self.notifier.clone()))
+        Some(GqlMutableNode::new(node, self.context.clone()))
     }
 
     /// Add a new node or append an update to an existing one. Upsert semantics:
@@ -232,14 +252,18 @@ impl GqlMutableGraph {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = node.update_embeddings().await {
+        if let Err(error) = node
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to embed the node added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed the node added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
-        Ok(GqlMutableNode::new(node, self.notifier.clone()))
+        Ok(GqlMutableNode::new(node, self.context.clone()))
     }
 
     /// Create a new node or fail if it already exists. Strict alternative to
@@ -274,14 +298,18 @@ impl GqlMutableGraph {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = node.update_embeddings().await {
+        if let Err(error) = node
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to embed the node added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed the node added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
-        Ok(GqlMutableNode::new(node, self.notifier.clone()))
+        Ok(GqlMutableNode::new(node, self.context.clone()))
     }
 
     /// Batch-add multiple nodes in one call. For each `NodeAddition`, applies every
@@ -336,10 +364,15 @@ impl GqlMutableGraph {
         let (succeeded, batch_failures) = written?;
 
         let count = succeeded.len();
-        if let Err(error) = self.graph.update_node_embeddings(succeeded).await {
+        if let Err(error) = self
+            .graph
+            .update_node_embeddings(succeeded, self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to embed {count} nodes added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed {count} nodes added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
         if let Some(failures) = batch_failures {
@@ -356,7 +389,7 @@ impl GqlMutableGraph {
         #[graphql(desc = "Destination node id.")] dst: GqlNodeId,
     ) -> Option<GqlMutableEdge> {
         let edge = self.graph.edge(src, dst)?;
-        Some(GqlMutableEdge::new(edge, self.notifier.clone()))
+        Some(GqlMutableEdge::new(edge, self.context.clone()))
     }
 
     /// Add a new edge or append an update to an existing one. Upsert semantics:
@@ -389,14 +422,18 @@ impl GqlMutableGraph {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = edge.update_embeddings().await {
+        if let Err(error) = edge
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to embed the edge added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed the edge added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
-        Ok(GqlMutableEdge::new(edge, self.notifier.clone()))
+        Ok(GqlMutableEdge::new(edge, self.context.clone()))
     }
 
     /// Batch-add multiple edges in one call. For each `EdgeAddition`, applies every
@@ -447,10 +484,15 @@ impl GqlMutableGraph {
         self.post_mutation_ops().await;
         let (edge_pairs, failures) = written?;
         let count = edge_pairs.len();
-        if let Err(error) = self.graph.update_edge_embeddings(edge_pairs).await {
+        if let Err(error) = self
+            .graph
+            .update_edge_embeddings(edge_pairs, self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to embed {count} edges added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed {count} edges added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -484,14 +526,18 @@ impl GqlMutableGraph {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = edge.update_embeddings().await {
+        if let Err(error) = edge
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to embed the edge added to graph {}: {error}",
-                self.graph.folder().local_path()
+                "Failed to embed the edge added to graph {}: {}",
+                self.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
-        Ok(GqlMutableEdge::new(edge, self.notifier.clone()))
+        Ok(GqlMutableEdge::new(edge, self.context.clone()))
     }
 
     /// Add temporal properties to the graph itself (not a node or edge). Each
@@ -627,7 +673,7 @@ impl GqlMutableGraph {
     /// Only reached once the mutation has succeeded.
     async fn post_mutation_ops(&self) {
         self.graph.set_dirty(true);
-        self.notifier.notify();
+        self.context.notifier.notify();
     }
 }
 
@@ -638,12 +684,12 @@ impl GqlMutableGraph {
 #[graphql(name = "MutableNode")]
 pub struct GqlMutableNode {
     node: NodeView<'static, GraphWithVectors>,
-    notifier: MutationNotifier,
+    context: MutationContext,
 }
 
 impl GqlMutableNode {
-    pub fn new(node: NodeView<'static, GraphWithVectors>, notifier: MutationNotifier) -> Self {
-        Self { node, notifier }
+    pub fn new(node: NodeView<'static, GraphWithVectors>, context: MutationContext) -> Self {
+        Self { node, context }
     }
 }
 
@@ -741,10 +787,15 @@ impl GqlMutableNode {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = self.node.update_embeddings().await {
+        if let Err(error) = self
+            .node
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to re-embed an updated node in graph {}: {error}",
-                self.node.graph.folder().local_path()
+                "Failed to re-embed an updated node in graph {}: {}",
+                self.node.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -756,7 +807,7 @@ impl GqlMutableNode {
     /// Only reached once the mutation has succeeded.
     async fn post_mutation_ops(&self) {
         self.node.graph.set_dirty(true);
-        self.notifier.notify();
+        self.context.notifier.notify();
     }
 }
 
@@ -767,12 +818,12 @@ impl GqlMutableNode {
 #[graphql(name = "MutableEdge")]
 pub struct GqlMutableEdge {
     edge: EdgeView<GraphWithVectors>,
-    notifier: MutationNotifier,
+    context: MutationContext,
 }
 
 impl GqlMutableEdge {
-    pub fn new(edge: EdgeView<GraphWithVectors>, notifier: MutationNotifier) -> Self {
-        Self { edge, notifier }
+    pub fn new(edge: EdgeView<GraphWithVectors>, context: MutationContext) -> Self {
+        Self { edge, context }
     }
 }
 
@@ -790,12 +841,12 @@ impl GqlMutableEdge {
 
     /// Get the mutable source node of the edge.
     pub async fn src(&self) -> GqlMutableNode {
-        GqlMutableNode::new(self.edge.src(), self.notifier.clone())
+        GqlMutableNode::new(self.edge.src(), self.context.clone())
     }
 
     /// Get the mutable destination node of the edge.
     pub async fn dst(&self) -> GqlMutableNode {
-        GqlMutableNode::new(self.edge.dst(), self.notifier.clone())
+        GqlMutableNode::new(self.edge.dst(), self.context.clone())
     }
 
     /// Mark this edge as deleted at the given time. Persistent graphs treat this
@@ -819,10 +870,15 @@ impl GqlMutableEdge {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = self.edge.update_embeddings().await {
+        if let Err(error) = self
+            .edge
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to re-embed an updated edge in graph {}: {error}",
-                self.edge.graph.folder().local_path()
+                "Failed to re-embed an updated edge in graph {}: {}",
+                self.edge.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -852,10 +908,15 @@ impl GqlMutableEdge {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = self.edge.update_embeddings().await {
+        if let Err(error) = self
+            .edge
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to re-embed an updated edge in graph {}: {error}",
-                self.edge.graph.folder().local_path()
+                "Failed to re-embed an updated edge in graph {}: {}",
+                self.edge.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -885,10 +946,15 @@ impl GqlMutableEdge {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = self.edge.update_embeddings().await {
+        if let Err(error) = self
+            .edge
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to re-embed an updated edge in graph {}: {error}",
-                self.edge.graph.folder().local_path()
+                "Failed to re-embed an updated edge in graph {}: {}",
+                self.edge.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -920,10 +986,15 @@ impl GqlMutableEdge {
         .await??;
 
         self.post_mutation_ops().await;
-        if let Err(error) = self.edge.update_embeddings().await {
+        if let Err(error) = self
+            .edge
+            .update_embeddings(self.context.embedding_api_key.clone())
+            .await
+        {
             error!(
-                "Failed to re-embed an updated edge in graph {}: {error}",
-                self.edge.graph.folder().local_path()
+                "Failed to re-embed an updated edge in graph {}: {}",
+                self.edge.graph.folder().local_path(),
+                error_chain(&error)
             );
         }
 
@@ -935,7 +1006,7 @@ impl GqlMutableEdge {
     /// Only reached once the mutation has succeeded.
     async fn post_mutation_ops(&self) {
         self.edge.graph.set_dirty(true);
-        self.notifier.notify();
+        self.context.notifier.notify();
     }
 }
 
@@ -993,14 +1064,16 @@ mod tests {
         let embedding_server = serve_custom_embedding(None, port, fake_embedding).await;
         let config = OpenAIEmbeddings::new("whatever", format!("http://localhost:{port}"));
         let vector_cache = data.inner.vector_cache.resolve().await.unwrap();
-        let model = vector_cache.openai(config.into()).await.unwrap();
+        let model = vector_cache.openai(config.into(), None).await.unwrap();
         data.vectorise_folder(graph_name, &template, model)
             .await
             .unwrap();
 
         let graph_with_vectors = data.get_graph_for_test(graph_name).await.unwrap();
-        let mutable_graph =
-            GqlMutableGraph::new(graph_with_vectors, data.mutation_notifier(graph_name));
+        let mutable_graph = GqlMutableGraph::new(
+            graph_with_vectors,
+            MutationContext::new(data.mutation_notifier(graph_name), None),
+        );
 
         GraphTestContext {
             mutable_graph,

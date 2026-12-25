@@ -63,6 +63,23 @@ impl TokenClaimValues {
     }
 }
 
+/// Request header carrying the caller's own key for the embedding API.
+pub(crate) const EMBEDDING_API_KEY_HEADER: &str = "x-embedding-api-key";
+
+/// The caller's own key for the embedding API, from the `x-embedding-api-key` header, injected
+/// into the GraphQL context for the resolvers that embed text. `None` when the header is absent,
+/// in which case the server's configured key is used.
+#[derive(Clone, Default)]
+pub struct EmbeddingApiKey(pub Option<String>);
+
+impl EmbeddingApiKey {
+    /// The key the current request carried, if any.
+    pub fn of(ctx: &Context<'_>) -> Option<String> {
+        ctx.data_opt::<EmbeddingApiKey>()
+            .and_then(|key| key.0.clone())
+    }
+}
+
 /// The roles carried by the validated token (a request may hold several), injected into the GraphQL
 /// context for authorization policies. Empty when no token was presented.
 ///
@@ -308,6 +325,8 @@ where
 
     async fn call(&self, req: Request) -> Result<Self::Output> {
         let (access, roles, claim_values) = self.authenticate(&req).await?;
+        let embedding_api_key =
+            EmbeddingApiKey(req.header(EMBEDDING_API_KEY_HEADER).map(str::to_owned));
 
         let is_accept_multipart_mixed = req
             .header("accept")
@@ -317,7 +336,12 @@ where
         if is_accept_multipart_mixed {
             let (req, mut body) = req.split();
             let req = GraphQLRequest::from_request(&req, &mut body).await?;
-            let req = req.0.data(access).data(roles).data(claim_values);
+            let req = req
+                .0
+                .data(access)
+                .data(roles)
+                .data(claim_values)
+                .data(embedding_api_key);
             let stream = self.executor.execute_stream(req, None);
             Ok(Response::builder()
                 .header("content-type", "multipart/mixed; boundary=graphql")
@@ -341,7 +365,11 @@ where
                 }
             }
 
-            let req = batch_req.data(access).data(roles).data(claim_values);
+            let req = batch_req
+                .data(access)
+                .data(roles)
+                .data(claim_values)
+                .data(embedding_api_key);
 
             let contains_update = match &req {
                 BatchRequest::Single(request) => is_exclusive_write(&request.query),

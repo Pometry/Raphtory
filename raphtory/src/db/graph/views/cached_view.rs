@@ -29,8 +29,7 @@ use raphtory_api::{
     inherit::Base,
 };
 use raphtory_storage::graph::{
-    edges::edge_storage_ops::EdgeStorageOps,
-    nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
+    edges::edge_storage_ops::EdgeStorageOps, nodes::node_ref::NodeStorageRef,
 };
 use rayon::prelude::*;
 use roaring::RoaringTreemap;
@@ -38,7 +37,10 @@ use std::{
     fmt::{Debug, Formatter},
     sync::Arc,
 };
-use storage::EdgeEntryRef;
+use storage::{
+    api::nodes::{NodeEntryOps, NodeRefOps},
+    EdgeEntryRef,
+};
 
 #[derive(Clone)]
 pub struct CachedView<G> {
@@ -148,7 +150,7 @@ impl<'graph, G: GraphViewOps<'graph>> CachedView<G> {
                 nodes
                     .node_entry(vid)
                     .edges_iter(layer_ids, Direction::OUT)
-                    .map(|edge| edges.edge(Either::Right(edge)))
+                    .map(|edge| edges.edge(Either::Right(edge), edge.dir()))
             });
 
         // Endpoints are checked against the node masks rather than the node filter for efficiency.

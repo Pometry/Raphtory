@@ -31,7 +31,10 @@ use std::{
     marker::PhantomData,
     sync::Arc,
 };
-use storage::api::{node_type_index::NodeTypeIndexOps, nodes::NodeRefOps};
+use storage::api::{
+    node_type_index::NodeTypeIndexOps,
+    nodes::{NodeEntryOps, NodeRefOps},
+};
 
 #[derive(Clone)]
 pub struct Nodes<'graph, G, GH = G, F = Const<bool>> {
@@ -101,13 +104,13 @@ impl<
 }
 
 pub trait IntoDynNodes {
-    fn into_dyn(self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter>;
+    fn into_dyn(self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>>;
 }
 
 impl<G: IntoDynamic, GH: IntoDynamic, F: NodeFilterOp + IntoDynNodeOp + 'static> IntoDynNodes
     for Nodes<'static, G, GH, F>
 {
-    fn into_dyn(self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter> {
+    fn into_dyn(self) -> Nodes<'static, DynamicGraph, DynamicGraph, DynNodeFilter<'static>> {
         Nodes {
             base_graph: self.base_graph.into_dynamic(),
             graph: self.graph.into_dynamic(),

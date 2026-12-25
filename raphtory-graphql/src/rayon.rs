@@ -330,9 +330,7 @@ mod deadlock_tests {
     async fn test_pool_lock(pool_lock: impl FnOnce(Arc<Mutex<()>>)) {
         let _serial = super::TEST_SERIAL.lock();
         let tempdir = TempDir::new().unwrap();
-        let server = GraphServer::new(tempdir.path().to_path_buf(), None, Args::default())
-            .await
-            .unwrap();
+        let server = GraphServer::new(tempdir.path().to_path_buf(), None, Args::default()).unwrap();
         let running = server.start_with_port(0).await.unwrap();
         let port = running.port();
         tokio::time::sleep(Duration::from_secs(1)).await; // this is to wait for the server to be up

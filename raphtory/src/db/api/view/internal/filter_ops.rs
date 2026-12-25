@@ -5,13 +5,14 @@ use iter_enum::{
     ParallelIterator,
 };
 use raphtory_api::core::{
-    entities::{LayerId, LayerIds, ELID},
+    entities::{properties::meta::STATIC_GRAPH_LAYER_ID, LayerId, LayerIds, ELID},
     storage::timeindex::{EventTime, TimeIndexOps},
 };
 use raphtory_storage::graph::{
     edges::{edge_ref::EdgeEntryRef, edge_storage_ops::EdgeStorageOps},
-    nodes::{node_ref::NodeStorageRef, node_storage_ops::NodeStorageOps},
+    nodes::node_ref::NodeStorageRef,
 };
+use storage::api::nodes::{NodeEntryOps, NodeRefOps};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FilterState {
@@ -127,7 +128,7 @@ impl<G: GraphView> InnerFilterOps for G {
         self.layer_ids().contains(&eid.layer())
             && self.internal_filter_exploded_edge(eid, t, self.layer_ids())
             && (self.exploded_filter_independent() || {
-                let edge = self.core_edge(Either::Left(eid.eid()));
+                let edge = self.core_edge(Either::Left(eid.eid()), eid.dir());
                 (self.exploded_edge_filter_includes_edge_layer_filter()
                     || self.internal_filter_edge_layer(edge.as_ref(), eid.layer()))
                     && (self.exploded_edge_filter_includes_edge_filter()
@@ -147,7 +148,9 @@ impl<G: GraphView> FilterOps for G {
     fn filter_node(&self, node: NodeStorageRef) -> bool {
         if self.is_layer_filtered() {
             // layers need filtering
-            if !node.has_layers(self.layer_ids()) {
+            if node.node_additions(STATIC_GRAPH_LAYER_ID).is_empty()
+                && !node.has_any_layer(self.layer_ids())
+            {
                 return false;
             }
         }
@@ -326,7 +329,7 @@ fn filter_edge_from_exploded_filter<G: GraphView>(view: &G, edge: EdgeEntryRef) 
             let eid = edge.eid();
             edge.additions_iter(view.layer_ids())
                 .any(|(layer, additions)| {
-                    let elid = eid.with_layer(layer);
+                    let elid = eid.into_layer_addition(layer, edge.dir());
                     additions.iter().any(|t| {
                         time_semantics
                             .handle_edge_update_filter(t, elid, view)
@@ -336,7 +339,7 @@ fn filter_edge_from_exploded_filter<G: GraphView>(view: &G, edge: EdgeEntryRef) 
                 || edge
                     .deletions_iter(view.layer_ids())
                     .any(|(layer, deletions)| {
-                        let elid = eid.with_layer_deletion(layer);
+                        let elid = eid.into_layer_deletion(layer, edge.dir());
                         deletions.iter().any(|t| {
                             time_semantics
                                 .handle_edge_update_filter(t, elid, view)

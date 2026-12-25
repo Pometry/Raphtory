@@ -1,4 +1,4 @@
-use parking_lot::{lock_api::ArcMutexGuard, Mutex, RawMutex, RwLockWriteGuard};
+use parking_lot::{lock_api::ArcMutexGuard, Mutex, RawMutex};
 use raphtory_api::{
     core::{
         entities::{
@@ -34,11 +34,13 @@ use storage::{
             node_type_index::WriteLockedNodeTypeIndex,
             nodes::{WriteLockedNodeSegment, WriteLockedNodeSegments},
         },
+        GraphState,
     },
-    persist::strategy::PersistenceStrategy,
+    persist::{control_file::ControlFileOps, strategy::PersistenceStrategy},
     resolver::GIDResolverOps,
     segments::{edge::segment::MemEdgeSegment, node::segment::MemNodeSegment},
     transaction::TransactionManager,
+    wal::{GraphWalOps, WalOps},
     Extension, GIDResolver, Layer, LocalPOS, ReadLockedLayer, ES, GS, NS,
 };
 
@@ -179,8 +181,7 @@ where
     }
 
     pub fn vacuum(&self) -> Result<(), StorageError> {
-        self.storage.vacuum()?;
-        Ok(())
+        self.storage.vacuum()
     }
 
     pub fn disk_storage_path(&self) -> Option<&Path> {
@@ -193,7 +194,28 @@ where
     }
 
     pub fn read_event_id(&self) -> usize {
-        self.storage().read_event_id()
+        self.extension().read_event_id()
+    }
+
+    pub fn set_event_id(&self, event_id: usize) {
+        self.extension().set_event_id(event_id);
+    }
+
+    pub fn next_event_id(&self) -> usize {
+        self.extension().next_event_id()
+    }
+
+    pub fn reserve_event_ids(&self, num_ids: usize) -> usize {
+        self.extension().reserve_event_ids(num_ids)
+    }
+
+    pub fn set_max_event_id(&self, value: usize) {
+        self.extension().set_max_event_id(value);
+    }
+
+    pub fn set_max_or_increment_event_id(&self, value: usize) {
+        self.next_event_id();
+        self.extension().set_max_event_id(value)
     }
 
     pub fn storage(&self) -> &Arc<Layer<EXT>> {
@@ -253,7 +275,7 @@ where
                         .iter_entries()
                         .filter(|entry| {
                             !entry.node_additions(STATIC_GRAPH_LAYER_ID).is_empty()
-                                || entry.has_layer_inner(*id)
+                                || entry.has_layer(*id)
                         })
                         .count()
                 })
@@ -269,7 +291,7 @@ where
                             .iter_entries()
                             .filter(|entry| {
                                 !entry.node_additions(STATIC_GRAPH_LAYER_ID).is_empty()
-                                    || ids.iter().any(|layer| entry.has_layer_inner(layer))
+                                    || ids.iter().any(|layer| entry.has_layer(layer))
                             })
                             .count()
                     })
@@ -404,10 +426,6 @@ where
         }
     }
 
-    pub fn write_locked_graph<'a>(&'a self) -> WriteLockedGraph<'a, EXT> {
-        WriteLockedGraph::new(self)
-    }
-
     pub fn update_time(&self, _earliest: EventTime) {
         // self.storage.update_time(earliest);
     }
@@ -450,8 +468,7 @@ where
     pub edges: WriteLockedEdgeSegments<'a, ES<EXT>>,
     pub graph_props: WriteLockedGraphPropSegment<'a, GS<EXT>>,
     pub graph: &'a TemporalGraph<EXT>,
-    // Declared last so it is released after the segment locks.
-    _bulk_load: RwLockWriteGuard<'a, ()>,
+    _bulk_load: ArcRwLockWriteGuard<GraphState>,
 }
 
 impl<'a, EXT> WriteLockedGraph<'a, EXT>
@@ -461,10 +478,8 @@ where
     ES<EXT>: EdgeSegmentOps<Extension = EXT>,
     GS<EXT>: GraphPropSegmentOps<Extension = EXT>,
 {
-    /// Takes the bulk load write guard first, waiting for regular updates in flight to finish.
-    pub fn new(graph: &'a TemporalGraph<EXT>) -> Self {
-        let bulk_load = graph.storage.bulk_load_exclusive();
-
+    /// Locks every segment and keeps `bulk_load` until dropped.
+    pub fn new(graph: &'a TemporalGraph<EXT>, bulk_load: ArcRwLockWriteGuard<GraphState>) -> Self {
         WriteLockedGraph {
             node_type_index: graph.storage.node_type_index().write_locked(),
             nodes: graph.storage.nodes().write_locked(),
@@ -473,6 +488,12 @@ where
             graph,
             _bulk_load: bulk_load,
         }
+    }
+
+    /// Releases the segment locks and returns the bulk load guard.
+    pub fn into_bulk_load_guard(self) -> ArcRwLockWriteGuard<GraphState> {
+        let WriteLockedGraph { _bulk_load, .. } = self;
+        _bulk_load
     }
 
     pub fn graph(&self) -> &TemporalGraph<EXT> {
@@ -568,6 +589,7 @@ where
     }
 
     /// Flush dirty in-memory segments to disk using the existing segment write locks.
+    /// Logs a WAL checkpoint after all data is on disk.
     pub fn flush(&mut self) -> Result<(), StorageError> {
         self.graph.storage.save_config()?;
 
@@ -577,6 +599,19 @@ where
         self.edges.flush()?;
         self.graph_props.flush()?;
 
-        self.graph.storage.refresh_metadata()
+        self.graph.storage.refresh_metadata()?;
+
+        // Since the graph is fully flushed to disk, we can safely log a checkpoint.
+        // Nothing to redo prior to this checkpoint since everything is on disk and
+        // the graph is write-locked.
+        let redo_lsn = None;
+        let ext = self.graph.extension();
+        let wal = ext.wal();
+        let checkpoint_lsn = wal.log_checkpoint(redo_lsn)?;
+        wal.flush(checkpoint_lsn)?;
+
+        let control_file = ext.control_file();
+        control_file.set_checkpoint(checkpoint_lsn);
+        control_file.save()
     }
 }

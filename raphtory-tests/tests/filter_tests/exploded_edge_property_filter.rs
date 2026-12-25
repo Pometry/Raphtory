@@ -77,8 +77,12 @@ fn build_filtered_nodes_graph(
             )
             .unwrap();
         }
-        mutable.atomic_add_node(src.as_node_ref(), None).unwrap();
-        mutable.atomic_add_node(dst.as_node_ref(), None).unwrap();
+        mutable
+            .atomic_add_node(src.as_node_ref(), None, false)
+            .unwrap();
+        mutable
+            .atomic_add_node(dst.as_node_ref(), None, false)
+            .unwrap();
     }
     if !edges.is_empty() {
         mutable.resolve_layer(None);
@@ -456,7 +460,6 @@ fn test_filter_persistent_materialise_is_consistent_proptest() {
 }
 
 #[test]
-#[ignore = "need a way to add a node without timestamp"]
 fn test_filter_on_nodes_proptest() {
     proptest!(|(
         edges in build_edge_list(100, 100), v in any::<i64>()
@@ -471,7 +474,6 @@ fn test_filter_on_nodes_proptest() {
 }
 
 #[test]
-#[ignore = "need a way to add a node without timestamp"]
 fn test_filter_on_nodes_simple() {
     let edges = [(1u64, 2u64, 0i64, "a".to_string(), 10i64)];
     let v = -1;

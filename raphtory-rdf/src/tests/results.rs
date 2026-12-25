@@ -133,7 +133,7 @@ fn write_stats() {
     let doc = "<http://ex/a> <http://ex/p> <http://ex/b> .
         <http://ex/a> <http://ex/p> <http://ex/c> .
         <http://ex/b> <http://ex/42> <http://ex/c> .";
-    rg.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None)
+    rg.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap();
     let stats = |query: &str, format: SparqlFormat| {
         let (_, stats) = stream(&rg, query, format).unwrap_or_else(|e| panic!("{query}: {e}"));
@@ -161,7 +161,7 @@ fn write_stats() {
         <http://ex/c> <http://ex/p> _:b .
         _:b <http://ex/q> \"x\" .
         _:b <http://ex/q> _:1 .";
-    rg.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None)
+    rg.load_rdf(1, doc.as_bytes(), RdfFormat::NTriples, None, None)
         .unwrap();
     for (query, n) in [
         ("CONSTRUCT WHERE { ?s ?p ?o . ?x ?y ?o }", 4),

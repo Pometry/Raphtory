@@ -19,8 +19,8 @@ use raphtory::{
     },
 };
 use raphtory_api::core::storage::graph_folder::{
-    GraphFolder, GraphFolderError, GraphMetadata, GraphPaths, Metadata, RelativePath,
-    WriteableGraphFolder, ROOT_RAPH_PATH,
+    read_zip_graph_meta, GraphFolder, GraphFolderError, GraphMetadata, GraphPaths, Metadata,
+    RelativePath, WriteableGraphFolder, ROOT_RAPH_PATH,
 };
 
 /// Crash-recovery marker for an in-progress directory operation.
@@ -111,6 +111,23 @@ pub trait ValidGraphPaths {
 
 pub struct ValidPath(PathBuf);
 
+/// Rejects spellings that `Path::components` would normalise to another path's folder.
+fn validate_spelling(relative_path: &str) -> Result<(), InvalidPathReason> {
+    if relative_path.contains(r"//") {
+        return Err(InvalidPathReason::DoubleForwardSlash);
+    }
+    if relative_path.contains(r"\") {
+        return Err(InvalidPathReason::BackslashError);
+    }
+    if relative_path.ends_with('/') {
+        return Err(InvalidPathReason::TrailingSlash);
+    }
+    if relative_path.split('/').any(|part| part == ".") {
+        return Err(InvalidPathReason::CurDirNotAllowed);
+    }
+    Ok(())
+}
+
 fn valid_path_inner(
     base_path: PathBuf,
     relative_path: &str,
@@ -119,12 +136,7 @@ fn valid_path_inner(
     let mut full_path = base_path.clone();
     let user_facing_path: &Path = relative_path.as_ref();
 
-    if relative_path.contains(r"//") {
-        Err(InvalidPathReason::DoubleForwardSlash)?;
-    }
-    if relative_path.contains(r"\") {
-        Err(InvalidPathReason::BackslashError)?;
-    }
+    validate_spelling(relative_path)?;
 
     // fail if any component is a Prefix (C://), tries to access root,
     // tries to access a parent dir or is a symlink which could break out of the working dir
@@ -373,12 +385,7 @@ pub(crate) fn create_valid_path(
     ensure_clean_folder(&base_path)?;
     let user_facing_path = PathBuf::from(relative_path);
 
-    if relative_path.contains(r"//") {
-        return Err(InvalidPathReason::DoubleForwardSlash.into());
-    }
-    if relative_path.contains(r"\") {
-        return Err(InvalidPathReason::BackslashError.into());
-    }
+    validate_spelling(relative_path)?;
 
     let mut full_path = base_path.clone();
     let mut cleanup_marker = None;
@@ -554,17 +561,33 @@ impl ValidWriteableGraphFolder {
         args: Args,
     ) -> Result<(), PathValidationError> {
         self.with_internal_errors(|| {
-            if Extension::disk_storage_enabled() {
-                MaterializedGraph::decode_from_zip_at(
-                    ZipArchive::new(bytes)?,
-                    self.graph_folder(),
-                    args,
-                )?
-                .flush()?;
+            let mut zip = ZipArchive::new(bytes)?;
+            let disk_storage_enabled = Extension::disk_storage_enabled();
+            let is_diskgraph = read_zip_graph_meta(&mut zip)?.meta.is_diskgraph;
+
+            if is_diskgraph && !disk_storage_enabled {
+                return Err(GraphError::DiskGraphNotEnabled);
+            }
+
+            if is_diskgraph || !disk_storage_enabled {
+                // already in the format this server stores: extract with no re-ingest
+                self.global_path
+                    .data_path()?
+                    .unzip_to_folder(zip.into_inner())?;
             } else {
-                self.global_path.data_path()?.unzip_to_folder(bytes)?;
-            };
+                MaterializedGraph::decode_from_zip_at(zip, self.graph_folder(), args)?.flush()?;
+            }
+
             Ok::<_, GraphError>(())
+        })
+    }
+
+    /// Moves the graph data of the graph folder at `source` in, without rewriting it.
+    pub fn move_graph_from(&self, source: &impl GraphPaths) -> Result<(), PathValidationError> {
+        self.with_internal_errors(|| {
+            self.global_path
+                .data_path()?
+                .move_from(&source.data_path()?)
         })
     }
 
@@ -747,7 +770,12 @@ pub(crate) fn ensure_clean_folder(base_path: &Path) -> Result<(), InternalPathVa
                 if let Some(path) = path {
                     let full_path = base_path.join(path);
                     warn!("Found dirty path {}, cleaning...", full_path.display());
-                    fs::remove_dir_all(full_path)?;
+                    // a crash can leave the marker after the folder is removed, or before it is made
+                    if let Err(error) = fs::remove_dir_all(full_path) {
+                        if error.kind() != ErrorKind::NotFound {
+                            return Err(error.into());
+                        }
+                    }
                 }
             }
             Err(error) => {

@@ -10,7 +10,7 @@ use crate::{
     },
     db::{
         api::{
-            mutation::time_from_input_session,
+            mutation::IntoEvent,
             properties::internal::{
                 InternalMetadataOps, InternalTemporalPropertiesOps,
                 InternalTemporalPropertyViewOps, NodePropertySchemaOps,
@@ -53,7 +53,10 @@ use std::{
     marker::PhantomData,
     sync::Arc,
 };
-use storage::wal::{GraphWalOps, WalOps};
+use storage::{
+    api::nodes::NodeEntryOps,
+    wal::{GraphWalOps, WalOps},
+};
 
 /// View of a Node in a Graph
 #[derive(Copy, Clone)]
@@ -449,11 +452,14 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
 
         let validated_props =
             mutable_graph.validate_props(true, self.graph.node_meta(), properties)?;
-        let mut writer = mutable_graph.atomic_add_node(NodeRef::Internal(self.node), None)?;
+        let mut writer =
+            mutable_graph.atomic_add_node(NodeRef::Internal(self.node), None, false)?;
         if !is_update {
             // check no existing property values have changed
             writer.check_metadata(STATIC_GRAPH_LAYER_ID, validated_props.resolved())?;
         }
+
+        let event_id = mutable_graph.next_event_id();
         // at this point we start modifying the graph, no failures allowed
         let (prop_names, props) = validated_props.into_props_and_names();
         mutable_graph
@@ -466,7 +472,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
             .map(|(prop_name, (prop_id, prop))| (prop_name.as_ref(), *prop_id, prop.clone()))
             .collect::<Vec<_>>();
         let lsn = wal
-            .log_add_node_metadata(transaction_id, self.node, props_for_wal)
+            .log_add_node_metadata(transaction_id, self.node, props_for_wal, event_id)
             .map_err(into_graph_err)?;
 
         writer.update_metadata(STATIC_GRAPH_LAYER_ID, props);
@@ -485,7 +491,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
         let mutable_graph = self.graph.mutable()?;
         let transaction_manager = mutable_graph.transaction_manager()?;
         let vid = self.node;
-        let mut writer = mutable_graph.atomic_add_node(NodeRef::Internal(vid), None)?;
+        let mut writer = mutable_graph.atomic_add_node(NodeRef::Internal(vid), None, false)?;
         if !writer.can_set_type() {
             // Ignore if the new type is the same as the existing type, else return an error.
             self.graph
@@ -499,6 +505,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
         let wal = mutable_graph.wal()?;
         let transaction_id = transaction_manager.begin_transaction();
 
+        let event_id = mutable_graph.next_event_id();
         let new_type_id = self
             .graph
             .node_meta()
@@ -507,7 +514,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
 
         writer.set_type(new_type_id);
 
-        let lsn = wal.log_set_node_type(transaction_id, vid, new_type, new_type_id)?;
+        let lsn = wal.log_set_node_type(transaction_id, vid, new_type, new_type_id, event_id)?;
 
         writer.set_lsn(lsn);
         transaction_manager.end_transaction(transaction_id);
@@ -535,19 +542,20 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> NodeView<'static
         let transaction_manager = mutable_graph.transaction_manager()?;
         let wal = mutable_graph.wal()?;
         let transaction_id = transaction_manager.begin_transaction();
-        let t = time_from_input_session(&mutable_graph, time)?;
+        let t = time.try_into_input_time()?;
         let validated_props =
             mutable_graph.validate_props(false, mutable_graph.node_meta(), props)?;
 
         let vid = self.node;
         let mut writer = mutable_graph
-            .atomic_add_node(NodeRef::Internal(vid), None)
+            .atomic_add_node(NodeRef::Internal(vid), None, false)
             .map_err(into_graph_err)?;
 
         let layer_id = match layer {
             None => STATIC_GRAPH_LAYER_ID,
             Some(_) => mutable_graph.resolve_layer(layer).inner(),
         };
+        let t = t.into_event(mutable_graph);
 
         let (prop_names, props) = validated_props.into_props_and_names();
         mutable_graph

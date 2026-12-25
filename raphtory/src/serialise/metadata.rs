@@ -8,13 +8,22 @@ use raphtory_api::core::storage::graph_folder::{
 };
 use std::fmt::Debug;
 
-/// Build the [`GraphMetadata`] summary for a graph
+/// Build the [`GraphMetadata`] summary for a graph.
 pub fn build_graph_metadata(graph: impl GraphView) -> GraphMetadata {
     GraphMetadata {
         node_count: graph.count_nodes(),
         edge_count: graph.count_edges(),
         graph_type: graph.graph_type(),
         is_diskgraph: graph.disk_storage_path().is_some(),
+    }
+}
+
+/// Build the [`GraphMetadata`] summary when exporting a graph as parquet.
+pub fn build_export_metadata(graph: impl GraphView) -> GraphMetadata {
+    // Graphs exported as parquet are not disk graphs, regardless of the source graph.
+    GraphMetadata {
+        is_diskgraph: false,
+        ..build_graph_metadata(graph)
     }
 }
 
@@ -31,7 +40,7 @@ pub fn replace_graph_in_folder(
 
     let graph_meta = Metadata {
         path: new_relative_graph_path,
-        meta: build_graph_metadata(&graph),
+        meta: build_export_metadata(&graph),
         src_version: None,
         src_event_id: None,
     };

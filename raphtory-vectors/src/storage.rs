@@ -1,5 +1,5 @@
 use super::{
-    cache::VectorCache,
+    cache::{CachedEmbeddingModel, VectorCache},
     entity_db::{EdgeDb, NodeDb},
     template::DocumentTemplate,
     vectorised_graph::VectorisedGraph,
@@ -52,12 +52,16 @@ impl OpenAIEmbeddings {
         }
     }
 
-    pub(super) fn resolve_config(&self) -> OpenAIConfig {
+    /// `api_key` is the caller's own key; without one the key is read from `api_key_env`.
+    pub(super) fn resolve_config(&self, api_key: Option<&str>) -> OpenAIConfig {
         let api_key_env = self
             .api_key_env
             .clone()
             .unwrap_or("OPENAI_API_KEY".to_owned());
-        let api_key = std::env::var(api_key_env).unwrap_or_default(); // TODO: raise error if api_key_env provided but not var defined
+        let api_key = match api_key {
+            Some(key) => key.to_owned(),
+            None => std::env::var(api_key_env).unwrap_or_default(), // TODO: raise error if api_key_env provided but not var defined
+        };
 
         let api_base = self.api_base.clone().unwrap_or(OPENAI_API_BASE.to_owned());
 
@@ -89,6 +93,25 @@ pub(super) fn collection_names(generation: u64) -> (String, String) {
     } else {
         (format!("nodes_{generation}"), format!("edges_{generation}"))
     }
+}
+
+/// Inverse of [`collection_names`].
+fn generation_of(table: &str) -> Option<u64> {
+    let suffix = table
+        .strip_prefix("nodes")
+        .or_else(|| table.strip_prefix("edges"))?;
+    match suffix.strip_prefix('_') {
+        Some(generation) => generation.parse().ok(),
+        None => suffix.is_empty().then_some(0),
+    }
+}
+
+/// Deletes the collections of generations older than `live`. Readers of them will fail.
+async fn drop_retired_generations(path: &Path, live: u64) -> VectorResult<()> {
+    LanceDb::drop_tables(&db_path(path), |table| {
+        generation_of(table).is_some_and(|generation| generation < live)
+    })
+    .await
 }
 
 impl VectorMeta {
@@ -139,13 +162,19 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
         cache: &LazyDiskVectorCache,
     ) -> VectorResult<Self> {
         let meta = VectorMeta::read_from_path(&meta_path(path)).await?;
+        // generations leaked by a crash or by versions that never deleted them
+        drop_retired_generations(path, meta.generation).await?;
 
         let factory = LanceDb;
         let db_path = Arc::new(db_path(path));
         // TODO: put table names in common place? maybe some trait function for EntityDb that returns it
 
         let resolved = cache.resolve().await?;
-        let model = resolved.validate_and_set_dim(meta.model).await?;
+        // the index records its dimension, so loading it needs no call to the embedding API
+        let model = match meta.model.dim() {
+            Some(_) => CachedEmbeddingModel::new(resolved.clone(), meta.model),
+            None => resolved.validate_and_set_dim(meta.model, None).await?,
+        };
         let dim = model.dim().ok_or_else(|| VectorError::UnresolvedModel)?;
 
         let (node_table, edge_table) = collection_names(meta.generation);

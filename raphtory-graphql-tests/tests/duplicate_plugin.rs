@@ -64,6 +64,5 @@ async fn duplicate_plugin_names_are_refused_at_startup() {
         work_dir.path().to_path_buf(),
         Some(AppConfig::default()),
         Default::default(),
-    )
-    .await;
+    );
 }

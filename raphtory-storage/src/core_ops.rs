@@ -1,12 +1,13 @@
 use crate::graph::{
     edges::{edge_entry::EdgeStorageEntry, edges::EdgesStorage},
     graph::GraphStorage,
-    nodes::{node_entry::NodeStorageEntry, node_storage_ops::NodeStorageOps, nodes::NodesStorage},
+    nodes::{node_entry::NodeStorageEntry, nodes::NodesStorage},
 };
 use either::Either;
 use raphtory_api::{
     core::{
         entities::{
+            edges::edge_ref::Dir,
             properties::{
                 meta::{Meta, STATIC_GRAPH_LAYER_ID},
                 prop::Prop,
@@ -20,7 +21,10 @@ use raphtory_api::{
 };
 use raphtory_core::entities::{edges::edge_ref::EdgeRef, nodes::node_ref::NodeRef};
 use std::{iter, sync::Arc};
-use storage::resolver::GIDResolverOps;
+use storage::{
+    api::nodes::{NodeEntryOps, NodeRefOps},
+    resolver::GIDResolverOps,
+};
 
 /// Check if two Graph views point at the same underlying storage
 pub fn is_view_compatible(g1: &impl CoreGraphOps, g2: &impl CoreGraphOps) -> bool {
@@ -29,6 +33,8 @@ pub fn is_view_compatible(g1: &impl CoreGraphOps, g2: &impl CoreGraphOps) -> boo
 
 /// Core functions that should (almost-)always be implemented by pointing at the underlying graph.
 pub trait CoreGraphOps: Send + Sync {
+    fn core_graph(&self) -> &GraphStorage;
+
     fn id_type(&self) -> Option<GidType> {
         match self.core_graph() {
             GraphStorage::Locked(locked) => locked.graph().gid_resolver.dtype(),
@@ -39,8 +45,8 @@ pub trait CoreGraphOps: Send + Sync {
     /// get the current sequence id without incrementing the counter
     fn read_event_id(&self) -> usize {
         match self.core_graph() {
-            GraphStorage::Locked(locked) => locked.graph().storage().read_event_id(),
-            GraphStorage::Unlocked(graph) => graph.storage().read_event_id(),
+            GraphStorage::Locked(locked) => locked.graph().read_event_id(),
+            GraphStorage::Unlocked(graph) => graph.read_event_id(),
         }
     }
 
@@ -62,16 +68,14 @@ pub trait CoreGraphOps: Send + Sync {
         self.core_graph().unfiltered_num_layers()
     }
 
-    fn core_graph(&self) -> &GraphStorage;
-
     #[inline]
     fn core_edges(&self) -> EdgesStorage {
         self.core_graph().owned_edges()
     }
 
     #[inline]
-    fn core_edge(&self, eid: Either<EID, EdgeRef>) -> EdgeStorageEntry<'_> {
-        self.core_graph().edge_entry(eid)
+    fn core_edge(&self, eid: Either<EID, EdgeRef>, dir: Dir) -> EdgeStorageEntry<'_> {
+        self.core_graph().edge_entry(eid, dir)
     }
 
     #[inline]
@@ -141,14 +145,14 @@ pub trait CoreGraphOps: Send + Sync {
     /// Returns the external ID for a node
     #[inline]
     fn node_id(&self, v: VID) -> GID {
-        self.core_graph().core_node(v).id().into()
+        self.core_graph().core_node(v).as_ref().gid().into()
     }
 
     /// Returns the string name for a node
     #[inline]
     fn node_name(&self, v: VID) -> String {
         let node = self.core_node(v);
-        node.name().as_ref().to_owned()
+        node.as_ref().name().to_string()
     }
 
     /// Returns the type of node
@@ -161,8 +165,7 @@ pub trait CoreGraphOps: Send + Sync {
     /// Returns the type id of a node
     #[inline]
     fn node_type_id(&self, v: VID) -> usize {
-        let node = self.core_node(v);
-        node.node_type_id()
+        self.core_node(v).as_ref().node_type_id()
     }
 
     /// Gets the internal reference for an external node reference and keeps internal references unchanged.
@@ -187,8 +190,7 @@ pub trait CoreGraphOps: Send + Sync {
     /// # Returns
     /// The property value if it exists.
     fn node_metadata(&self, v: VID, id: usize) -> Option<Prop> {
-        let core_node_entry = self.core_node(v);
-        core_node_entry.constant_prop_layer(STATIC_GRAPH_LAYER_ID, id)
+        self.core_node(v).as_ref().c_prop(STATIC_GRAPH_LAYER_ID, id)
     }
 
     /// Gets the keys of metadata of a given node

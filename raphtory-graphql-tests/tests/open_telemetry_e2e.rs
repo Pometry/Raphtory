@@ -39,7 +39,6 @@ async fn test_open_telemetry_http_tracing_server() {
         Some(app_config),
         Args::default(),
     )
-    .await
     .unwrap();
 
     let handler = server.start_with_port(0).await.unwrap();
