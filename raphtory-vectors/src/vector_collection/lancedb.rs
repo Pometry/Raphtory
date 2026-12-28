@@ -133,6 +133,74 @@ pub struct LanceDbCollection {
 }
 
 impl LanceDbCollection {
+    pub(crate) async fn check_count(&self, expected: usize) -> VectorResult<()> {
+        let actual = self.table.count_rows(None).await?;
+        if actual != expected {
+            return Err(VectorError::IncompleteIndex { expected, actual });
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn validate_schema(&self) -> VectorResult<()> {
+        let schema = self.table.schema().await?;
+        if schema.field_with_name("id")?.data_type() != &DataType::UInt64
+            || !matches!(
+                schema.field_with_name(VECTOR_COL_NAME)?.data_type(),
+                DataType::FixedSizeList(field, len)
+                    if *len as usize == self.dim && field.data_type() == &DataType::Float32
+            )
+        {
+            return Err(VectorError::InvalidVectorDbSchema);
+        }
+        Ok(())
+    }
+
+    /// Copy unchanged rows in batches. A single scan keeps memory bounded and
+    /// avoids one random lookup per entity on a cold leader.
+    pub(crate) async fn reuse_from(
+        &self,
+        old: &Self,
+        destination: impl Fn(u64) -> Option<u64> + Send,
+    ) -> VectorResult<RoaringTreemap> {
+        let mut stream = old
+            .table
+            .query()
+            .select(Select::columns(&["id", VECTOR_COL_NAME]))
+            .execute()
+            .await?;
+        let mut reused = RoaringTreemap::new();
+        while let Some(batch) = stream.try_next().await? {
+            let ids = primitive_column::<UInt64Type>(&batch, "id")
+                .ok_or(VectorError::InvalidVectorDbSchema)?;
+            let vectors = batch
+                .column_by_name(VECTOR_COL_NAME)
+                .and_then(|col| col.as_any().downcast_ref::<FixedSizeListArray>())
+                .ok_or(VectorError::InvalidVectorDbSchema)?;
+            let mut rows = Vec::new();
+            let mut values = Vec::new();
+            for (i, id) in ids.iter().enumerate() {
+                let Some(dest) = id.and_then(&destination) else {
+                    continue;
+                };
+                let value = vectors.value(i);
+                let array = value
+                    .as_any()
+                    .downcast_ref::<Float32Array>()
+                    .ok_or(VectorError::InvalidVectorDbSchema)?;
+                if array.len() != self.dim || array.null_count() != 0 || vectors.is_null(i) {
+                    return Err(VectorError::InvalidVectorDbSchema);
+                }
+                rows.push(dest);
+                values.push(embedding_from_lance(array.clone()));
+                reused.insert(dest);
+            }
+            if !rows.is_empty() {
+                self.insert_vectors(rows, values.into_iter()).await?;
+            }
+        }
+        Ok(reused)
+    }
+
     /// Deletes the table once every handle to it is dropped, unless `live` is the same table.
     pub(crate) fn retire(&self, live: &Self) {
         if self.retire.dir != live.retire.dir {

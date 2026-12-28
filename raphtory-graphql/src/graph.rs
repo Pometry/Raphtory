@@ -311,17 +311,20 @@ impl GraphWithVectors {
         #[cfg(feature = "vectors")]
         let vectors = {
             let vectors_path = folder.vectors_path()?;
-            match VectorisedGraph::read_from_path(&vectors_path, graph.clone(), cache).await {
-                Ok(vectors) => Some(vectors),
-                Err(error) => {
-                    // a graph that was never vectorised has no vectors dir, that is not a failure
-                    if vectors_path.exists() {
+            if !vectors_path.try_exists()? {
+                None
+            } else if snapshot {
+                Some(VectorisedGraph::read_snapshot(&vectors_path, graph.clone(), cache).await?)
+            } else {
+                match VectorisedGraph::read_from_path(&vectors_path, graph.clone(), cache).await {
+                    Ok(vectors) => Some(vectors),
+                    Err(error) => {
                         error!(
                             "Could not load the vectors of graph {}: {error}",
                             folder.local_path()
                         );
+                        None
                     }
-                    None
                 }
             }
         };

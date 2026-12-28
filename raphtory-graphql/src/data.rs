@@ -918,6 +918,18 @@ impl Data {
             .map_err(|err| InsertionError::from_inner(path, err.into()))
     }
 
+    /// Check a private snapshot before it is installed, without putting the
+    /// graph into the live cache or modifying its vector collections.
+    #[cfg(feature = "vectors")]
+    pub async fn verify_snapshot_vectors(
+        &self,
+        path: &Path,
+        graph: MaterializedGraph,
+    ) -> Result<(), GQLError> {
+        VectorisedGraph::read_snapshot(path, graph, &self.inner.vector_cache).await?;
+        Ok(())
+    }
+
     /// Rebuild the whole index for a graph.
     #[cfg(feature = "vectors")]
     pub(crate) async fn vectorise_folder(

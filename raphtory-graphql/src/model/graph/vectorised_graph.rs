@@ -18,8 +18,10 @@ use raphtory_vectors::{
     cache::CachedEmbeddingModel,
     storage::OpenAIEmbeddings,
     template::{DocumentTemplate, DEFAULT_EDGE_TEMPLATE, DEFAULT_NODE_TEMPLATE},
+    vectorisable::vectorise_stage,
     vectorised_graph::VectorisedGraph,
 };
+use std::path::Path;
 
 /// Settings for an OpenAI-compatible embeddings API.
 #[derive(InputObject, Debug, Clone, Default)]
@@ -68,6 +70,52 @@ impl EmbeddingModel {
                     .await?)
             }
         }
+    }
+}
+
+/// A stage collects these options until all loads have completed. Only the
+/// model configuration, templates and collections belong to the published version.
+#[derive(Default)]
+pub struct StageVectors {
+    pub model: Option<EmbeddingModel>,
+    pub nodes: Option<Template>,
+    pub edges: Option<Template>,
+}
+
+impl StageVectors {
+    pub async fn build(
+        self,
+        ctx: &Context<'_>,
+        graph: &MaterializedGraph,
+        previous: Option<&VectorisedGraph<MaterializedGraph>>,
+        path: &Path,
+    ) -> Result<(), GQLError> {
+        let mut template = previous
+            .map(|old| old.template().clone())
+            .unwrap_or_else(|| DocumentTemplate {
+                node_template: Some(DEFAULT_NODE_TEMPLATE.to_owned()),
+                edge_template: Some(DEFAULT_EDGE_TEMPLATE.to_owned()),
+            });
+        if self.nodes.is_some() {
+            template.node_template = resolve(self.nodes, DEFAULT_NODE_TEMPLATE);
+        }
+        if self.edges.is_some() {
+            template.edge_template = resolve(self.edges, DEFAULT_EDGE_TEMPLATE);
+        }
+        template
+            .validate()
+            .map_err(raphtory_vectors::errors::VectorError::from)?;
+        let model = match (self.model, previous) {
+            (Some(model), _) => model.cache(ctx).await?,
+            (None, Some(old)) => old.model().with_api_key(EmbeddingApiKey::of(ctx)),
+            (None, None) => {
+                EmbeddingModel::OpenAI(Default::default())
+                    .cache(ctx)
+                    .await?
+            }
+        };
+        vectorise_stage(graph, previous, model, template, path).await?;
+        Ok(())
     }
 }
 

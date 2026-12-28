@@ -295,6 +295,13 @@ impl CachedEmbeddingModel {
         } else {
             vec![].into()
         };
+        // The initial sample discovers the dimension. All later replies must
+        // match it before any of the batch can enter the cache.
+        if let Some(dim) = self.dim() {
+            if fresh_vectors.iter().any(|v| v.len() != dim) {
+                return Err(std::io::Error::other("Embedding dimension mismatch").into());
+            }
+        }
         futures_util::stream::iter(misses.into_iter().zip(fresh_vectors.iter().cloned()))
             .for_each(|(text, vector)| self.cache.insert(self.model.clone(), text, vector))
             .await;

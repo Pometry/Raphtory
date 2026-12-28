@@ -164,7 +164,36 @@ impl<G: StaticGraphViewOps> VectorisedGraph<G> {
         let meta = VectorMeta::read_from_path(&meta_path(path)).await?;
         // generations leaked by a crash or by versions that never deleted them
         drop_retired_generations(path, meta.generation).await?;
+        Self::open(path, graph, cache, meta).await
+    }
 
+    /// A published snapshot is immutable. Do not sweep other generations or
+    /// contact an embedding provider while opening it on a replica.
+    pub async fn read_snapshot(
+        path: &Path,
+        graph: G,
+        cache: &LazyDiskVectorCache,
+    ) -> VectorResult<Self> {
+        let meta = VectorMeta::read_from_path(&meta_path(path)).await?;
+        if meta.model.dim().is_none_or(|d| d == 0) {
+            return Err(VectorError::UnresolvedModel);
+        }
+        meta.template.validate()?;
+        if !db_path(path).is_dir() {
+            return Err(VectorError::VectorDbDoesntExist(path.display().to_string()));
+        }
+        let index = Self::open(path, graph, cache, meta).await?;
+        index.node_db.validate_schema().await?;
+        index.edge_db.validate_schema().await?;
+        Ok(index)
+    }
+
+    async fn open(
+        path: &Path,
+        graph: G,
+        cache: &LazyDiskVectorCache,
+        meta: VectorMeta,
+    ) -> VectorResult<Self> {
         let factory = LanceDb;
         let db_path = Arc::new(db_path(path));
         // TODO: put table names in common place? maybe some trait function for EntityDb that returns it
