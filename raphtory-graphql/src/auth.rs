@@ -1,4 +1,4 @@
-use crate::config::app_config::AppConfig;
+use crate::config::{app_config::AppConfig, auth_config::AuthConfig};
 use async_graphql::{
     async_trait,
     extensions::{Extension, ExtensionContext, ExtensionFactory, NextParseQuery},
@@ -159,8 +159,7 @@ pub struct AuthenticatedGraphQL<E> {
     config: AppConfig,
     semaphore: Option<Semaphore>,
     lock: Option<RwLock<()>>,
-    /// Resolves the JWT verification key. `None` when no auth is configured.
-    key_resolver: Option<Arc<dyn KeyResolver>>,
+    auth: Authenticator,
 }
 
 impl<E> AuthenticatedGraphQL<E> {
@@ -177,27 +176,13 @@ impl<E> AuthenticatedGraphQL<E> {
         } else {
             None
         };
-        // A registered resolver (e.g. SSO/JWKS) wins; otherwise fall back to the static public key.
-        let key_resolver = key_resolver.or_else(|| {
-            config.auth.public_key.as_ref().map(|pk| {
-                Arc::new(StaticKeyResolver::new(
-                    pk.decoding_key.clone(),
-                    pk.algorithms.clone(),
-                )) as Arc<dyn KeyResolver>
-            })
-        });
-        if key_resolver.is_none() {
-            warn!(
-                "No auth.public_key or token key resolver is configured: every caller, with or \
-                 without a token, can create, write and delete graphs"
-            );
-        }
+        let auth = Authenticator::new(config.auth.clone(), key_resolver);
         Self {
             executor,
             config,
             semaphore,
             lock,
-            key_resolver,
+            auth,
         }
     }
 }
@@ -278,13 +263,51 @@ where
         &self,
         req: &Request,
     ) -> Result<(Access, Roles, TokenClaimValues)> {
+        self.auth.authenticate(req.header(AUTHORIZATION)).await
+    }
+}
+
+/// Shared JWT verification for GraphQL and other Raphtory HTTP listeners.
+#[derive(Clone)]
+pub struct Authenticator {
+    config: AuthConfig,
+    key_resolver: Option<Arc<dyn KeyResolver>>,
+}
+
+impl Authenticator {
+    /// Prefer a supplied key resolver, falling back to the configured static public key.
+    pub fn new(config: AuthConfig, key_resolver: Option<Arc<dyn KeyResolver>>) -> Self {
+        // A registered resolver (e.g. SSO/JWKS) wins; otherwise fall back to the static public key.
+        let key_resolver = key_resolver.or_else(|| {
+            config.public_key.as_ref().map(|pk| {
+                Arc::new(StaticKeyResolver::new(
+                    pk.decoding_key.clone(),
+                    pk.algorithms.clone(),
+                )) as Arc<dyn KeyResolver>
+            })
+        });
+        if key_resolver.is_none() {
+            warn!("No auth.public_key or token key resolver is configured. Every caller has write access.");
+        }
+        Self {
+            config,
+            key_resolver,
+        }
+    }
+
+    /// Resolve an Authorization header under the server's read policy.
+    /// Callers that need administrative privileges must additionally require Access::Rw.
+    pub async fn authenticate(
+        &self,
+        header: Option<&str>,
+    ) -> Result<(Access, Roles, TokenClaimValues)> {
         // here ANY error when trying to validate the Authorization header is equivalent to it not being present at all
-        let auth = &self.config.auth;
+        let auth = &self.config;
         Ok(match &self.key_resolver {
             // if auth is not setup, we give write access to all requests
             None => (Access::Rw, Roles::default(), TokenClaimValues::default()),
             Some(resolver) => {
-                let claims = match req.header(AUTHORIZATION) {
+                let claims = match header {
                     Some(header) => {
                         extract_claims(
                             header,

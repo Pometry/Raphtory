@@ -18,8 +18,10 @@ use raphtory_vectors::{
     cache::CachedEmbeddingModel,
     storage::OpenAIEmbeddings,
     template::{DocumentTemplate, DEFAULT_EDGE_TEMPLATE, DEFAULT_NODE_TEMPLATE},
+    vectorisable::vectorise_stage,
     vectorised_graph::VectorisedGraph,
 };
+use std::path::Path;
 
 /// Settings for an OpenAI-compatible embeddings API.
 #[derive(InputObject, Debug, Clone, Default)]
@@ -71,11 +73,57 @@ impl EmbeddingModel {
     }
 }
 
+/// A stage collects these options until all loads have completed. Only the
+/// model configuration, templates and collections belong to the published version.
+#[derive(Default)]
+pub struct StageVectors {
+    pub model: Option<EmbeddingModel>,
+    pub nodes: Option<Template>,
+    pub edges: Option<Template>,
+}
+
+impl StageVectors {
+    pub async fn build(
+        self,
+        ctx: &Context<'_>,
+        graph: &MaterializedGraph,
+        previous: Option<&VectorisedGraph<MaterializedGraph>>,
+        path: &Path,
+    ) -> Result<(), GQLError> {
+        let mut template = previous
+            .map(|old| old.template().clone())
+            .unwrap_or_else(|| DocumentTemplate {
+                node_template: Some(DEFAULT_NODE_TEMPLATE.to_owned()),
+                edge_template: Some(DEFAULT_EDGE_TEMPLATE.to_owned()),
+            });
+        if self.nodes.is_some() {
+            template.node_template = resolve(self.nodes, DEFAULT_NODE_TEMPLATE);
+        }
+        if self.edges.is_some() {
+            template.edge_template = resolve(self.edges, DEFAULT_EDGE_TEMPLATE);
+        }
+        template
+            .validate()
+            .map_err(raphtory_vectors::errors::VectorError::from)?;
+        let model = match (self.model, previous) {
+            (Some(model), _) => model.cache(ctx).await?,
+            (None, Some(old)) => old.model().with_api_key(EmbeddingApiKey::of(ctx)),
+            (None, None) => {
+                EmbeddingModel::OpenAI(Default::default())
+                    .cache(ctx)
+                    .await?
+            }
+        };
+        vectorise_stage(graph, previous, model, template, path).await?;
+        Ok(())
+    }
+}
+
 #[derive(ExpandObject)]
-pub struct VectorQuery<'a>(&'a QueryRoot); // expand Query object type
+pub(crate) struct VectorWrites<'a>(&'a QueryRoot);
 
 #[ExpandObjectFields]
-impl<'b> VectorQuery<'b> {
+impl<'b> VectorWrites<'b> {
     /// Builds (or rebuilds) the vector index of the graph at `path`, embedding a
     /// document for each node and edge. Returns true on success; fails with an
     /// error otherwise.
@@ -139,7 +187,13 @@ impl<'b> VectorQuery<'b> {
             .await?;
         Ok(true)
     }
+}
 
+#[derive(ExpandObject)]
+pub struct VectorQuery<'a>(&'a QueryRoot);
+
+#[ExpandObjectFields]
+impl<'b> VectorQuery<'b> {
     /// Returns the vectorised graph at `path` for similarity search. Null if the
     /// graph has no vector index, or the caller's read access is filtered.
     async fn vectorised_graph<'a>(
@@ -184,16 +238,23 @@ impl From<VectorisedGraph<MaterializedGraph>> for GqlVectorisedGraph {
     }
 }
 
-#[ResolvedObjectFields]
-impl GqlVectorisedGraph {
+#[derive(ExpandObject)]
+pub(crate) struct IndexWrites<'a>(&'a GqlVectorisedGraph);
+
+#[ExpandObjectFields]
+impl<'a> IndexWrites<'a> {
     /// Rebuild (or incrementally update) the on-disk vector indexes for nodes
     /// and edges so subsequent similarity searches hit the fresh embeddings.
     /// Safe to call repeatedly; returns true on success.
     pub async fn optimize_index(&self) -> Result<bool, GQLError> {
-        self.0.optimize_index().await?;
+        let graph = self.0;
+        graph.0.optimize_index().await?;
         Ok(true)
     }
+}
 
+#[ResolvedObjectFields]
+impl GqlVectorisedGraph {
     /// Returns an empty selection of documents.
     pub async fn empty_selection(&self) -> GqlVectorSelection {
         self.0.empty_selection().into()

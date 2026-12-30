@@ -91,6 +91,17 @@ pub struct DocumentTemplate {
 }
 
 impl DocumentTemplate {
+    /// Check syntax even when a staged graph has no nodes or edges yet.
+    pub fn validate(&self) -> Result<(), minijinja::Error> {
+        for text in [&self.node_template, &self.edge_template]
+            .into_iter()
+            .flatten()
+        {
+            build_template(&mut Environment::new(), text)?;
+        }
+        Ok(())
+    }
+
     /// A function that translate a node into an iterator of documents
     pub fn node<'graph, G: GraphViewOps<'graph>>(
         &self,
@@ -98,7 +109,7 @@ impl DocumentTemplate {
     ) -> Option<String> {
         let template = self.node_template.as_str()?;
         let mut env = Environment::new();
-        let template = build_template(&mut env, template);
+        let template = build_template(&mut env, template).ok()?;
         match template.render(Serde(NodeTemplateContext::from(node.clone()))) {
             Ok(mut document) => {
                 truncate(&mut document);
@@ -116,7 +127,7 @@ impl DocumentTemplate {
     pub fn edge<'graph, G: GraphViewOps<'graph>>(&self, edge: EdgeView<G>) -> Option<String> {
         let template = self.edge_template.as_str()?;
         let mut env = Environment::new();
-        let template = build_template(&mut env, template);
+        let template = build_template(&mut env, template).ok()?;
         match template.render(Serde(EdgeTemplateContext::from(edge.clone()))) {
             Ok(mut document) => {
                 truncate(&mut document);
@@ -139,7 +150,10 @@ fn truncate(text: &mut String) {
     }
 }
 
-fn build_template<'a>(env: &'a mut Environment<'a>, template: &'a str) -> Template<'a, 'a> {
+fn build_template<'a>(
+    env: &'a mut Environment<'a>,
+    template: &'a str,
+) -> Result<Template<'a, 'a>, minijinja::Error> {
     minijinja_contrib::add_to_environment(env);
     env.add_filter("datetimeformat", datetimeformat);
     // it's important adding these settings
@@ -151,8 +165,8 @@ fn build_template<'a>(env: &'a mut Environment<'a>, template: &'a str) -> Templa
             .expect("selected options should always be valid"),
     );
     // before adding any template
-    env.add_template("template", template).unwrap();
-    env.get_template("template").unwrap()
+    env.add_template("template", template)?;
+    env.get_template("template")
 }
 
 #[derive(Serialize)]

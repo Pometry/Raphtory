@@ -63,6 +63,7 @@ impl OpenAIEmbeddings {
         api_key: Option<&str>,
     ) -> BoxFuture<'static, EmbeddingResult<Vec<Embedding>>> {
         let client = Client::with_config(self.resolve_config(api_key));
+        let expected = texts.len();
         let request = CreateEmbeddingRequest {
             model: self.model.clone(),
             input: EmbeddingInput::StringArray(texts),
@@ -72,11 +73,25 @@ impl OpenAIEmbeddings {
         };
 
         Box::pin(async move {
-            let response = client
+            let mut response = client
                 .embeddings()
                 .create(request)
                 .await
                 .map_err(|err| Arc::new(err) as Arc<dyn std::error::Error + Send + Sync>)?;
+            // Check the entire reply before pairing or caching any documents.
+            // Providers may return rows out of order.
+            response.data.sort_unstable_by_key(|entry| entry.index);
+            if response.data.len() != expected
+                || response
+                    .data
+                    .iter()
+                    .enumerate()
+                    .any(|(i, row)| row.index as usize != i || row.embedding.is_empty())
+            {
+                return Err(Arc::new(std::io::Error::other(
+                    "Missing or invalid embeddings in the response",
+                )) as EmbeddingError);
+            }
             Ok(response
                 .data
                 .into_iter()

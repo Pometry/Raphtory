@@ -6,6 +6,7 @@ use crate::{
     cache::CachedEmbeddingModel,
     embeddings::compute_embeddings,
     entity_db::EntityDb,
+    entity_ref::EntityRef,
     errors::{VectorError, VectorResult},
     template::DocumentTemplate,
     vector_collection::{
@@ -17,7 +18,7 @@ use crate::{
 use async_trait::async_trait;
 use raphtory::{
     db::api::view::{internal::IntoDynamic, StaticGraphViewOps},
-    prelude::GraphViewOps,
+    prelude::{EdgeViewOps, GraphViewOps, NodeViewOps},
 };
 use roaring::RoaringTreemap;
 use std::{path::Path, sync::Arc};
@@ -142,7 +143,75 @@ impl<G: StaticGraphViewOps + IntoDynamic + Send> Vectorisable<G> for G {
     }
 }
 
-/// Shared body of the two vectorise operations: embed every entity that is not skipped into the
+/// Build a private index for a new version. The new graph may change any
+/// property used by a document, including an endpoint of an existing edge.
+/// Reuse a stored embedding only for the same model and the same rendered text.
+pub async fn vectorise_stage<G: StaticGraphViewOps + IntoDynamic + Send>(
+    graph: &G,
+    previous: Option<&VectorisedGraph<G>>,
+    model: CachedEmbeddingModel,
+    template: DocumentTemplate,
+    path: &Path,
+) -> VectorResult<()> {
+    let index = match previous.filter(|old| old.model.model == model.model) {
+        Some(old) => reuse_embeddings(graph, old, model, template, path).await?,
+        None => graph.vectorise(model, template, Some(path), false).await?,
+    };
+    // The standalone renderer logs and skips individual render failures.
+    // A stage must have every enabled document before it can be published.
+    if index.template.node_template.is_some() {
+        index.node_db.check_count(graph.count_nodes()).await?;
+    }
+    if index.template.edge_template.is_some() {
+        index.edge_db.check_count(graph.count_edges()).await?;
+    }
+    Ok(())
+}
+
+async fn reuse_embeddings<G: StaticGraphViewOps + IntoDynamic + Send>(
+    graph: &G,
+    old: &VectorisedGraph<G>,
+    model: CachedEmbeddingModel,
+    template: DocumentTemplate,
+    path: &Path,
+) -> VectorResult<VectorisedGraph<G>> {
+    let dim = model.dim().ok_or(VectorError::UnresolvedModel)?;
+    let db: CollectionPath = Arc::new(db_path(path));
+    let (nodes, edges) = collection_names(0);
+    let nodes = NodeDb(LanceDb.new_collection(db.clone(), &nodes, dim).await?);
+    let edges = EdgeDb(LanceDb.new_collection(db, &edges, dim).await?);
+    let reused_nodes = nodes
+        .reuse_from(&old.node_db, |id| {
+            let prior = EntityRef::Node(id).as_node_view(&old.source_graph)?;
+            let next = graph.node(prior.id())?;
+            let dest = next.node.0 as u64;
+            (old.template.node(prior)? == template.node(next)?).then_some(dest)
+        })
+        .await?;
+    let reused_edges = edges
+        .reuse_from(&old.edge_db, |id| {
+            let prior = EntityRef::Edge(id).as_edge_view(&old.source_graph)?;
+            let next = graph.edge(prior.src().id(), prior.dst().id())?;
+            let dest = next.edge.pid().0 as u64;
+            (old.template.edge(prior)? == template.edge(next)?).then_some(dest)
+        })
+        .await?;
+    graph
+        .index_entities(
+            model,
+            template,
+            Some(path),
+            0,
+            nodes,
+            edges,
+            &reused_nodes,
+            &reused_edges,
+            false,
+        )
+        .await
+}
+
+/// Shared body of the vectorise operations: embed every entity that is not skipped into the
 /// given collections, then publish the generation by writing the meta.
 trait IndexEntities<G: StaticGraphViewOps> {
     #[allow(clippy::too_many_arguments)]

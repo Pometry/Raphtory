@@ -1,4 +1,5 @@
 use crate::{
+    data::ReadOnlyGraphs,
     paths::{ExistingGraphFolder, UnlockedGraphFolder, ValidGraphPaths},
     rayon::blocking_load,
 };
@@ -281,13 +282,19 @@ impl GraphWithVectors {
         folder: &ExistingGraphFolder,
         #[cfg(feature = "vectors")] cache: &LazyDiskVectorCache,
         args: Args,
-        read_only: bool,
+        access: &ReadOnlyGraphs,
     ) -> Result<Self, GraphError> {
+        let read_only = access.is_read_only(folder.local_path());
+        let snapshot = matches!(access, ReadOnlyGraphs::Snapshots);
         let folder_clone = folder.clone();
         let graph_folder = folder.graph_folder();
         let graph = if graph_folder.read_graph_meta()?.meta.is_diskgraph {
             blocking_load(move || {
-                MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
+                if snapshot {
+                    MaterializedGraph::load_read_only_with_config(folder_clone.graph_folder(), args)
+                } else {
+                    MaterializedGraph::load_with_config(folder_clone.graph_folder(), args)
+                }
             })
             .await?
         } else {
@@ -304,17 +311,20 @@ impl GraphWithVectors {
         #[cfg(feature = "vectors")]
         let vectors = {
             let vectors_path = folder.vectors_path()?;
-            match VectorisedGraph::read_from_path(&vectors_path, graph.clone(), cache).await {
-                Ok(vectors) => Some(vectors),
-                Err(error) => {
-                    // a graph that was never vectorised has no vectors dir, that is not a failure
-                    if vectors_path.exists() {
+            if !vectors_path.try_exists()? {
+                None
+            } else if snapshot {
+                Some(VectorisedGraph::read_snapshot(&vectors_path, graph.clone(), cache).await?)
+            } else {
+                match VectorisedGraph::read_from_path(&vectors_path, graph.clone(), cache).await {
+                    Ok(vectors) => Some(vectors),
+                    Err(error) => {
                         error!(
                             "Could not load the vectors of graph {}: {error}",
                             folder.local_path()
                         );
+                        None
                     }
-                    None
                 }
             }
         };

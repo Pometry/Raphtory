@@ -19,6 +19,12 @@ pub enum VectorError {
     #[error("The schema of the vector DB is invalid")]
     InvalidVectorDbSchema,
 
+    #[error("Invalid vector document template: {0}")]
+    InvalidTemplate(#[from] minijinja::Error),
+
+    #[error("Vectorisation produced {actual} of {expected} documents. Check the document template and server logs.")]
+    IncompleteIndex { expected: usize, actual: usize },
+
     #[error("Embedding operation failed")]
     EmbeddingError {
         #[from]
