@@ -109,6 +109,7 @@ impl Debug for PublicKey {
 }
 
 #[derive(Debug, Deserialize, Clone, Serialize, PartialEq, FieldName)]
+#[serde(default, deny_unknown_fields)]
 pub struct AuthConfig {
     pub public_key: Option<PublicKey>,
     pub require_auth_for_reads: bool,
