@@ -93,7 +93,13 @@ fn test_property_additions() {
     let props = [("test", "test")];
     let e1 = graph.add_edge(0, 1, 2, NO_PROPS, None).unwrap();
     e1.add_updates(2, props, None).unwrap(); // same layer works
-    assert!(e1.add_updates(2, props, Some("test2")).is_err()); // different layer is error
+    let err = e1
+        .add_updates(2, props, Some("test2"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("limited to one layer"));
+    assert!(err.contains("the layer it was added on"));
+    assert!(err.contains("graph.edge(src, dst)"));
     let e = graph.edge(1, 2).unwrap();
     e.add_updates(2, props, Some("test2")).unwrap(); // non-restricted edge view can create new layers
     let layered_views = e.explode_layers().into_iter().collect_vec();
@@ -129,7 +135,21 @@ fn test_metadata_additions() {
     let e = g.add_edge(0, 1, 2, NO_PROPS, Some("test")).unwrap();
     assert_eq!(e.edge.layer(), Some(LayerId(1))); // 0 is static graph
     assert!(e.add_metadata([("test1", "test1")], None).is_ok()); // adds properties to layer `"test"`
-    assert!(e.add_metadata([("test", "test")], Some("test2")).is_err()); // cannot add properties to a different layer
+    let err = e
+        .add_metadata([("test", "test")], Some("test2"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("graph.edge(src, dst)"));
+    assert!(err.contains("Metadata requires the edge to exist on that layer"));
+    let err = g
+        .edge(1, 2)
+        .unwrap()
+        .add_metadata([("test", "test")], Some("test2"))
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        r#"Invalid layer: test2. Valid layers: ["test"]"#
+    );
     e.add_metadata([("test", "test")], Some("test")).unwrap(); // layer is consistent
     assert_eq!(e.metadata().get("test"), Some("test".into()));
     assert_eq!(e.metadata().get("test1"), Some("test1".into()));

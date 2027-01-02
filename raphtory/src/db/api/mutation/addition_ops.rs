@@ -98,6 +98,10 @@ pub trait AdditionOps: StaticGraphViewOps + InternalAdditionOps {
     // TODO: Node.name which gets ._id property else numba as string
     /// Adds an edge between the source and destination nodes with the given timestamp and properties.
     ///
+    /// The returned edge view is limited to the layer the edge was added on.
+    /// Use `graph.edge(src, dst)` to get an unlayered view for writes to another layer.
+    /// To add metadata, the edge must already exist on that layer.
+    ///
     /// # Arguments
     ///
     /// * `t` - The timestamp of the edge.

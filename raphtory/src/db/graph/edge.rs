@@ -291,10 +291,7 @@ impl<G: StaticGraphViewOps + PropertyAdditionOps + AdditionOps> EdgeView<G> {
                     .get_layer_id(name)
                     .filter(|&id| id == l_id)
                     .ok_or_else(|| {
-                        InvalidLayer::new(
-                            name.into(),
-                            vec![self.graph.get_layer_name(l_id).to_string()],
-                        )
+                        InvalidLayer::for_edge(name.into(), self.graph.get_layer_name(l_id))
                     })?,
                 None => {
                     if create {
